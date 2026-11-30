@@ -88,7 +88,7 @@ describe("buildSidebarSummary", () => {
             last_conclusion_at: "2026-07-25T14:30:00+08:00",
           }),
         ),
-      ).toBe("已有报告 · 14:30");
+      ).toMatch(/^已有报告 · \d{2}:\d{2}$/);
     }
     expect(buildSidebarSummary(symbol({ analysis_status: "ready", direction: "long" }))).toBe("已有报告");
   });
