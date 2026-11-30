@@ -11,11 +11,13 @@ English | [简体中文](README.md)
 
 ![Prophex](.github/assets/readme/hero.jpg)
 
+> **Quick start**: `pnpm install` → `pnpm local:start` → open <http://127.0.0.1:18432>. Windows x64 · Node.js 20+ · single-user local runtime.
+
 ## What it is / What it isn't
 
 Prophex is for discretionary traders who want to make their own decisions:
 
-- charting and drawing share one canvas, and drawings feed plan generation and RR calculation;
+- charting and drawing share one canvas; drawings become structured analysis input and also feed plan generation and RR calculation;
 - indicators, structures, patterns, and divergences are computed locally by explicit rules;
 - multi-persona analysis lays out facts, arguments, counterpoints, and invalidation paths in a traceable report;
 - market data, reports, tasks, settings, and keys stay on your machine.
@@ -33,7 +35,7 @@ It is not:
 | OS | Windows 10/11 x64 |
 | Market data | Binance USDⓈ-M perpetuals as the primary market; public spot candles for the same analysis window as a cross-check |
 | Timeframes | 15m / 30m / 1h / 2h / 4h / 6h / 8h / 12h / 1d / 3d / 1w |
-| Canvas | 35 technical indicators and 20 drawing tools (including Fibonacci, Elliott, harmonics, and anchored VWAP) |
+| Canvas | 35 technical indicators and 20 hand-drawn asset kinds (including Fibonacci, Elliott, harmonics, and anchored VWAP) |
 | Model | Your own DeepSeek API key; model name and endpoint are editable |
 | Execution | None; research and alerts only, with no trading-account connection |
 | Users | Single local user; no accounts or cloud sync |
@@ -42,9 +44,9 @@ It is not:
 
 ## Features
 
-- **Canvas**: candlesticks, indicators, drawing tools, and anchored VWAP; drag the right padding out to 80%, and the last position is remembered.
+- **Canvas**: candlesticks, indicators, and 20 hand-drawn asset kinds including anchored VWAP; drag the right padding out to 80%, and the last position is remembered. Visible canvas assets become structured analysis context.
 - **Recognition**: trendlines and channels, horizontal support/resistance and role flips, POC and high-volume bands, AVWAP retests, range boxes, Fibonacci, classic patterns, 8 harmonic families, squeezes, divergences, and key-level candle signals.
-- **Analysis**: four style presets or a custom indicator plan, combining deterministic structure, volume profile, and spot/perp order flow.
+- **Analysis**: four style presets or a custom indicator plan, combining deterministic structure, volume profile, spot/perp order flow, and the canvas snapshot.
 - **Reports**: final verdict, semantic order ticket, four-chapter causal memo, price ladder, live-path verification, quality warnings, and provenance; export to HTML or Markdown.
 - **Chat**: ask about the current report, recognized structures, and the canvas; optional web search and fetch.
 - **Alerts**: intraday touch and close confirmation, Web Audio sounds, and browser notifications; events that crossed while the gateway was down are labeled honestly.
@@ -66,7 +68,17 @@ Recognition → Analysis → Report → Chat: one local chain, with no need to m
   </tr>
 </table>
 
-*The workspace overview, analysis, and report stills are from the second 211-second product film; the chat still is from the first 90-second film. The UI is shown in Chinese and is also available in English from Settings.*
+*The UI is shown in Chinese and is also available in English from Settings.*
+
+## The canvas is the analysis input
+
+Every mark on the chart is part of the evidence, not decoration.
+
+- **All 20 hand-drawn asset kinds go in**: horizontal and vertical lines, trend lines, rays, parallel channels, rectangles, Fibonacci retracements and extensions, harmonics, pattern outlines, Gann and Fibonacci fans, Elliott impulses and corrections, anchored VWAP, measurements, text, arrows, markers, and risk/reward boxes.
+- **A structured snapshot, not a screenshot**: each asset carries its kind, current anchors, and your note. Fibonacci ratios and geometry readouts computed from those anchors travel in separate blocks, so the report distinguishes what you drew from what the system calculated.
+- **Visibility is the boundary**: hidden layers, assets restricted to other timeframes, and assets outside the analysis window are not sent; hiding all layers omits the block entirely. Analysis roles share one snapshot (the sentiment role does not read the canvas).
+- **Feeds deterministic candidates**: risk/reward boxes, rectangles, horizontal lines, and anchored VWAP also produce canvas plan candidates that go through grading, structure penalties, and RR calculation; other assets serve as context for the multi-role analysis.
+- **Traceable and read-only**: the report's data detail lists each canvas asset, its readout, and the roles that cited it. Analysis never rewrites your layers, and chat can ask about the canvas too.
 
 ## Requirements
 
@@ -118,7 +130,7 @@ Keys are stored only in the local state directory and protected by the local tok
   - **Report**: click a card to preview that report's plan levels on the chart; click **Open** for the full buy-side tactical report — a two-panel final verdict, a three-cell semantic order ticket (with structure-deduction evidence and one-click price alerts), a four-chapter causal memo with inline semantic emphasis, a vertical price ladder, live-path verification against closed local candles, volume profile and market readouts, and collapsible quality warnings and provenance audit. Export a standalone HTML file or plain-text Markdown.
   - **Chat**: ask questions about the current report, recognized structures, and the canvas.
 
-Drawings belong to you: analysis treats current canvas assets as input (visible risk/reward boxes, rectangles, horizontal lines, and anchored VWAP all participate in candidate plan generation and RR calculation) and never rewrites your layers.
+Drawings belong to you: analysis reads only the visible canvas assets and never rewrites your layers. See “The canvas is the analysis input” above for what the model receives and how visibility is bounded.
 
 ## Architecture
 
