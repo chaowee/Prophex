@@ -74,7 +74,7 @@ Recognition → Analysis → Report → Chat: one local chain, with no need to m
 
 Every mark on the chart is part of the evidence, not decoration.
 
-- **All 20 hand-drawn asset kinds go in**: horizontal and vertical lines, trend lines, rays, parallel channels, rectangles, Fibonacci retracements and extensions, harmonics, pattern outlines, Gann and Fibonacci fans, Elliott impulses and corrections, anchored VWAP, measurements, text, arrows, markers, and risk/reward boxes.
+- **All 20 hand-drawn asset kinds can go in**: horizontal and vertical lines, trend lines, rays, parallel channels, rectangles, Fibonacci retracements and extensions, harmonics, pattern outlines, Gann and Fibonacci fans, Elliott impulses and corrections, anchored VWAP, measurements, text, arrows, markers, and risk/reward boxes.
 - **A structured snapshot, not a screenshot**: each asset carries its kind, current anchors, and your note. Fibonacci ratios and geometry readouts computed from those anchors travel in separate blocks, so the report distinguishes what you drew from what the system calculated.
 - **Visibility is the boundary**: hidden layers, assets restricted to other timeframes, and assets outside the analysis window are not sent; hiding all layers omits the block entirely. Analysis roles share one snapshot (the sentiment role does not read the canvas).
 - **Feeds deterministic candidates**: risk/reward boxes, rectangles, horizontal lines, and anchored VWAP also produce canvas plan candidates that go through grading, structure penalties, and RR calculation; other assets serve as context for the multi-role analysis.
