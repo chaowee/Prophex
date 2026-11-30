@@ -1,0 +1,52 @@
+/* 行内确认与重操作确认框共用；颜色/间距只取既有令牌。 */
+
+.inline-confirm {
+  display: grid;
+  width: 100%;
+  gap: var(--space-6);
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--destructive-border);
+  border-radius: var(--radius-row);
+  background: var(--destructive-subtle);
+}
+
+.inline-confirm__message {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--text-2);
+}
+
+.inline-confirm__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-6);
+}
+
+.settings-inspector-row__confirm {
+  grid-column: 1 / -1;
+}
+
+.confirm-dialog__details {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.confirm-dialog__detail {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-8);
+  align-items: baseline;
+}
+
+.confirm-dialog__detail dt {
+  @apply type-body-xs;
+  color: var(--text-3);
+}
+
+.confirm-dialog__detail dd {
+  @apply type-body-md;
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}

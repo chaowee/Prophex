@@ -1,0 +1,167 @@
+"""自研技术指标引擎与离线黄金参考向量的逐根数值校验。
+
+产线运行只使用 `services/technical/indicators.py` 的纯 Python 实现，不在运行时携带第三方科学计算栈；
+600 根确定性合成序列上的参考向量固化于 `tests/fixtures/indicator_reference_vectors.json`，
+用于逐根锁定全部 26 项核对序列与 EMA26 的数学口径：
+
+- 25 项对齐端点序列与 `ema26` 从第一根有效值起逐根误差不超过 `1e-9`（实测最大差 `3.09e-11`）。
+- `rsi` 保持教科书 / TA-Lib 的前 14 个涨跌幅算术均值种子，与无 SMA 种子的纯指数平滑参考序列在首根上
+  保持显著种子差（实测 `12.95`），并在第 250 根预热后收敛至 `1e-6` 以内。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Sequence
+from functools import lru_cache
+from pathlib import Path
+from typing import Final
+
+from prophex_gateway.services.technical.indicator_debug_service import compute_indicator_series
+from prophex_gateway.services.technical.indicators import _ema, _rsi
+
+BARS: Final = 600
+TOLERANCE: Final = 1e-9
+RSI_TOLERANCE: Final = 1e-6
+RSI_WARMUP: Final = 250
+RSI_FIRST_BAR_DIFFERENCE_FLOOR: Final = 1.0
+
+_FIXTURE_PATH: Final = Path(__file__).parent / "fixtures" / "indicator_reference_vectors.json"
+
+_ALIGNED_ENDPOINT_SERIES: Final = frozenset(
+    {
+        "ema12",
+        "ema144",
+        "ema169",
+        "ema200",
+        "ma60",
+        "ma120",
+        "ma200",
+        "ma360",
+        "ma540",
+        "macd_line",
+        "macd_signal",
+        "macd_histogram",
+        "atr",
+        "adx",
+        "plus_di",
+        "minus_di",
+        "bb_mid",
+        "bb_upper",
+        "bb_lower",
+        "ichimoku_tenkan",
+        "ichimoku_kijun",
+        "kdj_k",
+        "kdj_d",
+        "kdj_j",
+        "obv",
+    }
+)
+
+_REFERENCE_UNALIGNED: Final = frozenset({"rsi"})
+
+
+def _series(bars: int = BARS) -> tuple[list[float], list[float], list[float], list[float]]:
+    """确定性合成 K 线：趋势 + 双频波动 + 交替实体 + 确定性成交量，避免动量指标落在平凡饱和值上。"""
+    highs: list[float] = []
+    lows: list[float] = []
+    closes: list[float] = []
+    volumes: list[float] = []
+    for index in range(bars):
+        middle = 1000.0 + index * 0.35 + 12.0 * math.sin(index / 7.0) + 4.0 * math.sin(index / 2.3)
+        spread = 6.0 + 3.0 * ((index % 5) - 2)
+        highs.append(round(middle + abs(spread), 4))
+        lows.append(round(middle - abs(spread) * 0.8, 4))
+        closes.append(round(middle + (spread if index % 2 else -spread) * 0.2, 4))
+        volumes.append(round(1000.0 + index * 13.7 + 120.0 * abs(math.sin(index / 5.0)), 4))
+    return highs, lows, closes, volumes
+
+
+@lru_cache(maxsize=1)
+def _golden_vectors() -> dict[str, list[float | None]]:
+    payload = json.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))
+    assert payload["bars"] == BARS
+    raw_series: dict[str, list[float | None]] = payload["series"]
+    return {
+        name: [None if item is None else float(item) for item in values]
+        for name, values in raw_series.items()
+    }
+
+
+def _compare(
+    name: str,
+    ours: Sequence[float | None],
+    theirs: Sequence[float | None],
+    *,
+    start: int = 0,
+    allow_leading_zero_vs_none: bool = False,
+) -> float:
+    """从 `start` 起校验空值边界并逐根比对最大绝对误差。"""
+    assert len(ours) == len(theirs) == BARS, f"{name} 序列长度失配"
+    worst = 0.0
+    compared = 0
+    for index in range(start, BARS):
+        left, right = ours[index], theirs[index]
+        if left is None or right is None:
+            if start == 0 and not (allow_leading_zero_vs_none and index == 0):
+                assert (left is None) == (right is None), (
+                    f"{name} 在第 {index} 根的空值位置与黄金真值不一致：{left!r} vs {right!r}"
+                )
+            continue
+        compared += 1
+        worst = max(worst, abs(float(left) - float(right)))
+    assert compared > 0, f"{name} 从第 {start} 根起没有任何可比读数"
+    return worst
+
+
+def test_every_aligned_indicator_matches_golden_reference_row_by_row() -> None:
+    """全部 25 项对齐端点序列与 `ema26` 在 600 根窗口上从首个有效值起逐根对齐黄金向量。"""
+    highs, lows, closes, volumes = _series()
+    ours = dict(compute_indicator_series(highs, lows, closes, volumes))
+    ours["ema26"] = _ema(closes, 26)
+    golden = _golden_vectors()
+
+    for name in sorted(_ALIGNED_ENDPOINT_SERIES | {"ema26"}):
+        worst = _compare(
+            name,
+            ours[name],
+            golden[name],
+            allow_leading_zero_vs_none=(name == "obv"),
+        )
+        assert worst <= TOLERANCE, f"{name} 最大绝对差 {worst:.3e} 超过 {TOLERANCE:.1e}"
+
+
+def test_every_endpoint_series_has_a_decided_parity_story() -> None:
+    """黄金参考序列辅助函数产出的每一条序列都必须在黄金向量校验名单中有明确归属。"""
+    endpoint_series = set(compute_indicator_series(*_series(40)).keys())
+
+    covered = _ALIGNED_ENDPOINT_SERIES | _REFERENCE_UNALIGNED
+    assert covered == endpoint_series, (
+        f"端点行表与黄金校验名单不一致：多出 {sorted(endpoint_series - covered)}，"
+        f"缺失 {sorted(covered - endpoint_series)}"
+    )
+    assert covered.issubset(_golden_vectors().keys())
+
+
+def test_rsi_converges_to_the_reference_after_its_documented_warmup() -> None:
+    """RSI 在第 250 根预热完成后与参考向量收敛到 `1e-6` 以内。"""
+    _, _, closes, _ = _series()
+    theirs = _golden_vectors()["rsi"]
+    worst = _compare("rsi", _rsi(closes), theirs, start=RSI_WARMUP)
+    assert worst <= RSI_TOLERANCE, f"第 {RSI_WARMUP} 根之后实测最大差 {worst:.3e}"
+
+
+def test_rsi_still_carries_its_seed_gap_at_the_front() -> None:
+    """RSI 首根有效值保留教科书 SMA 种子口径（与无 SMA 种子的指数平滑保持显著初值差）。"""
+    _, _, closes, _ = _series()
+    theirs = _golden_vectors()["rsi"]
+    ours = _rsi(closes)
+    first_gap = next(
+        abs(float(left) - float(right))
+        for left, right in zip(ours, theirs, strict=True)
+        if left is not None and right is not None
+    )
+    assert first_gap >= RSI_FIRST_BAR_DIFFERENCE_FLOOR, (
+        f"RSI 首根差仅剩 {first_gap:.4f}，教科书 SMA 种子口径被意外改动"
+    )

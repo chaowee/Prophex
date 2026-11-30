@@ -1,0 +1,441 @@
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+/* 根字号固定 16px 作为 rem 基准，避免数字间距工具类随界面正文字号缩放。 */
+html {
+  font-size: var(--rem-base);
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg-app);
+  color: var(--text);
+  font-family: var(--font-sans);
+  line-height: var(--leading-normal);
+  letter-spacing: 0;
+}
+
+body {
+  /* 界面正文档位独立于根字号。横向允许窗口级滚动，窄于桌面下限时整页横移而不裁切右侧面板。 */
+  font-size: var(--font-13);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:focus:not(:focus-visible),
+input:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* 按钮/页签/菜单项键盘焦点统一为 2px 主色轮廓；输入框使用边框加深与焦点环。 */
+button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+input:focus-visible {
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-focus-ring);
+}
+
+/* 文本类输入由自定义焦点环指示，不叠加原生 outline；range 滑块保留系统可见轮廓。 */
+input:not([type="range"]):focus-visible {
+  outline: none;
+}
+
+/* 数字输入隐藏浏览器原生微调箭头。 */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  appearance: textfield;
+}
+
+*::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+  border-radius: var(--radius-pill);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  background-clip: padding-box;
+  border: 2px solid var(--scrollbar-border);
+  border-radius: var(--radius-pill);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+.is-hidden {
+  display: none !important;
+}
+
+/* 保证原生 hidden 属性高于作者层 display 声明。 */
+[hidden] {
+  display: none !important;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: auto;
+  z-index: 1000;
+  padding: var(--space-8) var(--space-14);
+  border-radius: var(--radius-tool);
+  background: var(--bg-input);
+  color: var(--text);
+  box-shadow: var(--shadow-focus-ring);
+}
+
+.skip-link:focus {
+  left: 12px;
+  top: 12px;
+}
+
+/* 1080p @ 125%/150% HiDPI 视口（1536px / 1280px）下按比例收窄会话面板，保留画布可用宽度。 */
+@media (max-width: 1560px) {
+  :root {
+    --chat-panel-width: min(680px, 44vw);
+  }
+}
+
+.app-shell {
+  min-height: 100vh;
+  height: 100vh;
+  min-width: var(--breakpoint-desktop);
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  gap: var(--space-14);
+  padding: var(--space-14);
+  align-items: start;
+  overflow: hidden;
+  background: var(--surface-app);
+}
+
+.app-shell.is-settings-mode {
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+}
+
+.sidebar {
+  min-height: 0;
+  height: calc(100vh - 28px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-16) var(--space-14) var(--space-12);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-page);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+  scrollbar-gutter: stable;
+}
+
+.sidebar::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+}
+
+.sidebar::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+.sidebar::-webkit-scrollbar-track-piece:start {
+  margin-top: var(--scrollbar-top-gap);
+  background: transparent;
+}
+
+.sidebar::-webkit-scrollbar-track-piece:end {
+  margin-bottom: var(--scrollbar-bottom-gap);
+  background: transparent;
+}
+
+.sidebar::-webkit-scrollbar-thumb {
+  border-width: 2px;
+}
+
+/* 主栏仅承载单流子项（.workspace-page-stack），单行吃满视口剩余高度。 */
+.workspace {
+  min-width: 0;
+  min-height: 0;
+  height: calc(100vh - 28px);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--workspace-gap);
+  border-radius: var(--radius-panel);
+  background: var(--surface-app);
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
+/* 顶部品牌与底部辅助区居中；用 text-indent 抵消末字尾随的 letter-spacing。 */
+.sidebar__brand {
+  width: 100%;
+  padding: var(--space-18) var(--space-8) var(--space-14);
+  display: flex;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.sidebar__brand h1 {
+  margin: 0;
+  width: 100%;
+  font-family: var(--font-sans);
+  font-size: var(--font-brand);
+  line-height: 1;
+  color: var(--text);
+  letter-spacing: 0.14em;
+  text-indent: 0.14em;
+  text-transform: uppercase;
+  font-weight: var(--weight-semibold);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.sidebar__workspace,
+.sidebar__settings {
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  overflow: hidden;
+}
+
+.sidebar__workspace.is-hidden,
+.sidebar__settings.is-hidden {
+  display: none;
+}
+
+.sidebar__utility {
+  margin-top: auto;
+  padding: var(--space-12) var(--space-4) var(--space-4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  border-top: 1px solid var(--line);
+}
+
+.utility-link {
+  @apply type-control-md;
+  height: var(--control-height-base);
+  padding: 0 var(--space-10);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-3);
+  transition:
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.utility-link:hover {
+  background: var(--ink-hover);
+}
+
+.utility-link.is-active,
+.utility-link.is-active:hover {
+  background: var(--ink-active);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.sidebar__runtime {
+  padding: var(--space-4) var(--space-8) 0;
+}
+
+.sidebar-runtime-inline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-height: 12px;
+}
+
+.sidebar-runtime-inline__item {
+  @apply type-label-sm;
+  color: var(--text-3);
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+}
+
+.sidebar-runtime-inline__divider {
+  @apply type-label-sm;
+  color: var(--color-border-strong);
+}
+
+.sidebar__search-area {
+  position: relative;
+}
+
+.sidebar__search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--control-height-large);
+  gap: var(--space-10);
+  padding: 0 var(--space-2);
+  flex: 0 0 auto;
+}
+
+.sidebar__search input {
+  @apply type-body-md;
+  min-width: 0;
+  height: var(--control-height-large);
+  border: 1px solid var(--surface-border-strong);
+  border-radius: var(--radius-input);
+  background: var(--surface-control);
+  padding: var(--space-8) var(--space-12);
+  color: var(--text);
+  transition:
+    border-color var(--motion-duration-hover) var(--motion-easing-hover),
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    box-shadow var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.sidebar__search input::placeholder {
+  color: var(--text-4);
+}
+
+/* 候选浮层绝对定位，不推挤下方自选列表。 */
+.sidebar__suggestions {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: grid;
+  gap: 2px;
+  max-height: max(120px, calc(100vh - 280px));
+  margin: 0;
+  padding: var(--space-4);
+  overflow-y: auto;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--color-popover);
+  box-shadow: var(--shadow-lg);
+  list-style: none;
+  transform-origin: top left;
+  animation:
+    pop-drop var(--motion-duration-press) var(--motion-easing-press) backwards,
+    veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+.sidebar__suggestions button {
+  @apply type-control-sm;
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+  width: 100%;
+  min-height: var(--control-height-base);
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid transparent;
+  border-radius: var(--radius-tool);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.sidebar__suggestions button:hover {
+  border-color: transparent;
+  background: var(--ink-hover);
+}
+
+.sidebar__suggestions button span {
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+/* 固定高度槽位：提示出现与消失不压缩下方自选列表。 */
+.sidebar__feedback-slot {
+  min-height: 16px;
+}
+
+.sidebar__feedback {
+  @apply type-body-xs;
+  margin: 0 var(--space-4);
+  color: var(--text-3);
+}
+
+.sidebar__section {
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  overflow: hidden;
+}
+
+.page-shell {
+  min-height: calc(100vh - 80px);
+  padding: var(--space-18);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-14);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-page);
+  color: var(--light-text);
+}
+
+.page-head {
+  min-height: 64px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--surface-border);
+}
+
+.page-head__intro {
+  min-width: 0;
+  max-width: 44ch;
+  display: grid;
+  gap: var(--space-4);
+}
+
+.page-head__intro h2 {
+  margin: 0;
+  @apply type-page-title;
+  color: var(--light-text);
+}
+
+.page-head__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  min-height: 32px;
+}

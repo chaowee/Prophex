@@ -1,0 +1,583 @@
+/* Chat 消息流、输入区与引用选择器。
+   面板壳/页签/会话库在 `chat-panel.css`；这里只保留消息、输入与选择器。
+   版心：--chat-content-width（560），输入卡 = 版心 + 32，两者共享文字轴。 */
+
+.chat-message {
+  @apply type-reading;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.chat-message--user {
+  align-items: flex-end;
+}
+
+.chat-message--assistant {
+  gap: var(--space-8);
+}
+
+.chat-message__edited {
+  @apply type-body-xs;
+  margin: 0 var(--space-4);
+  color: var(--text-3);
+}
+
+/* 助手是纸，用户是井：只有用户气泡与输入卡有填充。 */
+.chat-message__bubble {
+  max-width: 100%;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.chat-message--user .chat-message__bubble {
+  max-width: 80%;
+  padding: var(--space-10) var(--space-14);
+  border-radius: var(--radius-card);
+  background: var(--surface-row);
+  color: var(--text);
+}
+
+.chat-message--assistant .chat-message__bubble {
+  color: var(--text);
+}
+
+.chat-message__bubble--muted {
+  color: var(--text-3);
+}
+
+.chat-markdown {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.chat-markdown > :first-child {
+  margin-top: 0;
+}
+
+.chat-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.chat-markdown p {
+  margin: 0 0 var(--space-12);
+}
+
+/* Tailwind 的 preflight 把列表标记清零；聊天正文里列表要读成列表。 */
+.chat-markdown ul {
+  margin: 0 0 var(--space-12);
+  padding-left: var(--space-20);
+  list-style: disc;
+}
+
+.chat-markdown ol {
+  margin: 0 0 var(--space-12);
+  padding-left: var(--space-20);
+  list-style: decimal;
+}
+
+.chat-markdown li::marker {
+  color: var(--text-3);
+}
+
+.chat-markdown li {
+  margin: var(--space-4) 0;
+}
+
+.chat-markdown li > p {
+  margin: 0 0 var(--space-6);
+}
+
+.chat-markdown li > :first-child {
+  margin-top: 0;
+}
+
+.chat-markdown li > :last-child {
+  margin-bottom: 0;
+}
+
+.chat-markdown h1,
+.chat-markdown h2 {
+  @apply type-title-lg;
+  margin: var(--space-20) 0 var(--space-8);
+}
+
+.chat-markdown h3,
+.chat-markdown h4 {
+  @apply type-body-lg;
+  margin: var(--space-16) 0 var(--space-6);
+  line-height: var(--leading-snug);
+  font-weight: var(--weight-semibold);
+}
+
+.chat-markdown strong {
+  font-weight: var(--weight-semibold);
+}
+
+.chat-markdown code {
+  @apply type-body-2xs;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-tag);
+  background: var(--surface-row);
+  font-family: var(--font-mono);
+}
+
+.chat-markdown pre {
+  @apply type-body-2xs;
+  margin: 0 0 var(--space-12);
+  padding: var(--space-10) var(--space-12);
+  overflow-x: auto;
+  border: 0;
+  border-radius: var(--radius-input);
+  background: var(--surface-row);
+  font-family: var(--font-mono);
+  line-height: var(--leading-relaxed);
+}
+
+.chat-markdown pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.chat-markdown table {
+  @apply type-body-2xs;
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  margin: 0 0 var(--space-12);
+  border-collapse: collapse;
+  overflow-x: auto;
+  line-height: var(--leading-normal);
+}
+
+.chat-markdown td {
+  padding: var(--space-8) var(--space-10);
+  border: 0;
+  border-bottom: 1px solid var(--surface-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.chat-markdown th {
+  padding: var(--space-8) var(--space-10);
+  border: 0;
+  border-bottom: 1px solid var(--surface-border);
+  text-align: left;
+  vertical-align: top;
+  color: var(--text-2);
+  font-weight: var(--weight-medium);
+}
+
+.chat-markdown tr:last-child td {
+  border-bottom: 0;
+}
+
+.chat-markdown blockquote {
+  margin: 0 0 var(--space-12);
+  padding-left: var(--space-12);
+  border-left: 2px solid var(--surface-border-strong);
+  color: var(--text-2);
+}
+
+.chat-markdown a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--surface-border-strong);
+  text-underline-offset: 2px;
+}
+
+.chat-markdown a:hover {
+  text-decoration-color: var(--text);
+}
+
+.chat-markdown hr {
+  margin: var(--space-16) 0;
+  border: 0;
+  border-top: 1px solid var(--surface-border);
+}
+
+.chat-message__chips,
+.chat-composer__chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+
+.chat-message__chip,
+.chat-composer__chip {
+  @apply type-label-sm;
+  display: inline-flex;
+  min-height: var(--control-height-chip);
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-8);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-panel);
+  color: var(--text-3);
+}
+
+/* 可展开必画指示符（AGENTS §6）：summary 改 flex 后原生三角消失，chevron 顶上。 */
+.chat-message__fold {
+  @apply type-body-2xs;
+  display: flex;
+  min-height: var(--control-height-tool);
+  align-items: center;
+  gap: var(--space-6);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  list-style: none;
+  cursor: pointer;
+  transition: color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.chat-message__fold::-webkit-details-marker {
+  display: none;
+}
+
+.chat-message__fold:hover {
+  color: var(--text);
+}
+
+/* summary 是键盘可聚焦的 disclosure 头，焦点必须可见（不用原生三角那套）。 */
+.chat-message__fold:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-tool);
+}
+
+.chat-message__fold-icon {
+  flex: none;
+  width: var(--space-12);
+  height: var(--space-12);
+  transition: transform var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.chat-message__disclosure[open] > .chat-message__fold .chat-message__fold-icon {
+  transform: rotate(90deg);
+}
+
+.chat-message__thinking-body {
+  @apply type-body-2xs;
+  margin: var(--space-6) 0 0;
+  padding: var(--space-10) var(--space-12);
+  border-radius: var(--radius-row);
+  background: var(--surface-row);
+  color: var(--text-2);
+  line-height: var(--leading-relaxed);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.chat-message__trace-list {
+  list-style: none;
+  margin: var(--space-6) 0 0;
+  padding: var(--space-10) var(--space-12);
+  border-radius: var(--radius-row);
+  background: var(--surface-row);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.chat-message__trace-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-6);
+}
+
+.chat-message__trace-name {
+  @apply type-label-md;
+  color: var(--text);
+}
+
+.chat-message__trace-flag {
+  @apply type-body-xs;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-tag);
+  color: var(--text-3);
+}
+
+.chat-message__trace-flag--error {
+  border-color: var(--destructive-border);
+  background: var(--destructive-subtle);
+  color: var(--destructive-text);
+}
+
+.chat-message__trace-meta {
+  @apply type-body-xs;
+  color: var(--text-3);
+}
+
+.chat-message__trace-args {
+  @apply type-body-xs;
+  font-family: var(--font-mono);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.chat-message__trace-preview {
+  @apply type-body-2xs;
+  width: 100%;
+  margin: 0;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-message__trace-inline {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.chat-message--compaction {
+  align-items: center;
+  padding: var(--space-8) 0;
+  border-top: 1px dashed var(--surface-border);
+  border-bottom: 1px dashed var(--surface-border);
+}
+
+.chat-message__summary {
+  @apply type-body-2xs;
+  margin: 0;
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+
+.chat-message--generating {
+  @apply type-body-xs;
+  color: var(--text-3);
+}
+
+.chat-message--error {
+  @apply type-body-xs;
+  padding: var(--space-8) var(--space-10);
+  border-radius: var(--radius-row);
+  background: var(--destructive-subtle);
+  color: var(--destructive-text);
+}
+
+.chat-message__status {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.chat-turn-notice {
+  @apply type-body-xs;
+  padding: var(--space-8) 0;
+  border-top: 1px dashed var(--surface-border);
+  border-bottom: 1px dashed var(--surface-border);
+  color: var(--text-3);
+  text-align: center;
+}
+
+/* 输入区是一张井卡：白面板上的 #f5f5f5 托盘，无影、无顶线；
+   聚焦由整张卡的 1px 深边 + 现有 focus ring 承担。 */
+.chat-composer {
+  position: relative;
+  display: flex;
+  flex: none;
+  width: min(calc(var(--chat-content-width) + 2 * var(--space-16)), calc(100% - 2 * var(--space-12)));
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0 auto var(--space-12);
+  padding: var(--space-10) var(--space-16);
+  border: 1px solid transparent;
+  border-radius: var(--radius-card);
+  background: var(--surface-row);
+  transition:
+    border-color var(--motion-duration-hover) var(--motion-easing-hover),
+    box-shadow var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.chat-composer:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-focus-ring);
+}
+
+/* 文本域在卡里是“纸上的字”，不再有第二层边框/白底/拖拽角。 */
+.chat-composer__input {
+  @apply type-reading;
+  min-height: 44px;
+  max-height: 168px;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  outline: none;
+  resize: none;
+  field-sizing: content;
+}
+
+.chat-composer__input::placeholder {
+  color: var(--text-4);
+}
+
+.chat-composer__input:focus-visible {
+  border: 0;
+  box-shadow: none;
+}
+
+.chat-composer__chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-chip);
+  height: var(--control-height-chip);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.chat-composer__chip-remove:hover {
+  color: var(--text);
+}
+
+/* 同排 28px：联网开关、模型、引用、发送都在这一档。 */
+.chat-composer__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-height: var(--control-height-dense);
+}
+
+.chat-composer__controls > [role="combobox"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 200px;
+}
+
+.chat-composer__web-toggle {
+  gap: var(--space-4);
+}
+
+.chat-composer__reference {
+  gap: var(--space-4);
+  margin-left: auto;
+}
+
+.chat-composer__send {
+  width: var(--control-height-dense);
+  padding: 0;
+}
+
+.chat-reference-picker {
+  display: flex;
+  width: min(calc(var(--chat-content-width) + 2 * var(--space-16)), calc(100% - 2 * var(--space-12)));
+  flex-direction: column;
+  gap: var(--space-6);
+  margin: 0 auto var(--space-8);
+  padding: var(--space-10) var(--space-12);
+  border-radius: var(--radius-card);
+  /* 内联 disclosure，不是浮层：取井底、无影，也不借浮层落下动效。 */
+  background: var(--surface-row);
+  max-height: var(--chat-reference-picker-max-height);
+  overflow-y: auto;
+  animation: veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+.chat-reference-picker__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding-bottom: var(--space-4);
+  background: var(--surface-row);
+}
+
+.chat-reference-picker__head input {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-reference-picker__empty {
+  @apply type-body-md;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.chat-reference-picker__error {
+  @apply type-body-xs;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--destructive-border);
+  border-radius: var(--radius-card);
+  background: var(--destructive-subtle);
+  color: var(--destructive-text);
+}
+
+.chat-reference-picker__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.chat-reference-picker__row {
+  @apply type-body-md;
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-height: var(--control-height-base);
+  padding: 0 var(--space-8);
+  border-radius: var(--radius-row);
+  cursor: pointer;
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.chat-reference-picker__row input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--color-primary);
+}
+
+.chat-reference-picker__row:hover {
+  background: var(--ink-hover);
+}
+
+.chat-reference-picker__row:has(input:checked) {
+  background: var(--ink-active);
+}
+
+.chat-reference-picker__meta {
+  @apply type-body-xs;
+  margin-left: auto;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.chat-reference-picker__row input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}

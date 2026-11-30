@@ -1,0 +1,318 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  EXPORT_DOCUMENT_ADAPTATIONS,
+  buildReportExportDocument,
+  buildReportExportHtml,
+  collectAppCss,
+  exportReportFile,
+  inlineExportFonts,
+} from "./report-export";
+import { buildReportExportMarkdown, exportReportMarkdownFile } from "./report-markdown-export";
+import { reportRecord } from "./report-page-view-test-helper";
+
+const PAGE_HTML = '<article class="report-page"><p>正文</p></article>';
+
+describe("导出样式来源：序列化浏览器正在使用的规则", () => {
+  it("serializes same-origin sheets including nested group rules", () => {
+    const css = collectAppCss([
+      {
+        cssRules: [
+          { cssText: ".a { color: red }" },
+          { cssText: "@media print {}", cssRules: [{ cssText: ".b { color: blue }" }] },
+        ],
+      },
+    ]);
+    expect(css).toContain(".a { color: red }");
+    expect(css).toContain(".b { color: blue }");
+  });
+
+  it("skips cross-origin sheets and sheets whose rules cannot be read", () => {
+    const css = collectAppCss([
+      { href: "https://cross.example/x.css", cssRules: [{ cssText: ".cross {}" }] },
+      {
+        get cssRules(): ArrayLike<{ cssText: string }> {
+          throw new Error("SecurityError");
+        },
+      },
+      { cssRules: [{ cssText: ".d {}" }] },
+    ]);
+    expect(css).toContain(".d {}");
+    expect(css).not.toContain(".cross {}");
+  });
+
+  it("returns an empty string when no readable sheets exist", () => {
+    expect(collectAppCss([])).toBe("");
+  });
+
+  it("filters browser-extension sheets, deduplicates @property, strips empty CSSOM declarations and Noto Sans SC chunks", () => {
+    const extStyle = document.createElement("style");
+    extStyle.setAttribute("data-darkreader-mode", "dynamic");
+    document.head.append(extStyle);
+
+    const css = collectAppCss([
+      {
+        ownerNode: extStyle,
+        cssRules: [{ cssText: ".darkreader { background: black; }" }],
+      },
+      {
+        cssRules: [
+          { cssText: '@property --tw-blur { syntax: "*"; inherits: false; }' },
+          {
+            cssText:
+              '@font-face { font-family: "Noto Sans SC Variable"; src: url("/assets/noto-sans-sc-5.woff2") format("woff2-variations"); }',
+          },
+          {
+            cssText:
+              '@font-face { font-family: "Geist Variable"; src: url("/assets/geist-latin.woff2") format("woff2-variations"); }',
+          },
+          { cssText: ".card { background-image: ; background-color: ; color: var(--text); }" },
+        ],
+      },
+      {
+        cssRules: [{ cssText: '@property --tw-blur { syntax: "*"; inherits: false; }' }],
+      },
+    ]);
+
+    extStyle.remove();
+    expect(css).not.toContain("darkreader");
+    expect(css).not.toContain("Noto Sans SC Variable");
+    expect(css).toContain("Geist Variable");
+    expect(css).not.toContain("background-image:");
+    expect(css).toContain(".card { color: var(--text); }");
+    expect(css.match(/@property --tw-blur/g)).toHaveLength(1);
+  });
+
+  it("inlines retained woff2 font URLs as base64 data URIs", async () => {
+    const rawCss =
+      '@font-face { font-family: "Geist Variable"; src: url("/assets/geist-latin.woff2") format("woff2-variations"); }';
+    const fakeBytes = new Uint8Array([119, 79, 70, 50]);
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      arrayBuffer: () => Promise.resolve(fakeBytes.buffer),
+    });
+
+    const inlined = await inlineExportFonts(rawCss, mockFetch as unknown as typeof fetch);
+    expect(inlined).toContain('url("data:font/woff2;base64,d09GMg==")');
+    expect(inlined).not.toContain("/assets/geist-latin.woff2");
+  });
+});
+
+describe("报告导出", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+  });
+
+  it("wraps the page html in a self-contained document with the inlined stylesheet", () => {
+    const html = buildReportExportDocument(PAGE_HTML, "BTCUSDT 报告", ".report-page{color:red}");
+    expect(html).toContain("<!doctype html>");
+    expect(html).toContain('<meta charset="utf-8" />');
+    expect(html).toContain("<title>BTCUSDT 报告</title>");
+    expect(html).toContain(PAGE_HTML);
+    // 样式走 <style> 内联——离线打开不改样。（vitest 会把 `?raw` 的 CSS 桩成空串，
+    // 所以真实样式链的内容断言放构造参数上：注入什么、文件里就是什么。）
+    expect(html).toContain("<style>\n.report-page{color:red}\n</style>");
+  });
+
+  it("appends the standalone-document adaptations after the serialized styles", () => {
+    // /：序列化的应用壳样式里 `body{overflow-y:hidden}` 会让导出件整页滚不动、
+    // 桌面灰背景会从卡片四周透出；适配段必须排在序列化样式**之后**（同特异度靠后写覆盖）。
+    const html = buildReportExportDocument(
+      PAGE_HTML,
+      "BTCUSDT 报告",
+      "body { overflow-y: hidden; }\nbody { background: var(--bg-app); }",
+    );
+    expect(html).toContain(EXPORT_DOCUMENT_ADAPTATIONS);
+    expect(html).toContain("body { overflow-y: auto; }");
+    expect(html).toContain("body { background: var(--surface-page); }");
+    const serializedAt = html.indexOf("body { overflow-y: hidden; }");
+    const adaptationAt = html.indexOf("body { overflow-y: auto; }");
+    expect(serializedAt).toBeGreaterThan(-1);
+    expect(adaptationAt).toBeGreaterThan(serializedAt);
+    const serializedBgAt = html.indexOf("body { background: var(--bg-app); }");
+    const adaptationBgAt = html.indexOf("body { background: var(--surface-page); }");
+    expect(serializedBgAt).toBeGreaterThan(-1);
+    expect(adaptationBgAt).toBeGreaterThan(serializedBgAt);
+  });
+
+  it("escapes the title instead of injecting it", () => {
+    const html = buildReportExportDocument(PAGE_HTML, "<script>alert(1)</script>", "");
+    expect(html).toContain("<title>&lt;script&gt;alert(1)&lt;/script&gt;</title>");
+    expect(html).not.toContain("<script>");
+  });
+
+  it("escapes closing style sequences inside serialized css rules", () => {
+    const html = buildReportExportDocument(
+      PAGE_HTML,
+      "BTCUSDT 报告",
+      '.x::before { content: "</style><script>alert(1)</script>"; }',
+    );
+    expect(html).toContain("<\\/style>");
+    expect(html).not.toContain("</style><script>");
+  });
+
+  it("exports the live preview without the action buttons", () => {
+    document.body.innerHTML = `
+      <article class="report-page">
+        <div class="page-head">
+          <div class="page-head__intro"><h2>BTCUSDT 报告</h2></div>
+          <div class="page-head__actions"><button>导出</button><button>返回工作台</button></div>
+        </div>
+        <p data-testid="report-thesis">结论正文</p>
+      </article>`;
+    const createObjectURL = vi.fn(() => "blob:mock");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    const clicks: string[] = [];
+    const originalCreate = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+      const node = originalCreate(tag) as HTMLAnchorElement;
+      if (tag === "a") {
+        Object.defineProperty(node, "click", { value: () => clicks.push(node.download) });
+      }
+      return node;
+    });
+
+    const ok = exportReportFile({ fileName: "BTCUSDT_x.html", title: "BTCUSDT 报告" });
+
+    expect(ok).toBe(true);
+    expect(clicks).toEqual(["BTCUSDT_x.html"]);
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock");
+    // 内容断言不走 Blob（jsdom 的 Blob 没有 .text()）：同一个构建函数产出的字符串就是
+    // 下载件的内容，直接读它。
+    const html = buildReportExportHtml("BTCUSDT 报告") ?? "";
+    expect(html).toContain("结论正文");
+    expect(html).not.toContain("page-head__actions");
+  });
+
+  it("reports failure instead of downloading when no report page is on screen", () => {
+    document.body.innerHTML = "";
+    expect(exportReportFile({ fileName: "x.html", title: "x" })).toBe(false);
+  });
+
+  it("replaces in-app reference link buttons with plain text spans and strips transient outcome loading nodes", () => {
+    document.body.innerHTML = `
+      <article class="report-page">
+        <p class="report-rail__reference">
+          <button class="report-rail__reference-link" type="button">延续引用：前一份报告</button>
+        </p>
+        <p data-outcome-loading="true">正在核验后续 K 线路径…</p>
+      </article>`;
+    const html = buildReportExportHtml("BTCUSDT 报告") ?? "";
+    expect(html).toContain('<span class="report-rail__reference-text">延续引用：前一份报告</span>');
+    expect(html).not.toContain("report-rail__reference-link");
+    expect(html).not.toContain("正在核验后续 K 线路径");
+    expect(html).toContain(":root { color-scheme: light; }");
+  });
+
+  it("builds and downloads a clean zero-HTML Markdown report with plan, outcome, readings and converted emphasis", () => {
+    const report = reportRecord("r_md", {
+      updated_at: "2026-10-23T08:00:00Z",
+      live_price: "98650",
+      live_price_at: "2026-10-23T07:59:50Z",
+      summary: {
+        direction: "long",
+        confidence: "78%",
+        thesis: "价格回踩 ++98000 支撑带++ 获买盘承接，警惕 --96800 破位风险--。",
+        primary_timeframe: "4h",
+      },
+      execution_plans: {
+        selected_direction: "long",
+        long_plan: {
+          direction: "long",
+          setup: "trend_continuation",
+          entry_zone: "98000 - 98500",
+          entry_price_hint: "98500",
+          stop_loss: "96800",
+          invalidation_level: "96800",
+          targets: ["102500"],
+          rr: "2.35",
+          grade: "B",
+          status: "actionable",
+          rationale: "Trend setup. Structure downgrade A->B: plan.structure.target_crosses_poc:100400.0000.",
+        },
+      },
+      digest: {
+        market_structure: ["++箱体下沿守住++，多头结构未破。"],
+        execution_and_risk: ["uncovered"],
+      },
+      provenance: {
+        primary_timeframe: "4h",
+        reference_timeframes: ["1d"],
+        indicator_mode: "preset",
+        indicator_preset: "trend_breakout",
+        indicators_used: ["EMA(20,50,200)", "SUPERTREND(10,3)"],
+        technical_input_keys: ["technical_facts"],
+        backgrounds: [],
+        degradations: [],
+      },
+      price_ladder: [
+        { price: "102500", roles: ["plan_tp1"], label_hint: "4h", distance_pct: 3.9, side: "above" },
+        { price: "98650", roles: ["live_price"], distance_pct: 0, side: "at" },
+        { price: "97500", roles: ["box_lower"], label_hint: "20B", distance_pct: -1.17, side: "below" },
+        { price: "96800", roles: ["plan_stop"], distance_pct: -1.88, side: "below" },
+      ],
+      segment_context: {
+        timeframe: "4h",
+        box: { window: 20, lower: "97500", upper: "103000", width_atr: "3.2", touches: 4 },
+        location: "inside",
+        reference_positions: [],
+        poc_wall_price: "100400",
+      },
+      quality_score: { overall: 88, dimensions: { consistency: 88 } },
+    });
+
+    const md = buildReportExportMarkdown(report, {
+      language: "zh-CN",
+      outcomeState: {
+        kind: "ready",
+        outcome: {
+          report_id: "r_md",
+          symbol: "BTCUSDT",
+          status: "tp1_hit",
+          invalidation_before_entry: false,
+          tp1_reached: true,
+          bars_evaluated: 6,
+          realized_r: "2.35",
+        },
+      },
+    });
+
+    expect(md).toContain("# BTCUSDT 报告");
+    expect(md).toContain("- **指标方案**: 流派预设 · 趋势突破");
+    expect(md).toContain("4小时");
+    expect(md).toContain("20 根窗口");
+    expect(md).toContain("价格回踩 **98000 支撑带** 获买盘承接，警惕 **96800 破位风险**。");
+    expect(md).not.toContain("++");
+    expect(md).not.toContain("--");
+    expect(md).toContain("## 执行方案");
+    expect(md).toContain("## 空间价位尺");
+    expect(md).toContain("## 盘面结构与筹码地形");
+    expect(md).toContain("结构扣分（可执行·强 → 可执行·中）：第一目标需穿越突出筹码峰 100,400.00");
+    expect(md).toContain("### 方案实盘核验");
+    expect(md).toContain("已达 TP1");
+    expect(md).toContain("_本节上游未覆盖。_");
+    expect(md).toContain("**突出筹码峰**: 100,400.00");
+    expect(md).not.toMatch(/<(article|div|section|span|p)\b/i);
+
+    const createObjectURL = vi.fn(() => "blob:md");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    const clicks: string[] = [];
+    const originalCreate = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+      const node = originalCreate(tag) as HTMLAnchorElement;
+      if (tag === "a") {
+        Object.defineProperty(node, "click", { value: () => clicks.push(node.download) });
+      }
+      return node;
+    });
+
+    expect(exportReportMarkdownFile({ fileName: "BTCUSDT_2026-10-23_r_md.md", report })).toBe(true);
+    expect(clicks).toEqual(["BTCUSDT_2026-10-23_r_md.md"]);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:md");
+  });
+});

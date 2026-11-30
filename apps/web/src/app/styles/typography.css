@@ -1,0 +1,113 @@
+@layer utilities {
+  /* 字阶七档（`--font-11 / 12 / 13 / 14 / 15 / 16 / 18`），字重与行高各走 `--weight-*` / `--leading-*`。
+     一档一个角色，层级的载体是"字号 + 字重 + 颜色"三件套，不是相邻 1px 的差别。
+     `--font-20 / 24` 已不在令牌里（零消费者），大字号锚点（品牌字）走各自的布局规则。 */
+
+  /* Page, card, and local headings. */
+  .type-page-title {
+    font-size: var(--font-18);
+    line-height: var(--leading-snug);
+    font-weight: var(--weight-semibold);
+  }
+
+  .type-title-lg {
+    font-size: var(--font-16);
+    line-height: var(--leading-snug);
+    font-weight: var(--weight-semibold);
+  }
+
+  .type-title-sm {
+    font-size: var(--font-13);
+    line-height: var(--leading-snug);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* 15px：提醒卡/建议卡的标题。 */
+  .type-title-md {
+    font-size: var(--font-15);
+    line-height: var(--leading-snug);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* Reading copy: standard and dense. 正文不带字重——它继承环境的常规体。 */
+  .type-body-md {
+    font-size: var(--font-13);
+    line-height: var(--leading-normal);
+  }
+
+  .type-body-xs {
+    font-size: var(--font-11);
+    line-height: var(--leading-normal);
+  }
+
+  /* 12px：事件行、键值、徽标文字等元信息。 */
+  .type-body-2xs {
+    font-size: var(--font-12);
+    line-height: var(--leading-snug);
+  }
+
+  /* 14px：进行中文案与强调正文。 */
+  .type-body-lg {
+    font-size: var(--font-14);
+    line-height: var(--leading-normal);
+  }
+
+  /* 长文阅读档：14px + 1.65 行高，会话回答/草稿这一族消费。
+     与 `type-body-lg` 只差行高——正文越宽越需要行距，别在调用点再抄一遍数值。 */
+  .type-reading {
+    font-size: var(--font-14);
+    line-height: var(--leading-relaxed);
+  }
+
+  /* Labels: metadata, helper copy, and the label half of every label↔value pair. */
+  .type-label-sm {
+    font-size: var(--font-11);
+    line-height: var(--leading-snug);
+    font-weight: var(--weight-medium);
+  }
+
+  .type-label-md {
+    font-size: var(--font-13);
+    line-height: var(--leading-snug);
+    font-weight: var(--weight-medium);
+  }
+
+  /* Numeric values. 等宽数字在这里**定义一次**：数值列在哪一页都对得齐，调用点不再各写一遍
+     `font-variant-numeric`。字体族**不在此处再选**——数值随全局 sans（DS-Bot 全栈单族）；
+     等宽只保留给 debug 面板的机器原话/数值那一处（`.debug-panel__num` / `__window-points`
+     用 `var(--font-mono)`）。 */
+  .type-data-xs {
+    font-size: var(--font-11);
+    line-height: var(--leading-snug);
+    font-weight: var(--weight-regular);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .type-data-md {
+    font-size: var(--font-13);
+    line-height: var(--leading-snug);
+    font-weight: var(--weight-regular);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Controls: buttons, segmented items, pills. 字重随 DS-Bot 的控制件（bt-soft / bt-soft-sm /
+     bt-send / bt-tab / bt-seg 逐字核实都没有 font-weight——一律常规体）。 */
+  .type-control-sm {
+    font-size: var(--font-12);
+    line-height: var(--leading-tight);
+    font-weight: var(--weight-regular);
+  }
+
+  .type-control-md {
+    font-size: var(--font-13);
+    line-height: var(--leading-tight);
+    font-weight: var(--weight-regular);
+  }
+
+  /* 14px：wide 按钮（36px 档）的文字，对齐 DS-Bot bt-soft 的 14px。 */
+  .type-control-lg {
+    font-size: var(--font-14);
+    line-height: var(--leading-tight);
+    font-weight: var(--weight-regular);
+  }
+}

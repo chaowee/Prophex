@@ -1,0 +1,32 @@
+/* 报告正文的内联强调：瑞士金融印刷级克制语义墨色与细线锚点，零荧光底色块、零写死色。 */
+.report-emphasis__strong {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.report-emphasis__bull {
+  color: var(--success-text);
+  font-weight: var(--weight-semibold);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--success-border);
+}
+
+.report-emphasis__bear {
+  color: var(--destructive-text);
+  font-weight: var(--weight-semibold);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--destructive-border);
+}
+
+.report-emphasis__warn {
+  color: var(--warning-text);
+  font-weight: var(--weight-semibold);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--surface-border-strong);
+}

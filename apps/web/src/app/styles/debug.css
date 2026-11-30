@@ -1,0 +1,123 @@
+/* 指标核对表与技术输入明细表格。 */
+
+.debug-panel__meta {
+  margin: var(--space-2) 0 0;
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.debug-panel__body--embedded {
+  padding: var(--space-16) var(--space-18) var(--space-18);
+}
+
+.debug-panel__body--embedded .debug-panel__meta {
+  margin: 0 0 var(--space-12);
+}
+
+.debug-panel__loading {
+  padding: var(--space-20) 0;
+  @apply type-title-sm;
+  color: var(--text-3);
+}
+
+.debug-panel__error {
+  padding: var(--space-20) 0;
+  @apply type-title-sm;
+  color: var(--warn);
+  display: grid;
+  justify-items: start;
+  gap: var(--space-10);
+}
+
+.debug-panel__error p {
+  margin: 0;
+  @apply type-title-sm;
+}
+
+.scroll-area {
+  min-width: 0;
+}
+
+.scroll-area__viewport {
+  min-width: 0;
+  overflow: auto;
+}
+
+.scroll-area__content {
+  min-width: 100%;
+}
+
+.debug-panel__table-scroll {
+  max-height: min(52vh, 560px);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.debug-panel__body--embedded .debug-panel__table-scroll {
+  max-height: min(50vh, 520px);
+}
+
+.debug-panel__table-viewport {
+  max-height: inherit;
+}
+
+.debug-panel__table-content {
+  min-width: 100%;
+}
+
+.debug-panel__table {
+  width: 100%;
+  border-collapse: collapse;
+  @apply type-title-sm;
+}
+
+.debug-panel__table td {
+  padding: var(--space-8) var(--space-10);
+  text-align: right;
+  border-bottom: 1px solid var(--content-surface-border);
+}
+
+.debug-panel__table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--space-8) var(--space-10);
+  text-align: right;
+  border-bottom: 1px solid var(--content-surface-border);
+  font-weight: var(--weight-medium);
+  color: var(--text-3);
+  @apply type-body-md;
+  text-transform: none;
+  background: var(--surface-subtle);
+}
+
+.debug-panel__table th:first-child,
+.debug-panel__table td:first-child {
+  text-align: left;
+}
+
+.debug-panel__num {
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+}
+
+.debug-panel__status {
+  @apply type-label-sm;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.debug-panel__status--warn {
+  color: var(--warn);
+  font-weight: var(--weight-medium);
+}
+
+.debug-panel__label {
+  @apply type-title-sm;
+  color: var(--text);
+}
+
+.debug-panel__row--warn {
+  background: var(--surface-subtle);
+}

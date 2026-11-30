@@ -1,0 +1,16 @@
+@import "../styles/tokens.css";
+@import "./styles/tailwind-base.css";
+@import "./styles/typography.css";
+@import "./styles/layout.css";
+@import "./styles/workspace.css";
+@import "./styles/chat.css";
+@import "./styles/chat-panel.css";
+@import "./styles/chat-attachments.css";
+@import "./styles/settings.css";
+@import "./styles/debug.css";
+@import "./styles/ui-baseline.css";
+@import "./styles/confirm.css";
+@import "./styles/notifications.css";
+
+@tailwind components;
+@tailwind utilities;

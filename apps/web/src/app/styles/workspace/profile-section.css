@@ -1,0 +1,144 @@
+/* 右栏「本次分析」：本金、单笔风险与本次参考的历史报告；没有可保存的偏好，也没有折叠。 */
+.analysis-run-section {
+  gap: var(--space-10);
+}
+
+.analysis-run-section__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.analysis-run-section__title {
+  color: var(--text);
+}
+
+.analysis-run-section__block {
+  display: grid;
+  gap: var(--space-12);
+  min-width: 0;
+}
+
+.analysis-run-section__group {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.analysis-run-section__group-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.analysis-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.analysis-custom-modal {
+  width: min(760px, calc(100vw - 32px));
+  max-height: min(680px, calc(100dvh - 48px));
+}
+
+.analysis-custom-modal__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: var(--space-14);
+  min-height: 0;
+}
+
+@media (max-width: 720px) {
+  .analysis-custom-modal__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.analysis-custom-modal__catalog,
+.analysis-custom-modal__selected {
+  min-height: 0;
+  max-height: min(480px, calc(100dvh - 210px));
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: var(--space-12);
+  padding-right: var(--space-4);
+}
+
+.analysis-custom-modal__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+}
+
+.analysis-custom-modal__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.analysis-run-section__group-title {
+  @apply type-body-2xs;
+  color: var(--text-3);
+}
+
+.analysis-run-section__status {
+  margin: 0;
+  color: var(--text-3);
+}
+
+.analysis-run-section__error {
+  margin: 0;
+  color: var(--destructive-text);
+}
+
+.analysis-run-section__divider {
+  height: 1px;
+  background: var(--surface-border);
+}
+
+.analysis-run-section__reference {
+  margin-top: var(--space-2);
+}
+
+.analysis-run-field {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.analysis-run-field__meta {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.analysis-run-field__label {
+  color: var(--text);
+}
+
+/* 单位不许掉到下一行：输入框拿剩余宽度，单位与按钮按自身宽度站住。 */
+.analysis-run-field__control {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.analysis-run-field__input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+}
+
+.analysis-run-field__unit {
+  flex: 0 0 auto;
+  color: var(--text-3);
+}

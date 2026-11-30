@@ -1,0 +1,355 @@
+.analysis-toolbar__footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--space-8);
+  padding-bottom: var(--space-8);
+  margin-top: 0;
+  border-top: 1px solid var(--surface-border);
+  align-self: end;
+}
+
+/* 动作区是一条**固定轨道**：提示文案的字数不能决定「开始分析」的宽度或位置。
+   100% 宽 + 单列满宽 + 右对齐：按钮右缘钉在轨道末端，提示在它下方右对齐；
+   提示出现/消失只改变这一格的高度，不再横移按钮。 */
+.analysis-workbench__actions {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: end;
+  align-items: center;
+  gap: var(--space-6);
+  flex: 0 0 auto;
+}
+
+.analysis-workbench__head h3 {
+  margin: 0;
+  @apply type-title-lg;
+  color: var(--text);
+}
+
+.analysis-toolbar {
+  display: grid;
+  gap: var(--space-12);
+  padding: 0 var(--space-12);
+  align-content: stretch;
+}
+
+.overlay-section {
+  display: grid;
+  gap: var(--space-10);
+}
+
+.overlay-section__head {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.overlay-section__head strong {
+  font-style: normal;
+  @apply type-title-sm;
+  color: var(--text);
+}
+
+.overlay-section__head span {
+  font-style: normal;
+  @apply type-body-2xs;
+  color: var(--text-3);
+}
+
+/* 技术输入三页签：内容高度 + max-height（取代 固定壳）。
+   短内容不再留一大片空白，长清单/核对表在 max 内由 panel 滚动；切页签允许高度变化。
+   高度由 `TechnicalInputsModal` 按面板自然高度写入，并用 WAAPI 的 shape 档（420ms）过渡
+   加载态先保留切换前的高度，不会先塌成一句话再把弹窗撑开。 */
+.technical-inputs-modal {
+  max-height: min(660px, calc(100dvh - 48px));
+}
+
+.technical-inputs-modal__body {
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+/* 历史报告弹窗：620px 里两列行，左时间戳 max-content、右结论吃掉剩余；
+   不再复用 360px 右栏的 report-rail__row。 */
+.history-reference__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-4);
+}
+
+.history-reference__row {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-12);
+  width: 100%;
+  padding: var(--space-10) var(--space-12);
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.history-reference__row:hover {
+  background: var(--ink-hover);
+  color: var(--text);
+}
+
+.history-reference__row.is-selected,
+.history-reference__row.is-selected:hover {
+  background: var(--ink-active);
+  color: var(--text);
+}
+
+.history-reference__row > span:first-child {
+  @apply type-label-sm;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.history-reference__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-4) var(--space-8);
+  min-width: 0;
+}
+
+.history-reference__row strong {
+  @apply type-body-md;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.history-reference__plan {
+  @apply type-label-sm;
+  font-style: normal;
+  color: var(--text-3);
+}
+
+.technical-inputs-modal__panel {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* 数据核对页签：面板不滚，表格吃满剩余高度并单独滚。
+   清单与客观背景两个页签仍走上面的面板滚动；这里只把表格页签采用一条滚动轴。 */
+.technical-inputs-modal__panel--check {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.technical-inputs-modal__panel--check > .overlay-section {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.technical-inputs-modal__panel--check .debug-panel__body--embedded {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.technical-inputs-modal__panel--check .debug-panel__table-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+.technical-inputs-modal__panel--check .debug-panel__table-viewport {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+/* 「注入清单」回答“注入了哪些块、块里有什么”：
+   顶部一条细信息条（无灰底，label 与 value 相邻、可换行），下面一张卡装六组；
+   组头左组名、右受众与块数；行内左块名、右成员摘要，固定块名列让成员列对齐。
+   不放状态、note 或“为什么”。上下文与清单行都是 13/400，靠颜色分主次；
+   组头是 12/400（typography-guide 的“分组眉题”档）。 */
+.overlay-input-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-14);
+  padding: 0 0 var(--space-10);
+  border-bottom: 1px solid var(--surface-border-faint);
+}
+
+.overlay-input-context > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.overlay-input-context dt {
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.overlay-input-context dd {
+  margin: 0;
+  @apply type-body-md;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.overlay-input-groups {
+  overflow: hidden;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-page);
+}
+
+.overlay-input-group {
+  display: grid;
+  gap: var(--space-6);
+  padding-bottom: var(--space-10);
+}
+
+.overlay-input-group + .overlay-input-group {
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.overlay-input-group__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-10) var(--space-14) 0;
+}
+
+.overlay-input-group__head strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  @apply type-body-2xs;
+  font-weight: var(--weight-regular);
+  color: var(--text-2);
+}
+
+.overlay-input-group__meta {
+  @apply type-body-2xs;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.overlay-input-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overlay-input-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-8) var(--space-16);
+  padding: var(--space-8) var(--space-14);
+}
+
+.overlay-input-row + .overlay-input-row {
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.overlay-input-row__name {
+  @apply type-body-md;
+  color: var(--text);
+}
+
+.overlay-input-row__members {
+  @apply type-body-md;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+/* 核对表在浮层里已经坐在 modal body 的 28px 内距上；embedded body 不再加第二层 16/18/18。
+   用双类选择器压过 debug-01.css 后导入的同名单类规则。 */
+.debug-panel__body.debug-panel__body--flush {
+  padding: 0;
+}
+
+.workspace-research-dock input[type="checkbox"] {
+  accent-color: var(--accent-brand);
+}
+
+.chart-panel__empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-8);
+  padding: var(--space-20);
+  text-align: center;
+  background: var(--color-surface);
+}
+
+.chart-panel__empty strong {
+  @apply type-title-lg;
+  color: var(--text);
+}
+
+.chart-panel__empty p {
+  max-width: 360px;
+  margin: 0;
+  @apply type-body-md;
+  color: var(--text-2);
+}
+
+.chart-panel__empty--error strong {
+  color: var(--destructive-text);
+}
+
+.chart-panel__empty--warning strong {
+  color: var(--warn);
+}
+
+.analysis-workbench {
+  margin-top: var(--space-4);
+  padding: var(--space-12) 0 0;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: var(--space-12);
+  background: var(--surface-page);
+  border: 0;
+  border-radius: 0;
+}
+
+.analysis-workbench__head {
+  padding: 0 var(--space-12);
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--space-12);
+}
+
+/* 「分析周期」格的周期排：**常显**，不收进浮层。
+   它和一个「分析类型」下拉共用一张浮层，理由是"工具栏每行是固定高度、加一行会把下面推下去"；
+   代价是**换周期**这个高频动作从一次点击变成两次。而图表头部（`WorkspacePage`）对同一组周期
+   一直用的是"常显"——同一件事两种价格。所以这一格跟它同形：`Button size="dense"` 加
+   selected/ghost，两侧共用同一套选中语言（AGENTS.md §4）。
+   颜色一律走令牌：CSS 写死色预算由 gate-contract 钉着，新增一个写死色立即会让门禁失败。
+
+   **形状是有意的：固定三列 = 两行×3，不依赖换行。** `flex-wrap: wrap`，而右栏可用宽度
+   只有 296px、6 个按钮要 289px，dock 的细滚动条又吃掉 8–11px——于是「1周」被挤到第二行
+   （实测折成 5+1）。`scrollbar-gutter: stable` 之类解决不了：它让 285px 恒成立，仍然不够。
+   所以改**行的形状**，而不是继续跟宽度较劲。网格项默认在行内轴上拉伸，所以六个按钮各占等宽
+   三分之一，两行排满。这条形状有源码契约钉住（`check-style-usage.node-test.mjs`：固定三列 +
+   不得出现 `flex-wrap`）。
+    又在 dock body 上加了 `scrollbar-gutter: stable`：那是为了内容高度变化时不横移，
+   不是为了把六枚塞回一行；这一格仍按固定三列两行。 */
+.analysis-toolbar__choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+}

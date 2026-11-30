@@ -1,0 +1,47 @@
+# 构建后端（PEP 517）及其闭包必须在 `# Build` 段完整钉死：受管环境以
+# `--no-build-isolation --no-deps -e apps/gateway` 安装，构建期依赖完全由本段提供。
+# 本段必须与 scripts/runtime/rebuild-wheelhouse.mjs 的 BUILD_DEPENDENCIES 完全一致，
+# 由 scripts/gates/check-dependency-consistency.mjs 在门禁中强制。
+# 注意：解析器把"非 Dev/Build 的注释行"视为 runtime 段落，因此 `# Build` 与 `# Dev` 段内
+# 不再插入其它注释标题。
+# Build
+setuptools==82.0.1
+wheel==0.47.0
+hatchling==1.29.0
+editables==0.6
+packaging==26.2
+pathspec==1.1.1
+pluggy==1.6.0
+trove-classifiers==2026.6.1.19
+# Core
+cffi==1.17.1
+cryptography==44.0.3
+pycparser==2.22
+fastapi==0.136.1
+pydantic==2.13.4
+pydantic_core==2.46.4
+uvicorn==0.49.0
+websockets==16.1.1
+# FastAPI / Starlette
+starlette==1.0.0
+anyio==4.13.0
+annotated-doc==0.0.4
+annotated-types==0.7.0
+typing-inspection==0.4.2
+typing_extensions==4.15.0
+# Uvicorn / HTTP
+click==8.4.0
+colorama==0.4.6
+h11==0.16.0
+httpx==0.28.1
+httpcore==1.0.9
+certifi==2026.4.22
+idna==3.15
+# Dev
+mypy==1.20.2
+mypy-extensions==1.1.0
+librt==0.14.0
+pytest==8.4.2
+iniconfig==2.3.0
+pygments==2.20.0
+ruff==0.15.13

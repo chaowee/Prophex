@@ -1,0 +1,7 @@
+@tailwind base;
+
+*,
+::before,
+::after {
+  border-color: var(--surface-border);
+}

@@ -1,0 +1,127 @@
+{
+  "meta": { "name": "Prophex UI Tokens", "version": "2.0.0" },
+  "minimal": {
+    "primitive": {
+      "brand": { "50": "#fafafa", "100": "#f4f4f5", "200": "#e4e4e7", "300": "#d4d4d8", "400": "#a1a1aa", "500": "#71717a", "600": "#52525b", "700": "#3f3f46", "800": "#27272a", "900": "#18181b" },
+      "background": { "50": "#ffffff", "200": "#f5f5f5", "300": "#e5e5e5" }
+    },
+    "semantic": {
+      "surface": "var(--background-50)",
+      "popover": "var(--background-50)",
+      "foreground": "var(--brand-900)",
+      "textMuted": "var(--brand-600)",
+      "primary": "var(--brand-900)",
+      "border": "var(--brand-200)",
+      "borderStrong": "var(--brand-300)",
+      "sidebar": "var(--brand-50)",
+      "success": "#16a34a",
+      "successSubtle": "#f0fdf4",
+      "successBorder": "#bbf7d0",
+      "successText": "#15803d",
+      "destructive": "#dc2626",
+      "destructiveSubtle": "#fef2f2",
+      "destructiveBorder": "#fecaca",
+      "destructiveText": "#b91c1c",
+      "warningSubtle": "#fffbeb",
+      "warningText": "#b45309",
+      "radius": "12px",
+      "radiusSm": "6px",
+      "spacing": "4px",
+      "shadowBase": "0 2px 4px 0 rgba(0, 0, 0, 0.06), 0 1px 2px 0 rgba(0, 0, 0, 0.03)",
+      "shadowMd": "0 4px 8px -2px rgba(0, 0, 0, 0.07), 0 2px 4px -1px rgba(0, 0, 0, 0.04)",
+      "shadowLg": "0 12px 20px -6px rgba(0, 0, 0, 0.08), 0 4px 8px -2px rgba(0, 0, 0, 0.04)"
+    }
+  },
+  "color": {
+    "bg": { "app": "var(--background-300)", "shell": "var(--background-300)", "page": "var(--background-50)", "strong": "var(--color-primary)", "input": "var(--color-surface)" },
+    "surface": { "panel": "var(--background-50)", "subtle": "var(--background-200)", "muted": "var(--background-200)", "backdrop": "rgba(0, 0, 0, 0.3)", "inkHover": "rgba(119, 119, 119, 0.09)", "inkActive": "rgba(119, 119, 119, 0.17)" },
+    "text": { "primary": "var(--color-text)", "secondary": "var(--brand-700)", "tertiary": "var(--color-text-muted)", "quaternary": "var(--brand-500)" },
+    "border": { "default": "var(--color-border)", "strong": "var(--color-border-strong)", "subtle": "var(--color-border)", "accent": "var(--color-border-strong)", "faint": "#ececec" },
+    "accent": { "primary": "var(--color-primary)", "primarySoft": "var(--brand-100)" },
+    "semantic": { "warning": "var(--warning-text)", "warnSoft": "var(--warning-subtle)", "btnSolidHover": "var(--brand-800)", "btnSolidDisabled": "var(--brand-400)", "btnDangerText": "var(--destructive-text)", "btnDangerBg": "var(--destructive-subtle)", "white": "var(--background-50)" },
+    "chart": {
+      "up": "#2f855a",
+      "down": "#b84545",
+      "flat": "#657084",
+      "grid": "#e4e4e7",
+      "crosshair": "#71717a",
+      "label": "#334155",
+      "labelBackground": "#f8fafc",
+      "pointFill": "#ffffff",
+      "indicatorLines": ["#D97706", "#2563EB", "#7C3AED", "#0D9488", "#DB2777", "#4F46E5", "#9333EA", "#1E293B"],
+      "bands": {
+        "boll": { "edge": "rgba(37, 99, 235, 0.58)", "mid": "#2563EB", "fill": "rgba(37, 99, 235, 0.065)" },
+        "kc": { "edge": "rgba(217, 119, 6, 0.62)", "mid": "#D97706", "fill": "rgba(217, 119, 6, 0.065)" },
+        "vwap": { "edge": "rgba(124, 58, 237, 0.56)", "mid": "#7C3AED", "fill": "rgba(124, 58, 237, 0.06)" },
+        "dc": { "edge": "rgba(13, 148, 136, 0.62)", "mid": "rgba(13, 148, 136, 0.78)", "fill": "rgba(13, 148, 136, 0.055)" },
+        "vegas": { "tunnelEdge": "#4F46E5", "tunnelFill": "rgba(79, 70, 229, 0.085)", "anchor200": "#1E293B" },
+        "cloud": {
+          "bullFill": "rgba(47, 133, 90, 0.11)",
+          "bearFill": "rgba(184, 69, 69, 0.11)",
+          "tenkan": "#2563EB",
+          "kijun": "#B84545",
+          "senkouA": "rgba(47, 133, 90, 0.72)",
+          "senkouB": "rgba(184, 69, 69, 0.72)"
+        },
+        "oscillator": {
+          "zoneFill": "rgba(113, 113, 122, 0.048)",
+          "overboughtFill": "rgba(184, 69, 69, 0.13)",
+          "oversoldFill": "rgba(47, 133, 90, 0.13)",
+          "referenceLine": "rgba(113, 113, 122, 0.38)",
+          "zeroLine": "rgba(113, 113, 122, 0.34)"
+        },
+        "series": {
+          "rsi": "#6D28D9",
+          "mfi": "#0D9488",
+          "stochK": "#2563EB",
+          "stochD": "#D97706",
+          "kdjK": "#2563EB",
+          "kdjD": "#D97706",
+          "kdjJ": "#DB2777",
+          "adx": "#18181B",
+          "adxr": "#71717A",
+          "atr": "#B45309",
+          "cci": "#4F46E5",
+          "obv": "#2563EB",
+          "obvMa": "#D97706",
+          "cvd": "#4F46E5",
+          "cvdMa": "#D97706",
+          "pvt": "#0D9488",
+          "emv": "#2563EB",
+          "emvMa": "#D97706",
+          "br": "#2563EB",
+          "ar": "#D97706",
+          "sma": "#0D9488"
+        }
+      },
+      "suggestion": { "observation_zone": "#4f8cff", "condition": "#d97706", "entry": "#7c3aed", "invalidation": "#dc2626", "target": "#16a34a", "targetFill": "rgba(22, 163, 74, 0.18)", "invalidationFill": "rgba(220, 38, 38, 0.16)" }
+    }
+  },
+  "shadow": { "md": "var(--shadow-md)", "selected": "0 1px 3px rgba(0, 0, 0, 0.08)" },
+  "radius": { "tag": "4px", "tool": "6px", "input": "8px", "row": "10px", "card": "12px", "dialog": "16px", "pill": "9999px", "panel": "var(--radius-card)", "xl": "var(--radius-dialog)" },
+  "space": { "2": "calc(var(--spacing) * 0.5)", "3": "calc(var(--spacing) * 0.75)", "4": "var(--spacing)", "5": "calc(var(--spacing) * 1.25)", "6": "calc(var(--spacing) * 1.5)", "8": "calc(var(--spacing) * 2)", "10": "calc(var(--spacing) * 2.5)", "12": "calc(var(--spacing) * 3)", "14": "calc(var(--spacing) * 3.5)", "16": "calc(var(--spacing) * 4)", "18": "calc(var(--spacing) * 4.5)", "20": "calc(var(--spacing) * 5)", "24": "calc(var(--spacing) * 6)", "28": "calc(var(--spacing) * 7)" },
+  "font": {
+    "family": { "sans": "\"Geist Variable\", \"Noto Sans SC Variable\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif", "mono": "\"Geist Mono Variable\", \"Cascadia Mono\", Consolas, \"Noto Sans SC Variable\", monospace" },
+    "size": { "11": "11px", "12": "12px", "13": "13px", "14": "14px", "15": "15px", "16": "16px", "18": "18px", "brand": "25px" },
+    "weight": { "regular": "400", "medium": "500", "semibold": "600" },
+    "lineHeight": { "tight": "1.2", "snug": "1.35", "normal": "1.5", "relaxed": "1.65" }
+  },
+  "layout": { "sidebarWidth": "260px", "railWidth": "360px", "chatPanelWidth": "680px", "chatContentWidth": "560px", "chatSessionTabMinWidth": "92px", "chatSessionTabMaxWidth": "170px", "chatReferencePickerMaxHeight": "280px", "headerHeight": "48px", "marketQuoteWidth": "96px", "workspaceGap": "12px", "pageShellContentWidth": "1360px", "remBase": "16px" },
+  "controlHeight": { "chip": "22px", "tool": "24px", "dense": "28px", "base": "30px", "large": "36px" },
+  "motion": {
+    "duration": { "hover": "120ms", "veilIn": "140ms", "linger": "160ms", "flip": "190ms", "labelIn": "220ms", "press": "290ms", "thumbTrail": "300ms", "thumbLead": "320ms", "shape": "420ms", "shimmer": "2200ms", "uploadPulse": "1200ms", "stagger": "30ms" },
+    "easing": {
+      "hover": "ease",
+      "veilIn": "ease-out",
+      "labelIn": "ease-out",
+      "exit": "cubic-bezier(0.4, 0, 1, 1)",
+      "shape": "linear(0.0000,0.0510,0.1692,0.3153,0.4639,0.6001,0.7163,0.8102,0.8823,0.9350,0.9717,0.9955,1.0098,1.0171,1.0198,1.0195,1.0175,1.0147,1.0117,1.0089,1.0064,1.0044,1.0028,1.0016,1)",
+      "press": "linear(0.0000,0.0541,0.1776,0.3279,0.4784,0.6141,0.7281,0.8187,0.8874,0.9369,0.9709,0.9928,1.0057,1.0124,1.0150,1.0149,1.0134,1.0112,1.0089,1.0067,1.0048,1.0033,1.0021,1.0013,1)",
+      "flip": "linear(0.0000,0.0138,0.0503,0.1030,0.1666,0.2367,0.3099,0.3836,0.4556,0.5244,0.5891,0.6489,0.7034,0.7525,0.7962,0.8347,0.8681,0.8969,0.9215,0.9421,0.9592,0.9733,0.9846,0.9936,1)",
+      "thumbLead": "linear(0.0000,0.0563,0.1818,0.3309,0.4774,0.6075,0.7158,0.8017,0.8670,0.9149,0.9487,0.9717,0.9867,0.9959,1.0012,1.0038,1.0048,1.0049,1.0044,1.0037,1.0030,1.0023,1.0017,1.0012,1)",
+      "thumbTrail": "linear(0.0000,0.0200,0.0708,0.1411,0.2221,0.3079,0.3936,0.4757,0.5526,0.6228,0.6858,0.7413,0.7896,0.8311,0.8663,0.8957,0.9201,0.9400,0.9561,0.9689,0.9790,0.9868,0.9927,0.9971,1)"
+    }
+  },
+  "scrollbar": { "size": "10px", "thumb": "var(--brand-400)", "thumbHover": "var(--brand-500)", "border": "var(--background-200)", "track": "var(--background-200)", "topGap": "12px", "bottomGap": "12px" },
+  "breakpoint": { "desktop": "1200px" }
+}

@@ -1,0 +1,292 @@
+import { Bell, BellRing, Check, ChevronDown, RotateCcw, Trash2, Volume2, VolumeX } from "lucide-react";
+import { forwardRef, useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
+
+import type { AnalysisTimeframe, PriceAlertTriggerMode } from "@/generated/gateway-contracts";
+import {
+  canUseDesktopNotifications,
+  desktopNotificationPermission,
+  requestDesktopNotificationPermission,
+  useAlertSoundMuted,
+  writeAlertSoundMuted,
+} from "@/ui/lib/alert-sound";
+import {
+  acknowledgeAllPriceAlerts,
+  acknowledgePriceAlert,
+  createPriceAlert,
+  deletePriceAlert,
+  rearmPriceAlert,
+  usePriceAlerts,
+  type PriceAlertItem,
+} from "@/ui/lib/alerts-client";
+import { useT } from "@/ui/lib/i18n/ui-language";
+import { Button } from "@/ui/primitives/button";
+
+import type { ChartPopoverDismissReason } from "./chart-panel-view-types";
+import type { ChartAsset } from "./chart-types";
+import { useChartPopoverDismiss } from "./use-chart-popover-dismiss";
+
+export const ChartAlertTrigger = forwardRef<HTMLButtonElement, { open: boolean; onToggle: () => void }>(
+  function ChartAlertTrigger({ open, onToggle }, ref) {
+    const t = useT();
+    const alerts = usePriceAlerts();
+    const unreadCount = alerts.filter(
+      (item) => (item.status === "triggered" || item.status === "triggered_offline") && !item.acknowledged,
+    ).length;
+    const armedCount = alerts.filter((item) => item.status === "armed").length;
+    const displayCount = unreadCount > 0 ? unreadCount : armedCount;
+
+    return (
+      <Button
+        aria-expanded={open}
+        data-testid="alert-menu-trigger"
+        leadingIcon={
+          unreadCount > 0 ? (
+            <BellRing aria-hidden="true" className="chart-panel__alert-ring" size={13} />
+          ) : (
+            <Bell aria-hidden="true" size={13} />
+          )
+        }
+        onClick={onToggle}
+        ref={ref}
+        size="dense"
+        trailingIcon={<ChevronDown aria-hidden="true" size={13} />}
+        variant={open || unreadCount > 0 ? "solid" : "ghost"}
+      >
+        {t("提醒 {count}", { count: displayCount })}
+      </Button>
+    );
+  },
+);
+
+function formatAlertBounds(item: PriceAlertItem): string {
+  return item.price_low === item.price_high ? item.price_low : `${item.price_low}–${item.price_high}`;
+}
+
+export function ChartAlertPopover({
+  symbol,
+  timeframe,
+  assets,
+  onLocateAsset,
+  onDismiss,
+  triggerRef,
+}: {
+  symbol: string;
+  timeframe: string;
+  assets: ChartAsset[];
+  onLocateAsset: (asset: ChartAsset) => void;
+  onDismiss: (reason: ChartPopoverDismissReason) => void;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const t = useT();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const alerts = usePriceAlerts();
+  const soundMuted = useAlertSoundMuted();
+  const [priceInput, setPriceInput] = useState("");
+  const [triggerMode, setTriggerMode] = useState<PriceAlertTriggerMode>("touch");
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [notifPerm, setNotifPerm] = useState(() => desktopNotificationPermission());
+
+  useChartPopoverDismiss({ onDismiss, panelRef: rootRef, triggerRef });
+  useEffect(() => rootRef.current?.focus(), []);
+
+  const unreadCount = alerts.filter(
+    (item) => (item.status === "triggered" || item.status === "triggered_offline") && !item.acknowledged,
+  ).length;
+
+  const sortedAlerts = [...alerts].sort((a, b) => {
+    const aUnread = (a.status === "triggered" || a.status === "triggered_offline") && !a.acknowledged ? 0 : 1;
+    const bUnread = (b.status === "triggered" || b.status === "triggered_offline") && !b.acknowledged ? 0 : 1;
+    if (aUnread !== bUnread) return aUnread - bUnread;
+    const aHere = a.symbol === symbol ? 0 : 1;
+    const bHere = b.symbol === symbol ? 0 : 1;
+    if (aHere !== bHere) return aHere - bHere;
+    return b.updated_at.localeCompare(a.updated_at);
+  });
+
+  const handleCreateManual = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = priceInput.trim();
+    const num = Number(trimmed);
+    if (!trimmed || !Number.isFinite(num) || num <= 0) {
+      setErrorMsg(t("价格无效：请输入大于 0 的有限数值。"));
+      return;
+    }
+    setErrorMsg(null);
+    setSubmitting(true);
+    try {
+      await createPriceAlert({
+        symbol,
+        timeframe: timeframe as AnalysisTimeframe,
+        source_kind: "manual",
+        label: t("价位 {price}", { price: trimmed }),
+        trigger_mode: triggerMode,
+        condition: "cross_any",
+        price_low: trimmed,
+      });
+      setPriceInput("");
+    } catch {
+      setErrorMsg(t("提醒创建失败，请稍后重试。"));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      aria-label={t("触价提醒列表")}
+      className="chart-panel__layer-popover chart-panel__alert-popover"
+      data-chart-popover=""
+      data-overlay-surface=""
+      data-testid="alert-popover"
+      ref={rootRef}
+      role="group"
+      tabIndex={-1}
+    >
+      <div className="chart-panel__layer-popover-head">
+        <span className="chart-panel__indicator-group-title">
+          {t("本机触价提醒（{count}）", { count: alerts.length })}
+        </span>
+        <div className="chart-panel__layer-actions">
+          {canUseDesktopNotifications() && notifPerm === "default" ? (
+            <Button
+              size="dense"
+              variant="ghost"
+              onClick={() => {
+                void requestDesktopNotificationPermission().then(setNotifPerm);
+              }}
+            >
+              {t("授权横幅")}
+            </Button>
+          ) : null}
+          {unreadCount > 0 ? (
+            <Button
+              size="dense"
+              variant="ghost"
+              onClick={() => {
+                void acknowledgeAllPriceAlerts();
+              }}
+            >
+              {t("全部已读")}
+            </Button>
+          ) : null}
+          <button
+            type="button"
+            className="chart-panel__layer-icon-btn"
+            aria-label={soundMuted ? t("开启提醒提示音") : t("静音提醒提示音")}
+            aria-pressed={soundMuted}
+            title={soundMuted ? t("提示音已静音，点击开启") : t("点击静音提示音")}
+            onClick={() => writeAlertSoundMuted(!soundMuted)}
+          >
+            {soundMuted ? <VolumeX aria-hidden="true" size={13} /> : <Volume2 aria-hidden="true" size={13} />}
+          </button>
+        </div>
+      </div>
+
+      <form className="chart-panel__alert-form" onSubmit={(e) => void handleCreateManual(e)}>
+        <input
+          aria-label={t("提醒触发价格")}
+          className="chart-panel__alert-input"
+          data-testid="alert-manual-price-input"
+          placeholder={t("输入 {symbol} 提醒价位…", { symbol })}
+          value={priceInput}
+          onChange={(e) => setPriceInput(e.target.value)}
+        />
+        <Button
+          aria-pressed={triggerMode === "close"}
+          size="dense"
+          type="button"
+          variant={triggerMode === "close" ? "solid" : "ghost"}
+          onClick={() => setTriggerMode((m) => (m === "touch" ? "close" : "touch"))}
+          title={triggerMode === "close" ? t("按当前周期收盘确认触发") : t("盘中触价立即触发")}
+        >
+          {triggerMode === "close" ? t("收盘") : t("触价")}
+        </Button>
+        <Button data-testid="alert-manual-submit" disabled={submitting} size="dense" type="submit" variant="solid">
+          {t("设防")}
+        </Button>
+      </form>
+      {errorMsg ? <p className="chart-panel__indicator-empty">{errorMsg}</p> : null}
+
+      {sortedAlerts.length === 0 ? (
+        <p className="chart-panel__indicator-empty">
+          {t("暂无触价提醒。可在上方输入价位，或在水平线、矩形、锚定 VWAP 上点铃铛设防。")}
+        </p>
+      ) : (
+        <ul className="chart-panel__layer-list">
+          {sortedAlerts.map((item) => {
+            const isUnread = (item.status === "triggered" || item.status === "triggered_offline") && !item.acknowledged;
+            const boundAsset =
+              item.symbol === symbol && item.asset_id ? assets.find((a) => a.asset_id === item.asset_id) : undefined;
+            const statusText =
+              item.status === "armed"
+                ? t("监控中")
+                : item.status === "triggered_offline"
+                  ? t("离线已越界")
+                  : t("已触发");
+            const modeText =
+              item.trigger_mode === "close" ? t("{timeframe} 收盘", { timeframe: item.timeframe }) : t("触价");
+            return (
+              <li key={item.alert_id} className={`chart-panel__layer-row${isUnread ? " is-selected" : ""}`}>
+                <button
+                  type="button"
+                  className="chart-panel__layer-locate"
+                  onClick={() => {
+                    if (isUnread) void acknowledgePriceAlert(item.alert_id);
+                    if (boundAsset) {
+                      onLocateAsset(boundAsset);
+                      onDismiss("outside");
+                    }
+                  }}
+                >
+                  <span className="chart-panel__layer-meta">
+                    <span className="chart-panel__layer-title">{`${item.symbol} · ${item.label}`}</span>
+                    <span className="chart-panel__layer-sub">
+                      {`${formatAlertBounds(item)} · ${modeText}${
+                        item.triggered_price ? ` · ${t("触发价 {price}", { price: item.triggered_price })}` : ""
+                      }`}
+                    </span>
+                  </span>
+                  <span className="chart-panel__layer-badge">{statusText}</span>
+                </button>
+                <div className="chart-panel__layer-actions">
+                  {isUnread ? (
+                    <button
+                      type="button"
+                      className="chart-panel__layer-icon-btn"
+                      aria-label={t("标记提醒已读")}
+                      title={t("标为已读")}
+                      onClick={() => void acknowledgePriceAlert(item.alert_id)}
+                    >
+                      <Check aria-hidden="true" size={13} />
+                    </button>
+                  ) : null}
+                  {item.status !== "armed" ? (
+                    <button
+                      type="button"
+                      className="chart-panel__layer-icon-btn"
+                      aria-label={t("重新设防提醒")}
+                      title={t("重新设防")}
+                      onClick={() => void rearmPriceAlert(item.alert_id)}
+                    >
+                      <RotateCcw aria-hidden="true" size={13} />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="chart-panel__layer-icon-btn chart-panel__layer-delete"
+                    aria-label={t("删除提醒")}
+                    title={t("删除")}
+                    onClick={() => void deletePriceAlert(item.alert_id)}
+                  >
+                    <Trash2 aria-hidden="true" size={13} />
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}

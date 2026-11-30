@@ -1,0 +1,190 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// npm 依赖许可扫描与落文本（用户决定）：
+// 运行时闭包 + 全部直接依赖的包内许可文件逐字复制进 notices/npm/<包名>/，
+// 全量清单（含只进清单、不落文本的 dev 传递依赖）写到 notices/npm/INVENTORY.md。
+// 只读依赖树、写 notices/；不动 node_modules。
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const store = path.join(repoRoot, "node_modules", ".pnpm");
+const noticesNpm = path.join(repoRoot, "notices", "npm");
+const inventoryOut = path.join(noticesNpm, "INVENTORY.md");
+// 这两个包的许可文本早在 那一轮就落在 notices/ 顶层（设置页 ?raw 指着它们），
+// 不再复制第二份——一个事实只写一遍。
+const alreadyAtTopLevel = new Set(["klinecharts", "class-variance-authority"]);
+
+const licenseFileRe = /^(license|licence|copying|notice|authors|copyright)/i;
+
+function readPkg(pkgDir) {
+  const pjPath = path.join(pkgDir, "package.json");
+  if (!fs.existsSync(pjPath)) return null;
+  let pj;
+  try {
+    pj = JSON.parse(fs.readFileSync(pjPath, "utf8"));
+  } catch {
+    return null;
+  }
+  const licenseFiles = [];
+  for (const e of fs.readdirSync(pkgDir, { withFileTypes: true })) {
+    if (e.isFile() && licenseFileRe.test(e.name)) licenseFiles.push(e.name);
+  }
+  return {
+    name: pj.name,
+    version: pj.version,
+    license: pj.license ?? null,
+    dir: pkgDir,
+    licenseFiles,
+    deps: pj.dependencies ?? {},
+  };
+}
+
+const pkgs = new Map(); // name@version -> pkg（peer 变体去重；同版本内容相同）
+for (const group of fs.readdirSync(store)) {
+  if (group === "node_modules" || group.startsWith(".")) continue;
+  const nm = path.join(store, group, "node_modules");
+  if (!fs.existsSync(nm)) continue;
+  for (const entry of fs.readdirSync(nm, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const candidates = [];
+    if (entry.name.startsWith("@")) {
+      for (const inner of fs.readdirSync(path.join(nm, entry.name), { withFileTypes: true })) {
+        if (inner.isDirectory()) candidates.push(path.join(nm, entry.name, inner.name));
+      }
+    } else {
+      candidates.push(path.join(nm, entry.name));
+    }
+    for (const pkgDir of candidates) {
+      const pkg = readPkg(pkgDir);
+      if (pkg && pkg.name && !pkgs.has(pkg.name + "@" + pkg.version)) {
+        pkgs.set(pkg.name + "@" + pkg.version, pkg);
+      }
+    }
+  }
+}
+
+const rootPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+const web = JSON.parse(fs.readFileSync(path.join(repoRoot, "apps/web/package.json"), "utf8"));
+const runtimeRoots = [...new Set([...Object.keys(rootPkg.dependencies ?? {}), ...Object.keys(web.dependencies ?? {})])];
+const devRoots = [
+  ...new Set([...Object.keys(rootPkg.devDependencies ?? {}), ...Object.keys(web.devDependencies ?? {})]),
+];
+const byName = new Map();
+for (const p of pkgs.values()) {
+  if (!byName.has(p.name)) byName.set(p.name, []);
+  byName.get(p.name).push(p);
+}
+for (const list of byName.values()) {
+  list.sort((a, b) => a.version.localeCompare(b.version));
+}
+function pickFromSiblingStore(parentDir, depName) {
+  const nodeModulesDir = parentDir
+    ? parentDir.includes(`${path.sep}@`)
+      ? path.dirname(path.dirname(parentDir))
+      : path.dirname(parentDir)
+    : null;
+  if (nodeModulesDir) {
+    const candidateDir = path.join(nodeModulesDir, ...depName.split("/"));
+    const resolved = readPkg(candidateDir);
+    if (resolved && resolved.name === depName) {
+      return pkgs.get(`${resolved.name}@${resolved.version}`) ?? resolved;
+    }
+  }
+  const list = byName.get(depName);
+  return list && list.length > 0 ? list[0] : null;
+}
+
+const closure = new Set();
+const closurePkgs = [];
+const queue = runtimeRoots.map((name) => ({ name, parentDir: null }));
+while (queue.length > 0) {
+  const { name, parentDir } = queue.shift();
+  const pkg = pickFromSiblingStore(parentDir, name);
+  if (!pkg) continue;
+  const key = pkg.name + "@" + pkg.version;
+  if (closure.has(key)) continue;
+  closure.add(key);
+  closurePkgs.push(pkg);
+  for (const dep of Object.keys(pkg.deps)) queue.push({ name: dep, parentDir: pkg.dir });
+}
+
+// 落文本范围 = 运行时闭包 ∪ 直接依赖（runtime 与 dev 都算），按 name@version 去重
+const selectedMap = new Map();
+for (const pkg of closurePkgs) selectedMap.set(pkg.name + "@" + pkg.version, pkg);
+for (const name of [...runtimeRoots, ...devRoots]) {
+  const pkg = pickFromSiblingStore(null, name);
+  if (!pkg) {
+    console.error("NOT FOUND in store:", name);
+    continue;
+  }
+  const key = pkg.name + "@" + pkg.version;
+  if (!selectedMap.has(key)) selectedMap.set(key, pkg);
+}
+const selected = [...selectedMap.values()].sort((a, b) => a.name.localeCompare(b.name));
+
+const copied = [];
+const skippedExisting = [];
+const missingText = [];
+for (const pkg of selected) {
+  if (alreadyAtTopLevel.has(pkg.name)) {
+    skippedExisting.push(pkg);
+    continue;
+  }
+  const destDir = path.join(noticesNpm, ...pkg.name.split("/"));
+  if (pkg.licenseFiles.length === 0) {
+    missingText.push(pkg);
+    continue;
+  }
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const f of pkg.licenseFiles) {
+    fs.copyFileSync(path.join(pkg.dir, f), path.join(destDir, f));
+  }
+  copied.push(pkg);
+}
+
+// 全量清单：479 行逐包 name@version + license 字段（字段是自由文本，原样照抄）
+const all = [...pkgs.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+const lines = [
+  "# npm 依赖全量清单（机器生成）",
+  "",
+  "> 由 `scripts/licenses/scan-npm-licenses.mjs` 从本仓实际安装树 `node_modules/.pnpm/` 枚举生成。",
+  "> 每行写的是**安装树里那个包自己的 `package.json`** 的 `name` / `version` / `license` 字段，不是推断。",
+  '> `license` 字段是自由文本，不保证是 SPDX 表达式；"包内无许可文件"的那几行里，',
+  "> `react-remove-scroll-bar` 的文本是上游补拉的（见 `THIRD_PARTY_NOTICES.md`）。",
+  "",
+  "- 安装总数（去重后 name@version）：" + all.length,
+  "- 运行时闭包（从 `apps/web/package.json` 的 dependencies 出发沿 `dependencies` 边遍历）：" + closure.size,
+  "- 直接依赖（dependencies + devDependencies）：" + (runtimeRoots.length + devRoots.length),
+  "- 落文本范围：运行时闭包 + 全部直接依赖；包内许可文件已逐字复制到本目录对应子目录。",
+  "- dev 传递依赖只进本清单、不落文本：它们是构建/测试工具链，不随任何分发出仓。",
+  "",
+  "| 包@版本 | license 字段 | 在运行时闭包 | 是直接依赖 | 许可文件（包内） |",
+  "|---|---|---|---|---|",
+];
+for (const p of all) {
+  lines.push(
+    "| " +
+      p.name +
+      "@" +
+      p.version +
+      " | " +
+      String(p.license).replace(/\|/g, "\\|") +
+      " | " +
+      (closure.has(p.name + "@" + p.version) ? "是" : "") +
+      " | " +
+      (runtimeRoots.includes(p.name) || devRoots.includes(p.name) ? "是" : "") +
+      " | " +
+      (p.licenseFiles.join(", ") || "（包内无许可文件）") +
+      " |",
+  );
+}
+fs.writeFileSync(inventoryOut, lines.join("\n") + "\n", "utf8");
+
+console.log("installed packages:", all.length);
+console.log("runtime closure:", closure.size);
+console.log("copied:", copied.length);
+console.log("skipped (already at notices/ top level):", skippedExisting.map((p) => p.name).join(", "));
+console.log(
+  "missing text (needs upstream fetch):",
+  missingText.map((p) => p.name + "@" + p.version).join(", ") || "none",
+);

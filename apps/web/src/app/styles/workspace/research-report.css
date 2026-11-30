@@ -1,0 +1,345 @@
+.analysis-workbench__market-hint {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--text-3);
+  text-align: center;
+}
+
+.analysis-workbench__task-sync {
+  margin: 0;
+  color: var(--warning-text);
+}
+
+.workspace-research-dock .analysis-toolbar {
+  gap: var(--space-12);
+  padding: 0;
+}
+
+/* 右栏「分析周期」分组名：走块内分组标题档（13/600 主文字色）。 */
+.analysis-toolbar__label {
+  @apply type-title-sm;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  padding-top: 0;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.report-rail {
+  display: grid;
+  align-content: start;
+  gap: var(--space-14);
+  padding: var(--space-16);
+}
+
+.report-rail--empty {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  color: var(--text-3);
+}
+
+.report-rail--empty h3,
+.report-rail__head h3 {
+  @apply type-title-lg;
+  color: var(--text);
+}
+
+.report-rail--empty p {
+  @apply type-body-md;
+  margin-top: var(--space-4);
+  color: var(--text-3);
+}
+
+/* 空白报告页：空态按**整个报告面板**垂直居中，不按「画布建议」下方的剩余空间居中。
+   有 `--report-empty` 修饰时面板切成一格网格：建议轨与空态占同一格，建议轨贴顶并压在空态上
+   （它有底色，点击不会被整块空态接走），空态吃满整格后由上面的 `align-content: center` 居中。
+   复合选择器是为了压过 workbench-layout.css 的 flex 基规则，不依赖样式表导入顺序。 */
+.workspace-research-dock__panel--report.workspace-research-dock__panel--report-empty {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.workspace-research-dock__panel--report.workspace-research-dock__panel--report-empty > * {
+  grid-area: 1 / 1;
+}
+
+.workspace-research-dock__panel--report.workspace-research-dock__panel--report-empty > .report-projection-rail {
+  position: relative;
+  z-index: 1;
+  align-self: start;
+}
+
+.workspace-research-dock__panel--report.workspace-research-dock__panel--report-empty > .report-rail {
+  align-self: stretch;
+}
+
+/* 报告栏的标题行：`align-items: baseline`——`end`，把 16/600 的标题与 13/500 的
+   计数按**盒子底边**对齐，两者的行盒高度不同，计数就沉了 1px；另外两个页签的标题行都是 baseline。 */
+.report-rail__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.report-rail__count {
+  @apply type-label-md;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.report-rail__row > span {
+  @apply type-label-md;
+  color: var(--text-3);
+}
+
+/* 「新到达」标记：只表示"本次会话里新出现的这一份"，点过就消失（自动选中不算看过）。
+   走**徽章**那一套（`--surface-panel` + 一根边 + 次要文字），不是 `solid` 那支黑胶囊——
+   黑胶囊是"选中/主操作"的语言，落在一行的第一行里就成了全屏最响的一笔，比它所在的当前行还响
+   。 */
+.report-rail__fresh {
+  @apply type-label-sm;
+  margin-left: var(--space-4);
+  padding: 0 var(--space-5);
+  border: 1px solid var(--surface-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-panel);
+  color: var(--text-3);
+}
+
+/* 报告列表：**单列纵向**。横向列流（`grid-auto-flow: column` + 横向滚动）——
+   两份还能并排看，多了就变成一条要左右拖的卡片带，且每张卡里只有三行字。 */
+.report-rail__list {
+  display: grid;
+  /* 行距 10 / 行内 4 = 2.5 倍：与信号列表同一条判据（哪几行是一行看得出，全靠这个差）。 */
+  gap: var(--space-10);
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+/* 报告列表那一行的**形状不在这里**：它整行并入行/卡族那条共用配方——`layout-02.css` 的基配方与
+   选中规则、`ui-baseline.css` 的悬停规则，与侧栏自选卡、设置菜单项逐字同一组声明：
+   静止 = 透明底/透明边 + 主字色，悬停 = 浅灰底 + 强边 `--surface-border-strong`，
+   选中 = 浅灰底 + 标准边 `--surface-border`（左缘那条品牌线是 判过的"另造语言"， 已撤）。
+   样式挂在行自己的类上而不是 `.report-rail__list button`：后者是后代选择器，会把行尾的
+   「打开」「删除」也画成卡片，一行看起来是三个盒子并排。这里只留它作为一行的排布。 */
+.report-rail__list-item {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.report-rail__list-item > .report-rail__row {
+  display: grid;
+  gap: var(--space-4);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 格内每一行**不需要**为选中态准备颜色：`span` 次要、`strong` 主，两种状态下都照旧。 */
+
+.report-rail__row strong {
+  @apply type-label-md;
+  font-weight: var(--weight-semibold);
+}
+
+/* 行尾那两枚（「打开」与「删除」）：样式由基元给，这里只管它们在一行里的位置
+   （贴着卡片、垂直居中）。 */
+.report-rail__list .report-rail__open,
+.report-rail__list .report-rail__delete {
+  flex: 0 0 auto;
+  align-self: center;
+}
+
+/* 行内那句小字（「引自谁」）：带上父级选择器——下面那条
+   `.report-rail__row > span` 比单类更特异，不这么写它会被拉到与时间那行同一号。 */
+.report-rail__row > span.report-rail__list-reference {
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+/* 两个"这一格读失败了"的块共用一份样式：详情那一格以前整条分支够不着，
+   所以从来没人给它写过规则。 */
+.report-rail__delete-error,
+.report-rail__detail-error {
+  @apply type-body-xs;
+  margin: 0;
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--destructive-border);
+  border-radius: var(--radius-card);
+  background: var(--destructive-subtle);
+  color: var(--destructive-text);
+}
+
+/* 正文那一族的排版随正文一起搬去整页了：`__detail-head` / `__thesis` /
+   `__facts` / `__reference*` / `__data-gap` / `__context*` 全在 `report-page.css`。
+   这里只留栏内还在用的那些块。 */
+
+/* 列表项第三行：这一份承接的是谁。查不到被引用那份时只说"更早的一份"。
+   字号由上面那条带父级的规则给（`type-label-sm`）——单写这一个类会被 `.report-rail__row > span`
+   的特异度压过，渲染成与时间戳同一号。 */
+
+/* 「加载更早的」：宽度随内容，居中一行（列表是单列纵向，这一枚是它下面的动作）。 */
+.report-rail__more {
+  justify-self: center;
+}
+
+.workspace-research-dock .analysis-workbench {
+  display: grid;
+  margin-top: 0;
+  border-top: 0;
+  gap: var(--space-14);
+  padding: var(--space-16);
+}
+
+.workspace-research-dock .analysis-workbench__head {
+  padding: 0 0 var(--space-10);
+  align-items: center;
+  min-height: var(--control-height-dense);
+  gap: var(--space-10);
+  border-bottom: 1px solid var(--surface-border);
+}
+
+.analysis-workbench__head-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  width: 100%;
+  gap: var(--space-10);
+}
+
+.workspace-research-dock .analysis-workbench__head h3 {
+  color: var(--text);
+}
+
+.analysis-workbench__status {
+  @apply type-body-xs;
+  color: var(--text-3);
+}
+
+.workspace-research-dock .analysis-toolbar__group {
+  display: grid;
+  gap: var(--space-10);
+  padding: var(--space-14);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-page);
+}
+
+.analysis-toolbar__section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-10);
+  min-width: 0;
+}
+
+.analysis-support-row__actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.analysis-support-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: 48px;
+}
+
+.analysis-support-row + .analysis-support-row {
+  padding-top: var(--space-10);
+  border-top: 1px solid var(--surface-border);
+}
+
+.analysis-support-row__copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.analysis-support-row__label {
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+.analysis-support-row__value {
+  @apply type-label-md;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 引用报告没读到：这一行就在"本次参考的历史报告"旁边，出路（重试 / 更换）也在这行里。 */
+.analysis-support-row__error {
+  @apply type-label-sm;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-6);
+  color: var(--destructive-text);
+}
+
+.workspace-research-dock .analysis-toolbar__footer {
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--surface-border);
+  /* 粘在面板底部：分析进度行出现时不再把「开始分析」这一行推走。
+     底色必须与 dock 一致（--surface-content），否则滚动内容会从按钮行下面透出来。 */
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--surface-content);
+}
+
+/* 无交易对时的页签空态：面板吃满 dock 高度，内容从页签下开始排——它是列表的空态，
+   不是页面中央的一句孤零零的话。复合选择器压过报告页签的 flex 基规则。 */
+.workspace-research-dock__panel.workspace-research-dock__panel--empty {
+  display: grid;
+  min-height: 100%;
+  align-content: start;
+}
+
+.workspace-research-empty {
+  padding: var(--space-16);
+  text-align: center;
+  color: var(--text-3);
+}
+
+.workspace-research-empty__icon {
+  width: 40px;
+  height: 40px;
+  margin: 0 auto var(--space-8);
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-tool);
+  background: var(--surface-row);
+  color: var(--text-3);
+}
+
+.workspace-research-empty h3 {
+  @apply type-title-lg;
+  margin: 0;
+  color: var(--text);
+}
+
+.workspace-research-empty p {
+  @apply type-body-md;
+  margin-top: var(--space-4);
+  color: var(--text-3);
+}
+
+.workspace-research-empty .workspace-research-empty__hint {
+  @apply type-label-sm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  margin-top: var(--space-8);
+  color: var(--text-3);
+}

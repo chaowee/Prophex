@@ -1,0 +1,234 @@
+.symbol-list {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--space-10) 0 var(--space-18);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+}
+
+.settings-menu {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--space-28) var(--space-2) var(--space-12);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+}
+
+/* 空态与侧栏运行提示走事件行语法：无卡片外框、无底色填充。 */
+.sidebar-empty {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-2) var(--space-2) 0;
+  display: grid;
+  gap: var(--space-4);
+}
+
+.sidebar-empty strong {
+  @apply type-title-sm;
+  color: var(--text);
+}
+
+.sidebar-empty span {
+  @apply type-body-2xs;
+  color: var(--text-3);
+}
+
+.sidebar__runtime .sidebar-empty {
+  justify-items: center;
+  text-align: center;
+}
+
+/* 行/卡族共用配方：自选交易对卡、设置菜单项、报告列表行与基元 interactive-row。 */
+.symbol-card,
+.settings-menu__item,
+.report-rail__row,
+.interactive-row {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: var(--radius-row);
+  background: transparent;
+  padding: var(--space-12) var(--space-14);
+  text-align: left;
+  color: var(--text);
+  transition:
+    color var(--motion-duration-hover) var(--motion-easing-hover),
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    border-color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.interactive-row__copy {
+  min-width: 0;
+}
+
+.symbol-card:hover,
+.settings-menu__item:hover,
+.report-rail__row:hover {
+  background: var(--ink-hover);
+}
+
+/* 行/卡族选中态：透明底 + 墨色叠加、无边框。 */
+.symbol-card.is-active,
+.symbol-card.is-active:hover,
+.settings-menu__item.is-active,
+.settings-menu__item.is-active:hover,
+.report-rail__row.is-selected,
+.report-rail__row.is-selected:hover {
+  background: var(--ink-active);
+  border-color: transparent;
+}
+
+.settings-menu__item strong {
+  @apply type-title-sm;
+  color: var(--text);
+}
+
+.symbol-card__main {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0 var(--space-24) 0 0;
+  text-align: left;
+  display: grid;
+  gap: var(--space-8);
+}
+
+/* 移除键常态隐藏且关闭点击热区；悬停、键盘聚焦或选中时显露，触屏设备常驻可见。 */
+.symbol-card__remove {
+  position: absolute;
+  top: 50%;
+  right: var(--space-10);
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-overlay-subtle);
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--motion-duration-hover) var(--motion-easing-hover),
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.symbol-card:hover .symbol-card__remove,
+.symbol-card:focus-within .symbol-card__remove,
+.symbol-card.is-active .symbol-card__remove {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.symbol-card__remove:hover {
+  background: var(--ink-hover);
+  color: var(--text);
+}
+
+@media (hover: none) {
+  .symbol-card__remove {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.symbol-card.is-reorderable .symbol-card__main {
+  cursor: grab;
+}
+
+.symbol-card.is-dragging {
+  opacity: 0.5;
+}
+
+.symbol-card.is-dragging .symbol-card__main {
+  cursor: grabbing;
+}
+
+.symbol-card.is-drop-before::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--space-10);
+  right: var(--space-10);
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  pointer-events: none;
+}
+
+.symbol-card.is-drop-after::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: var(--space-10);
+  right: var(--space-10);
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  pointer-events: none;
+}
+
+.symbol-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: var(--space-28);
+}
+
+.symbol-card__name {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  font-family: var(--font-sans);
+  letter-spacing: 0;
+  @apply type-label-md;
+  color: var(--text);
+}
+
+.symbol-card__alert-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  flex: none;
+}
+
+.symbol-card__alert-dot--armed {
+  background: var(--text-3);
+}
+
+.symbol-card__alert-dot--triggered {
+  background: var(--warn);
+}
+
+.symbol-card__market {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-10);
+  margin-top: 1px;
+}
+
+.symbol-card__price {
+  @apply type-data-md;
+  color: var(--text);
+}
+
+.symbol-card__change {
+  @apply type-data-xs;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.symbol-card__summary {
+  @apply type-body-xs;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

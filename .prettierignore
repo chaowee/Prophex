@@ -1,0 +1,42 @@
+# Prettier 排除清单
+# 说明：format / format:check 已经从 glob 层面限定到源码范围（见根 package.json），
+# 本文件是第二道防线——防止将来有人用 `prettier --check .` 时误伤下列内容。
+
+# --- 生成文件（硬性要求）---
+# apps/web/src/styles/tokens.css 由 apps/web/scripts/generate-tokens.mjs 生成，
+# 且 prebuild 里的 `generate-tokens.mjs --check` 做逐字节比较。
+# Prettier 会把 rgba(...0.10) 归一化为 rgba(...0.1)，格式化该文件必然使 --check 失败。
+apps/web/src/styles/tokens.css
+
+# 人工维护的设计令牌数据源（生成器输入，非代码；无门禁反向校验）
+apps/web/src/ui/tokens/design-tokens.json
+
+# --- 构建产物 ---
+apps/web/dist
+*.tsbuildinfo
+
+# --- 依赖与第三方运行时（vendor 随仓库分发，保证构建可复现）---
+node_modules
+vendor
+.pnpm-store
+
+# --- 运行态与缓存 ---
+.runtime
+.tmp
+.ruff_cache
+.mypy_cache
+__pycache__
+# ZCode 的 ESLint JSON 产物（工具生成，不是源码；每次 lint 可能重写）
+apps/web/.zcode-lint.json
+
+# --- 机器管理的台账与锁文件 ---
+pnpm-lock.yaml
+
+# --- Python 后端（Prettier 无 Python 解析器；其 JSON 亦不属前端格式范围）---
+apps/gateway
+
+# --- 文档与非源码目录（docs 与所有 .md 不经 Prettier）---
+docs
+*.md
+备用-不清理
+.agents

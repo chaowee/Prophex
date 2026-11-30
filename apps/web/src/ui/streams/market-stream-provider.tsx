@@ -1,0 +1,28 @@
+import { useMemo, type ReactNode } from "react";
+
+import type { PriceAlertItem } from "@/ui/lib/alerts-client";
+import { MarketStreamContext } from "./market-stream-context";
+import { useMarketStreamTransport, type MarketQuoteUpdate } from "./use-market-stream-transport";
+
+interface MarketStreamProviderProps {
+  children: ReactNode;
+  onQuotes: (events: MarketQuoteUpdate[]) => void;
+  watchlistSymbols: string[];
+  onAlertTriggered?: (alert: PriceAlertItem) => void;
+}
+
+/** Owns the one browser-to-Gateway stream for sidebar and active chart data. */
+export function MarketStreamProvider({
+  children,
+  onQuotes,
+  watchlistSymbols,
+  onAlertTriggered,
+}: MarketStreamProviderProps) {
+  const { status, subscribeChart, resubscribe } = useMarketStreamTransport(
+    onQuotes,
+    watchlistSymbols,
+    onAlertTriggered,
+  );
+  const value = useMemo(() => ({ status, subscribeChart, resubscribe }), [status, subscribeChart, resubscribe]);
+  return <MarketStreamContext.Provider value={value}>{children}</MarketStreamContext.Provider>;
+}

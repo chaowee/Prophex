@@ -1,0 +1,140 @@
+/* 中栏离线/无交易对：白卡、顶部状态条、卡内空态。
+   正常图表态不加 `--empty`——工具条 + 图表仍是两张白卡，10px 灰缝是既有的层级语言。 */
+
+.workspace-canvas.workspace-canvas--empty {
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-content);
+}
+
+/* 有状态条时：状态条吃自身高度，body 吃剩余高度。 */
+.workspace-canvas.workspace-canvas--empty.workspace-canvas--with-status {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+/* 状态条是工具的替身：横向铺满、底部发丝线，和正常态工具条同一节奏。
+   诊断多行时自然增高；下方 body 用 minmax(0,1fr) 吃掉剩余高度。 */
+.workspace-canvas__status-bar {
+  min-height: 64px;
+  display: grid;
+  align-content: center;
+  padding: var(--space-12) var(--space-24);
+  border-bottom: 1px solid var(--surface-border);
+}
+
+/* 卡内空态：白卡是唯一表面，内容居中；状态条已经说“发生了什么”，这里只说“现在能做什么”。 */
+.workspace-canvas__body {
+  min-height: 0;
+  display: grid;
+  place-content: center;
+  padding: var(--space-24);
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+.workspace-empty-body {
+  width: min(100%, 480px);
+  display: grid;
+  justify-items: center;
+  gap: var(--space-8);
+  text-align: center;
+}
+
+.workspace-empty-body__icon {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-tool);
+  background: var(--surface-row);
+  color: var(--text-3);
+}
+
+.workspace-empty-body__context {
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+.workspace-empty-body__title {
+  @apply type-page-title;
+  margin: 0;
+  color: var(--text);
+}
+
+.workspace-empty-body__detail {
+  @apply type-body-md;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.workspace-empty-body__meta {
+  @apply type-body-2xs;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.workspace-empty-body__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-8);
+  margin-top: var(--space-4);
+}
+
+/* 状态块本身不是浮卡：中栏白卡是唯一表面，状态内容只是状态条里的一段读数。 */
+.workspace-offline-panel {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-12);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.workspace-offline-panel__icon {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-tool);
+  background: var(--surface-row);
+  color: var(--text-2);
+}
+
+.workspace-offline-panel__copy {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.workspace-offline-panel__eyebrow {
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+.workspace-offline-panel__title {
+  margin: 0;
+  color: var(--text);
+}
+
+.workspace-offline-panel__copy p {
+  margin: 0;
+  @apply type-body-xs;
+  color: var(--text-3);
+}
+
+/* 诊断原文：比处置建议更次要，但仍然可读（它是"数据源坏了"与"探测超时"的唯一区分）。
+   语气靠**弱一档的颜色**表达，不靠换字体族：这行是中文夹着 `VPN/CLASH` 这样的拉丁词，用等宽会让
+   同一个词性的洋文在相邻两行里换脸（上一行的 `Binance` 是无衬线）。等宽只留给纯数字
+   （`__price` / `__change` / 报价 / debug 表格）。
+   选择器带父级是为了赢过上面那条 `.workspace-offline-panel__copy p`——权重差一档时 `--text-4`
+   会被它的 `--text-3` 静默压住（实测就一直没生效）。 */
+.workspace-offline-panel__copy .workspace-offline-panel__cause {
+  margin-top: var(--space-2);
+  color: var(--text-4);
+}

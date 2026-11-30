@@ -1,0 +1,562 @@
+/* 报告整页（买方战术作战单 1260px 三层架构）：
+ * 1. 顶部双联决断与执行票据（`.report-page__hero`）
+ * 2. 中部单张连续备忘录底纸 + 右侧空间价位尺与客观读数（`.report-page__body`）
+ * 3. 底部全宽折叠溯源与审计抽屉（`.report-page__details`）
+ */
+
+.report-page {
+  display: grid;
+  align-content: start;
+  gap: var(--space-16);
+  width: 100%;
+  max-width: 1260px;
+  min-width: 0;
+  box-sizing: border-box;
+  margin-inline: auto;
+  padding: var(--space-18);
+  overflow-x: hidden;
+}
+
+.report-page__meta {
+  @apply type-label-sm;
+  margin-top: var(--space-4);
+  color: var(--text-3);
+}
+
+.report-page__status {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-8);
+  color: var(--text-3);
+}
+
+.report-page__partial-reason {
+  @apply type-body-xs;
+  margin-top: var(--space-4);
+  max-width: 46em;
+  color: var(--text-3);
+}
+
+.report-page .page-head {
+  padding-bottom: var(--space-12);
+}
+
+.report-page__degraded {
+  @apply type-body-xs;
+  margin-top: var(--space-4);
+  max-width: 46em;
+  padding: var(--space-6) var(--space-10);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-tag);
+  background: var(--surface-subtle);
+  color: var(--warning-text);
+}
+
+/* 第一层：顶部双联决断与战术执行票据（紧凑对称排版，消除中部断层留白）。 */
+.report-page__hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(380px, 0.88fr);
+  gap: var(--space-20);
+  align-items: start;
+  min-width: 0;
+}
+
+.report-page__hero--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.report-page__hero-verdict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-width: 0;
+}
+
+.report-page__hero-ticket {
+  align-content: start;
+  min-width: 0;
+}
+
+.report-page__hero-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-10);
+}
+
+.report-page__hero-head h3 {
+  @apply type-title-lg;
+  margin: 0;
+  color: var(--text);
+}
+
+/* 第二层：左栏连续四章备忘录 + 右侧空间价位尺与客观读数。 */
+.report-page__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: var(--space-20);
+  align-items: start;
+  min-width: 0;
+}
+
+.report-page__main {
+  display: grid;
+  align-content: start;
+  gap: var(--space-20);
+  min-width: 0;
+}
+
+.report-page__data {
+  display: grid;
+  gap: var(--space-14);
+  align-content: start;
+  min-width: 0;
+}
+
+@media (max-width: 1080px) {
+  .report-page__hero,
+  .report-page__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.report-page__rail-card {
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+  padding: var(--space-14);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-page);
+}
+
+.report-page__rail-card h4 {
+  @apply type-title-sm;
+  margin: 0;
+  color: var(--text);
+}
+
+.report-page__rail-group {
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.report-page__rail-group h5 {
+  margin: 0;
+  @apply type-title-sm;
+  color: var(--text-2);
+}
+
+.report-page__rail-group--divided {
+  padding-top: var(--space-10);
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.report-page summary {
+  min-height: var(--control-height-dense);
+  padding-block: var(--space-4);
+}
+
+.report-page summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* 标签↔值契约对：标签淡、值深、值靠右，数值使用 tabular-nums。 */
+.report-page__level-rows {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.report-page__level-rows > div {
+  display: grid;
+  grid-template-columns: minmax(72px, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.report-page__level-rows dt {
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-page__level-rows dd {
+  margin: 0;
+  @apply type-data-md;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.report-page__level-caption {
+  margin: var(--space-4) 0 0;
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-page__readings {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-page__readings li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px minmax(96px, max-content);
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.report-page__reading-name {
+  @apply type-body-md;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.report-page__reading-value {
+  @apply type-data-md;
+  color: var(--text);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.report-page__readings .report-rail__signal-meter-label {
+  @apply type-body-md;
+  font-weight: var(--weight-regular);
+}
+
+.report-page__quality-summary {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.report-page__quality-summary strong {
+  @apply type-data-md;
+  color: var(--text);
+}
+
+.report-page__quality-label {
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-page__card {
+  display: grid;
+  gap: var(--space-10);
+  min-width: 0;
+  padding: var(--space-16);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-page);
+}
+
+.report-page__gap {
+  @apply type-body-md;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.report-page__note {
+  @apply type-body-md;
+  margin: 0;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.report-page__details .report-page__note {
+  @apply type-body-xs;
+  color: var(--text-3);
+}
+
+/* 顶部决断卡内联的实盘核验底条。 */
+.report-outcome-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-6) var(--space-10);
+  padding-top: var(--space-10);
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.report-outcome-inline__label {
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-outcome-inline__status {
+  @apply type-data-md;
+  color: var(--text);
+}
+
+.report-outcome-inline__meta {
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-outcome-block {
+  display: grid;
+  gap: var(--space-8);
+}
+
+/* 质量评估明细。 */
+.report-quality {
+  display: grid;
+  gap: var(--space-10);
+  padding: var(--space-12);
+  border: 1px solid var(--surface-border-faint);
+  border-radius: var(--radius-card);
+  background: var(--surface-page);
+}
+
+.report-quality__issues {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-quality__issues li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-6);
+  padding: var(--space-6) var(--space-8);
+  border-radius: var(--radius-row);
+  background: var(--surface-subtle);
+  @apply type-body-xs;
+  color: var(--text-2);
+}
+
+.report-quality__severity {
+  @apply type-label-sm;
+  padding: 0 var(--space-6);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-tool);
+  color: var(--text-3);
+}
+
+.report-quality__severity--error {
+  border-color: var(--destructive-border);
+  color: var(--destructive-text);
+}
+
+.report-quality__location {
+  @apply type-label-sm;
+  color: var(--text-3);
+  font-style: normal;
+}
+
+.report-rail__detail-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.report-rail__detail-head h4 {
+  @apply type-title-sm;
+  color: var(--text);
+}
+
+.report-rail__thesis {
+  @apply type-reading;
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* 分析结论事实条（与 gate-contract-typography 契约保持一致）。 */
+.report-rail__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-6) var(--space-14);
+}
+
+.report-rail__facts > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-6);
+}
+
+.report-rail__facts > div + div::before {
+  content: "·";
+  color: var(--text-3);
+}
+
+.report-rail__facts dt {
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-rail__facts dd {
+  margin: 0;
+  @apply type-data-md;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.report-rail__reference {
+  padding-top: var(--space-10);
+  border-top: 1px solid var(--surface-border-faint);
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-rail__reference-text {
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-rail__reference-link {
+  @apply type-body-md;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-brand);
+  text-align: left;
+  cursor: pointer;
+}
+
+.report-rail__reference-link:hover {
+  text-decoration: underline;
+}
+
+.report-rail__reference-note {
+  @apply type-body-md;
+}
+
+/* 单张连续四章备忘录底纸：章间仅用 1px 底噪分割线，消除多层盒套盒。 */
+.report-narrative {
+  gap: var(--space-18);
+}
+
+.report-narrative__chapter {
+  display: grid;
+  gap: var(--space-10);
+  min-width: 0;
+}
+
+.report-narrative__chapter + .report-narrative__chapter {
+  padding-top: var(--space-18);
+  border-top: 1px solid var(--surface-border);
+}
+
+.report-narrative__chapter-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+}
+
+.report-narrative__chapter-index {
+  @apply type-data-md;
+  font-weight: var(--weight-medium);
+  color: var(--text-4);
+}
+
+.report-narrative__chapter-head h3 {
+  @apply type-title-lg;
+  margin: 0;
+  color: var(--text);
+}
+
+.report-narrative__points {
+  display: grid;
+  gap: var(--space-10);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-narrative__points li {
+  position: relative;
+  padding-left: var(--space-14);
+  @apply type-body-md;
+  line-height: var(--leading-relaxed);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.report-narrative__points li::before {
+  content: "·";
+  position: absolute;
+  left: var(--space-4);
+  color: var(--text-3);
+}
+
+.report-narrative__points .report-narrative__uncovered {
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-narrative__footnote {
+  display: grid;
+  gap: var(--space-8);
+  padding-left: var(--space-14);
+  padding-top: var(--space-10);
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+/* 第三层：底部全宽折叠审计抽屉。 */
+.report-page__details-body {
+  display: grid;
+  gap: var(--space-14);
+  margin-top: var(--space-12);
+}
+
+.report-page__details-body > * + * {
+  border-top: 1px solid var(--surface-border-faint);
+  padding-top: var(--space-14);
+}
+
+.report-input-provenance {
+  display: grid;
+  gap: var(--space-10);
+}
+
+.report-input-provenance h5 {
+  @apply type-label-sm;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.report-input-provenance p {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--text-2);
+}
+
+@media print {
+  body {
+    overflow-y: visible;
+    background: var(--surface-page);
+  }
+
+  .page-head .page-head__actions,
+  .report-plan-block__actions {
+    display: none;
+  }
+
+  .report-page {
+    max-width: none;
+    padding: 0;
+  }
+
+  .report-page__hero,
+  .report-page__body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-16);
+  }
+
+  .report-narrative__chapter,
+  .report-page__rail-card,
+  .report-page__card {
+    break-inside: avoid;
+  }
+}

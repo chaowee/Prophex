@@ -1,0 +1,64 @@
+import { useEffect, useRef } from "react";
+
+import { notifyDesktopIfPermitted, playAlertChime } from "@/ui/lib/alert-sound";
+import { loadPriceAlerts, subscribeLiveAlertTriggered } from "@/ui/lib/alerts-client";
+import { useT } from "@/ui/lib/i18n/ui-language";
+import { createLogger } from "@/ui/lib/logger";
+import { useNotify } from "@/ui/notifications/notification-contract";
+
+const log = createLogger("alert-bridge");
+
+/**
+ * 本机触价提醒通知桥：
+ * - 网关就绪后拉取一次提醒快照，若存在停机期间越界的未读提醒（`triggered_offline`），如实弹出一次汇总提示；
+ * - 实时流收到 `alert_triggered` 帧时，同步播双音提示音、可选桌面通知与应用内通知横幅。
+ */
+export function AlertNotificationBridge({ gatewayConnected }: { gatewayConnected: boolean | null }) {
+  const t = useT();
+  const notifications = useNotify();
+  const offlineReportedRef = useRef(false);
+
+  useEffect(() => {
+    if (!gatewayConnected) return;
+    let cancelled = false;
+    void loadPriceAlerts()
+      .then((items) => {
+        if (cancelled || offlineReportedRef.current) return;
+        const offlineItems = items.filter((item) => item.status === "triggered_offline" && !item.acknowledged);
+        if (offlineItems.length > 0) {
+          offlineReportedRef.current = true;
+          notifications.success(
+            t("离线期间已有 {count} 条触价提醒越界，请在画布「提醒」浮层查看。", { count: offlineItems.length }),
+            { key: "alerts-offline-summary", dismissAfterMs: 8_000 },
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          log.debug("Initial price alerts bootstrap skipped", { error: String(error) });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [gatewayConnected, notifications, t]);
+
+  useEffect(() => {
+    return subscribeLiveAlertTriggered((alert) => {
+      const priceText = alert.triggered_price ?? alert.price_low;
+      const body = t("触价提醒：{symbol} · {label}（{price}）", {
+        symbol: alert.symbol,
+        label: alert.label,
+        price: priceText,
+      });
+      playAlertChime();
+      notifyDesktopIfPermitted("Prophex", body);
+      notifications.success(body, {
+        key: `price-alert-${alert.alert_id}`,
+        dismissAfterMs: 8_000,
+      });
+    });
+  }, [notifications, t]);
+
+  return null;
+}

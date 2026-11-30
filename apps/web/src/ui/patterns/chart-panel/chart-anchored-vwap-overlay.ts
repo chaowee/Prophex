@@ -1,0 +1,151 @@
+import { registerOverlay, type Chart, type KLineData } from "klinecharts";
+
+import { interactiveLineFigures } from "./chart-line-overlays";
+import { figureStyles, noteFigure, type Bounding, type Point } from "./chart-overlay-figure";
+import { TOOL_META } from "./chart-tool-meta";
+import { parseTimeframeMs } from "./chart-utils";
+
+export interface AnchoredVwapPoint {
+  timestamp: number;
+  vwap: number;
+  upper: number;
+  lower: number;
+}
+
+function periodMsFromChart(chart?: Pick<Chart, "getPeriod">): number | null {
+  if (!chart || typeof chart.getPeriod !== "function") return null;
+  const period = chart.getPeriod();
+  if (!period) return null;
+  const unitMap: Record<string, string> = { minute: "m", hour: "h", day: "d", week: "w" };
+  const suffix = unitMap[period.type];
+  return suffix ? parseTimeframeMs(`${period.span}${suffix}`) : null;
+}
+
+/**
+ * 定位锚点时间戳对应的起始 K 线下标（与后端 `Bars.index_for` 同口径）：
+ * - 早于已加载窗口首根时返回 -1（缺中间成交量，不从首根伪造曲线）；
+ * - 晚于末根收盘边界时返回 -1（未来锚点无已成形 K 线）。
+ */
+export function locateAnchoredVwapStartIndex(
+  bars: ReadonlyArray<KLineData>,
+  anchorTimestamp: number,
+  periodMs: number | null = null,
+): number {
+  if (!bars.length || !Number.isFinite(anchorTimestamp)) return -1;
+  const firstTs = bars[0]!.timestamp;
+  const lastTs = bars[bars.length - 1]!.timestamp;
+  if (anchorTimestamp < firstTs) return -1;
+  if (periodMs !== null && periodMs > 0 && anchorTimestamp >= lastTs + periodMs) return -1;
+  if (periodMs === null && bars.length >= 2) {
+    const inferred = bars[bars.length - 1]!.timestamp - bars[bars.length - 2]!.timestamp;
+    if (inferred > 0 && anchorTimestamp >= lastTs + inferred) return -1;
+  }
+  let lo = 0;
+  let hi = bars.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (bars[mid]!.timestamp <= anchorTimestamp) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+
+/**
+ * 从锚点所在 K 线起向右逐根累计典型价成交量加权均价 `∑(TP × V) / ∑V` 及 1σ 包络。
+ * 零成交量前缀不造假值，待累计成交量大于 0 后开始产出。
+ */
+export function computeAnchoredVwapSeries(
+  bars: ReadonlyArray<KLineData>,
+  anchorTimestamp: number,
+  periodMs: number | null = null,
+): AnchoredVwapPoint[] {
+  const startIndex = locateAnchoredVwapStartIndex(bars, anchorTimestamp, periodMs);
+  if (startIndex < 0) return [];
+  const series: AnchoredVwapPoint[] = [];
+  let cumPv = 0;
+  let cumPv2 = 0;
+  let cumV = 0;
+  for (let i = startIndex; i < bars.length; i += 1) {
+    const bar = bars[i]!;
+    const tp = (bar.high + bar.low + bar.close) / 3;
+    const vol = typeof bar.volume === "number" && Number.isFinite(bar.volume) && bar.volume > 0 ? bar.volume : 0;
+    cumPv += tp * vol;
+    cumPv2 += tp * tp * vol;
+    cumV += vol;
+    if (cumV <= 0) continue;
+    const vwap = cumPv / cumV;
+    const variance = Math.max(0, cumPv2 / cumV - vwap * vwap);
+    const std = Math.sqrt(variance);
+    series.push({
+      timestamp: bar.timestamp,
+      vwap,
+      upper: vwap + std,
+      lower: vwap - std,
+    });
+  }
+  return series;
+}
+
+export function projectAnchoredVwapPixels(
+  chart: Pick<Chart, "getDataList" | "convertToPixel"> & Partial<Pick<Chart, "getPeriod" | "getVisibleRange">>,
+  anchorTimestamp: number | undefined,
+): Point[] {
+  if (typeof anchorTimestamp !== "number" || !Number.isFinite(anchorTimestamp)) return [];
+  const bars = typeof chart.getDataList === "function" ? chart.getDataList() : [];
+  if (!bars.length) return [];
+  const periodMs =
+    typeof chart.getPeriod === "function" ? periodMsFromChart({ getPeriod: () => chart.getPeriod!() }) : null;
+  const series = computeAnchoredVwapSeries(bars, anchorTimestamp, periodMs);
+  if (!series.length) return [];
+
+  let slice = series;
+  if (typeof chart.getVisibleRange === "function") {
+    const visible = chart.getVisibleRange();
+    if (visible && Number.isFinite(visible.from) && Number.isFinite(visible.to)) {
+      const fromTs = bars[Math.max(0, visible.from - 1)]?.timestamp ?? Number.NEGATIVE_INFINITY;
+      const toTs = bars[Math.min(bars.length - 1, visible.to + 1)]?.timestamp ?? Number.POSITIVE_INFINITY;
+      slice = series.filter((item) => item.timestamp >= fromTs && item.timestamp <= toTs);
+    }
+  }
+  if (!slice.length) return [];
+
+  const converted = chart.convertToPixel(slice.map((item) => ({ timestamp: item.timestamp, value: item.vwap })));
+  const rawList = Array.isArray(converted) ? converted : [converted];
+  return rawList.flatMap((pt) =>
+    pt && typeof pt.x === "number" && typeof pt.y === "number" && Number.isFinite(pt.x) && Number.isFinite(pt.y)
+      ? [{ x: pt.x, y: pt.y }]
+      : [],
+  );
+}
+
+export function registerAnchoredVwapOverlay(): void {
+  registerOverlay({
+    name: TOOL_META.anchored_vwap.overlayName,
+    totalStep: TOOL_META.anchored_vwap.requiredAnchors + 1,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ chart, bounding, coordinates, overlay }) => {
+      const anchorPoint = coordinates[0];
+      if (!anchorPoint) return [];
+      const styles = figureStyles(overlay);
+      const anchorTs = overlay.points[0]?.timestamp;
+      const curve = projectAnchoredVwapPixels(chart, anchorTs);
+      if (curve.length >= 2) {
+        return [
+          ...interactiveLineFigures(curve, styles),
+          ...noteFigure([curve[curve.length - 1]!], overlay, bounding as Bounding),
+        ];
+      }
+      if (curve.length === 1) {
+        const single = curve[0]!;
+        const stub: Point[] = [
+          { x: single.x - 4, y: single.y },
+          { x: single.x + 4, y: single.y },
+        ];
+        return [...interactiveLineFigures(stub, styles), ...noteFigure([single], overlay, bounding as Bounding)];
+      }
+      return noteFigure([anchorPoint], overlay, bounding as Bounding);
+    },
+  });
+}

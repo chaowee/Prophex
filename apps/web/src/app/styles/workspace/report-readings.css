@@ -1,0 +1,555 @@
+/* 报告页读数语法：情绪图表与状态、授权漏斗、方案评级、关键价位、质量分。 */
+
+.report-background {
+  display: grid;
+  gap: var(--space-14);
+  padding-top: var(--space-10);
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.report-background__group {
+  display: grid;
+  align-content: start;
+  gap: var(--space-6);
+}
+
+.report-background__group h4 {
+  margin: 0;
+  @apply type-title-sm;
+  color: var(--text);
+}
+
+/* 状态网格：4 项单行四格，满 5–6 项自动切换对称 3×2 网格，避免次行孤悬两格。 */
+.report-background__states {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-8);
+  margin: 0;
+}
+
+.report-background__states--six {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 640px) {
+  .report-background__states,
+  .report-background__states--six {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.report-background__states > div {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.report-background__states dt {
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-background__states dd {
+  margin: 0;
+  @apply type-body-md;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.report-background__row--risk dd {
+  color: var(--warning-text);
+}
+
+.report-background__note {
+  margin: 0;
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-background__note--warn {
+  color: var(--warning-text);
+}
+
+/* 情绪读数图表：五行固定顺序；SVG 只画轨道，数值仍由旁边的文本承担。 */
+.report-sentiment__rows {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-sentiment__row {
+  display: grid;
+  grid-template-columns: minmax(88px, max-content) minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.report-sentiment__label {
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-sentiment__track {
+  display: block;
+  width: 100%;
+  height: 6px;
+  overflow: visible;
+}
+
+.report-sentiment__track-base {
+  fill: var(--surface-border-faint);
+}
+
+.report-sentiment__band {
+  fill: var(--surface-border);
+}
+
+.report-sentiment__center {
+  fill: var(--text-3);
+}
+
+.report-sentiment__marker {
+  fill: var(--text-2);
+}
+
+.report-sentiment__marker--outside {
+  fill: var(--warning-text);
+}
+
+.report-sentiment__fill--up {
+  fill: var(--success-text);
+}
+
+.report-sentiment__fill--down {
+  fill: var(--destructive-text);
+}
+
+.report-sentiment__value {
+  display: grid;
+  justify-items: end;
+  gap: var(--space-2);
+  text-align: right;
+}
+
+.report-sentiment__value-main {
+  @apply type-data-md;
+  color: var(--text);
+}
+
+.report-sentiment__value-sub {
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-sentiment__legend {
+  margin: 0;
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-input-provenance__table {
+  width: 100%;
+  border-collapse: collapse;
+  @apply type-label-sm;
+}
+
+.report-input-provenance__table th {
+  padding: var(--space-4) var(--space-6);
+  border-bottom: 1px solid var(--surface-border-faint);
+  text-align: left;
+  vertical-align: top;
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.report-input-provenance__table td {
+  padding: var(--space-4) var(--space-6);
+  border-bottom: 1px solid var(--surface-border-faint);
+  text-align: left;
+  vertical-align: top;
+  color: var(--text-2);
+}
+
+/* 注入块的受众摘要：报告里只写一次，不逐块重复。 */
+p.report-input-provenance__audience {
+  @apply type-body-2xs;
+  color: var(--text-3);
+}
+
+.report-input-provenance__blocks,
+.report-input-provenance__degradations {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-input-provenance__blocks li {
+  display: grid;
+  gap: var(--space-2);
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--surface-border-faint);
+}
+
+.report-input-provenance__blocks li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.report-input-provenance__blocks strong {
+  @apply type-label-sm;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.report-input-provenance__blocks span {
+  display: block;
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+.report-input-provenance__degradations li {
+  display: grid;
+  gap: var(--space-2);
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--surface-border-faint);
+}
+
+.report-input-provenance__degradations strong {
+  @apply type-label-sm;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.report-input-provenance__degradations span {
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+/* 执行方案：只呈现系统选定的那一张；另一方向只在候选折叠里。 */
+.report-plan-block {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.report-plan-block__selection {
+  margin: 0;
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-plan-block__selection strong {
+  @apply type-title-sm;
+  color: var(--text);
+}
+
+.report-plan-block__price {
+  @apply type-data-md;
+  color: var(--text);
+}
+
+.report-plan-block__price--selected {
+  font-weight: var(--weight-semibold);
+}
+
+.report-plan-block__meta {
+  margin-left: var(--space-6);
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-plan-block__watch {
+  @apply type-body-md;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.report-plan-block__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  padding-top: var(--space-2);
+}
+
+.report-plan-block__target-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+}
+
+.report-plan-block__target-table th,
+.report-plan-block__target-table td {
+  padding: var(--space-4) var(--space-4);
+  border-bottom: 1px solid var(--surface-border-faint);
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.report-plan-block__target-table th:last-child,
+.report-plan-block__target-table td:last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.report-plan-block__target-table thead th {
+  @apply type-label-sm;
+  color: var(--text-3);
+  font-weight: var(--weight-regular);
+}
+
+.report-plan-block__target-table tbody td {
+  @apply type-data-md;
+  color: var(--text);
+}
+
+.report-plan-block__target-table tbody td.report-plan-block__target-source {
+  @apply type-body-xs;
+  color: var(--text-3);
+}
+
+.report-plan-block__target-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* 空间价位尺：按价格从高到低沿连续 1px 纵轴排列，当前价作为全宽基准游标。 */
+.report-price-ladder {
+  display: grid;
+  min-width: 0;
+}
+
+.report-price-ladder__list {
+  position: relative;
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-price-ladder__list::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: var(--space-8);
+  bottom: var(--space-8);
+  width: 1px;
+  background: var(--surface-border);
+  pointer-events: none;
+}
+
+.report-price-ladder__row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 11px minmax(92px, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-8);
+  padding: var(--space-4) 0;
+  min-width: 0;
+}
+
+.report-price-ladder__node {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--text-4);
+  background: var(--surface-page);
+  justify-self: center;
+  align-self: center;
+  z-index: 1;
+}
+
+.report-price-ladder__node--target {
+  border-color: var(--success-text);
+  background: var(--success-text);
+}
+
+.report-price-ladder__node--danger {
+  border-color: var(--destructive-text);
+  background: var(--destructive-text);
+}
+
+.report-price-ladder__node--entry {
+  border-color: var(--text);
+  background: var(--text);
+}
+
+.report-price-ladder__row--anchor {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  margin-block: var(--space-4);
+  padding: var(--space-6) var(--space-8);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-input);
+  background: var(--surface-subtle);
+}
+
+.report-price-ladder__anchor-line {
+  flex: 1 1 12px;
+  height: 1px;
+  background: var(--surface-border-strong);
+}
+
+.report-price-ladder__anchor-badge {
+  @apply type-label-sm;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.report-price-ladder__anchor-price {
+  @apply type-data-md;
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.report-price-ladder__price-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+
+.report-price-ladder__price {
+  @apply type-data-md;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.report-price-ladder__distance {
+  @apply type-data-xs;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.report-price-ladder__tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.report-price-ladder__tag {
+  @apply type-label-sm;
+  padding: 1px var(--space-6);
+  border: 1px solid var(--surface-border-faint);
+  border-radius: var(--radius-tag);
+  background: transparent;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.report-price-ladder__tag--target {
+  border-color: var(--success-border);
+  color: var(--success-text);
+}
+
+.report-price-ladder__tag--danger {
+  border-color: var(--destructive-border);
+  color: var(--destructive-text);
+}
+
+.report-price-ladder__tag--entry {
+  border-color: var(--surface-border-strong);
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.report-price-ladder__hint {
+  @apply type-body-2xs;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+/* 候选菜单是折叠的审计面：默认收起，一行一个候选，展开箭头与全页一致。 */
+.report-plan-block__candidates {
+  border-top: 1px solid var(--surface-border-faint);
+  padding-top: var(--space-10);
+}
+
+.report-plan-block__candidates > .report-fold-summary {
+  @apply type-body-md;
+  color: var(--text-3);
+}
+
+.report-plan-block__candidates ul {
+  display: grid;
+  gap: var(--space-6);
+  margin: var(--space-8) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-plan-block__candidates li {
+  display: grid;
+  gap: 2px;
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--surface-border-faint);
+  @apply type-body-xs;
+  color: var(--text-2);
+}
+
+.report-plan-block__candidates li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/* 多周期读数三列表：周期 / EMA 排列 / 相对主周期；复合括号拆成两格。 */
+.report-page__rail-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.report-page__rail-table th {
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--surface-border-faint);
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.report-page__rail-table thead th {
+  @apply type-body-md;
+  color: var(--text-3);
+  font-weight: var(--weight-regular);
+}
+
+.report-page__rail-table td {
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--surface-border-faint);
+  text-align: left;
+  vertical-align: baseline;
+  @apply type-data-md;
+  color: var(--text);
+}
+
+.report-page__rail-table thead th:first-child,
+.report-page__rail-table td:first-child {
+  width: 48px;
+}
+
+.report-page__rail-table-group th {
+  @apply type-body-md;
+  padding-top: var(--space-8);
+  color: var(--text-2);
+  font-weight: var(--weight-regular);
+}
+
+.report-page__rail-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.report-page__quality-score {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-6);
+}

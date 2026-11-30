@@ -1,0 +1,210 @@
+/* 研究坞「识别」面板样式：严格遵循行/卡族墨色叠加与胶囊族控件规范，零写死色。 */
+
+.workspace-research-dock__panel--recognition {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100%;
+}
+
+.recognition-panel {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  min-height: 100%;
+}
+
+.recognition-panel__header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-10);
+  min-width: 0;
+  padding: var(--space-12) var(--space-14);
+  border-bottom: 1px solid var(--surface-border-faint);
+}
+
+.recognition-panel__meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6) var(--space-8);
+  min-width: 0;
+}
+
+.recognition-panel__basis {
+  @apply type-data-xs;
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+}
+
+.recognition-panel__body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.recognition-panel__filter-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.recognition-panel__categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.recognition-panel__preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6) var(--space-8);
+  min-width: 0;
+  padding-top: var(--space-2);
+}
+
+.recognition-panel__hint {
+  @apply type-body-xs;
+  flex: 1 1 120px;
+  min-width: 0;
+  color: var(--text-3);
+}
+
+.recognition-panel__error {
+  @apply type-body-2xs;
+  margin: var(--space-12) var(--space-14);
+  padding: var(--space-10) var(--space-12);
+  border-radius: var(--radius-row);
+  background: var(--destructive-subtle);
+  color: var(--destructive-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.recognition-panel__empty {
+  flex: 1 1 auto;
+  display: grid;
+  align-content: center;
+  padding: var(--space-16);
+}
+
+.recognition-panel__list {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-10) var(--space-10) var(--space-16);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.recognition-card {
+  border-radius: var(--radius-row);
+  background: transparent;
+  padding: var(--space-10) var(--space-12);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-8);
+  min-width: 0;
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.recognition-card:hover {
+  background: var(--ink-hover);
+}
+
+.recognition-card.is-selected,
+.recognition-card.is-selected:hover {
+  background: var(--ink-active);
+}
+
+.recognition-card__main {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  color: var(--text);
+}
+
+.recognition-card__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.recognition-card__badge {
+  @apply type-label-sm;
+  flex: 0 0 auto;
+  padding: var(--space-2) var(--space-6);
+  border-radius: var(--radius-tag);
+}
+
+.recognition-card__badge--bullish {
+  background: var(--success-subtle);
+  color: var(--success-text);
+}
+
+.recognition-card__badge--bearish {
+  background: var(--destructive-subtle);
+  color: var(--destructive-text);
+}
+
+.recognition-card__badge--neutral {
+  background: var(--accent-brand-soft);
+  color: var(--text-2);
+}
+
+.recognition-card__title {
+  @apply type-title-sm;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.recognition-card__freshness {
+  @apply type-data-xs;
+  flex: 0 0 auto;
+  color: var(--text-3);
+}
+
+.recognition-card__evidence {
+  @apply type-body-2xs;
+  margin: 0;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.recognition-card__confluence {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--warning-text);
+}
+
+.recognition-card__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}

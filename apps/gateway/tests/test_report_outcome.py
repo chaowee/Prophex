@@ -1,0 +1,258 @@
+"""报告选定方案的事后确定性 K 线回放核验（`ReportOutcomeService`）测试。"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+
+from prophex_gateway.models.report_inputs import ReportInputsResponse
+from prophex_gateway.models.reports import (
+    AnalysisReport,
+    ExecutionPlan,
+    ExecutionPlans,
+    PlanMap,
+    PlanMapTarget,
+    ReportListItem,
+    ReportSummary,
+)
+from prophex_gateway.services.chat.tool_report_outcome import read_report_outcome_tool
+from prophex_gateway.services.market_store.time_utils import iso_to_epoch_ms
+from prophex_gateway.services.report.reference_card import build_reference_card
+from prophex_gateway.services.report.report_outcome_service import ReportOutcomeService
+
+_REPORT_TS = datetime(2026, 8, 10, 12, 0, tzinfo=UTC)
+_HOUR_MS = 3_600_000
+
+
+class _FakeKlineReader:
+    def __init__(self, rows: list[dict[str, object]]) -> None:
+        self._rows = rows
+
+    def read_window(
+        self, symbol: str, timeframe: str, start_epoch: int, end_epoch: int
+    ) -> list[dict[str, object]]:
+        out: list[dict[str, object]] = []
+        for row in self._rows:
+            raw_ts = row.get("ts")
+            if isinstance(raw_ts, str):
+                open_ms = iso_to_epoch_ms(raw_ts)
+                if start_epoch <= open_ms <= end_epoch:
+                    out.append(row)
+        return out
+
+
+def _bar(hour_offset: int, open_p: str, high_p: str, low_p: str, close_p: str) -> dict[str, object]:
+    open_ms = int((_REPORT_TS + timedelta(hours=hour_offset)).timestamp() * 1000)
+    return {
+        "ts": datetime.fromtimestamp(open_ms / 1000, tz=UTC).isoformat(),
+        "open": open_p,
+        "high": high_p,
+        "low": low_p,
+        "close": close_p,
+        "volume": "100",
+    }
+
+
+def _make_report(
+    *,
+    direction: Literal["long", "short"] = "long",
+    status: Literal["actionable", "watch_only"] = "actionable",
+    entry_zone: str = "100 - 101",
+    entry_price: str = "100",
+    stop: str = "95",
+    tp1: str = "110",
+    tp2: str | None = "120",
+    created_at: datetime = _REPORT_TS,
+) -> AnalysisReport:
+    targets = [PlanMapTarget(role="tp1", price=tp1, source="range_structure")]
+    if tp2 is not None:
+        targets.append(PlanMapTarget(role="tp2", price=tp2, source="reference_timeframe"))
+    plan = ExecutionPlan(
+        direction=direction,
+        plan_id=f"{direction}_1",
+        setup="range_reversion",
+        entry_zone=entry_zone,
+        entry_price_hint=entry_price,
+        invalidation_level=stop,
+        stop_loss=stop,
+        targets=[t.price for t in targets],
+        selected_target=tp1,
+        rr="2.0",
+        grade="A" if status == "actionable" else "watch",
+        status=status,
+    )
+    plan_map = PlanMap(
+        plan_id=f"{direction}_1",
+        direction=direction,
+        management_timeframe="1h",
+        entry_price=entry_price,
+        stop_loss=stop,
+        targets=targets,
+    )
+    return AnalysisReport(
+        report_id="rpt_outcome_1",
+        task_id="tsk_1",
+        symbol="BTCUSDT",
+        status="completed",
+        created_at=created_at,
+        updated_at=created_at,
+        summary=ReportSummary(
+            direction=direction, confidence="70%", thesis="测试报告", primary_timeframe="1h"
+        ),
+        execution_plans=ExecutionPlans(
+            long_plan=plan if direction == "long" else None,
+            short_plan=plan if direction == "short" else None,
+            selected_direction=direction,
+            selected_plan=plan.plan_id,
+            plan_map=plan_map,
+        ),
+    )
+
+
+def _service(
+    rows: list[dict[str, object]], *, hours_elapsed: int = 10, live: str | None = None
+) -> ReportOutcomeService:
+    now_ms = int((_REPORT_TS + timedelta(hours=hours_elapsed)).timestamp() * 1000)
+    return ReportOutcomeService(
+        _FakeKlineReader(rows),
+        live_price_reader=(lambda _sym: live) if live is not None else None,
+        now_ms=lambda: now_ms,
+    )
+
+
+def test_watch_only_and_no_post_data_report_honestly() -> None:
+    svc = _service([])
+    watch = svc.evaluate(_make_report(status="watch_only"))
+    assert watch.status == "not_applicable"
+    assert watch.note_code == "watch_only_plan"
+
+    no_data = svc.evaluate(_make_report())
+    assert no_data.status == "no_post_data"
+    assert no_data.bars_evaluated == 0
+
+
+def test_mid_bar_report_creation_skips_contaminated_open_candle() -> None:
+    # 报告在 12:20 生成：12:00 那根 K 线包含生成前 20 分钟的影线（low=90），严禁计入事后止损！
+    mid_ts = _REPORT_TS + timedelta(minutes=20)
+    rows = [
+        _bar(0, "104", "105", "90", "103"),  # 12:00..13:00（含生成前历史）
+        _bar(1, "103", "104", "102", "103"),  # 13:00..14:00（干净盘后）
+    ]
+    outcome = _service(rows, hours_elapsed=3).evaluate(_make_report(created_at=mid_ts))
+    assert outcome.status == "awaiting_entry"
+    assert outcome.bars_evaluated == 1
+
+
+def test_awaiting_entered_open_tp1_and_full_target_hit_progression() -> None:
+    awaiting = _service([_bar(0, "104", "106", "102", "105")]).evaluate(_make_report())
+    assert awaiting.status == "awaiting_entry"
+
+    entered_open = _service(
+        [_bar(0, "103", "104", "100.5", "102"), _bar(1, "102", "106", "98", "104")],
+        live="105",
+    ).evaluate(_make_report())
+    assert entered_open.status == "entered_open"
+    assert entered_open.unrealized_r == "1.00"
+    assert entered_open.mfe_r == "1.20"
+    assert entered_open.mae_r == "-0.40"
+
+    tp1_hit = _service(
+        [_bar(0, "102", "103", "100", "101"), _bar(1, "101", "112", "101", "109")],
+        live="108",
+    ).evaluate(_make_report())
+    assert tp1_hit.status == "tp1_hit"
+    assert tp1_hit.tp1_reached is True
+    assert tp1_hit.realized_r == "2.00"
+
+    full_hit = _service(
+        [_bar(0, "102", "103", "100", "101"), _bar(1, "101", "122", "101", "121")],
+    ).evaluate(_make_report())
+    assert full_hit.status == "target_hit"
+    assert full_hit.realized_r == "4.00"
+
+
+def test_pre_entry_invalidation_post_entry_stop_and_missed_entry() -> None:
+    # 未触及 100..101（假定空头入场 100..101 止损 105，价格从 98 不进 100 直接无成交？不对：多头从 97 直接跌破 95）
+    pre_inv = _service([_bar(0, "98", "99", "94", "94.5")]).evaluate(_make_report())
+    assert pre_inv.status == "invalidated"
+    assert pre_inv.invalidation_before_entry is True
+    assert pre_inv.realized_r is None
+    assert pre_inv.note_code == "pre_entry_invalidation"
+
+    post_stop = _service(
+        [_bar(0, "103", "104", "100", "101"), _bar(1, "101", "102", "94", "95")]
+    ).evaluate(_make_report())
+    assert post_stop.status == "invalidated"
+    assert post_stop.invalidation_before_entry is False
+    assert post_stop.realized_r == "-1.00"
+
+    missed = _service([_bar(0, "104", "111", "103", "110")]).evaluate(_make_report())
+    assert missed.status == "missed"
+    assert missed.note_code == "missed_entry_to_tp1"
+
+
+def test_ambiguous_intrabar_cases_never_fabricate_order() -> None:
+    # 1. 入场后同一根 K 线同时打穿止损 95 与第一目标 110
+    stop_and_tp = _service(
+        [_bar(0, "102", "103", "100", "101"), _bar(1, "101", "111", "94", "102")]
+    ).evaluate(_make_report())
+    assert stop_and_tp.status == "ambiguous_intrabar"
+    assert stop_and_tp.note_code == "intrabar_stop_and_target"
+
+    # 2. 未入场时开盘在 105（入场区与 TP1 之间），同根既下探 100 又上摸 111
+    entry_and_tp = _service([_bar(0, "105", "111", "100", "108")]).evaluate(_make_report())
+    assert entry_and_tp.status == "ambiguous_intrabar"
+    assert entry_and_tp.note_code == "intrabar_entry_and_target"
+
+    # 3. 未入场时开盘在 98（止损 95 与入场 100 之间），同根既上触 100.5 又下破 94
+    entry_and_stop = _service([_bar(0, "98", "100.5", "94", "97")]).evaluate(_make_report())
+    assert entry_and_stop.status == "ambiguous_intrabar"
+    assert entry_and_stop.note_code == "intrabar_entry_and_stop"
+
+
+def test_reference_card_and_chat_tool_expose_prior_plan_outcome() -> None:
+    report = _make_report()
+    svc = _service([_bar(0, "102", "103", "100", "101"), _bar(1, "101", "112", "101", "109")])
+    outcome = svc.evaluate(report)
+    card = build_reference_card(report, plan_outcome=outcome)
+
+    assert card.prior_plan_outcome is not None
+    assert card.prior_plan_outcome.status == "tp1_hit"
+    assert card.prior_plan_outcome.realized_r == "2.00"
+    assert "current_price" not in json.dumps(card.model_dump(mode="json"))
+
+    class _FakeReportService:
+        def get(self, report_id: str) -> AnalysisReport:
+            if report_id == report.report_id:
+                return report
+            raise KeyError(report_id)
+
+        def get_inputs(self, report_id: str) -> ReportInputsResponse:  # pragma: no cover
+            raise NotImplementedError
+
+        def list(
+            self,
+            *,
+            limit: int = 20,
+            offset: int = 0,
+            symbol: str | None = None,
+        ) -> tuple[list[ReportListItem], int]:  # pragma: no cover
+            return [], 0
+
+    ok_tool = read_report_outcome_tool(
+        {"report_id": report.report_id},
+        report_service=_FakeReportService(),
+        report_outcome_service=svc,
+    )
+    assert ok_tool.is_error is False
+    parsed = json.loads(ok_tool.content)
+    assert parsed["status"] == "tp1_hit"
+
+    missing_tool = read_report_outcome_tool(
+        {"report_id": "rpt_missing"},
+        report_service=_FakeReportService(),
+        report_outcome_service=svc,
+    )
+    assert missing_tool.is_error is True
+    assert json.loads(missing_tool.content)["code"] == "report_not_found"

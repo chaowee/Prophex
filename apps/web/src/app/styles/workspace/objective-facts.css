@@ -1,0 +1,132 @@
+/* 技术输入「客观背景」：平铺读数 + 3×3 信号网格。
+   不再借用建议栏的卡片/提示句类；这里是稳定事实的审计面，不是待处理队列。 */
+
+.objective-facts {
+  display: grid;
+  gap: var(--space-18);
+}
+
+.objective-facts__periods {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.objective-facts__periods-label {
+  @apply type-body-2xs;
+  color: var(--text-3);
+}
+
+.objective-facts__period-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.objective-facts__meta {
+  margin: 0;
+  @apply type-body-2xs;
+  color: var(--text-3);
+}
+
+.objective-facts__note {
+  margin: 0;
+  @apply type-body-2xs;
+  color: var(--text-3);
+}
+
+.objective-facts__error {
+  margin: 0;
+  @apply type-body-2xs;
+  color: var(--destructive-text);
+}
+
+.objective-facts__readouts {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  align-items: start;
+  gap: var(--space-18);
+  padding: var(--space-14);
+  border-radius: var(--radius-card);
+  background: var(--surface-row);
+}
+
+.objective-facts__column {
+  display: grid;
+  gap: var(--space-10);
+}
+
+@media (max-width: 720px) {
+  .objective-facts__readouts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.objective-facts__block {
+  display: grid;
+  gap: var(--space-10);
+  padding: var(--space-14);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-page);
+}
+
+.objective-facts__block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.objective-facts__block-head strong {
+  @apply type-title-sm;
+  color: var(--text);
+}
+
+.objective-facts__block-head span {
+  @apply type-body-2xs;
+  color: var(--text-3);
+  text-align: right;
+}
+
+.objective-facts__block .report-page__level-rows {
+  gap: var(--space-8);
+}
+
+.objective-facts__level-state {
+  margin-left: var(--space-8);
+  @apply type-body-2xs;
+  color: var(--text-3);
+}
+
+.objective-facts__signals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-6) var(--space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.objective-facts__signal {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-6);
+  min-height: var(--control-height-dense);
+  padding: var(--space-4) 0;
+  @apply type-label-md;
+  color: var(--text-3);
+}
+
+.objective-facts__signal svg {
+  color: var(--text-2);
+  flex: 0 0 auto;
+}
+
+.objective-facts__signal.is-active {
+  @apply type-title-sm;
+  color: var(--text);
+}

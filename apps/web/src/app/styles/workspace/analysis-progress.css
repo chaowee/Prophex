@@ -1,0 +1,140 @@
+/* 分析进度：步骤条 + 当前阶段详情 + 过程事件。
+   从 analysis-controls.css 拆出：那个文件已涨到 648 行、越过 600 行预算
+   （见 AGENTS.md §3 的 maintainability 段与 scripts/check-maintainability.mjs）。
+   拆的是**纯代码行数**，选择器一律未改——两文件的选择器集合与拆分前完全相同。 */
+
+.analysis-progress-row {
+  display: grid;
+  gap: var(--space-10);
+  padding: var(--space-12);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-subtle);
+}
+
+/* 「取消」贴行右端：这一格是 grid，默认 `justify-self: stretch` 会把它拉成一条
+   整宽的裸文字行——看起来不像按钮，悬停也几乎看不出来（`quiet` 的悬停底与这一格的灰同色）。 */
+.analysis-progress-row__cancel {
+  justify-self: end;
+}
+
+.analysis-progress-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.analysis-progress-step {
+  @apply type-control-sm;
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+  min-height: var(--control-height-tool);
+  padding: var(--space-2) var(--space-10);
+  border-radius: var(--radius-pill);
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.analysis-progress-step.is-done {
+  background: var(--ink-hover);
+  color: var(--text-2);
+}
+
+.analysis-progress-step.is-active {
+  background: var(--ink-active);
+  color: var(--text);
+}
+
+.analysis-progress-step.is-degraded {
+  outline: 1px solid var(--destructive-border);
+  outline-offset: -1px;
+  background: var(--destructive-subtle);
+  color: var(--destructive-text);
+}
+
+.analysis-progress-step.is-pending {
+  opacity: 0.6;
+}
+
+.analysis-progress-row__item {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2) var(--space-10);
+  min-width: 0;
+}
+
+.analysis-progress-row__item span {
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+.analysis-progress-row__item strong {
+  @apply type-label-md;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.analysis-progress-row__item em {
+  grid-column: 2;
+  @apply type-label-sm;
+  font-style: normal;
+  color: var(--text-3);
+}
+
+.analysis-progress-events {
+  border-top: 1px solid var(--surface-border);
+  padding-top: var(--space-8);
+}
+
+.analysis-progress-events summary {
+  @apply type-label-md;
+  cursor: pointer;
+  color: var(--text-2);
+}
+
+.analysis-progress-events__list {
+  display: grid;
+  gap: var(--space-4);
+  margin: var(--space-8) 0 0;
+  padding: 0;
+  max-height: 200px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.analysis-progress-events__list li {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-4) var(--space-8);
+  @apply type-body-2xs;
+}
+
+.analysis-progress-events__list li > span {
+  @apply type-data-xs;
+  color: var(--text-4);
+}
+
+.analysis-progress-events__list li > strong {
+  color: var(--text-2);
+}
+
+.analysis-progress-events__list li > em {
+  font-style: normal;
+  color: var(--text-3);
+}
+
+.analysis-progress-events__list li p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--text-4);
+}
+
+.analysis-progress-events__empty {
+  @apply type-label-sm;
+  margin: var(--space-6) 0 0;
+  color: var(--text-3);
+}

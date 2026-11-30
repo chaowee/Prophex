@@ -1,0 +1,524 @@
+/* Chat 面板壳、会话页签与会话库。只用令牌，无写死结构色、无影。 */
+
+.chat-panel {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--surface-content);
+}
+
+/* 右栏展开期间正文保持最终 680 宽，由 dock body 裁剪揭示；不逐帧重排文字。 */
+.workspace-research-dock--chat .chat-panel {
+  width: var(--chat-panel-width);
+  flex: 0 0 auto;
+}
+
+.chat-panel__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--header-height);
+  padding: 0 var(--space-8);
+  border-bottom: 1px solid var(--surface-border);
+  background: var(--surface-content);
+}
+
+.chat-panel__head-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+/* 页签与“新建”是一组：+ 紧跟页签，弹性空白留给右侧的面板动作。 */
+.chat-panel__tabs-group {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.chat-panel__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.chat-session-tabs {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-6);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.chat-session-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.chat-session-tabs[data-scroll="start"] {
+  mask-image: linear-gradient(to right, transparent, currentColor 24px);
+}
+
+.chat-session-tabs[data-scroll="end"] {
+  mask-image: linear-gradient(to right, currentColor calc(100% - 24px), transparent);
+}
+
+.chat-session-tabs[data-scroll="start end"] {
+  mask-image: linear-gradient(to right, transparent, currentColor 24px, currentColor calc(100% - 24px), transparent);
+}
+
+.chat-session-tab {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: var(--chat-session-tab-min-width);
+  max-width: var(--chat-session-tab-max-width);
+  height: var(--control-height-dense);
+  align-items: center;
+  border-radius: var(--radius-tool);
+  background: transparent;
+  color: var(--text-2);
+  transition:
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.chat-session-tab:hover {
+  background: var(--ink-hover);
+  color: var(--text);
+}
+
+.chat-session-tab.is-active,
+.chat-session-tab.is-active:hover {
+  background: var(--ink-active);
+  color: var(--text);
+}
+
+.chat-session-tab__label {
+  @apply type-control-md;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  /* 右内边距为关闭键让位（键贴边 3px + 22px 键面）：短标题的尾巴不许钻进键底下。 */
+  padding: 0 28px 0 var(--space-10);
+  overflow: hidden;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat-session-tab__close {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  margin: 0;
+  color: var(--text-3);
+  opacity: 0;
+  pointer-events: none;
+  /* IconButton 基类已有 background/border/color/transform 过渡；这里补 opacity，
+     两套 transition 会互相覆盖，所以一次性列全。 */
+  transition:
+    opacity var(--motion-duration-hover) var(--motion-easing-hover),
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    border-color var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover),
+    transform var(--motion-duration-press) var(--motion-easing-press);
+}
+
+.chat-session-tab:hover .chat-session-tab__close,
+.chat-session-tab:focus-within .chat-session-tab__close,
+.chat-session-tab.is-active .chat-session-tab__close {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.chat-session-overflow {
+  position: relative;
+  flex: none;
+}
+
+.chat-session-overflow__menu {
+  position: absolute;
+  top: calc(100% + var(--space-4));
+  right: 0;
+  z-index: 20;
+  min-width: 180px;
+  max-width: 280px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: var(--space-4);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--color-popover);
+  box-shadow: var(--shadow-lg);
+}
+
+.chat-session-overflow__item {
+  @apply type-body-md;
+  display: block;
+  width: 100%;
+  min-height: var(--control-height-base);
+  padding: 0 var(--space-8);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-tool);
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.chat-session-overflow__item:hover {
+  background: var(--ink-hover);
+  color: var(--text);
+}
+
+.chat-session-overflow__item.is-active {
+  background: var(--ink-active);
+  color: var(--text);
+}
+
+.chat-panel__error {
+  @apply type-body-xs;
+  display: flex;
+  width: min(calc(var(--chat-content-width) + 2 * var(--space-16)), calc(100% - 2 * var(--space-12)));
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  margin: var(--space-8) auto 0;
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--destructive-border);
+  border-radius: var(--radius-card);
+  background: var(--destructive-subtle);
+  color: var(--destructive-text);
+}
+
+.chat-panel__notice {
+  @apply type-body-xs;
+  display: flex;
+  width: min(calc(var(--chat-content-width) + 2 * var(--space-16)), calc(100% - 2 * var(--space-12)));
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-8) auto 0;
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-row);
+  color: var(--text-2);
+}
+
+.chat-panel__stalled {
+  @apply type-body-xs;
+  display: flex;
+  width: min(calc(var(--chat-content-width) + 2 * var(--space-16)), calc(100% - 2 * var(--space-12)));
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  margin: var(--space-8) auto 0;
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--warning-subtle);
+  border-radius: var(--radius-card);
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+}
+
+/* 非滚动包裹层：回底键是它的绝对定位子项，不再参与消息滚动高度。 */
+.chat-panel__message-area {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.chat-panel__messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* 左内距补上右侧滚动条槽位：560 版心的中心与面板/输入卡中心重合。
+     不补这一格，版心会比输入卡左移半个滚动条宽。 */
+  padding: var(--space-20) 0 var(--space-28) var(--scrollbar-size);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-20);
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}
+
+/* 版心与输入卡共享一条文字轴：560 列居中，输入卡 592 居中。 */
+.chat-panel__messages > .chat-message {
+  width: 100%;
+  max-width: var(--chat-content-width);
+  margin-inline: auto;
+}
+
+.chat-panel__log {
+  width: 100%;
+  max-width: var(--chat-content-width);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-20);
+}
+
+/* 浮在消息区底部、输入卡渐隐带上方的回底键：绝对定位，显示/隐藏不改 scrollHeight。
+   z-index 高于 composer dock 的 24px 渐隐，pointer-events 只开在按钮上。 */
+.chat-panel__jump {
+  position: absolute;
+  right: 0;
+  bottom: var(--space-12);
+  left: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: center;
+  padding-top: 0;
+  pointer-events: none;
+}
+
+.chat-panel__jump > button {
+  pointer-events: auto;
+}
+
+.chat-panel__retry {
+  width: 100%;
+  max-width: var(--chat-content-width);
+  margin-inline: auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: var(--space-4);
+  padding-top: var(--space-4);
+}
+
+.chat-panel__edit {
+  width: 100%;
+  max-width: var(--chat-content-width);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding-top: var(--space-4);
+}
+
+.chat-panel__edit-input {
+  min-height: 72px;
+}
+
+/* 输入区容器：上方 24px 渐隐，让消息在卡片前淡出而不是被硬线切断。 */
+.chat-panel__composer-dock {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding-top: var(--space-8);
+}
+
+.chat-panel__composer-dock::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  height: var(--space-24);
+  background: linear-gradient(to bottom, transparent, var(--surface-content));
+  pointer-events: none;
+}
+
+/* 空/加载/错误统一块：形状不变，错误只换语义色。 */
+.chat-state {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-width: 420px;
+  margin: var(--space-28) auto;
+  padding: 0 var(--space-8);
+  text-align: center;
+}
+
+.chat-state__title {
+  @apply type-title-sm;
+  margin: 0;
+  color: var(--text);
+}
+
+.chat-state__detail {
+  @apply type-body-md;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.chat-state__action {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--space-4);
+}
+
+.chat-state--error .chat-state__title,
+.chat-state--error .chat-state__detail {
+  color: var(--destructive-text);
+}
+
+/* --- 会话库 --- */
+
+.chat-session-library {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.chat-session-library__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: var(--space-10) var(--space-12) var(--space-6);
+  border-bottom: 1px solid var(--surface-border);
+  background: var(--surface-content);
+}
+
+.chat-session-library__meta {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.chat-session-library__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-8) var(--space-12) var(--space-12);
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}
+
+.chat-session-library__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+}
+
+/* 两列：标题可压缩，动作靠右；确认块/重命名/错误跨两列，插在被操作行之外。 */
+.chat-session-library__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0;
+}
+
+/* 行/卡族：hover/选中走墨色叠加，背景只落在可点主区，不铺到操作按钮上。 */
+.chat-session-library__main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-10) var(--space-12);
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.chat-session-library__main:hover {
+  background: var(--ink-hover);
+}
+
+.chat-session-library__main.is-active,
+.chat-session-library__main.is-active:hover {
+  background: var(--ink-active);
+}
+
+.chat-session-library__title {
+  @apply type-body-md;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-session-library__sub {
+  @apply type-body-xs;
+  color: var(--text-3);
+}
+
+.chat-session-library__actions {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: var(--space-4);
+}
+
+.chat-session-library__confirm {
+  grid-column: 1 / -1;
+  scroll-margin-block: var(--space-8);
+}
+
+.chat-session-library__generating {
+  @apply type-body-xs;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  color: var(--text-2);
+}
+
+.chat-session-library__error {
+  @apply type-body-xs;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  color: var(--destructive-text);
+}
+
+.chat-session-library__rename {
+  display: flex;
+  width: 100%;
+  grid-column: 1 / -1;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: var(--space-6) 0;
+}
+
+.chat-session-library__rename-actions {
+  display: flex;
+  gap: var(--space-6);
+}
+
+.chat-session-library__row-error {
+  @apply type-body-xs;
+  width: 100%;
+  grid-column: 1 / -1;
+  margin: 0;
+  padding-left: var(--space-12);
+  color: var(--destructive-text);
+}
+
+.chat-session-library__more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-8) 0;
+}

@@ -1,0 +1,39 @@
+{
+  "name": "prophex",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Prophex — 本地优先的主观交易工作站（Web 画布 + 本地 FastAPI Gateway）",
+  "packageManager": "pnpm@10.11.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "pnpm --filter web dev",
+    "build": "pnpm --filter web build",
+    "preview": "pnpm --filter web preview",
+    "test": "pnpm --filter web test",
+    "lint": "pnpm --filter web lint",
+    "local:start": "node scripts/runtime/managed_runtime.mjs local:start",
+    "local:stop": "node scripts/runtime/managed_runtime.mjs local:stop",
+    "local:status": "node scripts/runtime/managed_runtime.mjs local:status",
+    "local:doctor": "node scripts/runtime/managed_runtime.mjs local:doctor",
+    "gateway:dev": "node scripts/runtime/managed_runtime.mjs gateway:dev",
+    "gateway:test": "node scripts/runtime/managed_runtime.mjs gateway:test",
+    "gateway:test:live": "node scripts/runtime/managed_runtime.mjs gateway:test:live",
+    "gateway:lint": "node scripts/runtime/managed_runtime.mjs gateway:lint",
+    "gateway:format:check": "node scripts/runtime/managed_runtime.mjs gateway:format",
+    "gateway:typecheck": "node scripts/runtime/managed_runtime.mjs gateway:typecheck",
+    "market:reconcile": "node scripts/runtime/managed_runtime.mjs market:reconcile",
+    "security:exceptions": "node scripts/gates/check-security-exceptions.mjs",
+    "maintainability": "node scripts/gates/check-maintainability.mjs",
+    "contracts:generate": "node scripts/contracts/generate-contracts.mjs",
+    "dependencies:consistency": "node scripts/gates/check-dependency-consistency.mjs && node scripts/gates/check-version-consistency.mjs --quiet",
+    "gate:contract": "node --test scripts/gates/gate-contract.node-test.mjs scripts/gates/gate-contract-vocab.node-test.mjs scripts/gates/gate-contract-objective.node-test.mjs scripts/gates/gate-contract-alignment.node-test.mjs scripts/gates/gate-contract-plan.node-test.mjs scripts/gates/gate-contract-typography.node-test.mjs scripts/gates/gate-contract-spacing.node-test.mjs scripts/gates/check-security-exceptions.node-test.mjs scripts/gates/gate-contract-i18n.node-test.mjs scripts/gates/gate-contract-cleanliness.node-test.mjs apps/web/scripts/build-state.node-test.mjs",
+    "clean": "node scripts/runtime/clean-artifacts.mjs",
+    "format": "node apps/web/node_modules/prettier/bin/prettier.cjs --write \"apps/web/src/**/*.{ts,tsx,css}\" \"apps/web/*.{ts,tsx,js,json,html}\" \"apps/web/scripts/*.mjs\" \"scripts/**/*.mjs\" \"*.{json,ts,js}\"",
+    "format:check": "node apps/web/node_modules/prettier/bin/prettier.cjs --check \"apps/web/src/**/*.{ts,tsx,css}\" \"apps/web/*.{ts,tsx,js,json,html}\" \"apps/web/scripts/*.mjs\" \"scripts/**/*.mjs\" \"*.{json,ts,js}\"",
+    "check": "corepack pnpm run security:exceptions && corepack pnpm run maintainability && corepack pnpm run dependencies:consistency && corepack pnpm run gate:contract && corepack pnpm run gateway:lint && corepack pnpm run gateway:typecheck && corepack pnpm run gateway:test && corepack pnpm --filter web typecheck && corepack pnpm --filter web lint && corepack pnpm --filter web test && corepack pnpm --filter web build && corepack pnpm --filter web check:typography && corepack pnpm --filter web styles:test && corepack pnpm run format:check && corepack pnpm run gateway:format:check",
+    "check:summary": "node scripts/gates/check-log-summary.mjs"
+  }
+}

@@ -1,0 +1,118 @@
+# Prophex Gateway
+
+Gateway 是唯一的业务运行时（FastAPI + Python + SQLite，Windows x64）：接收 Web UI 与本地控制面的请求，代理 Binance 行情与 DeepSeek 推理，业务对象只落在这里。
+
+## 负责什么
+
+- 接收请求，并以结构化日志、诊断摘要与发现记录回答状态询问
+- 用 SQLite 持久化设置、报告、任务、画布对象、本机触价提醒、自选、界面偏好与迁移状态
+- 拉取行情快照、计算技术事实、估算仓位；按交易对维护本地行情库（K 线、覆盖台账、衍生品时间序列与快照、显式下载与后台预热）
+- 编排分析任务（无依赖阶段波次并发推理、主线程顺序落账）、任务事件流（seq 轮询续传）与报告落库；装配四章战术备忘录、三态执行与观察预案裁决、纵向空间价位尺及事后确定性 K 线回放核验
+
+## 单跑方式
+
+```powershell
+pnpm gateway:dev   # 拉起网关（Python 环境由受管运行时准备）
+```
+
+网关 + 界面一起的标准起停见根 [`README.md`](../../README.md)；构建、测试与质检命令见 [`AGENTS.md`](../../AGENTS.md) §3。
+
+## Web UI 托管
+
+`pnpm local:start` 设置 `PROPHEX_SERVE_WEB=1` 与 `PROPHEX_WEB_DIST=<apps/web/dist>`，由 `web_static.py` 同源提供 `/`、`/assets/*` 与根静态文件，并在 `index.html` 中注入 `window.__PROPHEX_CONFIG__`（本地 token、日志级别、当前 `system.language`）。界面与 API 因此共用一个端口，不需要 `vite preview`、CORS 或第二份 token 配置。
+
+`pnpm gateway:dev` 默认不托管界面（`PROPHEX_SERVE_WEB` 未设置），供 `pnpm dev` 的 5174 代理使用。`serve.py` 直接把 app 对象交给 uvicorn，不依赖 import 字符串，便于后续冻结/封装。
+
+## 边界与安全模型
+
+- **单进程**（`serve.py` 不向 uvicorn 传 `workers`）：进程内限流、SQLite 连接管理、内存事件总线与上游 WebSocket 都以此为前提。
+- **回环主机与响应隔离**：`LoopbackHostMiddleware` 强制校验 HTTP/WebSocket `Host` 为本机回环地址，阻断 DNS 重绑定；托管 `index.html` 时按请求生成随机 `nonce`，附带 `Content-Security-Policy`、`X-Frame-Options: DENY` 与 `Cache-Control: no-store`。
+- REST 除 `/health` 外全部要求 `X-Prophex-Token`；WebSocket 的 token 只在 `Sec-WebSocket-Protocol` 传输，不进入 URL 或日志，且同时校验回环 `Host` 与受控 `Origin`。
+- 搜索/抓取工具对目标 URL 实施全局公网 IP 与 DNS 解析重绑定校验，拦截回环、私网、链路本地与 CGNAT 地址。
+- 业务库（设置 / 报告 / 任务 / 画布对象 / 界面偏好）与行情库（按交易对一个 `<symbol>.db`，LRU 连接复用、只读查询走 `mode=ro`、按标的细粒度写锁）分离，互不写入；`/ws/market` 与会话 SSE 流均采用原生 `asyncio` 队列唤醒。
+- 任务单运行 + 单排队，同一波次内无数据依赖的角色并发推理并在主线程按序落账，取消请求即时中断在途推理流并释放运行槽；所有 persona 使用同一个 DeepSeek 模型并强制 JSON 输出。
+- 报告落库使用内部 envelope，对外只暴露最小记录集合。
+
+## 上游连接与代理
+
+- 所有上游客户端（Binance REST/WebSocket、DeepSeek 推理、Chat 流、Search/Fetch）共用一份系统代理解析：环境变量优先，其次 Windows 系统代理。没有应用内代理设置。
+- 系统代理是外部事实，`ProxyRuntime` 对它**即查即读**（注册表/环境读取是微秒级的）：出口变了就换一代。`HttpClientPool` 按代际持有 `httpx.Client`，借出前发现代际变了就自动重建；行情流也在每一拍比对代际、自己退场重建——先起网关后开代理，行情与模型在一个重试周期内自愈，不需要重启或手动重连。在飞请求等自己释放后才关闭旧连接。
+- 冷却只由上游限流（418/429）触发，记在**发生错误的那次请求实际使用的出口**上：出口指纹变了冷却自动失效。同一出口仍处于限流冷却时，重连与刷新返回当前等待时间，不假装恢复；瞬时失败（超时/网络错误）不记账——重试的节拍属于后台刷新线与显式重连。
+- `POST /api/v1/network/reconnect` 的职责是"马上生效"：立刻强刷一次代理解析（无条件换代）、让行情流断开重连、重新取证并探测模型连通，不等下一个自然节拍。行情取证是单飞的：并发调用共享同一次在途尝试；快照端点单次尝试，用户自己就是重试。
+- 已知边界：TUN 模式的代理不改系统代理注册表，出口指纹恒为 direct——TUN 隧道起来后行情按既有节拍（刷新线 30 秒）自愈；仅"直连时已被 418/429 封禁"这一罕见组合需要等冷却自然过期。
+- 行情流除上游断开外，还有静默 watchdog：连接在但超过门槛没有帧即断开重连。用户重连与代理代际变化也会让旧 socket 主动退场。
+- 模型连通性同样有**服务端节拍**（30 秒一轮零 token 的 GET /models），不依赖前端开着：断网后 `runtime_status` 会自己走完 connected → failed，而不是等下一次人为探测；同一调用配置下若推理级探测已确认失败（如余额不足或拒绝访问），目录节拍成功不会覆盖该失败结论。探测回写只在状态/清单/错误码变化时落库，节拍不带来写放大。`encryption.key` 同理按外部事实对待——加解密**每次操作现读**，运行期换掉 key 文件后下一次持久化就用新钥。
+
+## 进程生命周期
+
+- `local:start` 拉起的是一条**常驻 supervisor**（`local_runtime_supervisor`），它再 spawn serve 子进程：网关崩溃后按退避（2s/4s/8s）自动重启，上限与任务层一致（3 次）；每次重启把 local-control.json 的 gateway 字段刷新到最新一代。重启额度耗尽时 supervisor 删掉 control 文件退出——下一次 start 从干净状态开始。supervisor 与启动它的控制台共享控制台（关掉 Start Prophex 窗口仍然停掉整个运行时），自成进程组。
+- `local:stop` **先终止 supervisor、再请求网关受控停机**：`local-control.json` 不保存明文令牌，停机命令读取 `.token` 调用 `POST /api/v1/system/shutdown` 触发完整 lifespan 收口（刷写 SQLite WAL、回收后台刷新线与会话线程），超时后才回退信号终止。
+- 网关持有 `gateway.lock`（state 目录内）：同一事实库同时只允许一个网关写库，dev 与 managed 共库时由它互斥——第二个进程启动即被拒绝并说明原因。崩溃残留的锁由"持锁者已死即接管"消化。
+- `local:start` 的健康等待超时会**清掉本次拉起的进程**再报失败，不留下无人认领的网关。
+
+## 行情库：数据与台账
+
+每个交易对一个 `market-data/<SYMBOL>.db`，装 K 线、覆盖台账与衍生品序列。台账是**缓存**：
+
+- `coverage` 的 `covered_from/covered_to/holes` 记录"本地缺什么"；只有真实写入 K 线的路径能改它。
+- 图表声明、读路径补数、分析窗口的完整性都从**本屏实际 K 线**派生（`observed_coverage`），不直接抄台账的洞；台账与数据不一致时数据胜出，并记一条 `Coverage ledger drift` 警告。
+- `coverage_upstream_empty` 是**另一条事实**：上游已核实没有 K 线的区间。它不销本地洞；声明按它给出 `upstream_empty` 理由。
+- 空页要复核一次（同段两次空页）才记录上游空段；近期尾窗不记。确认请求计入页预算。
+
+存量台账与 K 线不一致时用一次性对账命令修正（会写 `coverage`，不动 K 线）：
+
+```powershell
+pnpm local:stop
+# 手动复制 .runtime/local-state/ 到外部备份（没有自动备份）
+pnpm market:reconcile            # dry-run：只读，打印差异
+pnpm market:reconcile --apply    # 写回从 K 线反推的 covered/holes
+pnpm check
+pnpm local:start
+```
+
+## 数据布局
+
+默认状态目录 `.runtime/local-state/`：
+
+| 内容 | 位置 |
+|---|---|
+| 业务库 | `prophex.db` |
+| 行情库（K 线、覆盖台账/空段事实、衍生品历史/快照） | `market-data/<SYMBOL>.db` |
+| 聊天附件 | `chat-attachments/` |
+| 本机令牌 / 加密密钥 | `.token` / `encryption.key` |
+| 结构化日志 | `gateway.log`、`gateway-stdout.log` |
+
+## 模块地图
+
+`src/prophex_gateway/services/` 按域分包并维持单向无环依赖（DAG）：
+
+- `alerts/`：本机触价提醒持久化、画布图层联动同步、后台行情流订阅与停机越界核查（`alert_service`）
+- `analysis/`：多角色波次编排、persona 执行与主线程提交（`orchestrator_persona_commit`）、三态方案裁决选型（`plan_selection`）、确定性识别结构注入（`recognition_context`）、确定性评估、客观事实
+- `market/`：行情服务、同出口限流预算与前后台节拍调度（`request_budget`）、流与双通道静默看门狗（`stream_health`）及客户端队列合并（`stream_client_queue`）、下载、情绪增量采集与自选预热、同窗公开现货订单流对照（`spot_perp_flow`）、品种目录
+- `market_store/`：按交易对分文件的行情库（K 线、覆盖台账、已核实空段、衍生品网格序列与快照；LRU 连接池、只读连接与按标的写锁）。`observed_coverage` 从实际 K 线派生缺口/理由，`window_coverage` 提供窗口完整性读数，`coverage_facts` 是台账/空段事实的读写，`reconcile` 是一次性对账 CLI
+- `report/`：四章战术报告装配、纵向空间价位尺聚合（`price_ladder`）、输入溯源、选定方案事后 K 线回放核验（`report_outcome_service`）、存量报告读时兼容净化（`report_read_sanitizer`）、数值与资产标识脱敏审计、按语言生成的确定性文案
+- `recognition/`：基于本地已收盘 K 线的确定性趋势线与通道、水平支阻与斐波那契、突出筹码峰与高量带、波段极值锚定 VWAP 回测、经典反转与收敛形态、8 族标准谐波（含投影反转区）、BOLL/KC 波动率挤压带、常规与顺势隐性背离、关键位门控 K 线信号与跨维价格带共振（`recognition_service`）
+- `task/`：任务生命周期、状态机与取消信号
+- `chart/`：画布对象、语义、读数
+- `technical/`：客观价格结构底座、统一 35 项参数化技术指标算子与结构化读数、常规背离与信号事件
+- `trading/`：仓位计算与自选管理
+- `system/`：系统就绪探针聚合（`readiness_service`）与诊断包导出（`diagnostics_export_service`）
+- `infra/`：SQLite 存储与报告摘要索引投影（`storage_reports`）、AES-GCM 加密（`encryption`）、结构化持久流日志、provider 目录与流式角色推理（`provider_persona_stream`）、量级自适应数值格式（`number_format`）、代理解析（`proxy`）、client 代际池（`http_client_pool`）、跨服务协议
+- `chat/`：会话、只读本地数据与复盘核验工具、联网工具、原生异步 SSE 流、有界 LRU 增量事件投影与上下文压缩
+- `deterministic/`：确定性分析内核、先验参考箱体（`prior_box`）与手绘画布关键位候选方案（`canvas_plans`）
+- `geometry_readout/`：几何读数（箱体 / 扇形 / 线与锚定 VWAP / 形态）
+- `prompt_builder/`：提示词构造与输出归一化
+- `settings/`：应用设置校验与读写
+
+## 接口面
+
+端点、请求 / 响应信封、限流与错误码以 `src/prophex_gateway/api/routers/`、`src/prophex_gateway/models/` 与 `src/prophex_gateway/contracts/shared_constants.json` 为唯一真源；前端契约经 `pnpm run contracts:generate` 自动生成并由 `gate:contract` 校验同步。
+
+## 测试
+
+```powershell
+pnpm gateway:test        # 离线用例（live 用例按标记跳过）
+pnpm gateway:test:live   # 需要真实 Binance 连通
+pnpm gateway:lint
+pnpm gateway:typecheck
+```

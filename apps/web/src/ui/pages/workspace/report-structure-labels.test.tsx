@@ -1,0 +1,139 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import { ReportDataRail } from "./report-rail-sections";
+import { PersonaViewsRail } from "./report-signal-sections";
+import { formatPlanStructureDowngrade, formatPriceLadderHint } from "./report-structure-labels";
+import type { ReportExecutionPlans } from "./report-client";
+
+describe("方案结构扣分解析与筹码分布读数", () => {
+  it("formats all four deterministic structure downgrade tokens and preserves parameterized macd_histogram(12, 26, 9) without splitting on internal commas", () => {
+    const raw =
+      "Trend continuation setup. Structure downgrade A->C: plan.structure.stop_distance:too_wide:3.40atr, plan.structure.target_inside_resistance_band:84500.0000(84000.0000..85000.0000), plan.structure.target_crosses_poc:82150.0000, technical.divergence_opposes_plan_direction:bullish_regular/macd_histogram(12, 26, 9)/nearest_match@28bars（约 28 天）.";
+
+    const zh = formatPlanStructureDowngrade(raw, "zh-CN");
+    expect(zh).toContain("结构扣分（可执行·强 → 可执行·弱）：");
+    expect(zh).toContain("止损距离偏宽（3.40 ATR，结构失效点偏远）");
+    expect(zh).toContain("目标 84,500.00 落入阻力带内部（84,000.00 – 85,000.00）");
+    expect(zh).toContain("第一目标需穿越突出筹码峰 82,150.00");
+    expect(zh).toContain("近期存在反向看涨常规背离（MACD 柱(12,26,9)，28 根前）");
+    expect(zh).not.toContain("technical.divergence_opposes_plan_direction");
+
+    const en = formatPlanStructureDowngrade(raw, "en-US");
+    expect(en).toContain("Structure downgrade (Actionable · strong → Actionable · weak):");
+    expect(en).toContain("Stop too wide (3.40 ATR; distant structural invalidation)");
+    expect(en).toContain("Target 84,500.00 sits inside resistance band (84,000.00 – 85,000.00)");
+    expect(en).toContain("TP1 crosses prominent POC wall at 82,150.00");
+    expect(en).toContain("Recent opposing bullish regular divergence (MACD Hist(12,26,9), 28 bars ago)");
+    expect(en).not.toMatch(/[\u4e00-\u9fff]/);
+
+    const cautionRaw = "Trend setup. Structure caution C: plan.structure.target_crosses_poc:64105.9000.";
+    expect(formatPlanStructureDowngrade(cautionRaw, "zh-CN")).toContain(
+      "结构风险提示（维持 可执行·弱）：第一目标需穿越突出筹码峰 64,105.90",
+    );
+
+    const hiddenRaw =
+      "Range reversion. Structure downgrade B->C: technical.divergence_opposes_plan_direction:bearish_hidden/macd_dif(12, 26, 9)/adjacent@6bars.";
+    expect(formatPlanStructureDowngrade(hiddenRaw, "zh-CN")).toContain(
+      "近期存在反向看跌顺势隐性背离（MACD 快线(12,26,9)，6 根前）",
+    );
+  });
+
+  it("renders plan structure downgrade note and volume profile zones in ReportDataRail", () => {
+    const plans: ReportExecutionPlans = {
+      selected_direction: "long",
+      long_plan: {
+        direction: "long",
+        setup: "range_reversion",
+        entry_zone: "98000 - 98500",
+        entry_price_hint: "98500",
+        stop_loss: "96800",
+        invalidation_level: "96800",
+        targets: ["102500"],
+        rr: "2.35",
+        grade: "B",
+        status: "actionable",
+        rationale: "Range reversion. Structure downgrade A->B: plan.structure.target_crosses_poc:100400.0000.",
+      },
+    };
+
+    render(
+      <ReportDataRail
+        hasPosition={false}
+        issues={[]}
+        levels={null}
+        plans={plans}
+        quality={null}
+        segment={{
+          timeframe: "4h",
+          box: { window: 20, lower: "97500", upper: "103000", width_atr: "3.20", touches: 4 },
+          location: "inside",
+          reference_positions: [],
+          poc_wall_price: "100400",
+          high_volume_zones: [{ range: "98000-99000", share_pct: 46.5 }],
+          low_volume_zones: [{ range: "99400-100100", density_ratio: 0.19 }],
+        }}
+        signals={[]}
+      />,
+    );
+
+    expect(screen.getByTestId("report-plan-downgrade").textContent).toContain(
+      "结构扣分（可执行·强 → 可执行·中）：第一目标需穿越突出筹码峰 100,400.00",
+    );
+    expect(screen.getByText("筹码分布")).toBeTruthy();
+    expect(screen.getByText("突出筹码峰")).toBeTruthy();
+    expect(screen.getByText("100,400.00")).toBeTruthy();
+    expect(screen.getByText("高量筹码簇")).toBeTruthy();
+    expect(screen.getByText("98,000.00 – 99,000.00（占比 46.5%）")).toBeTruthy();
+    expect(screen.getByText("流动性真空带")).toBeTruthy();
+    expect(screen.getByText("99,400.00 – 100,100.00（密度 0.19）")).toBeTruthy();
+  });
+
+  it("renders Judge verdict winner, selected plan setup and distinct reasoning inside PersonaViewsRail", () => {
+    render(
+      <PersonaViewsRail
+        plans={{
+          selected_direction: "long",
+          candidates: [
+            {
+              plan_id: "long_trend_1",
+              direction: "long",
+              setup: "trend_continuation",
+              entry_zone: "98000 - 98500",
+              entry_price_hint: "98500",
+              targets: ["102000"],
+              grade: "B",
+              status: "actionable",
+            },
+          ],
+        }}
+        views={[
+          {
+            persona: "Judge",
+            direction: "long",
+            confidence: 0.74,
+            summary_short: "多头论证占优。",
+            winner: "long",
+            selected_plan: "long_trend_1",
+            reasoning: "多头回踩有现货主动买盘支撑，空头仅依赖单根上影线，证据权重不足。",
+            key_points: [{ point: "现货溢价稳定", evidence: "derivatives_context.spot_perp_context" }],
+            risks: ["跌破 96800 结构破坏"],
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId("report-persona-verdict").textContent).toBe("裁决胜出：偏多 · 选定方案：偏多 · 趋势承接");
+    expect(screen.getByTestId("report-persona-reasoning").textContent).toBe(
+      "多头回踩有现货主动买盘支撑，空头仅依赖单根上影线，证据权重不足。",
+    );
+  });
+
+  it("localizes box window codes and timeframe codes in spatial price ladder hints", () => {
+    expect(formatPriceLadderHint("20B", "zh-CN")).toBe("20 根窗口");
+    expect(formatPriceLadderHint("20B", "en-US")).toBe("20-bar");
+    expect(formatPriceLadderHint("1d", "zh-CN")).toBe("1天");
+    expect(formatPriceLadderHint("1w", "zh-CN")).toBe("1周");
+    expect(formatPriceLadderHint("1w", "en-US")).toBe("1w");
+  });
+});

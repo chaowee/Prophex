@@ -1,0 +1,253 @@
+/**
+ * 方案结构扣分理由解析、筹码分布读数格式化与裁决方案名转换。
+ *
+ * 独立于 `report-quality-labels.ts`，使单文件保持在行数预算之内，并供报告数据栏与 Markdown 导出共用。
+ */
+import type { OutputLanguage } from "@/generated/gateway-contracts";
+import { currentUiLanguage, joinList, translate } from "@/ui/lib/i18n/ui-language";
+import { formatDirectionLabel, formatTimeframeLabel } from "@/ui/lib/presentation";
+
+import type { ReportExecutionPlans, ReportRecordResponse } from "./report-client";
+import { formatReportNumber, formatReportRange } from "./report-numbers";
+import { formatPlanGrade, formatPlanSetup } from "./report-quality-labels";
+
+const DOWNGRADE_PATTERN = /Structure downgrade ([A-C])->([A-C]):\s*(.+?)\.?\s*$/;
+const CAUTION_PATTERN = /Structure caution ([A-C]):\s*(.+?)\.?\s*$/;
+const STOP_DISTANCE_PATTERN = /^plan\.structure\.stop_distance:(too_tight|too_wide):([\d.]+)atr$/;
+const TARGET_BAND_PATTERN =
+  /^plan\.structure\.target_inside_(resistance|support)_band:([\d.]+)\(([\d.]+)\.\.([\d.]+)\)$/;
+const TARGET_POC_PATTERN = /^plan\.structure\.target_crosses_poc:([\d.]+)$/;
+const DIVERGENCE_OPPOSITION_PATTERN =
+  /^technical\.divergence_opposes_plan_direction:(bearish_regular|bullish_regular|bearish_hidden|bullish_hidden)\/([^/]+)\/([^@]+)@(\d+)bars/;
+const PLAN_ID_FALLBACK_PATTERN =
+  /^(long|short)_(range_reversion|trend_continuation|breakout_retest|failure_reversal|canvas_level)/;
+
+function formatDivergenceIndicator(raw: string, language: OutputLanguage): string {
+  const compact = raw.trim().replace(/\s+/g, "");
+  const match = /^([A-Za-z0-9_]+)(?:\(([^)]*)\))?$/.exec(compact);
+  const base = (match?.[1] ?? compact).toLowerCase();
+  const params = match?.[2] ? `(${match[2]})` : "";
+  const zhMap: Record<string, string> = {
+    macd_histogram: "MACD 柱",
+    macd_dif: "MACD 快线",
+    stoch_rsi: "StochRSI",
+    stoch_rsi_k: "StochRSI",
+    stoch_rsi_d: "StochRSI",
+    kdj_k: "KDJ",
+    kdj_d: "KDJ",
+    kdj_j: "KDJ",
+  };
+  const enMap: Record<string, string> = {
+    macd_histogram: "MACD Hist",
+    macd_dif: "MACD DIF",
+    stoch_rsi: "StochRSI",
+    stoch_rsi_k: "StochRSI",
+    stoch_rsi_d: "StochRSI",
+    kdj_k: "KDJ",
+    kdj_d: "KDJ",
+    kdj_j: "KDJ",
+  };
+  const label = (language === "en-US" ? enMap[base] : zhMap[base]) ?? base.toUpperCase();
+  return `${label}${params}`;
+}
+
+function splitDowngradeTokens(rawList: string): string[] {
+  return (rawList.match(/(?:[^,(]|\([^)]*\))+/g) ?? []).map((part) => part.trim()).filter(Boolean);
+}
+
+function formatDowngradeReasonToken(token: string, language: OutputLanguage): string {
+  const trimmed = token.trim();
+  const stopMatch = STOP_DISTANCE_PATTERN.exec(trimmed);
+  if (stopMatch) {
+    const [, side, mult] = stopMatch;
+    return side === "too_tight"
+      ? translate("止损距离过窄（{mult} ATR，易受噪点扫损）", language, { mult: mult ?? "" })
+      : translate("止损距离偏宽（{mult} ATR，结构失效点偏远）", language, { mult: mult ?? "" });
+  }
+
+  const bandMatch = TARGET_BAND_PATTERN.exec(trimmed);
+  if (bandMatch) {
+    const [, side, target, low, high] = bandMatch;
+    const formattedTarget = formatReportNumber(target ?? "");
+    const formattedRange = formatReportRange(`${low ?? ""} - ${high ?? ""}`);
+    return side === "resistance"
+      ? translate("目标 {target} 落入阻力带内部（{range}）", language, {
+          target: formattedTarget,
+          range: formattedRange,
+        })
+      : translate("目标 {target} 落入支撑带内部（{range}）", language, {
+          target: formattedTarget,
+          range: formattedRange,
+        });
+  }
+
+  const pocMatch = TARGET_POC_PATTERN.exec(trimmed);
+  if (pocMatch) {
+    return translate("第一目标需穿越突出筹码峰 {poc}", language, {
+      poc: formatReportNumber(pocMatch[1] ?? ""),
+    });
+  }
+
+  const divMatch = DIVERGENCE_OPPOSITION_PATTERN.exec(trimmed);
+  if (divMatch) {
+    const [, kind, indicator, , bars] = divMatch;
+    const kindLabel = translate(
+      kind === "bearish_regular"
+        ? "看跌常规背离"
+        : kind === "bullish_regular"
+          ? "看涨常规背离"
+          : kind === "bearish_hidden"
+            ? "看跌顺势隐性背离"
+            : "看涨顺势隐性背离",
+      language,
+    );
+    return translate("近期存在反向{kind}（{indicator}，{bars} 根前）", language, {
+      kind: kindLabel,
+      indicator: formatDivergenceIndicator(indicator ?? "", language),
+      bars: bars ?? "",
+    });
+  }
+
+  return trimmed;
+}
+
+export function formatPlanStructureDowngrade(
+  rationale: string | null | undefined,
+  language: OutputLanguage = currentUiLanguage(),
+): string | null {
+  if (!rationale) return null;
+  const cautionMatch = CAUTION_PATTERN.exec(rationale);
+  if (cautionMatch) {
+    const [, grade, rawList] = cautionMatch;
+    if (!grade || !rawList) return null;
+    const reasons = splitDowngradeTokens(rawList).map((part) => formatDowngradeReasonToken(part, language));
+    if (reasons.length === 0) return null;
+    return translate("结构风险提示（维持 {grade}）：{reasons}", language, {
+      grade: formatPlanGrade(grade, language),
+      reasons: joinList(language, reasons),
+    });
+  }
+  const match = DOWNGRADE_PATTERN.exec(rationale);
+  if (!match) return null;
+  const [, fromGrade, toGrade, rawList] = match;
+  if (!fromGrade || !toGrade || !rawList) return null;
+  const reasons = splitDowngradeTokens(rawList).map((part) => formatDowngradeReasonToken(part, language));
+  if (reasons.length === 0) return null;
+  return translate("结构扣分（{from} → {to}）：{reasons}", language, {
+    from: formatPlanGrade(fromGrade, language),
+    to: formatPlanGrade(toGrade, language),
+    reasons: joinList(language, reasons),
+  });
+}
+
+export function volumeProfileRows(
+  segment: ReportRecordResponse["segment_context"],
+  language: OutputLanguage = currentUiLanguage(),
+): Array<{ label: string; value: string }> {
+  if (!segment) return [];
+  const rows: Array<{ label: string; value: string }> = [];
+  if (segment.poc_wall_price) {
+    rows.push({
+      label: translate("突出筹码峰", language),
+      value: formatReportNumber(segment.poc_wall_price),
+    });
+  }
+  if (segment.val_price && segment.vah_price) {
+    rows.push({
+      label: translate("价值区间", language),
+      value: formatReportRange(`${segment.val_price} - ${segment.vah_price}`),
+    });
+  }
+  if (segment.high_volume_zones?.length) {
+    const multi = segment.high_volume_zones.length > 1;
+    segment.high_volume_zones.forEach((zone, idx) => {
+      rows.push({
+        label: multi
+          ? translate("高量筹码簇 {index}", language, { index: idx + 1 })
+          : translate("高量筹码簇", language),
+        value:
+          zone.share_pct != null
+            ? translate("{range}（占比 {pct}%）", language, {
+                range: formatReportRange(zone.range),
+                pct: zone.share_pct.toFixed(1),
+              })
+            : formatReportRange(zone.range),
+      });
+    });
+  }
+  if (segment.low_volume_zones?.length) {
+    const multi = segment.low_volume_zones.length > 1;
+    segment.low_volume_zones.forEach((zone, idx) => {
+      rows.push({
+        label: multi
+          ? translate("流动性真空带 {index}", language, { index: idx + 1 })
+          : translate("流动性真空带", language),
+        value:
+          zone.density_ratio != null
+            ? translate("{range}（密度 {ratio}）", language, {
+                range: formatReportRange(zone.range),
+                ratio: zone.density_ratio.toFixed(2),
+              })
+            : formatReportRange(zone.range),
+      });
+    });
+  }
+  return rows;
+}
+
+export function formatJudgeSelectedPlanLabel(
+  selectedPlanId: string | null | undefined,
+  plans: ReportExecutionPlans | null | undefined,
+  language: OutputLanguage = currentUiLanguage(),
+): string | null {
+  if (!selectedPlanId) return null;
+  if (plans) {
+    const pool = [...(plans.candidates ?? []), plans.long_plan, plans.short_plan].filter(
+      (item): item is NonNullable<typeof item> => Boolean(item),
+    );
+    const matched = pool.find((item) => item.plan_id === selectedPlanId);
+    if (matched) {
+      const setup = formatPlanSetup(matched.setup, language);
+      return setup
+        ? `${formatDirectionLabel(matched.direction, language)} · ${setup}`
+        : formatDirectionLabel(matched.direction, language);
+    }
+  }
+  const fallback = PLAN_ID_FALLBACK_PATTERN.exec(selectedPlanId);
+  if (fallback) {
+    const [, direction, setupKey] = fallback;
+    const setup = formatPlanSetup(setupKey, language);
+    return setup
+      ? `${formatDirectionLabel(direction ?? "", language)} · ${setup}`
+      : formatDirectionLabel(direction ?? "", language);
+  }
+  return selectedPlanId;
+}
+
+/** 空间价位尺附加提示本地化：将箱体窗口缩写 `20B`、周期码与系统结构标签转为当前界面语言。 */
+export function formatPriceLadderHint(
+  hint: string | null | undefined,
+  language: OutputLanguage = currentUiLanguage(),
+): string | null {
+  const trimmed = hint?.trim();
+  if (!trimmed) return null;
+  if (trimmed === "系统结构") {
+    return translate("系统结构", language);
+  }
+  const boxMatch = /^(\d+)B$/i.exec(trimmed);
+  if (boxMatch?.[1]) {
+    return translate("{count} 根窗口", language, { count: Number.parseInt(boxMatch[1], 10) });
+  }
+  if (/^\d+[mhdwM]$/.test(trimmed)) {
+    return formatTimeframeLabel(trimmed, language);
+  }
+  return trimmed.replace(/\b(MACD_HISTOGRAM|MACD_DIF)\b/gi, (token) =>
+    token.toLowerCase() === "macd_histogram"
+      ? language === "en-US"
+        ? "MACD Hist"
+        : "MACD 柱体"
+      : language === "en-US"
+        ? "MACD DIF"
+        : "MACD 快线",
+  );
+}

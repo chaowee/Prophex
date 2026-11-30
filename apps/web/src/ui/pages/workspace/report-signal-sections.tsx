@@ -1,0 +1,206 @@
+import { ChevronRight } from "lucide-react";
+
+import { joinList, useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
+import {
+  formatDirectionLabel,
+  formatPersonaLabel,
+  formatSignalCategory,
+  formatSignalDirectionLabel,
+  formatSignalIndicator,
+  formatSignalStrength,
+} from "@/ui/lib/presentation";
+
+import type { SignalCategory } from "@/generated/gateway-contracts";
+import type { ReportRecordResponse, SignalEventResponse } from "./report-client";
+import { formatReportNumber } from "./report-numbers";
+import { formatJudgeSelectedPlanLabel } from "./report-structure-labels";
+
+const SIGNAL_CATEGORY_ORDER: SignalCategory[] = ["trend", "momentum", "structure", "volume", "sentiment"];
+
+function signalBadgeModifier(direction: string): "bullish" | "bearish" | "neutral" {
+  const normalized = direction.toLowerCase();
+  if (normalized === "bullish" || normalized === "long") return "bullish";
+  if (normalized === "bearish" || normalized === "short") return "bearish";
+  return "neutral";
+}
+
+/** 能量条：色=方向、宽度=强度。左栏明细与右栏"关键读数"共用这一个形状。 */
+export function SignalMeter({ direction, strength }: { direction: string; strength: string | null }) {
+  const language = useUiLanguage();
+  return (
+    <span
+      className={`report-rail__signal-meter report-rail__signal-meter--${signalBadgeModifier(direction)}`}
+      data-strength={strength ?? "none"}
+      data-testid="report-signal-meter"
+    >
+      <span aria-hidden="true" className="report-rail__signal-meter-fill" />
+      <span className="report-rail__signal-meter-label">{formatSignalDirectionLabel(direction, language)}</span>
+    </span>
+  );
+}
+
+export function SignalEventRail({ events }: { events: ReportRecordResponse["signal_events"] }) {
+  const t = useT();
+  if (!events?.length) return null;
+  const bullish = events.filter((event) => event.direction === "bullish").length;
+  const bearish = events.filter((event) => event.direction === "bearish").length;
+  const neutral = events.length - bullish - bearish;
+  const groups = SIGNAL_CATEGORY_ORDER.map((category) => ({
+    category,
+    items: events.filter((event) => event.category === category),
+  })).filter((group) => group.items.length > 0);
+  return (
+    <section className="report-rail__signals" aria-label={t("信号事件流")}>
+      <div className="report-rail__signals-head">
+        <h5>{t("信号事件流")}</h5>
+        <span className="report-rail__signals-count">
+          {t("{count} 条 · {bullish} 多 / {bearish} 空 / {neutral} 中性", {
+            count: events.length,
+            bullish,
+            bearish,
+            neutral,
+          })}
+        </span>
+      </div>
+      {groups.map((group) => (
+        <SignalGroup key={group.category} category={group.category} items={group.items} />
+      ))}
+    </section>
+  );
+}
+
+function SignalGroup({ category, items }: { category: SignalCategory; items: SignalEventResponse[] }) {
+  const t = useT();
+  const language = useUiLanguage();
+  const bullish = items.filter((event) => event.direction === "bullish").length;
+  const bearish = items.filter((event) => event.direction === "bearish").length;
+  const neutral = items.length - bullish - bearish;
+  return (
+    <details className="report-rail__signal-group" data-testid="report-signal-group">
+      <summary>
+        {/* flex 布局的 <summary> 不会渲染原生三角，收起后就看不出这一块还能展开，
+            所以展开指示要显式画出来（svg 由 [open] 旋转，jsdom 与真实浏览器都按同一属性走）。 */}
+        <ChevronRight
+          aria-hidden="true"
+          className="report-rail__signal-chevron"
+          data-testid="report-signal-chevron"
+          size={12}
+          strokeWidth={2}
+        />
+        <strong>{formatSignalCategory(category, language)}</strong>
+        <span>{t("{bullish} 多 / {bearish} 空 / {neutral} 中性", { bullish, bearish, neutral })}</span>
+      </summary>
+      <ul className="report-rail__signal-list">
+        {items.map((event) => (
+          <li key={event.indicator} className="report-rail__signal-row">
+            <span className="report-rail__signal-name">{formatSignalIndicator(event.indicator, language)}</span>
+            <SignalMeter direction={event.direction} strength={event.strength} />
+            <span className="report-rail__signal-strength">{formatSignalStrength(event.strength, language)}</span>
+            {event.value ? <span className="report-rail__signal-value">{formatReportNumber(event.value)}</span> : null}
+            <p className="report-rail__signal-basis">{event.basis}</p>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** 流程里展示的一手五角色顺序：没出卡的角色即为本轮未交观点。 */
+const PERSONA_ORDER = ["Technical", "Sentiment", "Long", "Short", "Judge"];
+
+export function PersonaViewsRail({
+  views,
+  plans,
+}: {
+  views: ReportRecordResponse["persona_views"];
+  plans?: ReportRecordResponse["execution_plans"];
+}) {
+  const t = useT();
+  const language = useUiLanguage();
+  if (!views?.length) return null;
+  const missing = PERSONA_ORDER.filter((persona) => !views.some((view) => view.persona === persona));
+  return (
+    // 这一栏里有分析师角色（技术面/情绪面/多空），也有流程角色（裁决/汇总）：叫"分歧"名不副实。
+    <section className="report-rail__persona-views" aria-label={t("各方观点")}>
+      <div className="report-rail__persona-views-head">
+        <h5>{t("各方观点")}</h5>
+        <span className="report-rail__persona-views-count">{t("{count} 条", { count: views.length })}</span>
+      </div>
+      {/* 完整免责句只在页头说一次；这里只留“不能横向比较”这半句。 */}
+      <p className="report-page__note">{t("百分比是各方自评，不可横向比较。")}</p>
+      <p className="report-page__note">
+        {t("来源是提示词路径，不是可回放的原文；报告不保存 appendix / market_facts。")}
+      </p>
+      {missing.length > 0 ? (
+        <p className="report-page__note" data-testid="report-persona-missing">
+          {t("本轮未包含：{personas}", {
+            personas: joinList(
+              language,
+              missing.map((persona) => formatPersonaLabel(persona, language)),
+            ),
+          })}
+        </p>
+      ) : null}
+      {views.map((view) => {
+        const selectedPlanLabel = formatJudgeSelectedPlanLabel(view.selected_plan, plans, language);
+        const verdictMeta = [
+          view.winner ? t("裁决胜出：{winner}", { winner: formatDirectionLabel(view.winner, language) }) : null,
+          selectedPlanLabel ? t("选定方案：{plan}", { plan: selectedPlanLabel }) : null,
+        ].filter((part): part is string => Boolean(part));
+        const showReasoning =
+          Boolean(view.reasoning?.trim()) && view.reasoning?.trim() !== (view.summary_short ?? "").trim();
+        return (
+          <details key={view.persona} className="report-rail__persona-card" data-testid="report-persona-card">
+            {/* 默认收起：六段论证同时铺开时，真正要看的是"谁偏哪边、差多少"这一行。 */}
+            <summary className="report-rail__persona-card-head">
+              <ChevronRight
+                aria-hidden="true"
+                className="report-rail__persona-chevron"
+                data-testid="report-persona-chevron"
+                size={12}
+                strokeWidth={2}
+              />
+              <strong>{formatPersonaLabel(view.persona, language)}</strong>
+              <span
+                className={`report-rail__signal-badge report-rail__signal-badge--${signalBadgeModifier(view.direction)}`}
+              >
+                {formatSignalDirectionLabel(view.direction, language)}
+              </span>
+              {typeof view.confidence === "number" ? (
+                <em className="report-rail__persona-confidence">{Math.round(view.confidence * 100)}%</em>
+              ) : null}
+            </summary>
+            {verdictMeta.length > 0 ? (
+              <p className="report-page__note" data-testid="report-persona-verdict">
+                {verdictMeta.join(" · ")}
+              </p>
+            ) : null}
+            {view.summary_short ? <p className="report-rail__persona-summary">{view.summary_short}</p> : null}
+            {showReasoning ? (
+              <p className="report-rail__persona-summary" data-testid="report-persona-reasoning">
+                {view.reasoning}
+              </p>
+            ) : null}
+            {view.key_points.length > 0 ? (
+              <ul className="report-rail__persona-points">
+                {view.key_points.map((point, index) => (
+                  <li key={`${point.point}-${index}`}>
+                    <span>{point.point}</span>
+                    {point.evidence ? <span className="report-rail__persona-source">{point.evidence}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {view.risks.length > 0 ? (
+              <ul className="report-rail__persona-risks">
+                {view.risks.map((risk, index) => (
+                  <li key={`${risk}-${index}`}>{risk}</li>
+                ))}
+              </ul>
+            ) : null}
+          </details>
+        );
+      })}
+    </section>
+  );
+}

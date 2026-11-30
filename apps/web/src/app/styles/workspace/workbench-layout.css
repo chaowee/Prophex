@@ -1,0 +1,497 @@
+.workspace-page-stack {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workspace-page-layer {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.workspace-page-layer--workbench {
+  display: none;
+}
+
+.workspace-page-layer--workbench.is-active {
+  display: block;
+}
+
+.workspace-page-layer:not(.workspace-page-layer--workbench).is-active {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* 页层入场：display 切换重现时重播纵向入场与淡入。 */
+.workspace-page-layer.is-active {
+  animation:
+    page-up var(--motion-duration-shape) var(--motion-easing-shape) backwards,
+    veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+/* 研究坞页签内容显露时淡入。 */
+.workspace-research-dock__panel:not([hidden]) {
+  animation: veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+/* 报告页是**阅读面**：整层刷白——设置页自己画白、空态层靠 `page-shell` 画白，
+  报告层唯一透出"桌面灰"（`--surface-app` = #e5e5e5）的页，大面积灰与项目其余部分割裂。
+   专属类而不是裸 `.workspace-page-layer`：工作台层共用那个类，它的灰底是画布站立的地方。
+   `min-height: 100%` 保证内容短时白色也盖满整层。 */
+.report-page-layer {
+  min-height: 100%;
+  background: var(--surface-page);
+}
+
+.workspace-canvas {
+  /* 右栏改 flex 后画布吃剩余宽度；`min-width: 0` 允许它在 1600 下限内正常收缩。 */
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--space-10);
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.market-panel--terminal {
+  position: relative;
+  display: block;
+  min-height: 0;
+  padding: 0;
+  background-color: var(--surface-content);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  overflow: visible;
+}
+
+/* 高度契约：这一行的高度是固定的，新增控件不得改变它（只能进浮层或就地替换），
+   否则头部一长就直接从下面的图表区扣高度——比例会被破坏，切换时还会跳动。 */
+.market-toolbar {
+  height: 56px;
+  padding: 10px var(--space-14);
+  display: grid;
+  /* 三条轨 = 三个子元素（身份 / 现价 / 周期）。还有一条尾巴上的空 `auto` 轨：那是一位
+     早就搬进身份列的状态位留下的预留，实测里它是 0.01px 的空列（清掉）。 */
+  /* 三条轨 = 三个子元素（身份 / 现价 / 周期）。现价是**固定信息槽**：
+     价格位数、`--` 占位符和 tick 都不该改变左右列宽。身份与周期仍是比例轨，
+     极长价格超过槽宽时才由 max-content 撑开一次。 */
+  grid-template-columns:
+    minmax(112px, 0.8fr)
+    minmax(var(--market-quote-width), max-content)
+    minmax(0, 1.6fr);
+  align-items: center;
+  gap: var(--space-12);
+  background-color: var(--surface-content);
+  border-radius: inherit;
+}
+
+.market-toolbar__identity {
+  min-width: 0;
+  overflow: hidden;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.market-toolbar__identity h3 {
+  margin: 0;
+  @apply type-title-sm;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.market-toolbar__freshness {
+  @apply type-label-sm;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 状态读数与「回到最新」同处一行，保持头部工具条固定高度。 */
+.market-toolbar__freshness-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.market-toolbar__freshness-action {
+  @apply type-label-sm;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.market-toolbar__freshness-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+  text-decoration: none;
+}
+
+.market-toolbar__identity span,
+.market-toolbar__quote span {
+  margin: 0;
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+.market-toolbar__identity .market-toolbar__freshness--attention {
+  color: var(--warn);
+}
+
+.market-toolbar__freshness--trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.market-toolbar__identity .market-toolbar__freshness-text {
+  color: inherit;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.market-toolbar__freshness-chevron {
+  flex: none;
+  opacity: 0.78;
+}
+
+.market-toolbar__quote {
+  min-width: 0;
+  padding-left: var(--space-12);
+  display: grid;
+  gap: 1px;
+  border-left: 1px solid var(--surface-border);
+}
+
+.market-toolbar__quote strong {
+  margin: 0;
+  @apply type-title-lg;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+}
+
+/* 控制栏允许静态内容定高，运行期高度保持稳定。 */
+.chart-panel__control-bar {
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: var(--space-6) var(--space-8);
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-8);
+  border-bottom: 1px solid var(--surface-border);
+  background: var(--surface-control);
+}
+
+/* 命令条按职责分区，为横向细滚动条预留底部带子而不压住胶囊底边。 */
+.chart-panel__command-group {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-4);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-bottom: var(--space-2);
+}
+
+.chart-panel__command-group + .chart-panel__command-group {
+  margin-left: var(--space-8);
+  padding-left: var(--space-8);
+  border-left: 1px solid var(--surface-border);
+}
+
+.chart-panel__command-group--end {
+  margin-left: auto;
+}
+
+/* 行内控件全部走 Button 基元（与周期药丸同一套形状与选中语言），因此不再有
+   ".chart-panel__control-bar button" 这份 27px / 圆角 4px 的 bespoke 样式。 */
+
+/* 选中语言（AGENTS §6）：**胶囊族 = 黑底白字**，用 `Button variant="solid"` 的同一组令牌——
+   工具轨道是手写方形工具钮（24px/6px），只复用这组颜色，不复用 dense 胶囊尺寸。
+   悬停走墨色叠加，按压 290ms。 */
+.chart-panel__tool-rail button.is-active,
+.chart-panel__tool-rail button[aria-pressed="true"] {
+  color: var(--white);
+  border-color: var(--btn-solid-bg);
+  background: var(--btn-solid-bg);
+}
+
+.chart-panel__tool-rail button.is-active:hover,
+.chart-panel__tool-rail button[aria-pressed="true"]:hover,
+.chart-panel__tool-rail button[aria-expanded="true"]:hover {
+  border-color: var(--btn-solid-hover);
+  background: var(--btn-solid-hover);
+}
+
+.chart-panel__workarea {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  /* 工具抽屉的浮层以 workarea 为定位锚（绝对定位不参与 grid 布局）：挂在轨的列里会被
+     这两行 overflow 剪掉（轨自身 overflow-y: auto / x: hidden），出不了 42px 的列。 */
+  position: relative;
+}
+
+.chart-panel__tool-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-4);
+  border-right: 1px solid var(--surface-border);
+  background: var(--surface-content);
+  overflow-y: auto;
+  /* `overflow-y: auto` 会把同一元素上的 `overflow-x: visible` 计算成 auto（规范如此）：
+     42px 的列里一旦被细滚动条占掉宽度，30px 的按钮就横向溢出，工具轨会再长出一条
+     横向滚动条。这一列永远是单列——横向直接 hidden，纵向仍可滚动，
+     细滚动条即"下面还有工具"的提示。 */
+  overflow-x: hidden;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.chart-panel__tool-rail button {
+  width: var(--control-height-tool);
+  height: var(--control-height-tool);
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-tool);
+  background: transparent;
+  color: var(--text-2);
+  transition:
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover),
+    border-color var(--motion-duration-hover) var(--motion-easing-hover),
+    transform var(--motion-duration-press) var(--motion-easing-press);
+}
+
+.chart-panel__tool-rail button:active {
+  transform: scale(0.94);
+}
+
+.chart-panel__tool-rail button:hover {
+  color: var(--text);
+  border-color: transparent;
+  background: var(--ink-hover);
+}
+
+.chart-panel__tool-rail .chart-panel__tool-group-start {
+  display: inline-flex;
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--color-border-strong);
+}
+
+.chart-panel__tool-rail .chart-panel__tool-group-start:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* 抽屉：可展开必画指示符（AGENTS §6）——右向小三角标在按钮右缘，currentColor 跟手。 */
+.chart-panel__tool-rail .chart-panel__tool-drawer-trigger {
+  position: relative;
+}
+
+.chart-panel__tool-rail .chart-panel__tool-drawer-trigger::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  width: 0;
+  height: 0;
+  transform: translateY(-50%);
+  border-top: 3px solid transparent;
+  border-bottom: 3px solid transparent;
+  border-left: 4px solid currentColor;
+}
+
+.chart-panel__tool-rail button[aria-expanded="true"] {
+  color: var(--white);
+  border-color: var(--btn-solid-bg);
+  background: var(--btn-solid-bg);
+}
+
+/* 抽屉浮层：与指标浮层同一套表面配方（pop-over 底 + 边 + 卡圆角 + 浮层影 + 落下动画），
+   尺寸缩到"一列三五件"的规模。插在 workarea 上（见上），所以不参与 grid、也不被轨的
+   overflow 剪掉——插入点在被操作者之外（AGENTS §6）。 */
+.chart-panel__tool-flyout {
+  position: absolute;
+  left: calc(42px + var(--space-2));
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--color-popover);
+  box-shadow: var(--shadow-lg);
+  transform-origin: top left;
+  animation:
+    pop-drop var(--motion-duration-press) var(--motion-easing-press) backwards,
+    veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+.chart-panel__tool-flyout button {
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--control-height-dense);
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-tool);
+  background: transparent;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.chart-panel__tool-flyout button:hover {
+  color: var(--text);
+  background: var(--ink-hover);
+}
+
+.chart-panel__tool-flyout button[aria-pressed="true"] {
+  color: var(--white);
+  border-color: var(--btn-solid-bg);
+  background: var(--btn-solid-bg);
+}
+
+.chart-panel__tool-flyout button[aria-pressed="true"]:hover {
+  border-color: var(--btn-solid-hover);
+  background: var(--btn-solid-hover);
+}
+
+/* 指标目录面板 */
+.chart-panel__indicator-group-title {
+  @apply type-body-2xs;
+  margin: 0 0 var(--space-6);
+  color: var(--text-3);
+}
+
+.chart-panel__indicator-catalog {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-6);
+}
+
+/* 目录条目是 Button 基元（ghost / 选中时 solid），所以这里只负责"排成一行、
+   名称靠左、参数靠右"的布局；颜色、悬停、选中全部由基元承担——这就是"只有一套语言"的落点。 */
+.chart-panel__indicator-catalog button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: var(--space-8);
+}
+
+.chart-panel__indicator-params {
+  @apply type-control-sm;
+  margin-left: auto;
+  color: var(--text-4);
+}
+
+/* 主图 / 副图标记：说清"点下去图会怎么变"（叠在主图上，还是多占一块高度）。
+   只用令牌，且与参数同色阶——它是标记，不该和指标名争注意力。 */
+.chart-panel__indicator-pane {
+  @apply type-label-sm;
+  flex: 0 0 auto;
+  color: var(--text-4);
+}
+
+/* 已启用列表：只有"名称 + 参数"两列——移除统一由目录的切换承担，不在这里再放一个入口。 */
+.chart-panel__indicator-instance {
+  display: grid;
+  grid-template-columns: minmax(110px, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-10);
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-tool);
+  background: var(--surface-page);
+}
+
+.chart-panel__indicator-instance-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.chart-panel__indicator-instance-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.chart-panel__indicator-instance-tools button {
+  width: var(--control-height-tool);
+  height: var(--control-height-tool);
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-tool);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.chart-panel__indicator-instance-tools button:hover {
+  color: var(--text);
+  background: var(--ink-hover);
+}
+
+.chart-panel__indicator-instance-tools button[aria-pressed="true"] {
+  color: var(--white);
+  background: var(--btn-solid-bg);
+}
+
+.chart-panel__indicator-instance-tools button[aria-pressed="true"]:hover {
+  background: var(--btn-solid-hover);
+}
+
+.chart-panel__indicator-instance-name {
+  @apply type-title-sm;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chart-panel__indicator-instance-params {
+  min-width: 0;
+}
+
+.chart-panel__indicator-footnote {
+  @apply type-body-2xs;
+  margin: 0;
+  color: var(--text-3);
+}

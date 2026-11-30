@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import contextlib
+import os
+import sqlite3
+import tempfile
+from collections.abc import Callable
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+
+from prophex_gateway.localization import normalize_output_language, resolve_error_message
+from prophex_gateway.models.settings import SettingsData
+from prophex_gateway.models.system import (
+    CheckStatus,
+    DiagnosticCheck,
+    DiagnosticsSummary,
+    MarketEgressSnapshot,
+    MigrationState,
+)
+from prophex_gateway.services.infra.protocols import StorageBackend, StreamDeliveryProvider
+from prophex_gateway.services.infra.proxy import ProxyRuntime
+from prophex_gateway.services.settings.settings_service import SettingsService
+from prophex_gateway.services.system.readiness_service import ReadinessService
+
+
+class DiagnosticsService:
+    def __init__(
+        self,
+        settings_service: SettingsService,
+        readiness_service: ReadinessService,
+        state_dir: str,
+        migration_state: MigrationState,
+        database_file: str,
+        log_file: str,
+        stream_delivery: StreamDeliveryProvider,
+        proxy_runtime: ProxyRuntime,
+        storage: StorageBackend | None = None,
+        market_error_source: Callable[[], str | None] | None = None,
+    ) -> None:
+        self._settings_service = settings_service
+        self._readiness_service = readiness_service
+        self._state_dir = state_dir
+        self._migration_state = migration_state
+        self._database_file = database_file
+        self._log_file = log_file
+        self._stream_delivery = stream_delivery
+        self._proxy_runtime = proxy_runtime
+        self._storage = storage
+        self._market_error_source = market_error_source
+
+    @property
+    def migration_state(self) -> MigrationState:
+        return self._migration_state
+
+    def _language(self) -> str:
+        """诊断 detail 的语言面：读当前 `system.language`（归一化，缺省 zh-CN）。"""
+        return normalize_output_language(self._settings_service.get_internal().system.language)
+
+    def build_summary(self) -> DiagnosticsSummary:
+        settings = self._settings_service.get_internal()
+        language = self._language()
+        plan = self._proxy_runtime.current()
+        checks = [
+            self._check_gateway_runtime(language),
+            self._check_settings_integrity(settings, language),
+            self._check_state_directory(language),
+            self._check_database_storage(language),
+            self._check_log_file(language),
+            DiagnosticCheck(
+                check_id="migration_state",
+                status="ok" if self._migration_state.status == "applied" else "fail",
+                detail=resolve_error_message(
+                    "migration_state_detail", language, status=self._migration_state.status
+                ),
+            ),
+            self._check_market_network(language),
+            self._check_upstream_stream(language),
+            *self._readiness_service.build_checks(language),
+        ]
+        return DiagnosticsSummary(
+            overall_status=self._aggregate_status(checks),
+            # updated_at = 整份摘要里最旧的证据时刻，而不是"生成时刻"。
+            # 按需现算的检查没有 checked_at（等于现在），不约束最小值；
+            # 由记忆快照/上次探测/上游最后一帧支撑的检查
+            # （market_live / deepseek_model / upstream_stream）决定时效。
+            updated_at=self._oldest_evidence_at(checks),
+            checks=checks,
+            market_egress=MarketEgressSnapshot(
+                mode="direct" if plan.is_direct else "proxy",
+                proxy_url=None if plan.is_direct else plan.display,
+            ),
+        )
+
+    @staticmethod
+    def _oldest_evidence_at(checks: list[DiagnosticCheck]) -> datetime | None:
+        stamped = [check.checked_at for check in checks if check.checked_at is not None]
+        return min(stamped) if stamped else None
+
+    def _check_gateway_runtime(self, language: str = "zh-CN") -> DiagnosticCheck:
+        """检查 runtime 是否已启动（readiness_service 有 updated_at 说明已探测过）。"""
+        if self._readiness_service.updated_at is not None:
+            return DiagnosticCheck(
+                check_id="gateway_runtime",
+                status="ok",
+                detail=resolve_error_message("gateway_runtime_ok", language),
+            )
+        return DiagnosticCheck(
+            check_id="gateway_runtime",
+            status="attention",
+            detail=resolve_error_message("gateway_runtime_unprobed", language),
+        )
+
+    def _check_settings_integrity(
+        self, settings: SettingsData, language: str = "zh-CN"
+    ) -> DiagnosticCheck:
+        """检查 settings 是否有实际的 provider 配置。"""
+        template_count = len(settings.prompt_templates)
+        if template_count == 0:
+            return DiagnosticCheck(
+                check_id="settings_integrity",
+                status="attention",
+                detail=resolve_error_message("settings_integrity_no_personas", language),
+            )
+        return DiagnosticCheck(
+            check_id="settings_integrity",
+            status="ok",
+            detail=resolve_error_message("settings_integrity_ok", language, count=template_count),
+        )
+
+    def _check_state_directory(self, language: str = "zh-CN") -> DiagnosticCheck:
+        """实际测试 state_dir 是否可写（使用唯一临时文件名，杜绝并发探针互删误报）。"""
+        state_path = Path(self._state_dir)
+        tmp_path: str | None = None
+        try:
+            state_path.mkdir(parents=True, exist_ok=True)
+            fd, tmp_path = tempfile.mkstemp(dir=state_path, prefix=".diag-")
+            os.close(fd)
+            Path(tmp_path).unlink(missing_ok=True)
+            return DiagnosticCheck(
+                check_id="state_directory",
+                status="ok",
+                detail=resolve_error_message("state_directory_ok", language),
+            )
+        except OSError as exc:
+            if tmp_path is not None:
+                with contextlib.suppress(OSError):
+                    Path(tmp_path).unlink(missing_ok=True)
+            errno_text = str(exc).split(":")[0] if ":" in str(exc) else "OSError"
+            return DiagnosticCheck(
+                check_id="state_directory",
+                status="fail",
+                detail=resolve_error_message(
+                    "state_directory_unwritable", language, errno=errno_text
+                ),
+            )
+
+    def _check_database_storage(self, language: str = "zh-CN") -> DiagnosticCheck:
+        """检查 SQLite 数据库文件是否存在、可读写且通过快速完整性校验。"""
+        db_path = Path(self._database_file)
+        if not db_path.exists() or not os.access(str(db_path), os.R_OK | os.W_OK):
+            return DiagnosticCheck(
+                check_id="database_storage",
+                status="fail",
+                reason="unaccessible",
+                detail=resolve_error_message("database_storage_fail", language),
+            )
+        try:
+            uri = f"file:{db_path.resolve().as_posix()}?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True, timeout=2.0)) as conn:
+                row = conn.execute("PRAGMA quick_check(1)").fetchone()
+                verdict = str(row[0]).strip().lower() if row else "unknown"
+        except sqlite3.DatabaseError:
+            verdict = "corrupt"
+        if verdict != "ok":
+            return DiagnosticCheck(
+                check_id="database_storage",
+                status="fail",
+                reason="corrupt",
+                detail=resolve_error_message("database_storage_corrupt", language),
+            )
+        return DiagnosticCheck(
+            check_id="database_storage",
+            status="ok",
+            reason="ok",
+            detail=resolve_error_message(
+                "database_storage_ok", language, version=self._migration_state.version
+            ),
+        )
+
+    def _check_log_file(self, language: str = "zh-CN") -> DiagnosticCheck:
+        """检查日志文件是否存在。"""
+        log_path = Path(self._log_file)
+        if log_path.exists():
+            return DiagnosticCheck(
+                check_id="log_file",
+                status="ok",
+                detail=resolve_error_message("log_file_ok", language),
+            )
+        return DiagnosticCheck(
+            check_id="log_file",
+            status="attention",
+            detail=resolve_error_message("log_file_missing", language),
+        )
+
+    def _check_market_network(self, language: str) -> DiagnosticCheck:
+        """行情上游此刻用的出口：直连还是系统代理，以及该出口是否已知受阻。"""
+        plan = self._proxy_runtime.current()
+        if plan.unsupported_scheme:
+            return DiagnosticCheck(
+                check_id="market_network",
+                status="attention",
+                reason="unsupported_proxy_scheme",
+                detail=resolve_error_message(
+                    "proxy_unsupported_scheme", language, scheme=plan.unsupported_scheme
+                ),
+            )
+        egress_label = (
+            resolve_error_message("market_network_direct", language)
+            if plan.is_direct
+            else resolve_error_message(
+                "market_network_proxy", language, proxy=plan.display or "direct"
+            )
+        )
+        raw_error = self._market_error_source() if self._market_error_source is not None else None
+        lowered = (raw_error or "").strip().lower()
+        if lowered:
+            if lowered.startswith("proxy_error"):
+                detail = raw_error.partition(":")[2].strip() or raw_error if raw_error else ""
+                return DiagnosticCheck(
+                    check_id="market_network",
+                    status="fail",
+                    detail=resolve_error_message("proxy_error", language, detail=detail),
+                )
+            if "http_451" in lowered or "http 451" in lowered:
+                return DiagnosticCheck(
+                    check_id="market_network",
+                    status="attention",
+                    detail=resolve_error_message(
+                        "market_network_blocked", language, egress=egress_label, reason="HTTP 451"
+                    ),
+                )
+            if "http_403" in lowered or "http 403" in lowered:
+                return DiagnosticCheck(
+                    check_id="market_network",
+                    status="attention",
+                    detail=resolve_error_message(
+                        "market_network_blocked", language, egress=egress_label, reason="HTTP 403"
+                    ),
+                )
+            if (
+                lowered.startswith("request_timeout")
+                or lowered.startswith("network_error")
+                or "live probe request_timeout" in lowered
+                or "live probe network_error" in lowered
+            ):
+                key = (
+                    "market_network_direct_unreachable"
+                    if plan.is_direct
+                    else "market_network_proxy_unreachable"
+                )
+                return DiagnosticCheck(
+                    check_id="market_network",
+                    status="attention",
+                    detail=resolve_error_message(key, language, egress=egress_label),
+                )
+        return DiagnosticCheck(
+            check_id="market_network",
+            status="ok",
+            detail=egress_label,
+        )
+
+    def _check_upstream_stream(self, language: str) -> DiagnosticCheck:
+        """上游推送还在不在来。
+
+        它与 `market_live` 是**两个问题**：后者探的是 REST 那张快照（流被冻时它可以一直是
+        `ok`），这一格问的是"行情流还送不送帧"——两个信号可以一正一反：只有前者时，
+        诊断全绿、图上却冻着。判据、阈值与那句话都产在服务那一侧（`delivery_report`），
+        这里只把它的结论翻成诊断的三态，**不自己另判一遍**（两份判据就是两份账）。
+        detail 的语言面由调用方传入（`system.language`）。
+        """
+        report = self._stream_delivery.delivery_report(language=language)
+        return DiagnosticCheck(
+            check_id="upstream_stream",
+            status="ok" if report.ok else "fail",
+            detail=report.detail,
+            checked_at=report.last_frame_at,
+        )
+
+    @staticmethod
+    def _aggregate_status(checks: list[DiagnosticCheck]) -> CheckStatus:
+        statuses = {check.status for check in checks}
+        if "fail" in statuses:
+            return "fail"
+        if "attention" in statuses:
+            return "attention"
+        return "ok"

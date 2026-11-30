@@ -1,0 +1,57 @@
+/* 共享胶囊页签：研究坞与「技术输入」弹窗同一套视觉/键盘规约。
+   胶囊族 = 透明底 + 墨色叠加，不是 SegmentedControl 的白滑块。 */
+
+.capsule-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.capsule-tabs--stretch {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  width: 100%;
+  min-height: var(--control-height-large);
+  padding: 0 var(--space-8);
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--surface-border);
+}
+
+.capsule-tabs__tab {
+  @apply type-control-md;
+  min-height: var(--control-height-dense);
+  padding-inline: var(--space-12);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-2);
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.capsule-tabs--stretch .capsule-tabs__tab {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.capsule-tabs__tab:hover {
+  color: var(--text);
+  background: var(--ink-hover);
+}
+
+/* 内联模式的按钮宽度由内容决定：选中只换底色/字色，不改字重，避免切页签时相邻项横移。
+   研究坞的 stretch 模式单元格宽度固定，保留 600 字重作选中强调。 */
+.capsule-tabs__tab.is-active,
+.capsule-tabs__tab.is-active:hover {
+  color: var(--text);
+  background: var(--ink-active);
+}
+
+.capsule-tabs--stretch .capsule-tabs__tab.is-active,
+.capsule-tabs--stretch .capsule-tabs__tab.is-active:hover {
+  font-weight: var(--weight-semibold);
+}

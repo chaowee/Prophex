@@ -1,0 +1,353 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "get_chart_assets",
+      "description": "读某交易对已保存的画布资产（含单图层隐藏项，不含未保存的编辑；画布开启全局隐藏图层时 chart_content 为空并带 layers_globally_hidden=true），以及基于本地行情的斐波那契/几何读数。返回 symbol、chart_content、fibonacci_readouts、geometry_readouts；每条读数带 readout_status、projected、time_span_collapsed，读不出时带 unavailable_reason；本地没有该交易对行情时读数缺失，并在 readouts_unavailable_reason 里说明原因。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "交易对，如 BTCUSDT"
+          },
+          "timeframe": {
+            "type": "string",
+            "enum": [
+              "15m",
+              "30m",
+              "1h",
+              "2h",
+              "4h",
+              "6h",
+              "8h",
+              "12h",
+              "1d",
+              "3d",
+              "1w"
+            ],
+            "description": "可选周期过滤；省略时返回该交易对全部周期图层，几何读数默认按 1h 行情计算"
+          }
+        },
+        "required": [
+          "symbol"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_market_snapshot",
+      "description": "读最新缓存的行情快照（价格、24h 涨跌幅、24h 成交量/成交额/成交笔数）。这是本地缓存的 ticker，不会联网刷新。data_at 是价格/涨跌幅的时刻（流式推送则是最新收到的时刻）；snapshot_at 是 24h 量/成交额/成交笔数的本地快照时刻，可能比 data_at 更旧；两者为 null 表示时间未知。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_kline_range",
+      "description": "按时间区间读本地已存的 K 线（只读本地库，不联网下载；没有的区间会如实报 no_data 错误）。start/end 用 ISO 时间；start 缺省=从 end 往前最多 5000 根。默认只含已收盘的 K 线；include_unclosed=true 才带未收盘那根（is_closed=false）。单次最多 5000 根或约 1MB；truncated=true 时给 next_end（ISO 时间，下一次的 end 上界；直接传回 end 即可，闭区间不会重复边界那根）。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "timeframe": {
+            "type": "string",
+            "enum": [
+              "15m",
+              "30m",
+              "1h",
+              "2h",
+              "4h",
+              "6h",
+              "8h",
+              "12h",
+              "1d",
+              "3d",
+              "1w"
+            ]
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO 时间，缺省=从 end 往前最多 5000 根"
+          },
+          "end": {
+            "type": "string",
+            "description": "ISO 时间，缺省=现在"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "最多返回的根数提示，默认按区间"
+          },
+          "include_unclosed": {
+            "type": "boolean",
+            "description": "是否包含未收盘的最后一根（会标 is_closed=false）"
+          }
+        },
+        "required": [
+          "symbol",
+          "timeframe"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_technical_facts",
+      "description": "读本地行情算出的技术事实（价格结构底座、多窗口结构、激活指标读数与同源常规背离）。省略 indicators 时默认跟随用户当前分析指标模式（默认预设或画布可见指标）；也可显式传 indicators 数组按任意标准指标与自定义参数（如 superTrend、vwap、cvd、stochRsi、kc、ema 等）即时计算。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "timeframe": {
+            "type": "string",
+            "enum": [
+              "15m",
+              "30m",
+              "1h",
+              "2h",
+              "4h",
+              "6h",
+              "8h",
+              "12h",
+              "1d",
+              "3d",
+              "1w"
+            ]
+          },
+          "indicators": {
+            "type": "array",
+            "description": "可选：指定要计算的指标规格数组，每项含 type 与 params（数字数组）",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "params": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              },
+              "required": [
+                "type"
+              ]
+            }
+          }
+        },
+        "required": [
+          "symbol",
+          "timeframe"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_objective_backgrounds",
+      "description": "读多个周期的客观背景（POC/VAH/VAL 与九条末根 K 线信号），按周期返回，不跨档拼接。读不到的周期列在 unavailable_timeframes 里。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "timeframes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "15m",
+                "30m",
+                "1h",
+                "2h",
+                "4h",
+                "6h",
+                "8h",
+                "12h",
+                "1d",
+                "3d",
+                "1w"
+              ]
+            }
+          }
+        },
+        "required": [
+          "symbol",
+          "timeframes"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_derivatives",
+      "description": "读已采集的衍生品与情绪数据（资金费率/持仓量/多空比/拥挤度）。只读当前采集，不现场去交易所拉；返回 context，其中 collected_at 是采集时刻。该交易对没采集过会报 not_collected。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "list_reports",
+      "description": "跨交易对列历史报告（id/时间/方向/置信度/引用 id），按更新时间倒序分页。返回 total、limit、offset 与 reports。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "可选过滤"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100,
+            "default": 20
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0
+          }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_report",
+      "description": "读一份报告的完整成品；不包含它引用的上一份报告的内容（reference 边会被移除）。要上一份的全文，先从 get_report_inputs(本报告) 的 reference_card 取 report_id，再调本工具读它，并说明这是另一份报告。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_id"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_report_inputs",
+      "description": "读报告生成时刻的输入快照：请求配置、画布、市场/技术事实、参考周期摘要，以及当时引用的卡片 reference_card（含上一份报告的 report_id）。报告不存在报 report_not_found；旧报告没有快照（not_captured）、损坏（unreadable）都如实报。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_id"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_report_outcome",
+      "description": "读一份历史分析报告选定执行方案的事后确定性 K 线实盘路径核验（纯本地已收盘 K 线回放，不联网）。返回 status（not_applicable / no_post_data / awaiting_entry / entered_open / tp1_hit / tp2_hit / target_hit / invalidated / missed / ambiguous_intrabar）、bars_evaluated、entry_triggered_at、resolved_at、realized_r、unrealized_r、mfe_r、mae_r 与 note_code；单根 K 线同时穿刺冲突价位时如实返回 ambiguous_intrabar，绝不猜测先后。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_id"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "scan_chart_recognition",
+      "description": "基于本地已收盘 K 线即时扫描指定交易对与周期的传统图表结构与形态（纯本地确定性计算，不联网）。覆盖四大类：trend_channel（上升/下降趋势线与突破回踩、平行通道）、sr_fib（水平关键支阻、支阻互换位、横盘箱体、主波段斐波那契黄金回调）、classic_pattern（三角形/楔形/牛熊旗形、双顶底、头肩顶底、8 族标准谐波含投影 PRZ）、signal_divergence（常规顶底背离与关键位门控 K 线反转信号），并附带跨维价格带客观共振说明 confluence_note。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "交易对，如 BTCUSDT"
+          },
+          "timeframe": {
+            "type": "string",
+            "enum": [
+              "15m",
+              "30m",
+              "1h",
+              "2h",
+              "4h",
+              "6h",
+              "8h",
+              "12h",
+              "1d",
+              "3d",
+              "1w"
+            ]
+          },
+          "scale": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "macro"
+            ],
+            "description": "可选尺度：standard（标准周期自适应窗口）或 macro（大波段结构尺度）"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "trend_channel",
+              "sr_fib",
+              "classic_pattern",
+              "signal_divergence"
+            ],
+            "description": "可选按单一类别过滤结果"
+          }
+        },
+        "required": [
+          "symbol",
+          "timeframe"
+        ]
+      }
+    }
+  }
+]

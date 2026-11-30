@@ -1,0 +1,472 @@
+.market-panel {
+  padding: 11px var(--space-14) var(--space-10);
+  display: grid;
+  grid-template-rows: auto auto auto;
+  gap: 7px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-panel);
+}
+
+.chart-panel__canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.chart-panel__canvas:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.workspace-layout {
+  /* 唯一一份定义：三条 `.workspace-layout` 分散在三处、后两条各自覆盖一部分；
+     合并后行为不变（width 100%、height 100%、min-height 0、padding 0）。
+     画布吃剩余宽度，右栏自己拿令牌宽度并做宽度过渡：
+     会话打开 360→680、图表同步重排；会话收起再回到 360。 */
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-10);
+}
+
+/* 高度契约：图表面板与上方每行控件保持确定高度，新增控件进浮层或就地替换，不压缩画布高度。 */
+.chart-panel {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-content);
+}
+
+.chart-panel__stage {
+  position: relative;
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  /* 右栏宽度过渡时 stage 被冻结在旧/最终宽度，由这里裁掉溢出的图表内容。 */
+  overflow: hidden;
+  background: var(--color-surface);
+}
+
+.chart-panel__discard-confirm {
+  @apply type-control-sm;
+  position: absolute;
+  top: var(--space-10);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  max-width: calc(100% - 24px);
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-lg);
+  background: var(--color-popover);
+  transform-origin: top center;
+  animation:
+    pop-drop var(--motion-duration-press) var(--motion-easing-press) backwards,
+    veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+.chart-panel__discard-confirm-actions {
+  display: flex;
+  gap: var(--space-8);
+}
+
+.chart-panel__selection-layer {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  z-index: 2;
+  touch-action: none;
+  user-select: none;
+}
+
+.chart-panel__selection-box {
+  position: absolute;
+  border: 1px solid var(--accent-brand);
+  background: color-mix(in srgb, var(--accent-brand) 14%, transparent);
+  pointer-events: none;
+}
+
+.chart-panel__annotation-input {
+  position: absolute;
+  z-index: 9;
+  width: min(252px, calc(100% - 16px));
+  display: flex;
+  align-items: end;
+  gap: var(--space-8);
+  padding: var(--space-8);
+  border: 1px solid var(--border-accent);
+  border-radius: var(--radius-input);
+  box-shadow: var(--shadow-lg);
+  background: var(--color-popover);
+  transform-origin: top left;
+  animation:
+    pop-drop var(--motion-duration-press) var(--motion-easing-press) backwards,
+    veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+.chart-panel__annotation-input label {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+}
+
+.chart-panel__annotation-input input {
+  min-width: 0;
+  height: var(--control-height-base);
+}
+
+.chart-panel__feedback-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+}
+
+.chart-panel__feedback {
+  @apply type-control-sm;
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  /* 这里**刻意不写**宽度上限：它由 `.chart-panel__feedback-stack` 一处承担。
+     本元素被下面的规则改成 `position: relative`、成为 stack 的流内子元素，在这里再写一条
+     percentage 上限，那个百分比就会解析成"收缩包裹的父元素宽度"——药丸被卡到自身宽度 − 24px，
+     凭空少掉 24px，文案随之在词中间折行（「回补中」被断成「回补／中」）。
+     详见 `check-style-usage.node-test.mjs` 里那条同名契约。 */
+  min-height: var(--control-height-base);
+  padding: var(--space-6) 9px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  color: var(--text);
+  background: var(--color-popover);
+  box-shadow: var(--shadow-lg);
+  /* 浮层入场：veil-in 140ms，与 Modal/Select/通知同一语言。 */
+  animation: veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) both;
+}
+
+.chart-panel__feedback--top {
+  top: var(--space-10);
+  right: var(--space-10);
+}
+
+.chart-panel__feedback--bottom {
+  right: var(--space-10);
+  bottom: var(--space-10);
+}
+
+.chart-panel__feedback--drawing {
+  left: 54px;
+  right: var(--space-10);
+  color: var(--accent-brand);
+  border-color: var(--border-accent);
+  background: var(--surface-page);
+}
+
+/* 失败与警告都不再用半透明色块：浅底彩色药丸压在画布/工具条上读起来发灰（用户实机反馈），
+   而"半透明"本身还暗示它属于下层某个东西。两种语气现在都回到面板的基础表面——与「回补中」
+   这类提示同一张白底、同一条令牌描边——语气只由文字色承担。 */
+.chart-panel__feedback--error {
+  color: var(--destructive-text);
+  background: var(--color-popover);
+}
+
+.chart-panel__feedback--warning {
+  color: var(--warn);
+  background: var(--color-popover);
+}
+
+.chart-panel__feedback--progress {
+  color: var(--text-2);
+  background: var(--color-popover);
+}
+
+.chart-panel__feedback-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chart-panel__feedback-action {
+  @apply type-control-sm;
+  flex: none;
+  min-height: var(--control-height-tool);
+  padding: 0 var(--space-6);
+  border: 0;
+  border-radius: var(--radius-tool);
+  color: inherit;
+  background: transparent;
+  text-decoration: underline;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.chart-panel__feedback-action:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.chart-panel__feedback-stack {
+  position: absolute;
+  max-width: min(420px, calc(100% - 24px));
+}
+
+.chart-panel__feedback-stack--top {
+  top: var(--space-10);
+  right: var(--space-10);
+}
+.chart-panel__feedback-stack--bottom {
+  bottom: var(--space-10);
+  right: var(--space-10);
+}
+.chart-panel__feedback-stack--drawing {
+  left: 54px;
+  right: var(--space-10);
+  bottom: var(--space-10);
+  max-width: none;
+}
+
+.chart-panel__feedback-stack .chart-panel__feedback--top,
+.chart-panel__feedback-stack .chart-panel__feedback--bottom {
+  position: relative;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+}
+
+.chart-panel__feedback-queue-toggle {
+  flex: none;
+  min-height: var(--control-height-tool);
+  padding: 0 var(--space-5);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-tool);
+  color: var(--text-2);
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.chart-panel__feedback-queue {
+  position: absolute;
+  top: calc(100% + var(--space-6));
+  right: 0;
+  display: grid;
+  gap: var(--space-4);
+  width: min(420px, calc(100vw - 24px));
+  max-height: 180px;
+  overflow: auto;
+  padding: var(--space-6);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--color-popover);
+  box-shadow: var(--shadow-lg);
+  pointer-events: auto;
+}
+
+.chart-panel__feedback-stack--bottom .chart-panel__feedback-queue {
+  top: auto;
+  bottom: calc(100% + var(--space-6));
+}
+
+.chart-panel__feedback-queue-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-width: 0;
+  padding: 5px var(--space-6);
+  color: var(--text-2);
+}
+
+.chart-panel__feedback-queue-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chart-panel__feedback-queue-item button {
+  flex: none;
+  border: 0;
+  color: var(--accent-brand);
+  background: transparent;
+  cursor: pointer;
+}
+
+.chart-panel__feedback-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 就地操作浮层：由 useAnchoredOverlayPosition 按被点目标像素锚点定位。 */
+.chart-panel__object-menu {
+  position: absolute;
+  z-index: 10;
+  width: min(320px, calc(100% - 96px));
+  padding: var(--space-10);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--color-popover);
+  box-shadow: var(--shadow-lg);
+  pointer-events: auto;
+  transform-origin: top left;
+  animation:
+    pop-drop var(--motion-duration-press) var(--motion-easing-press) backwards,
+    veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+.chart-panel__object-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.chart-panel__object-menu-head button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-chip);
+  height: var(--control-height-chip);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-tool);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.chart-panel__object-menu-head button:hover {
+  background: var(--ink-hover);
+}
+
+.chart-panel__object-menu-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-8);
+  margin-top: var(--space-8);
+}
+
+.chart-panel__object-menu-actions button {
+  padding: 5px 7px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-tool);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.chart-panel__object-menu-actions button:hover {
+  background: var(--ink-hover);
+}
+
+@media (max-width: 640px) {
+  .chart-panel__feedback--top {
+    top: var(--space-8);
+    left: var(--space-8);
+    right: var(--space-8);
+  }
+
+  .chart-panel__feedback--bottom,
+  .chart-panel__feedback--drawing {
+    left: var(--space-8);
+    right: var(--space-8);
+    bottom: var(--space-8);
+  }
+}
+
+.chart-panel__object-toolbar {
+  transition:
+    opacity var(--motion-duration-hover) var(--motion-easing-hover),
+    transform var(--motion-duration-hover) var(--motion-easing-hover);
+  position: absolute;
+  top: 54px;
+  right: var(--space-10);
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  max-width: calc(100% - 88px);
+  padding: var(--space-6);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--color-popover);
+  box-shadow: var(--shadow-lg);
+  pointer-events: auto;
+}
+
+.chart-panel__object-toolbar-title {
+  overflow: hidden;
+  max-width: 92px;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chart-panel__object-state {
+  padding: var(--space-2) 5px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-tag);
+  background: var(--surface-page);
+  white-space: nowrap;
+}
+
+.chart-panel__object-state--error,
+.chart-panel__object-state--conflict {
+  color: var(--destructive-text);
+}
+
+.chart-panel__object-toolbar button {
+  display: inline-grid;
+  width: var(--control-height-dense);
+  height: var(--control-height-dense);
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-tool);
+  color: var(--text);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.chart-panel__object-toolbar button:hover {
+  border-color: transparent;
+  background: var(--ink-hover);
+}
+
+.chart-panel__object-toolbar .chart-panel__object-toolbar-delete {
+  color: var(--destructive-text);
+}
+
+/* 画布右下角内嵌轻胶囊（对数坐标切换 + 自动缩放复位）：悬在 X 轴上方、Y 轴左侧，不占顶部固定控制栏高度。 */
+.chart-panel__axis-controls {
+  position: absolute;
+  right: 72px;
+  bottom: 30px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-tool);
+  background: var(--color-popover);
+  box-shadow: var(--shadow-base);
+}

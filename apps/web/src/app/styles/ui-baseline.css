@@ -1,0 +1,164 @@
+/* 全局动效基线与跨面共享状态样式。 */
+
+.history-reference-error {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--destructive-border);
+  border-radius: var(--radius-card);
+  background: var(--destructive-subtle);
+  color: var(--destructive-text);
+}
+
+.history-reference-error p {
+  @apply type-body-xs;
+  margin: 0;
+}
+
+.history-reference-empty {
+  margin: 0;
+  color: var(--text-3);
+}
+
+/* ------------------------------------------------------------------ */
+/* 动效基线：浮层出入场 keyframes、文字流光与无障碍减弱动画降级。     */
+/* ------------------------------------------------------------------ */
+
+@keyframes veil-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+  }
+}
+
+@keyframes veil-out {
+  to {
+    opacity: 0;
+    filter: blur(3px);
+  }
+}
+
+@keyframes overlay-out {
+  to {
+    opacity: 0;
+    translate: 0 -4px;
+    scale: 0.98;
+    filter: blur(3px);
+  }
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 12px)) scale(0.97);
+  }
+
+  to {
+    transform: translate(-50%, -50%);
+  }
+}
+
+@keyframes modal-sink {
+  to {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 6px)) scale(0.975);
+    filter: blur(3px);
+  }
+}
+
+/* 场景切换位移动效；pop-drop 使用独立 translate/scale 属性避免覆盖定位 transform。 */
+@keyframes page-up {
+  from {
+    transform: translateY(10px);
+  }
+}
+
+@keyframes label-in {
+  from {
+    opacity: 0;
+    filter: blur(5px);
+    transform: translateY(3px);
+  }
+}
+
+.label-in {
+  animation: label-in var(--motion-duration-labelIn) var(--motion-easing-labelIn) backwards;
+}
+
+@keyframes pop-drop {
+  from {
+    translate: 0 -4px;
+    scale: 0.96;
+  }
+}
+
+@keyframes news-in {
+  from {
+    translate: 0 -8px;
+    scale: 0.9;
+  }
+}
+
+/* 加载态仅用于文字流光，不使用承诺未就绪版式的骨架图。 */
+.shimmer-text {
+  color: transparent;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--text) 40%, transparent) 0%,
+    color-mix(in srgb, var(--text) 40%, transparent) 25%,
+    var(--text) 60%,
+    color-mix(in srgb, var(--text) 40%, transparent) 75%,
+    color-mix(in srgb, var(--text) 40%, transparent) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: shimmer-text-sweep var(--motion-duration-shimmer) steps(60) infinite;
+}
+
+@keyframes shimmer-text-sweep {
+  from {
+    background-position: 200% 0;
+  }
+
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* 轻量浮层退出：Presence 保持挂载到动画结束；关闭期间不再接收指针。 */
+[data-overlay-presence][data-state="closed"] [data-overlay-surface] {
+  animation: overlay-out var(--motion-duration-linger) var(--motion-easing-exit) forwards;
+  pointer-events: none;
+}
+
+/* 深色控件的焦点环：与背景同色的黑轮廓不可见，改用内侧白环。 */
+button.button-solid:focus-visible {
+  outline-color: var(--background-50);
+}
+
+.chart-panel__tool-rail button.is-active:focus-visible,
+.chart-panel__tool-rail button[aria-pressed="true"]:focus-visible,
+.chart-panel__tool-rail button[aria-expanded="true"]:focus-visible,
+.chart-panel__tool-flyout button[aria-pressed="true"]:focus-visible,
+.chart-panel__layer-icon-btn[aria-pressed="true"]:focus-visible,
+.chart-panel__indicator-instance-tools button[aria-pressed="true"]:focus-visible {
+  outline-color: var(--background-50);
+}
+
+/* 减弱动画偏好：单次过渡收敛至 0.12s 且强制循环次数为 1，杜绝无限循环被压缩成高频闪烁。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.12s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.12s !important;
+  }
+
+  .shimmer-text {
+    animation: none;
+    background: none;
+    color: var(--text-3);
+  }
+}

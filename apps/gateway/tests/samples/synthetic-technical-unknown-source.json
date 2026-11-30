@@ -1,0 +1,15 @@
+{
+  "persona": "Technical",
+  "source": "synthetic",
+  "recorded_at": "2026-10-10T08:00:00+00:00",
+  "model": null,
+  "finish_reason": null,
+  "prompt_chars": 8792,
+  "raw_output": "{\"persona\": \"Technical\", \"analysis\": {\"direction\": \"long\", \"confidence\": 0.55, \"key_points\": [{\"point\": \"消息面转暖\", \"evidence\": \"news_sentiment_feed.headlines\", \"weight\": 0.5}], \"risks\": [\"回抽破了观察区就先别动\"]}, \"summary_short\": \"偏多，等回抽确认。\", \"data_gaps\": [], \"generated_at\": \"2026-10-10T08:00:00+00:00\", \"data_sources_used\": [\"market_facts\", \"news_sentiment_feed\"]}",
+  "expect": {
+    "outcome": "degrade",
+    "degraded_reason_contains": [
+      "invalid_data_source"
+    ]
+  }
+}

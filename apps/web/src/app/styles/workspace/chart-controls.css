@@ -1,0 +1,500 @@
+/* 图表头部与图层控件。
+ *
+ * 收拢说明：`.market-timeframe*` 原先定义在 analysis-controls.css 里、再被 workbench-layout.css
+ * 的 `.market-panel--terminal` 覆盖一层（两处作用域重叠，正是"两行行为不一致"的来源），
+ * 现统一到这里，并去掉那份覆盖。新增的图层显示控件与周期浮层同属"图表上方/上层的控件"，
+ * 一并放在本文件。只用令牌，不引入写死色（写死色预算都是满额）。
+ */
+
+/* ── 图表周期药丸（头部） ───────────────────────────────────────── */
+
+.market-timeframe {
+  display: grid;
+  min-width: 0;
+  max-width: 100%;
+  justify-self: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.market-timeframe__row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  /* 单行不换行：换行过的第二行既与第一行左边缘不对齐，也不按时间顺序接续，
+     读起来既不成列也不成序。低频周期走浮层。 */
+  flex-wrap: nowrap;
+  justify-content: center;
+}
+
+/* ── 周期浮层（更多） ───────────────────────────────────────────── */
+
+.timeframe-catalog {
+  display: grid;
+  gap: var(--space-16);
+}
+/* 浮层里的一段：分析周期 / 参考周期。两段共用这一张浮层（一个入口、一处可看），
+   形状与图层编辑浮层里的 `__group` 同形。 */
+.timeframe-catalog__group {
+  display: grid;
+  gap: var(--space-8);
+}
+.timeframe-catalog__group-title {
+  @apply type-body-2xs;
+  margin: 0;
+  color: var(--text-3);
+}
+.timeframe-catalog__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+.timeframe-catalog__note {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--text-2);
+}
+
+/* ── 图层编辑浮层（备注 / 颜色 / 线型） ─────────────────────────── */
+
+.chart-object-editor {
+  display: grid;
+  gap: var(--space-16);
+}
+.chart-object-editor__group {
+  display: grid;
+  gap: var(--space-8);
+}
+.chart-object-editor__group-title {
+  @apply type-body-2xs;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.chart-object-editor__swatches,
+.chart-object-editor__line-types,
+.chart-object-editor__timeframes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.chart-object-editor__prices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: var(--space-8);
+}
+.chart-object-editor__price-field {
+  display: grid;
+  gap: var(--space-4);
+  color: var(--text-2);
+}
+.chart-object-editor__swatch {
+  width: var(--control-height-dense);
+  height: var(--control-height-dense);
+  border: 2px solid var(--surface-border);
+  border-radius: var(--radius-tool);
+  cursor: pointer;
+}
+.chart-object-editor__swatch[aria-pressed="true"] {
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--color-border-strong);
+}
+
+.chart-object-editor__swatch:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* ── 图层来源徽章 ───────────────────────────────────────────────── */
+
+/* 人工来源不加边框；报告用**虚线**、规则用**点线** —— 同属"机器给的一律不实线"这一族，
+   但要能一眼分出一个来源是没落的建议、另一个是用户已经保留下来的结构。两者只用现有令牌，不新增颜色。 */
+
+/* 备注：选中即读得到（内置 overlay 的种类无法把备注画在图上）。 */
+.chart-panel__object-note {
+  overflow: hidden;
+  max-width: 220px;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 指标浮层：挂在控制栏之外（那一行是 `overflow-x: auto`，展开层放进行内会被整行裁掉） ── */
+
+/* 面板很大（左目录四组 27 项 + 右设置），所以：左对齐贴着指标胶囊那一侧、
+   限高（`.chart-panel` 是 overflow: hidden，超出会被切掉）并允许滚动。
+   面板改成**两栏并列、各自滚动**：此前目录与"已启用"在一条纵向流里且后者在上，每点一个条目
+   就把下面所有分组整体推走一行——你正要点的那一项就跑了。两栏之间互不推挤。 */
+.chart-panel__indicator-menu {
+  position: absolute;
+  top: 46px;
+  /* 与控制栏里首控件的内缩同一档（`var(--space-8)`）——`var(--space-10)`，
+     实测浮层比它的触发器右移 2px。 */
+  left: var(--space-8);
+  z-index: 9;
+  width: min(700px, calc(100% - 20px));
+  max-height: calc(100% - 58px);
+  /* 滚动的责任交给两栏，面板自己不再滚。 */
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--space-12);
+  padding: var(--space-12);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--color-popover);
+  box-shadow: var(--shadow-lg);
+  transform-origin: top left;
+  animation:
+    pop-drop var(--motion-duration-press) var(--motion-easing-press) backwards,
+    veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+.chart-panel__indicator-menu-catalog,
+.chart-panel__indicator-menu-settings {
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: var(--space-12);
+  /* 给滚动条留位，免得压住右边缘的内容。 */
+  padding-right: var(--space-4);
+}
+
+.chart-panel__indicator-enabled {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chart-panel__indicator-empty {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--text-3);
+}
+
+/* ── K 线缺口折叠胶囊与明细浮层（挂在控制栏之外，不在画布上常驻遮挡） ── */
+
+.chart-panel__gap-icon {
+  color: var(--warn);
+}
+
+button[aria-expanded="true"] .chart-panel__gap-icon {
+  color: currentColor;
+}
+
+.chart-panel__gap-popover {
+  position: absolute;
+  top: 46px;
+  left: var(--space-8);
+  z-index: 9;
+  width: min(340px, calc(100% - 20px));
+  max-height: calc(100% - 58px);
+  overflow-y: auto;
+  display: grid;
+  gap: var(--space-10);
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--color-popover);
+  box-shadow: var(--shadow-lg);
+  transform-origin: top left;
+  animation:
+    pop-drop var(--motion-duration-press) var(--motion-easing-press) backwards,
+    veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+.chart-panel__gap-group {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.chart-panel__gap-reason {
+  @apply type-body-2xs;
+  margin: 0;
+  color: var(--text-2);
+}
+
+.chart-panel__gap-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.chart-panel__gap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--surface-border-faint);
+}
+
+.chart-panel__gap-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.chart-panel__gap-range {
+  @apply type-label-sm;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-panel__gap-count {
+  @apply type-label-sm;
+  flex: none;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 顶栏新鲜度排障浮层（挂在 `.market-panel--terminal` 下，不占顶栏高度与画布常驻面积） ── */
+
+.market-freshness-popover {
+  position: absolute;
+  top: calc(100% + var(--space-6));
+  left: var(--space-14);
+  z-index: 12;
+  width: min(360px, calc(100% - 28px));
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--color-popover);
+  box-shadow: var(--shadow-lg);
+  transform-origin: top left;
+  animation:
+    pop-drop var(--motion-duration-press) var(--motion-easing-press) backwards,
+    veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+.market-freshness-popover__headline {
+  @apply type-label-md;
+  margin: 0;
+  color: var(--text);
+}
+
+.market-freshness-popover__meta {
+  display: grid;
+  margin: 0;
+}
+
+.market-freshness-popover__meta-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--surface-border-faint);
+}
+
+.market-freshness-popover__meta-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.market-freshness-popover__meta-row dt {
+  @apply type-label-sm;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.market-freshness-popover__meta-row dd {
+  @apply type-label-sm;
+  margin: 0;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.market-freshness-popover__guidance {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--text-2);
+}
+
+.market-freshness-popover__actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--space-2);
+}
+
+/* ── 顶栏轻量图层树浮层（挂在控制栏之外，右对齐贴近对象操作组） ── */
+
+.chart-panel__layer-popover {
+  position: absolute;
+  top: 46px;
+  right: var(--space-8);
+  z-index: 9;
+  width: min(360px, calc(100% - 20px));
+  max-height: calc(100% - 58px);
+  overflow-y: auto;
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--color-popover);
+  box-shadow: var(--shadow-lg);
+  transform-origin: top right;
+  animation:
+    pop-drop var(--motion-duration-press) var(--motion-easing-press) backwards,
+    veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+.chart-panel__layer-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.chart-panel__layer-popover-head .chart-panel__indicator-group-title {
+  margin: 0;
+}
+
+.chart-panel__layer-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.chart-panel__layer-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-6);
+  border-radius: var(--radius-row);
+  background: transparent;
+}
+
+.chart-panel__layer-row:hover {
+  background: var(--ink-hover);
+}
+
+.chart-panel__layer-row.is-selected {
+  background: var(--ink-active);
+}
+
+.chart-panel__layer-locate {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-2) 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.chart-panel__layer-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.chart-panel__layer-title {
+  @apply type-label-md;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chart-panel__layer-sub {
+  @apply type-label-sm;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chart-panel__layer-badge {
+  @apply type-label-sm;
+  flex: none;
+  padding: 1px var(--space-4);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-tag);
+  color: var(--text-3);
+}
+
+.chart-panel__layer-locate-icon {
+  flex: none;
+  color: var(--text-4);
+}
+
+.chart-panel__layer-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* 仅显式工具图标按钮使用 24×24 方格；同组胶囊 `<Button>` 保持自身高度与横向内边距。 */
+.chart-panel__layer-icon-btn {
+  width: var(--control-height-tool);
+  height: var(--control-height-tool);
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-tool);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.chart-panel__layer-icon-btn:hover {
+  color: var(--text);
+  background: var(--ink-hover);
+}
+
+.chart-panel__layer-icon-btn[aria-pressed="true"] {
+  color: var(--white);
+  background: var(--btn-solid-bg);
+}
+
+.chart-panel__layer-icon-btn[aria-pressed="true"]:hover {
+  background: var(--btn-solid-hover);
+}
+
+.chart-panel__layer-icon-btn.chart-panel__layer-delete {
+  color: var(--destructive-text);
+}
+
+.chart-panel__alert-popover {
+  width: min(390px, calc(100% - 20px));
+}
+
+.chart-panel__alert-form {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.chart-panel__alert-input {
+  @apply type-label-md;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--control-height-dense);
+  padding: 0 var(--space-8);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-input);
+  background: var(--bg-input);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-panel__alert-input:focus-visible {
+  outline: none;
+  border-color: var(--border-accent);
+}

@@ -1,0 +1,23 @@
+SQLite 3.50.4（公有领域）
+
+本目录不放"许可全文"，因为 SQLite 没有许可：上游明写它不需要许可证。
+下面两句是从上游页面逐字抄录的，不是转述。
+
+来源：https://sqlite.org/copyright.html （页面小节标题 "SQLite Is Public Domain" 与 "Warranty of Title"）
+
+    SQLite is in the public domain and does not require a license.
+
+    All of the code and documentation in SQLite has been dedicated to the
+    public domain by the authors. All code authors, and representatives of
+    the companies they work for, have signed affidavits dedicating their
+    contributions to the public domain and originals of those signed
+    affidavits are stored in a firesafe at the main offices of Hwaci.
+
+本仓分发的是编译后的二进制：`vendor/python/windows-x64/tools/DLLs/sqlite3.dll` 与
+`vendor/python/windows-x64/tools/DLLs/_sqlite3.pyd`。
+
+版本号读自该 DLL 的版本资源（`FileVersion=3.50.4.0`、`ProductName=SQLite3`），并与受管解释器
+自报的值一致：
+
+    $ vendor/python/windows-x64/tools/python.exe -c "import sqlite3; print(sqlite3.sqlite_version)"
+    3.50.4
