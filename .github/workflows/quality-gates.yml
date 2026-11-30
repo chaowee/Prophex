@@ -31,5 +31,7 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Prepare gateway environment
+        run: pnpm runtime:prepare
       - name: Run quality gates
         run: pnpm check

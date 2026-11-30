@@ -38,6 +38,7 @@ const commandMap = {
   "gateway:format": (args) => ["-m", "ruff", "format", "--check", "src", "tests", ...args],
   "gateway:typecheck": (args) => ["-m", "mypy", "src", "tests", ...args],
   "market:reconcile": (args) => ["-m", "prophex_gateway.services.market_store.reconcile", ...args],
+  "runtime:prepare": () => ["-c", "import prophex_gateway, fastapi, pydantic, httpx, cryptography, websockets"],
 };
 
 const gatewayTestCommands = new Set(["gateway:test", "gateway:test:live"]);
@@ -47,6 +48,7 @@ const devCommands = new Set([
   "gateway:lint",
   "gateway:format",
   "gateway:typecheck",
+  "runtime:prepare",
 ]);
 
 function fail(message) {

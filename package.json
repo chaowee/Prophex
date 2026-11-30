@@ -24,6 +24,7 @@
     "gateway:lint": "node scripts/runtime/managed_runtime.mjs gateway:lint",
     "gateway:format:check": "node scripts/runtime/managed_runtime.mjs gateway:format",
     "gateway:typecheck": "node scripts/runtime/managed_runtime.mjs gateway:typecheck",
+    "runtime:prepare": "node scripts/runtime/managed_runtime.mjs runtime:prepare",
     "market:reconcile": "node scripts/runtime/managed_runtime.mjs market:reconcile",
     "security:exceptions": "node scripts/gates/check-security-exceptions.mjs",
     "maintainability": "node scripts/gates/check-maintainability.mjs",
