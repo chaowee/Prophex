@@ -27,7 +27,8 @@ dist/
 
 # --- Python 缓存（含 vendor 树里随运行长出来的 __pycache__）---
 __pycache__/
-*.py[cod]
+*.pyc
+*.pyo
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/

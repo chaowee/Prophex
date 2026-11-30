@@ -284,15 +284,6 @@ function writeBootstrapState(runtimeManifest, wheelhouseManifest, devInstalled) 
   fs.writeFileSync(bootstrapStatePath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
 }
 
-function copyWindowsRuntimeDlls(targetDir) {
-  const sourceDir = path.dirname(vendorPython);
-  for (const name of fs.readdirSync(sourceDir)) {
-    if (/^python3(\d+)?\.dll$/i.test(name) || /^vcruntime140(_1)?\.dll$/i.test(name)) {
-      fs.copyFileSync(path.join(sourceDir, name), path.join(targetDir, name));
-    }
-  }
-}
-
 function bootstrapManagedEnvironment(runtimeManifest, wheelhouseManifest, { needsDev }) {
   fs.mkdirSync(managedRoot, { recursive: true });
   const priorState = readBootstrapState();
@@ -300,9 +291,7 @@ function bootstrapManagedEnvironment(runtimeManifest, wheelhouseManifest, { need
   if (rebuildReason) {
     console.log(`[managed-runtime] Rebuilding managed environment: ${rebuildReason}`);
     fs.rmSync(managedVenv, { recursive: true, force: true });
-    run(vendorPython, ["-m", "venv", "--without-pip", managedVenv]);
-    copyWindowsRuntimeDlls(path.join(managedVenv, "Scripts"));
-    run(managedPython, ["-m", "ensurepip", "--upgrade", "--default-pip"]);
+    run(vendorPython, ["-m", "venv", managedVenv]);
   }
 
   let devInstalled = !rebuildReason && Boolean(priorState?.devInstalled);
