@@ -215,7 +215,11 @@ describe("ChatPanel interactions", () => {
     renderPanel();
 
     expect(await screen.findByText("会话事件格式比当前网关更新，请升级网关后再续传。")).toBeTruthy();
-    expect(clientMocks.openChatReplayStream).toHaveBeenCalledTimes(1);
+    // 上一个用例草稿会话的加载可能在本用例开始后才落地；只统计本用例的活动会话。
+    const replayCalls = clientMocks.openChatReplayStream.mock.calls.filter(
+      ([sessionId]) => sessionId === "chat_000000000001",
+    );
+    expect(replayCalls).toHaveLength(1);
     expect(clientMocks.openChatReplayStream).toHaveBeenCalledWith(
       "chat_000000000001",
       2,

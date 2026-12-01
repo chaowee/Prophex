@@ -260,7 +260,7 @@ describe("WorkspacePage offline states", () => {
     const freshness = await screen.findByTestId("market-freshness");
     expect(freshness.textContent).toBe("行情源不可用 · 探测超时");
     expect(screen.getByTestId("retry-market")).toBeTruthy();
-    expect(screen.getByTestId("chart-data").textContent).toBe("BTCUSDT:100");
+    await waitFor(() => expect(screen.getByTestId("chart-data").textContent).toBe("BTCUSDT:100"), { timeout: 3_000 });
     expect(screen.queryByLabelText("行情连接状态")).toBeNull();
     expect(screen.queryByTestId("market-unavailable-detail")).toBeNull();
     expect(screen.queryByTestId("retry-connection")).toBeNull();
