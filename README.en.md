@@ -16,13 +16,11 @@
   <img src="https://img.shields.io/badge/status-beta-orange" alt="Status">
 </p>
 
-<p align="center">
-  <strong>A chart-native, local-first discretionary trading analysis workstation.</strong><br>
-  Charting, drawing, deterministic structure recognition, AI analysis, and traceable reports live on one machine;<br>
-  it never connects to a trading account or places orders.
-</p>
+<p><strong>A chart-native, local-first discretionary trading analysis workstation.</strong><br>
+Charting, drawing, deterministic structure recognition, AI analysis, and traceable reports live on one machine;<br>
+it never connects to a trading account or places orders.</p>
 
-<p align="center"><strong>Quick start</strong>: <code>pnpm install</code> → <code>pnpm local:start</code> → open <a href="http://127.0.0.1:18432">http://127.0.0.1:18432</a>. Windows x64 · Node.js 20+</p>
+<p><strong>Quick start</strong>: <code>pnpm install</code> → <code>pnpm local:start</code> → open <a href="http://127.0.0.1:18432">http://127.0.0.1:18432</a>. Windows x64 · Node.js 20+</p>
 
 [Why Prophex](#why-prophex) · [Features](#features) · [Interface](#interface) · [Workflow](#workflow) · [Architecture](#architecture) · [Install](#install-and-start) · [Privacy](#privacy-and-boundaries)
 
