@@ -27,7 +27,7 @@
 | `tcl/license.terms` | Tcl **8.6.12**（`tcl86t.dll`，Tcl 自有 BSD 风格许可） | 该 DLL 版本资源 `FileVersion=8.6.12`、`ProductName=Tcl 8.6 for Windows` | 上游 tag `core-8-6-12` 的 `license.terms` |
 | `sqlite/PUBLIC-DOMAIN.txt` | SQLite **3.50.4**（`sqlite3.dll` / `_sqlite3.pyd`，**公有领域**） | `sqlite3.sqlite_version` = `3.50.4`；DLL 版本资源 `FileVersion=3.50.4.0` | 逐字抄录 `https://sqlite.org/copyright.html` 中的**两句**声明，其余为本仓说明（产物自己就这么写；不是许可全文——它声明不需要许可） |
 | `vcruntime/README.md` | `vcruntime140.dll` / `vcruntime140_1.dll` **14.44.35211.0**（微软**专有**再分发条款） | 两个 DLL 的版本资源 | **不放条款文字**，只立指针。这条判断由仓库所有者承担，形态就是"随仓库分发 + 不转述条款" |
-| `klinecharts/LICENSE.txt` | KLineCharts **10.0.0**（Apache-2.0） | `apps/web/node_modules/klinecharts/package.json` 的 `version` 与 `license` 字段 | 从本仓实际安装的那份包目录逐字复制（`cp`，未改写） |
+| `klinecharts/LICENSE.txt` | KLineCharts **10.1.1**（Apache-2.0） | `apps/web/node_modules/klinecharts/package.json` 的 `version` 与 `license` 字段 | 从本仓实际安装的那份包目录逐字复制（`cp`，未改写） |
 | `klinecharts/NOTICE.txt` | 同上，Apache-2.0 §4(d) 要求的 NOTICE | 同上 | 同上（含 `KLineChart / Copyright (c) 2019 lihu` 与 TradingView Lightweight Charts 的版权行） |
 | `klinecharts/LICENSE-lightweight-charts.txt` | 随包的 TradingView Lightweight Charts 许可（Apache-2.0） | 包内 `licenses/LICENSE-lightweight-charts` | 同上 |
 | `class-variance-authority/LICENSE.txt` | class-variance-authority **0.7.1**（Apache-2.0） | 包 `package.json` 的 `version` / `license` 字段 | 从本仓实际安装的包目录逐字复制。落文本的理由同 KLineCharts：`LICENSE` 住在 `node_modules/` 里，而该目录不随仓库分发，收件人拿不到。该包**不**带 NOTICE，所以 §4(d) 的随附义务在这里没有被触发 |
@@ -40,11 +40,12 @@ KLineCharts 与 class-variance-authority 那四行需要说清**为什么**要�
 
 ## npm 侧落文本
 
-范围 = **运行时闭包 ∪ 全部直接依赖**：从安装树 `node_modules/.pnpm/` 枚举出 568 个包
-（去重后 name@version），运行时闭包 151 个（沿 `apps/web/package.json` 的 `dependencies` 边
-遍历，打进 `dist/` 产物的那一族）加上直接依赖 34 个，去重 172；KLineCharts 与
-class-variance-authority 已在顶层不重放，**净落 168 包 / 170 份文本**，落在
-`notices/npm/<包名>/`（scoped 包照常带 `@scope/` 层级）。
+范围 = **运行时闭包 ∪ 全部直接依赖**：从安装树 `node_modules/.pnpm/` 枚举出 702 个包
+（去重后 name@version），运行时闭包 154 个（沿 `apps/web/package.json` 的 `dependencies` 边
+遍历，打进 `dist/` 产物的那一族）加上直接依赖 34 个，去重 174；KLineCharts 与
+class-variance-authority 已在顶层不重放，其余 172 个包中 171 个由脚本复制、
+`react-remove-scroll-bar` 的文本从上游手工补拉；`notices/npm/` 现有 169 个包目录 / 170 份文本
+（同名多版本共用一个目录），加上顶层两份共 171 个包目录 / 174 份文本。
 
 每份文本**逐字复制自安装树里那个包自己的许可文件**，文件名照抄（`clsx` 的小写 `license`、
 `tailwind-merge` 的 `LICENSE.md` 都不改名）。唯一例外：
@@ -55,9 +56,9 @@ class-variance-authority 已在顶层不重放，**净落 168 包 / 170 份文�
 
 `@fontsource-variable/geist`、`@fontsource-variable/geist-mono`、`@fontsource-variable/noto-sans-sc` 是 **OFL-1.1** 字体包。它们的 `LICENSE` 逐字复制到 `notices/npm/@fontsource-variable/<包名>/`；OFL-1.1 允许随软件分发，要求保留版权与许可文本、不得单独售卖字体，修改版不得使用保留字名（本仓未修改字体文件）。
 
-dev 传递依赖（397 个）**不落文本**：它们是构建/测试工具链，不进 `dist/` 产物、不随任何
+dev 传递依赖（528 个）**不落文本**：它们是构建/测试工具链，不进 `dist/` 产物、不随任何
 分发出仓；它们的 `license` 字段逐包记录在 [`npm/INVENTORY.md`](npm/INVENTORY.md)——由
-`scripts/licenses/scan-npm-licenses.mjs` 从安装树生成、可重跑，568 行里没有 `license` 字段为空的包。
+`scripts/licenses/scan-npm-licenses.mjs` 从安装树生成、可重跑，702 行里没有 `license` 字段为空的包。
 
 ## 只给指针（文本已在收件人手上）
 

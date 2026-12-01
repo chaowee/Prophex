@@ -142,7 +142,7 @@ for (const pkg of selected) {
   copied.push(pkg);
 }
 
-// 全量清单：479 行逐包 name@version + license 字段（字段是自由文本，原样照抄）
+// 全量清单：逐包 name@version + license 字段（字段是自由文本，原样照抄）
 const all = [...pkgs.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 const lines = [
   "# npm 依赖全量清单（机器生成）",
@@ -182,6 +182,9 @@ fs.writeFileSync(inventoryOut, lines.join("\n") + "\n", "utf8");
 
 console.log("installed packages:", all.length);
 console.log("runtime closure:", closure.size);
+console.log("direct dependencies:", runtimeRoots.length + devRoots.length);
+console.log("selected (closure + direct):", selected.length);
+console.log("dev transitive:", all.length - closure.size - devRoots.length);
 console.log("copied:", copied.length);
 console.log("skipped (already at notices/ top level):", skippedExisting.map((p) => p.name).join(", "));
 console.log(

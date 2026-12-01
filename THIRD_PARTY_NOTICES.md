@@ -68,7 +68,7 @@ MPL-2.0 正文第 1.12 节给 "Secondary License" 下的定义（`pathspec`、`s
 OpenSSL 上没有被触发；需要随附的是 `LICENSE.txt` 本身，而树里没有它，义务靠
 `notices/openssl/LICENSE.txt` 这一份满足。
 
-## KLineCharts 10.0.0
+## KLineCharts 10.1.1
 
 Prophex 的行情画布用 KLineCharts。它是 **Apache-2.0**，并且**带 NOTICE**，所以 §4(d) 的随附义务
 在这里是**被触发**的：本仓把该包的 `LICENSE.txt`、`NOTICE.txt` 以及随包的 `LICENSE-lightweight-charts.txt`
@@ -90,11 +90,13 @@ Source: https://github.com/liihuu/KLineChart
 
 web 侧组件树由 `apps/web/package.json` 声明、pnpm 安装到根 `node_modules/.pnpm/`。 起
 `notices/` 的"缺文本才补文本"口径对 npm 这一侧收窄为**全量落文本**：从安装树枚举出
-**568 个**包（去重后 name@version），把**运行时闭包**（从 14 个 runtime 依赖沿 `dependencies`
-边遍历，**151 个**——打进 `dist/` 产物的那一族）与**全部直接依赖**（34 个）的包内许可文件逐字
-复制到 `notices/npm/<包名>/`。两集合去重后 172 个，KLineCharts 与 class-variance-authority 的
-文本已在顶层（上文两节），不再复制第二份，净落 **168 包 / 170 份文本**（`react-remove-scroll-bar`
-那份手工取回的不计在内；`tailwind-merge` 的 `LICENSE.md`、`clsx` 的小写 `license` 都照抄原名）。
+**702 个**包（去重后 name@version），把**运行时闭包**（从 14 个 runtime 依赖沿 `dependencies`
+边遍历，**154 个**——打进 `dist/` 产物的那一族）与**全部直接依赖**（34 个）的包内许可文件逐字
+复制到 `notices/npm/<包名>/`。两集合去重后 174 个，KLineCharts 与 class-variance-authority 的
+文本已在顶层（上文两节），不再复制第二份；其余 172 个包中 171 个由脚本复制、
+`react-remove-scroll-bar` 的文本从上游手工补拉。`notices/npm/` 现有 **169 个包目录 / 170 份文本**
+（同名多版本共用一个目录），加上顶层两份共 **171 个包目录 / 174 份文本**（`tailwind-merge` 的
+`LICENSE.md`、`clsx` 的小写 `license` 都照抄原名）。
 全量逐包清单（含没落文本的）在 `notices/npm/INVENTORY.md`，由 `scripts/licenses/scan-npm-licenses.mjs`
 生成、可重跑——依赖变更后重跑它，并同步本节与 `notices/README.md` 的数字。
 
@@ -103,20 +105,20 @@ web 侧组件树由 `apps/web/package.json` 声明、pnpm 安装到根 `node_mod
 `package.json` 只有一个 `license: MIT` 字段。它的 MIT 全文是从上游仓库
 `github.com/theKashey/react-remove-scroll-bar` 逐字取回的，落在
 `notices/npm/react-remove-scroll-bar/LICENSE`（1,093 B，版权行
-`Copyright (c) 2025 Anton Korzunov <thekashey@gmail.com>`）。这是 568 个包里唯一一个
+`Copyright (c) 2025 Anton Korzunov <thekashey@gmail.com>`）。这是 702 个包里唯一一个
 "字段说 MIT 而包内无文本"的运行时件。
 
-**dev 传递依赖（397 个）只进清单、不落文本**：它们是构建/测试工具链（eslint、vitest、
+**dev 传递依赖（528 个）只进清单、不落文本**：它们是构建/测试工具链（eslint、vitest、
 typescript 这一族），不进 `dist/` 产物、不随任何分发出仓，义务面到不了它们；它们的 `license`
-字段逐包记录在 `INVENTORY.md` 里。字段分布（逐行实读，非推断）：MIT 503、Apache-2.0 24、
-ISC 19、BSD-2-Clause 9、BSD-3-Clause 3、OFL-1.1 3、MIT-0 / Python-2.0 / MPL-2.0 / CC-BY-4.0 /
-CC0-1.0 / BlueOak-1.0.0 / 0BSD 各 1。与"宽松许可四个名字"口径有关的三个点名：
+字段逐包记录在 `INVENTORY.md` 里。字段分布（逐行实读，非推断）：MIT 623、Apache-2.0 27、
+ISC 24、BSD-2-Clause 9、BSD-3-Clause 4、OFL-1.1 3、BlueOak-1.0.0 3、MPL-2.0 2、
+CC-BY-4.0 2、0BSD 2、MIT-0 / Python-2.0 / CC0-1.0 各 1。与"宽松许可四个名字"口径有关的三个点名：
 
-- **`axe-core@4.12.1` 是 npm 侧唯一的 MPL-2.0**（另有 2 个含 "MPL" 字样的 grep 命中是
+- **`axe-core`（4.12.1 与 4.14.1 两个版本）是 npm 侧仅有的 MPL-2.0**（另有 2 个含 "MPL" 字样的 grep 命中是
  `te**MPL**ate` 的子串误报，license 字段都是 MIT）。它在 dev 工具链里、不在运行时闭包里；
  口径 dev 传递依赖不落文本，包内自带的 `LICENSE` 与 `LICENSE-3RD-PARTY.txt` 以
  `INVENTORY.md` 的逐包记录为准。
-- **`minimatch@10.2.5` 的 BlueOak-1.0.0** 不是四名字里的任何一个（OSI 认可、带专利报复条款），
+- **`minimatch` 10.2.5 / 11.0.10 的 BlueOak-1.0.0** 不是四名字里的任何一个（OSI 认可、带专利报复条款），
  同样只在 dev 工具链里；同样 口径只进 `INVENTORY.md`。
 - **`@fontsource-variable/geist@5.3.0`、`@fontsource-variable/geist-mono@5.3.0`、
  `@fontsource-variable/noto-sans-sc@5.3.1` 是 npm 侧的 OFL-1.1 字体**，在运行时闭包里、
@@ -124,7 +126,7 @@ CC0-1.0 / BlueOak-1.0.0 / 0BSD 各 1。与"宽松许可四个名字"口径有关
  `notices/npm/@fontsource-variable/<包名>/LICENSE`。OFL-1.1 允许随软件分发，要求保留版权
  与许可文本、不得单独售卖字体，修改版不得使用保留字名（本仓未修改字体文件）。
 
-`license` 字段是自由文本、不保证完整——这与 wheel 那节同一条读法注意。运行时闭包 151 个的
+`license` 字段是自由文本、不保证完整——这与 wheel 那节同一条读法注意。运行时闭包 154 个的
 字段落在 MIT / ISC / Apache-2.0 / 0BSD / OFL-1.1 之内，没有一条 software copyleft（OFL-1.1
 是字体专用许可，不是软件 copyleft）。
 
