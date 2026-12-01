@@ -1,6 +1,6 @@
 # 参与贡献
 
-感谢你愿意改进 Prophex。提交 Issue 或 PR 前，请先阅读本文件和 [`AGENTS.md`](AGENTS.md) 的模块边界、代码洁癖与文档规则。
+感谢你愿意改进 Prophex。提交 Issue 或 PR 前，请先阅读本文件；代码规约（模块边界、代码洁癖、文档规则）统一见 [`AGENTS.md`](AGENTS.md)，本文件只负责贡献流程。
 
 ## 环境
 
@@ -18,12 +18,13 @@ pnpm local:status        # 查看运行状态
 pnpm local:doctor        # 诊断
 ```
 
+首次 `pnpm local:start` 会自动下载并校验运行时 bundle（约 48 MB，只需一次）；也可以先执行 `pnpm runtime:fetch`。
+
 ## 提交前
 
 - 改动所在域的相关测试必须通过。
 - 涉及前后端契约、模块边界、预算或依赖方向的改动，跑完整的 `pnpm check`。
-- 遵循 `AGENTS.md`：不写修改痕迹、不写内部决策编号、不绕门禁、不留死代码。
-- 不提交 `.runtime/`、密钥、个人数据或与本仓库无关的大文件。
+- 不提交 `.runtime/`、`vendor/` 下的运行时内容、密钥、个人数据或与本仓库无关的大文件。
 
 ## Issue
 

@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "platform": "windows-x64",
+  "pythonVersion": "3.12.13",
+  "url": "https://github.com/chaowee/Prophex/releases/download/v0.1.0/prophex-runtime-win-x64-3.12.13.zip",
+  "sha256": "14aea22011ed5e87c7f86efacf0578e1532de55c187e7bc82ec4ac383656bbb9",
+  "sizeBytes": 50285484
+}

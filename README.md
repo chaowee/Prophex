@@ -85,7 +85,7 @@ Prophex 面向自己做决策的主观交易者：
 - Node.js 20 或更高版本（源码模式启动时用于按需构建前端；当前仓库未提供预打包安装包）
 - pnpm 10（首次安装前端依赖；Node.js 自带 Corepack，可执行 `corepack enable` 启用）
 - 首次启动需要联网（拉取行情、调用模型）；离线时可看已缓存行情，分析不可用
-- Python 无需安装：仓库自带 Windows CPython 运行时与离线 wheelhouse
+- Python 无需安装：首次启动自动下载并校验固定版本的 Windows CPython 运行时与离线 wheelhouse（约 48 MB，仅一次；也可先执行 `pnpm runtime:fetch`）
 
 ## 安装与启动
 
@@ -103,6 +103,8 @@ Prophex 面向自己做决策的主观交易者：
    ```powershell
    pnpm local:start
    ```
+
+   首次启动会自动下载并校验运行时（约 48 MB，只需一次）；也可以先手动执行 `pnpm runtime:fetch`。
 
 4. 打开 <http://127.0.0.1:18432>。界面与 API 同源，由网关托管；前端自动携带本机令牌访问。
 
@@ -183,6 +185,7 @@ flowchart LR
 
 ```powershell
 pnpm install
+pnpm runtime:fetch          # 可选：预先下载运行时 bundle
 pnpm --filter web build     # 完整构建前端（含类型检查）
 pnpm local:start            # 按需构建并启动完整应用
 pnpm check                  # 完整质量门禁（15 段）
@@ -194,7 +197,7 @@ pnpm check                  # 完整质量门禁（15 段）
 apps/web        React 19 + TypeScript + Vite + KLineCharts
 apps/gateway    FastAPI + SQLite + Binance/DeepSeek 客户端
 scripts         contracts（前后端契约）/ gates（门禁）/ runtime（本地运行时）/ licenses（许可扫描）
-vendor          随附 Python 与离线 wheelhouse
+vendor          运行时落点（仅 README 入库；内容由 runtime:fetch 下载）
 notices         第三方许可全文
 ```
 

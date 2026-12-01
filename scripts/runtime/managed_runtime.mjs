@@ -4,6 +4,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import { ensureRuntimeBundle } from "./fetch_vendor.mjs";
 import { computeStateFingerprint, verifyRuntime, verifyWheelhouse } from "./managed_wheelhouse.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -344,7 +345,7 @@ function bootstrapManagedEnvironment(runtimeManifest, wheelhouseManifest, { need
   }
 }
 
-function main() {
+async function main() {
   const [, , commandName, ...args] = process.argv;
   const nodeMajor = Number.parseInt(process.versions.node.split(".")[0] ?? "", 10);
   if (!Number.isInteger(nodeMajor) || nodeMajor < 20) {
@@ -360,6 +361,8 @@ function main() {
   if (platform !== "win32" || arch !== "x64") {
     fail(`Prophex managed runtime currently only supports Windows x64 (detected: ${platform} ${arch}).`);
   }
+
+  await ensureRuntimeBundle();
 
   ensureFile(runtimeManifestPath, "Missing runtime manifest under vendor/python/windows-x64.");
   ensureFile(wheelhouseManifestPath, "Missing wheelhouse manifest under vendor/wheels/windows-x64.");
@@ -394,4 +397,4 @@ function main() {
   }
 }
 
-main();
+main().catch((error) => fail(error.message));

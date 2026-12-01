@@ -1,6 +1,6 @@
 # AGENTS.md — Prophex 协作规约
 
-本仓工作的**唯一操作规约来源**。产品是本地优先的主观交易工作站，文档保持简洁的“当前状态”形态。
+本仓工作的**唯一操作规约来源**，同时约束人类贡献者与 AI 助手；贡献流程见 `CONTRIBUTING.md`。产品是本地优先的主观交易工作站，文档保持简洁的“当前状态”形态。
 
 ## 0. 项目与运行
 
@@ -89,11 +89,13 @@ apps/gateway             FastAPI 网关
 scripts/
   contracts/             OpenAPI + 共享常量前端契约生成（contracts:generate）
   gates/                 15 段门禁与契约测试
-  runtime/               本地运行时、清理、wheelhouse
+  runtime/               本地运行时、bundle 获取、清理、wheelhouse
   licenses/              npm 许可扫描
-vendor/                  随附 Python 与离线 wheelhouse
+vendor/                  运行时落点（仅 README 入库；内容由 runtime:fetch 下载）
 notices/                 第三方许可全文
 ```
+
+运行时依赖不入库：`vendor/` 只保留说明，Python 与 wheelhouse 由 `scripts/runtime/runtime-bundle.json` 固定，并由 `pnpm runtime:fetch` 下载。升级运行时必须发布新 bundle 并更新清单，不能只改本地 `vendor/`。`pnpm runtime:pack` 只负责生成 bundle，上传与清单更新是发布步骤。
 
 ## 5. 后端边界
 

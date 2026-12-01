@@ -1,9 +1,13 @@
 # Prophex .gitignore
-# 原则：可再生产物与本机数据不入库；vendor/ 随仓库分发（口径见 THIRD_PARTY_NOTICES.md）。
+# 原则：可再生产物与本机数据不入库；运行时由 runtime:fetch 下载（口径见 vendor/README.md）。
 
 # --- 依赖 ---
 node_modules/
 .pnpm-store/
+
+# --- 运行时 bundle（只跟踪说明文件）---
+vendor/*
+!vendor/README.md
 
 # --- 本机运行态（业务库、行情库、令牌、密钥、日志、导出、聊天附件）---
 .runtime/

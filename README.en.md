@@ -87,7 +87,7 @@ Every mark on the chart is part of the evidence, not decoration.
 - Node.js 20 or newer (used for on-demand frontend builds in source mode; no prebuilt installer is provided in this repository)
 - pnpm 10 (for the one-time frontend dependency install; Node.js ships Corepack, enable it with `corepack enable`)
 - Internet access is required on first launch (to fetch market data and call the model); offline you can still view cached market data, but analysis is unavailable
-- No Python installation needed: the repository ships a Windows CPython runtime and an offline wheelhouse
+- No Python installation needed: the first launch downloads and verifies a pinned Windows CPython runtime and offline wheelhouse (~48 MB, one time); you can also run `pnpm runtime:fetch` in advance
 
 ## Install and start
 
@@ -105,6 +105,8 @@ Every mark on the chart is part of the evidence, not decoration.
    ```powershell
    pnpm local:start
    ```
+
+   The first launch downloads and verifies the runtime (~48 MB, one time); you can also run `pnpm runtime:fetch` beforehand.
 
 4. Open <http://127.0.0.1:18432>. The UI and API share the same origin and are served by the gateway; the frontend carries the local token automatically.
 
@@ -185,6 +187,7 @@ Use these entries to stop the app; do not kill the process directly. The gateway
 
 ```powershell
 pnpm install
+pnpm runtime:fetch          # optional: pre-download the runtime bundle
 pnpm --filter web build     # full frontend build, including type checking
 pnpm local:start            # build on demand and start the full app
 pnpm check                  # full quality gate (15 stages)
@@ -196,7 +199,7 @@ Repository layout:
 apps/web        React 19 + TypeScript + Vite + KLineCharts
 apps/gateway    FastAPI + SQLite + Binance/DeepSeek clients
 scripts         contracts / gates / runtime / licenses
-vendor          bundled Python runtime and offline wheelhouse
+vendor          runtime drop point (only README is tracked; content is fetched by runtime:fetch)
 notices         full third-party license texts
 ```
 

@@ -22,6 +22,11 @@ jobs:
       PYTHONIOENCODING: "utf-8"
     steps:
       - uses: actions/checkout@v4
+      - name: Restore runtime bundle
+        uses: actions/cache@v4
+        with:
+          path: vendor
+          key: runtime-vendor-${{ hashFiles('scripts/runtime/runtime-bundle.json') }}
       - uses: pnpm/action-setup@v4
         with:
           version: 10.11.0
