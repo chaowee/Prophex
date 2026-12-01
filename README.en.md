@@ -1,19 +1,30 @@
-# Prophex
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/logo-for-dark.png">
+    <img src=".github/assets/readme/logo-for-light.png" alt="Prophex" width="360">
+  </picture>
+</h1>
 
-English | [简体中文](README.md)
+<p align="center">English | <a href="README.md">简体中文</a></p>
 
-[![CI](https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml/badge.svg?branch=main)](https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml)
-[![Release](https://img.shields.io/github/v/release/chaowee/Prophex)](https://github.com/chaowee/Prophex/releases)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
-![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
-![Status](https://img.shields.io/badge/status-beta-orange)
+<p align="center">
+  <a href="https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml"><img src="https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/chaowee/Prophex/releases"><img src="https://img.shields.io/github/v/release/chaowee/Prophex" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20x64-lightgrey" alt="Platform">
+  <img src="https://img.shields.io/badge/node-%3E%3D20-339933" alt="Node">
+  <img src="https://img.shields.io/badge/status-beta-orange" alt="Status">
+</p>
 
-**A chart-native, local-first discretionary trading analysis workstation.** Charting, drawing, deterministic structure recognition, AI analysis, and traceable reports live on one machine; it never connects to a trading account or places orders.
+<p align="center">
+  <strong>A chart-native, local-first discretionary trading analysis workstation.</strong><br>
+  Charting, drawing, deterministic structure recognition, AI analysis, and traceable reports live on one machine;<br>
+  it never connects to a trading account or places orders.
+</p>
 
 <p align="center"><img src=".github/assets/readme/hero.jpg" alt="Prophex" width="640"></p>
 
-> **Quick start**: `pnpm install` → `pnpm local:start` → open <http://127.0.0.1:18432>. Windows x64 · Node.js 20+.
+<p align="center"><strong>Quick start</strong>: <code>pnpm install</code> → <code>pnpm local:start</code> → open <a href="http://127.0.0.1:18432">http://127.0.0.1:18432</a>. Windows x64 · Node.js 20+</p>
 
 [Why Prophex](#why-prophex) · [Features](#features) · [Interface](#interface) · [Workflow](#workflow) · [Architecture](#architecture) · [Install](#install-and-start) · [Privacy](#privacy-and-boundaries)
 

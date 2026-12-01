@@ -1,19 +1,30 @@
-# Prophex
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/logo-for-dark.png">
+    <img src=".github/assets/readme/logo-for-light.png" alt="Prophex" width="360">
+  </picture>
+</h1>
 
-简体中文 | [English](README.en.md)
+<p align="center">简体中文 | <a href="README.en.md">English</a></p>
 
-[![CI](https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml/badge.svg?branch=main)](https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml)
-[![Release](https://img.shields.io/github/v/release/chaowee/Prophex)](https://github.com/chaowee/Prophex/releases)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
-![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
-![Status](https://img.shields.io/badge/status-beta-orange)
+<p align="center">
+  <a href="https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml"><img src="https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/chaowee/Prophex/releases"><img src="https://img.shields.io/github/v/release/chaowee/Prophex" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20x64-lightgrey" alt="Platform">
+  <img src="https://img.shields.io/badge/node-%3E%3D20-339933" alt="Node">
+  <img src="https://img.shields.io/badge/status-beta-orange" alt="Status">
+</p>
 
-**以画布为输入、本地优先的主观交易分析工作站。** 把看盘、画图、确定性结构识别、AI 分析与可追溯报告放在同一台机器上；不连接交易账户，也不自动下单。
+<p align="center">
+  <strong>以画布为输入、本地优先的主观交易分析工作站。</strong><br>
+  把看盘、画图、确定性结构识别、AI 分析与可追溯报告放在同一台机器上；<br>
+  不连接交易账户，也不自动下单。
+</p>
 
 <p align="center"><img src=".github/assets/readme/hero.jpg" alt="Prophex" width="640"></p>
 
-> **快速开始**：`pnpm install` → `pnpm local:start` → 打开 <http://127.0.0.1:18432>。Windows x64 · Node.js 20+。
+<p align="center"><strong>快速开始</strong>：<code>pnpm install</code> → <code>pnpm local:start</code> → 打开 <a href="http://127.0.0.1:18432">http://127.0.0.1:18432</a>。Windows x64 · Node.js 20+</p>
 
 [为什么是 Prophex](#为什么是-prophex) · [功能](#功能) · [界面](#界面) · [工作链路](#工作链路) · [架构](#架构) · [安装](#安装与启动) · [隐私](#隐私与边界)
 
