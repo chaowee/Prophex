@@ -22,8 +22,6 @@
   it never connects to a trading account or places orders.
 </p>
 
-<p align="center"><img src=".github/assets/readme/hero.jpg" alt="Prophex" width="640"></p>
-
 <p align="center"><strong>Quick start</strong>: <code>pnpm install</code> → <code>pnpm local:start</code> → open <a href="http://127.0.0.1:18432">http://127.0.0.1:18432</a>. Windows x64 · Node.js 20+</p>
 
 [Why Prophex](#why-prophex) · [Features](#features) · [Interface](#interface) · [Workflow](#workflow) · [Architecture](#architecture) · [Install](#install-and-start) · [Privacy](#privacy-and-boundaries)

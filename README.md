@@ -22,8 +22,6 @@
   不连接交易账户，也不自动下单。
 </p>
 
-<p align="center"><img src=".github/assets/readme/hero.jpg" alt="Prophex" width="640"></p>
-
 <p align="center"><strong>快速开始</strong>：<code>pnpm install</code> → <code>pnpm local:start</code> → 打开 <a href="http://127.0.0.1:18432">http://127.0.0.1:18432</a>。Windows x64 · Node.js 20+</p>
 
 [为什么是 Prophex](#为什么是-prophex) · [功能](#功能) · [界面](#界面) · [工作链路](#工作链路) · [架构](#架构) · [安装](#安装与启动) · [隐私](#隐私与边界)
