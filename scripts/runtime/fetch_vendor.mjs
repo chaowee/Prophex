@@ -43,9 +43,12 @@ function formatBytes(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function installedVersion() {
+function installedRuntime() {
   if (!isFile(vendorPython) || !isFile(runtimeManifestPath) || !isFile(wheelhouseManifestPath)) return null;
-  return readJson(runtimeManifestPath).pythonVersion ?? null;
+  return {
+    pythonVersion: readJson(runtimeManifestPath).pythonVersion ?? null,
+    wheelhouseFingerprint: readJson(wheelhouseManifestPath).fingerprint ?? null,
+  };
 }
 
 function sha256File(filePath) {
@@ -148,15 +151,16 @@ export async function ensureRuntimeBundle(logger = console) {
   const bundle = readJson(bundleManifestPath);
   if (!bundle.url || !bundle.sha256) fail("runtime-bundle.json 缺少 url 或 sha256。");
 
-  const installed = installedVersion();
+  const installed = installedRuntime();
   if (installed) {
-    if (installed === bundle.pythonVersion) {
-      logger.log(`[runtime-bundle] 已就绪（Python ${installed}）。`);
+    const samePython = installed.pythonVersion === bundle.pythonVersion;
+    const sameWheelhouse =
+      !bundle.wheelhouseFingerprint || installed.wheelhouseFingerprint === bundle.wheelhouseFingerprint;
+    if (samePython && sameWheelhouse) {
+      logger.log(`[runtime-bundle] 已就绪（Python ${installed.pythonVersion}）。`);
       return false;
     }
-    fail(
-      `本地运行时是 Python ${installed}，清单要求 ${bundle.pythonVersion}。请移走 vendor/python 与 vendor/wheels 后重试。`,
-    );
+    logger.log("[runtime-bundle] 本地运行时与清单不一致，准备重新下载。");
   }
 
   const stale = ["python", "wheels"].filter((relative) => fs.existsSync(path.join(vendorRoot, relative)));
@@ -166,7 +170,7 @@ export async function ensureRuntimeBundle(logger = console) {
     for (const relative of stale) {
       fs.renameSync(path.join(vendorRoot, relative), path.join(staleDir, relative));
     }
-    logger.log(`[runtime-bundle] 发现不完整的 vendor 目录，已移到 ${staleDir}，重新下载。`);
+    logger.log(`[runtime-bundle] 旧 vendor 目录已移到 ${staleDir}，重新下载。`);
   }
 
   fs.mkdirSync(downloadDir, { recursive: true });

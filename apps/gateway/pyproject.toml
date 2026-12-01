@@ -21,11 +21,10 @@ classifiers = [
   "Typing :: Typed",
 ]
 # 说明：仍未声明 license / authors / [project.urls]。根目录已有 `LICENSE`（Apache-2.0），
-# 但这个包还是不写：作者与主页**没有可抄的真值**（AGENTS §1「不编造元数据」），而包级的 `license`
-# 声明要连分发形态一起定（`THIRD_PARTY_NOTICES.md` 记着那一格：`vendor/` 那棵树继续
-# 随仓库分发、还是挪到 Release 附件），那时再一并写，不在这里先猜。
+# 但这个包还是不写：作者与主页没有可抄的真值（AGENTS §1「不编造元数据」）；包级 license
+# 声明等分发形态完全定稿时再写。
 dependencies = [
-  "cryptography>=43.0,<45.0",
+  "cryptography>=43.0,<51.0",
   "fastapi>=0.115,<1.0",
   "httpx>=0.27,<1.0",
   "pydantic>=2.9,<3.0",

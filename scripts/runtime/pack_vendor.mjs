@@ -39,6 +39,7 @@ function main() {
     if (!fs.existsSync(filePath)) fail(`缺少 ${path.relative(repoRoot, filePath)}；请先运行 pnpm runtime:fetch。`);
   }
   const runtime = readJson(runtimeManifestPath);
+  const wheelhouse = readJson(wheelhouseManifestPath);
   fs.mkdirSync(outputDir, { recursive: true });
   const output = path.join(outputDir, `prophex-runtime-win-x64-${runtime.pythonVersion}.zip`);
   fs.rmSync(output, { force: true });
@@ -71,6 +72,7 @@ function main() {
         schemaVersion: 1,
         platform: "windows-x64",
         pythonVersion: runtime.pythonVersion,
+        wheelhouseFingerprint: wheelhouse.fingerprint,
         url: "<上传后填入 Release 附件地址>",
         sha256,
         sizeBytes,
