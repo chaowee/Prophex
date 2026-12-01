@@ -2,18 +2,20 @@
 
 English | [简体中文](README.md)
 
-![CI](https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml/badge.svg?branch=main)
-![Release](https://img.shields.io/github/v/release/chaowee/Prophex)
-![License](https://img.shields.io/badge/license-Apache--2.0-blue)
+[![CI](https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml/badge.svg?branch=main)](https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml)
+[![Release](https://img.shields.io/github/v/release/chaowee/Prophex)](https://github.com/chaowee/Prophex/releases)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
 ![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
 ![Status](https://img.shields.io/badge/status-beta-orange)
 
-**A local-first discretionary trading analysis workstation.** Charting, drawing, deterministic structure recognition, AI analysis, and traceable reports live on one machine; it never connects to a trading account or places orders.
+**A chart-native, local-first discretionary trading analysis workstation.** Charting, drawing, deterministic structure recognition, AI analysis, and traceable reports live on one machine; it never connects to a trading account or places orders.
 
 <p align="center"><img src=".github/assets/readme/hero.jpg" alt="Prophex" width="640"></p>
 
 > **Quick start**: `pnpm install` → `pnpm local:start` → open <http://127.0.0.1:18432>. Windows x64 · Node.js 20+.
+
+[Why Prophex](#why-prophex) · [Features](#features) · [Interface](#interface) · [Workflow](#workflow) · [Architecture](#architecture) · [Install](#install-and-start) · [Privacy](#privacy-and-boundaries)
 
 ## What it is / What it isn't
 
@@ -27,6 +29,7 @@ Prophex is for discretionary traders who make their own decisions:
 It is not:
 
 - an automated trading bot or exchange account connector;
+- a strategy backtesting, parameter optimization, or quant factor-mining platform;
 - investment advice, a return promise, or a signal subscription;
 - a cloud multi-user platform.
 
@@ -52,6 +55,22 @@ It is not:
 - **Reports**: two-panel final verdict, execution plan, four-chapter analysis memo, price ladder, post-hoc path verification, quality warnings, and provenance; export to HTML or Markdown.
 - **Chat**: ask about the current report, recognized structures, and the canvas; optional web search and fetch.
 - **Alerts**: intraday touch and close confirmation, Web Audio sounds, and browser notifications; events that crossed while the gateway was down are clearly labeled.
+
+## Why Prophex
+
+This compares **common product shapes**, not specific products; Prophex makes no claim about any particular tool's fit.
+
+| Dimension | Cloud trading bot | General AI chat | Traditional charting terminal | **Prophex** |
+|---|---|---|---|---|
+| Data and keys | Uploaded to the cloud or exchange | Conversation content uploaded | Local or cloud | **Stay on your machine** |
+| Execution | Places orders automatically | None | Manual orders | **No account connection, no orders** |
+| How charts enter analysis | Indicators and strategy parameters | Screenshots or text | Human reads the chart | **Drawings become structured input** |
+| Analysis | Fixed strategy / backtest | General conversation | Indicators and drawing | **Deterministic structure + multi-role AI** |
+| Inspectability | Varies by product | Model and prompts are not visible | Indicators visible, product closed | **Rules, prompts, and gates are open source** |
+| Output | Orders / equity curve | Chat conclusions | Charts and annotations | **Traceable report + price ladder + post-hoc verification** |
+| Runtime | Server / cloud | Browser | Desktop / web | **Single local user on Windows** |
+
+The difference is not "more features"; it is **where the data lives, how the chart enters analysis, and whether the result can be traced back**: every mark you draw is a structured fact, the model and the rules see the same snapshot, and the report can be traced to specific assets and readouts. Internally, facts, interpretation, and decision are separated: indicators and price levels are computed locally, the model argues only within those facts, and every plan anchor must come from a system-computed level. When evidence is insufficient, the plan is downgraded to watch; a failed audit marks the report as partial.
 
 ## Workflow
 
@@ -215,7 +234,7 @@ notices         full third-party license texts
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first, then confirm:
+[Issues](https://github.com/chaowee/Prophex/issues) and pull requests are welcome; for usage questions and open-ended discussion, use [GitHub Discussions](https://github.com/chaowee/Prophex/discussions). Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first, then confirm:
 
 1. Use Windows x64, Node.js 20+, and pnpm 10, and run `pnpm install`;
 2. run the tests for the area you changed, and run the full `pnpm check` for changes that cross the frontend/gateway contract or module boundaries;

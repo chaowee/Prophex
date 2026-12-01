@@ -2,18 +2,20 @@
 
 简体中文 | [English](README.en.md)
 
-![CI](https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml/badge.svg?branch=main)
-![Release](https://img.shields.io/github/v/release/chaowee/Prophex)
-![License](https://img.shields.io/badge/license-Apache--2.0-blue)
+[![CI](https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml/badge.svg?branch=main)](https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml)
+[![Release](https://img.shields.io/github/v/release/chaowee/Prophex)](https://github.com/chaowee/Prophex/releases)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
 ![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
 ![Status](https://img.shields.io/badge/status-beta-orange)
 
-**本地优先的主观交易分析工作站。** 把看盘、画图、确定性结构识别、AI 分析与可追溯报告放在同一台机器上；不连接交易账户，也不自动下单。
+**以画布为输入、本地优先的主观交易分析工作站。** 把看盘、画图、确定性结构识别、AI 分析与可追溯报告放在同一台机器上；不连接交易账户，也不自动下单。
 
 <p align="center"><img src=".github/assets/readme/hero.jpg" alt="Prophex" width="640"></p>
 
 > **快速开始**：`pnpm install` → `pnpm local:start` → 打开 <http://127.0.0.1:18432>。Windows x64 · Node.js 20+。
+
+[为什么是 Prophex](#为什么是-prophex) · [功能](#功能) · [界面](#界面) · [工作链路](#工作链路) · [架构](#架构) · [安装](#安装与启动) · [隐私](#隐私与边界)
 
 ## 这是什么 / 不是什么
 
@@ -27,6 +29,7 @@ Prophex 面向自己做决策的主观交易者：
 它不是：
 
 - 自动交易机器人或交易所账户连接器；
+- 策略历史回测（backtesting）、参数寻优或量化因子挖掘平台；
 - 投资建议、收益承诺或信号订阅；
 - 云端多用户平台。
 
@@ -52,6 +55,22 @@ Prophex 面向自己做决策的主观交易者：
 - **报告**：双栏终审结论、执行方案、四章分析备忘录、价位尺、事后路径核验、质量告警与报告溯源；支持 HTML / Markdown 导出。
 - **会话**：围绕当前报告、识别结构与画布追问；可选联网搜索与抓取。
 - **提醒**：盘中触价与收盘确认，Web Audio 提示音与浏览器通知；停机期间越界会明确标注。
+
+## 为什么是 Prophex
+
+下面按**常见产品形态**对比，不针对任何具体产品；Prophex 不评价其他工具的适用性。
+
+| 维度 | 云端交易机器人 | 通用 AI 聊天 | 传统图表终端 | **Prophex** |
+|---|---|---|---|---|
+| 数据与密钥 | 上传云端或交易所 | 对话内容上传云端 | 本地或云端 | **全部留在本机** |
+| 交易执行 | 自动下单 | 不执行 | 手动下单 | **不连接账户、不下单** |
+| 图表如何进入分析 | 指标与策略参数 | 截图或文字描述 | 人工读图 | **手绘资产作为结构化输入** |
+| 分析方式 | 固定策略 / 回测 | 通用对话 | 指标与画图 | **确定性结构 + 多角色 AI** |
+| 可核查性 | 因产品而异 | 模型与提示词不可见 | 指标可见、产品闭源 | **规则、提示词、门禁全开源** |
+| 输出 | 订单 / 收益曲线 | 聊天结论 | 图形与标注 | **可追溯报告 + 价位尺 + 事后核验** |
+| 运行方式 | 服务器 / 云 | 浏览器 | 桌面 / 网页 | **Windows 本机单用户** |
+
+Prophex 的差异不在“功能更多”，而在**数据位置、输入形态与可追溯性**：你画的每一笔都是结构化事实，模型与规则看到的是同一份快照，报告能回溯到具体资产和读数。实现上，事实、解释与决定分开——指标和价位由本地代码计算，模型只在既有事实内做正反论证，方案锚点必须来自系统价位；证据不足时宁可降级为观察，审计不通过则标为部分完成。
 
 ## 工作链路
 
@@ -213,7 +232,7 @@ notices         第三方许可全文
 
 ## 参与贡献
 
-欢迎 Issue 与 PR。提交前请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)，并确认：
+欢迎 [Issue](https://github.com/chaowee/Prophex/issues) 与 PR；使用问题与开放式讨论请走 [GitHub Discussions](https://github.com/chaowee/Prophex/discussions)。提交前请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)，并确认：
 
 1. Windows x64、Node.js 20+、pnpm 10，并已执行 `pnpm install`；
 2. 相关模块测试通过；涉及前后端契约或模块边界的改动，跑完整的 `pnpm check`；
