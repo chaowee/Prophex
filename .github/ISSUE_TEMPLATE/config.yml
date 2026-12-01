@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用问题与讨论
+    url: https://github.com/chaowee/Prophex/discussions
+    about: 请先在 Discussions 提问，避免重复 Issue
+  - name: 安全漏洞
+    url: https://github.com/chaowee/Prophex/security/advisories/new
+    about: 不要开公开 Issue；请私下报告

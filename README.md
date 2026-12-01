@@ -2,6 +2,8 @@
 
 简体中文 | [English](README.en.md)
 
+![CI](https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml/badge.svg?branch=main)
+![Release](https://img.shields.io/github/v/release/chaowee/Prophex)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
 ![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
@@ -208,18 +210,20 @@ notices         第三方许可全文
 
 ## 参与贡献
 
-欢迎 Issue 与 PR。提交前请确认：
+欢迎 Issue 与 PR。提交前请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)，并确认：
 
 1. Windows x64、Node.js 20+、pnpm 10，并已执行 `pnpm install`；
 2. 相关模块测试通过；涉及前后端契约或模块边界的改动，跑完整的 `pnpm check`；
 3. 遵循 [`AGENTS.md`](AGENTS.md) 的模块边界、代码洁癖与文档规则；
 4. 不提交 `.runtime/`、密钥、个人数据或与本仓库无关的大文件。
 
+参与本项目即表示同意遵守 [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)。
+
 使用 AI 辅助编写代码时，请在 PR 描述中披露，并确保你理解、复核过生成的代码。
 
 ## 安全
 
-请通过 GitHub 仓库的 **Security → Advisories → Report a vulnerability** 私下报告安全问题，不要开公开 Issue。报告时请附影响版本、复现步骤、实际影响，并先移除密钥与个人数据。当前只支持最新版本。
+请通过 GitHub 仓库的 **Security → Advisories → Report a vulnerability** 私下报告安全问题，不要开公开 Issue。报告时请附影响版本、复现步骤、实际影响，并先移除密钥与个人数据。范围与要求见 [`SECURITY.md`](SECURITY.md)；当前只支持最新版本。
 
 ## 赞助
 

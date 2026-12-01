@@ -141,7 +141,7 @@ notices/                 第三方许可全文
 
 产品文档只服务用户与当前维护者，不携带工程考古。
 
-**唯一允许的项目文档（6 份）**
+**项目文档（6 份）**
 
 1. `README.md`（根）：用户文档的中文默认版——是什么、怎么装、怎么用、数据与备份、排障、分发。
 2. `README.en.md`（根）：同一份用户文档的英文对等版；改 `README.md` 时必须同步改它。
@@ -149,6 +149,18 @@ notices/                 第三方许可全文
 4. `apps/gateway/README.md`：网关边界、数据布局、模块地图。
 5. `apps/web/README.md`：前端页面结构、状态归属、客户端边界。
 6. `apps/gateway/tests/samples/README.md`：重放样本格式与录制方式。
+
+除上述 6 份外，不新增产品文档。
+
+**社区规范文件（GitHub 约定，不属于项目文档）**
+
+- `CONTRIBUTING.md`：贡献流程、开发环境与提交前验证。
+- `CODE_OF_CONDUCT.md`：Issue、PR、Discussions 与代码评论的行为准则。
+- `SECURITY.md`：漏洞私下报告方式、支持范围与不在范围内的类型。
+- `.github/ISSUE_TEMPLATE/`：Bug 与功能建议表单，以及 Discussions / Security 分流入口。
+- `.github/PULL_REQUEST_TEMPLATE.md`：PR 变更说明、验证清单与 AI 辅助披露。
+
+这些文件只写当前流程与边界，不写变更历史、内部决策编号或工程考古。
 
 **法务三件（不属于项目文档，分发必须随附）**：`LICENSE`、`THIRD_PARTY_NOTICES.md`、`notices/`。许可正文逐字保留，不改写。
 

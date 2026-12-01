@@ -2,6 +2,8 @@
 
 English | [简体中文](README.md)
 
+![CI](https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml/badge.svg?branch=main)
+![Release](https://img.shields.io/github/v/release/chaowee/Prophex)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
 ![Node](https://img.shields.io/badge/node-%3E%3D20-339933)
@@ -210,18 +212,20 @@ notices         full third-party license texts
 
 ## Contributing
 
-Issues and pull requests are welcome. Before submitting:
+Issues and pull requests are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first, then confirm:
 
 1. Use Windows x64, Node.js 20+, and pnpm 10, and run `pnpm install`;
 2. run the tests for the area you changed, and run the full `pnpm check` for changes that cross the frontend/gateway contract or module boundaries;
 3. follow the module boundaries, code hygiene, and documentation rules in [`AGENTS.md`](AGENTS.md);
 4. never commit `.runtime/`, keys, personal data, or large files unrelated to this repository.
 
+By participating, you agree to follow [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+
 If you use AI assistance, disclose it in the PR description and make sure you understand and have reviewed the generated code.
 
 ## Security
 
-Report security problems privately through the repository's **Security → Advisories → Report a vulnerability** flow, not in a public issue. Include the affected version, reproduction steps, and actual impact, and remove keys and personal data first. Only the latest version is supported.
+Report security problems privately through the repository's **Security → Advisories → Report a vulnerability** flow, not in a public issue. Include the affected version, reproduction steps, and actual impact, and remove keys and personal data first. See [`SECURITY.md`](SECURITY.md) for scope and reporting requirements; only the latest version is supported.
 
 ## Sponsor
 

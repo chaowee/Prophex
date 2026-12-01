@@ -1,0 +1,49 @@
+# 参与贡献
+
+感谢你愿意改进 Prophex。提交 Issue 或 PR 前，请先阅读本文件和 [`AGENTS.md`](AGENTS.md) 的模块边界、代码洁癖与文档规则。
+
+## 环境
+
+- Windows 10/11 x64
+- Node.js 20+
+- pnpm 10（Node.js 自带 Corepack，可执行 `corepack enable`）
+- 首次开发先执行 `pnpm install`
+
+## 本地开发
+
+```powershell
+pnpm dev                 # 只启动前端（5174）
+pnpm local:start         # 启动完整应用（18432）
+pnpm local:status        # 查看运行状态
+pnpm local:doctor        # 诊断
+```
+
+## 提交前
+
+- 改动所在域的相关测试必须通过。
+- 涉及前后端契约、模块边界、预算或依赖方向的改动，跑完整的 `pnpm check`。
+- 遵循 `AGENTS.md`：不写修改痕迹、不写内部决策编号、不绕门禁、不留死代码。
+- 不提交 `.runtime/`、密钥、个人数据或与本仓库无关的大文件。
+
+## Issue
+
+- 先搜索是否已有相同问题。
+- Bug 请附 Windows 版本、Prophex 版本、复现步骤、期望与实际结果；日志请先移除密钥与个人数据。
+- 使用问题与开放式讨论请走 [Discussions](https://github.com/chaowee/Prophex/discussions)。
+- 安全漏洞不要开公开 Issue，按 [`SECURITY.md`](SECURITY.md) 私下报告。
+
+## Pull Request
+
+- 一个 PR 只做一件事；说明「改了什么、为什么」。
+- UI 改动请附截图或短录屏。
+- 在 PR 描述中列出跑过的测试命令。
+- 使用 AI 辅助编写代码时，请披露，并确认你理解、复核过生成的代码。
+- 合并方式为 Squash；合并后临时分支会自动删除。
+
+## 语言
+
+Issue、PR 和讨论可以使用中文或英文。
+
+## 行为准则
+
+参与本项目即表示同意遵守 [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)。
