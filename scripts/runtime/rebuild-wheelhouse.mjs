@@ -21,7 +21,7 @@ const lockPath = path.join(repoRoot, "apps", "gateway", "requirements-lock.txt")
 const manifestPath = path.join(wheelhouseDir, "manifest.json");
 
 const BUILD_DEPENDENCIES = [
-  "setuptools==82.0.1",
+  "setuptools==84.2.1",
   "wheel==0.47.0",
   "hatchling==1.29.0",
   "editables==0.6",

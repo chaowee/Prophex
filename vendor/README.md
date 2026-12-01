@@ -22,8 +22,10 @@ pnpm runtime:fetch
 ## 升级
 
 1. 在干净检出上准备好新版本 `vendor/`；
-2. 运行 `pnpm runtime:pack` 生成新 bundle，上传到 Release；
-3. 更新 `scripts/runtime/runtime-bundle.json` 的 URL、SHA256 与体积；
+2. 运行 `pnpm runtime:pack` 生成新 bundle（文件名带 wheelhouse 指纹），上传为新附件；
+3. 更新 `scripts/runtime/runtime-bundle.json` 的 URL、SHA256、wheelhouse 指纹与体积；
 4. 手工移走旧 `vendor/python` 与 `vendor/wheels`，再运行 `pnpm runtime:fetch` 验证。
+
+每次内容变化都要用新的附件名，不要覆盖同名附件：GitHub CDN 可能继续返回旧内容，导致体积或 SHA256 校验失败。
 
 `pnpm runtime:pack` 只负责打包，不会修改清单；上传与清单更新是发布步骤。

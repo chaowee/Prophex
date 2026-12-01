@@ -41,7 +41,10 @@ function main() {
   const runtime = readJson(runtimeManifestPath);
   const wheelhouse = readJson(wheelhouseManifestPath);
   fs.mkdirSync(outputDir, { recursive: true });
-  const output = path.join(outputDir, `prophex-runtime-win-x64-${runtime.pythonVersion}.zip`);
+  const output = path.join(
+    outputDir,
+    `prophex-runtime-win-x64-${runtime.pythonVersion}-${wheelhouse.fingerprint.slice(0, 8)}.zip`,
+  );
   fs.rmSync(output, { force: true });
 
   const result = spawnSync(

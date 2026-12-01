@@ -5,7 +5,7 @@
 # 注意：解析器把"非 Dev/Build 的注释行"视为 runtime 段落，因此 `# Build` 与 `# Dev` 段内
 # 不再插入其它注释标题。
 # Build
-setuptools==82.0.1
+setuptools==84.2.1
 wheel==0.47.0
 hatchling==1.29.0
 editables==0.6
@@ -41,7 +41,7 @@ idna==3.15
 mypy==1.20.2
 mypy-extensions==1.1.0
 librt==0.14.0
-pytest==8.4.2
+pytest==9.2.0
 iniconfig==2.3.0
 pygments==2.20.0
 ruff==0.15.13
