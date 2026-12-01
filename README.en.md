@@ -89,17 +89,17 @@ Recognition → Analysis → Report → Chat: one local chain, with no need to m
 
 ![Three-column workspace](.github/assets/readme/workspace.jpg)
 
-*Three-column workspace: watchlist, chart, and research dock; the right-hand tabs follow Recognition → Analysis → Report → Chat.*
+<p align="center"><em>Three-column workspace: watchlist, chart, and research dock; the right-hand tabs follow Recognition → Analysis → Report → Chat.</em></p>
 
 <table>
   <tr>
-    <td width="33%"><a href=".github/assets/readme/workflow-analysis.jpg"><img src=".github/assets/readme/workflow-analysis.jpg" alt="Analysis" width="100%"></a><br><sub>Analysis: indicator plan, position inputs, and run status</sub></td>
-    <td width="33%"><a href=".github/assets/readme/report.jpg"><img src=".github/assets/readme/report.jpg" alt="Report" width="100%"></a><br><sub>Report: final verdict, execution plan, and traceable body</sub></td>
-    <td width="33%"><a href=".github/assets/readme/workflow-chat.jpg"><img src=".github/assets/readme/workflow-chat.jpg" alt="Chat" width="100%"></a><br><sub>Chat: ask follow-ups against the report and structures</sub></td>
+    <td width="33%" align="center"><a href=".github/assets/readme/workflow-analysis.jpg"><img src=".github/assets/readme/workflow-analysis.jpg" alt="Analysis" width="100%"></a><br><sub>Analysis: indicator plan, position inputs, and run status</sub></td>
+    <td width="33%" align="center"><a href=".github/assets/readme/report.jpg"><img src=".github/assets/readme/report.jpg" alt="Report" width="100%"></a><br><sub>Report: final verdict, execution plan, and traceable body</sub></td>
+    <td width="33%" align="center"><a href=".github/assets/readme/workflow-chat.jpg"><img src=".github/assets/readme/workflow-chat.jpg" alt="Chat" width="100%"></a><br><sub>Chat: ask follow-ups against the report and structures</sub></td>
   </tr>
 </table>
 
-*The UI is shown in Chinese and is also available in English from Settings.*
+<p align="center"><em>The UI is shown in Chinese and is also available in English from Settings.</em></p>
 
 ## The canvas is the analysis input
 

@@ -89,13 +89,13 @@ Prophex 的差异不在“功能更多”，而在**数据位置、输入形态�
 
 ![三栏工作台](.github/assets/readme/workspace.jpg)
 
-*三栏工作台：自选、图表、研究坞；右侧页签按「识别 → 分析 → 报告 → 会话」推进。*
+<p align="center"><em>三栏工作台：自选、图表、研究坞；右侧页签按「识别 → 分析 → 报告 → 会话」推进。</em></p>
 
 <table>
   <tr>
-    <td width="33%"><a href=".github/assets/readme/workflow-analysis.jpg"><img src=".github/assets/readme/workflow-analysis.jpg" alt="分析" width="100%"></a><br><sub>分析：指标方案、仓位输入与运行状态</sub></td>
-    <td width="33%"><a href=".github/assets/readme/report.jpg"><img src=".github/assets/readme/report.jpg" alt="报告" width="100%"></a><br><sub>报告：终审结论、执行方案与可追溯正文</sub></td>
-    <td width="33%"><a href=".github/assets/readme/workflow-chat.jpg"><img src=".github/assets/readme/workflow-chat.jpg" alt="会话" width="100%"></a><br><sub>会话：引用报告与结构继续追问</sub></td>
+    <td width="33%" align="center"><a href=".github/assets/readme/workflow-analysis.jpg"><img src=".github/assets/readme/workflow-analysis.jpg" alt="分析" width="100%"></a><br><sub>分析：指标方案、仓位输入与运行状态</sub></td>
+    <td width="33%" align="center"><a href=".github/assets/readme/report.jpg"><img src=".github/assets/readme/report.jpg" alt="报告" width="100%"></a><br><sub>报告：终审结论、执行方案与可追溯正文</sub></td>
+    <td width="33%" align="center"><a href=".github/assets/readme/workflow-chat.jpg"><img src=".github/assets/readme/workflow-chat.jpg" alt="会话" width="100%"></a><br><sub>会话：引用报告与结构继续追问</sub></td>
   </tr>
 </table>
 
