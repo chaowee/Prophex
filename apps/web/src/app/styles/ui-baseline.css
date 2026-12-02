@@ -142,6 +142,7 @@ button.button-solid:focus-visible {
 .chart-panel__tool-rail button[aria-expanded="true"]:focus-visible,
 .chart-panel__tool-flyout button[aria-pressed="true"]:focus-visible,
 .chart-panel__layer-icon-btn[aria-pressed="true"]:focus-visible,
+.chart-panel__object-toolbar button[aria-pressed="true"]:focus-visible,
 .chart-panel__indicator-instance-tools button[aria-pressed="true"]:focus-visible {
   outline-color: var(--background-50);
 }

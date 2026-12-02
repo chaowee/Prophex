@@ -1,12 +1,16 @@
-/** 把 `/messages` 投影落到会话状态。从 `use-chat-session` 抽出以守住行数预算。 */
+/** 把 `/messages` 投影落到会话状态，并封装首屏载入、轮次终稿对齐与投影重试。 */
 
 import { useCallback, type Dispatch, type RefObject, type SetStateAction } from "react";
 
-import type { ChatMessagesResponse, ChatUiGenerating, ChatUiItem } from "./chat-client";
+import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
+import { fetchChatMessages } from "./chat-client";
 import type { ChatContextUsage } from "./chat-context-types";
 import { applyLiveBaseline, emptyDraft, type ChatStreamStatus, type ChatStreamingDraft } from "./chat-stream";
+import type { ChatMessagesResponse, ChatUiGenerating, ChatUiItem } from "./chat-types";
 
 export function useChatProjection({
+  activeSessionIdRef,
+  epochRef,
   isCurrent,
   startReplayRef,
   setItems,
@@ -17,7 +21,11 @@ export function useChatProjection({
   setStreamStatus,
   setIsLoadingMessages,
   setIsStopping,
+  setStreamNotice,
+  setProjectionError,
 }: {
+  activeSessionIdRef: RefObject<string | null>;
+  epochRef: RefObject<number>;
   isCurrent: (sessionId: string, epoch: number) => boolean;
   startReplayRef: RefObject<(sessionId: string, afterSeq: number, epoch: number) => void>;
   setItems: Dispatch<SetStateAction<ChatUiItem[]>>;
@@ -28,8 +36,10 @@ export function useChatProjection({
   setStreamStatus: Dispatch<SetStateAction<ChatStreamStatus>>;
   setIsLoadingMessages: Dispatch<SetStateAction<boolean>>;
   setIsStopping: Dispatch<SetStateAction<boolean>>;
+  setStreamNotice: Dispatch<SetStateAction<string | null>>;
+  setProjectionError: Dispatch<SetStateAction<ErrorFact | null>>;
 }) {
-  return useCallback(
+  const applyProjection = useCallback(
     (projection: ChatMessagesResponse, sessionId: string, epoch: number, allowReplay: boolean) => {
       if (!isCurrent(sessionId, epoch)) return;
       setItems(projection.items);
@@ -52,9 +62,9 @@ export function useChatProjection({
     [
       isCurrent,
       setContext,
-      setItems,
       setIsLoadingMessages,
       setIsStopping,
+      setItems,
       setReferencedReports,
       setRetryableTurnId,
       setStreamStatus,
@@ -62,4 +72,59 @@ export function useChatProjection({
       startReplayRef,
     ],
   );
+
+  const finalizeProjection = useCallback(
+    async (sessionId: string, epoch: number) => {
+      try {
+        const projection = await fetchChatMessages(sessionId);
+        if (!isCurrent(sessionId, epoch)) return;
+        applyProjection(projection, sessionId, epoch, false);
+        setStreamNotice(null);
+      } catch (err) {
+        if (!isCurrent(sessionId, epoch)) return;
+        setProjectionError(gatewayErrorFact(err, "会话"));
+        setStreaming(null);
+        setStreamStatus("idle");
+        setIsLoadingMessages(false);
+        setIsStopping(false);
+      }
+    },
+    [
+      applyProjection,
+      isCurrent,
+      setIsLoadingMessages,
+      setIsStopping,
+      setProjectionError,
+      setStreamNotice,
+      setStreamStatus,
+      setStreaming,
+    ],
+  );
+
+  const loadProjection = useCallback(
+    async (sessionId: string, epoch: number) => {
+      if (!isCurrent(sessionId, epoch)) return;
+      setIsLoadingMessages(true);
+      setProjectionError(null);
+      try {
+        const projection = await fetchChatMessages(sessionId);
+        if (!isCurrent(sessionId, epoch)) return;
+        applyProjection(projection, sessionId, epoch, true);
+        setStreamNotice(null);
+      } catch (err) {
+        if (!isCurrent(sessionId, epoch)) return;
+        setProjectionError(gatewayErrorFact(err, "会话"));
+        setIsLoadingMessages(false);
+      }
+    },
+    [applyProjection, isCurrent, setIsLoadingMessages, setProjectionError, setStreamNotice],
+  );
+
+  const retryProjection = useCallback(() => {
+    const sessionId = activeSessionIdRef.current;
+    if (sessionId === null) return;
+    void loadProjection(sessionId, epochRef.current);
+  }, [activeSessionIdRef, epochRef, loadProjection]);
+
+  return { finalizeProjection, loadProjection, retryProjection };
 }

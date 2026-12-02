@@ -19,7 +19,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useT } from "@/ui/lib/i18n/ui-language";
-import type { ChatSession } from "./chat-client";
+import type { ChatSession } from "./chat-types";
 import { createDraftSessionId } from "./chat-session-id";
 import { loadChatTabs, saveChatTabs, useStoredChatTabs } from "./chat-tab-storage";
 

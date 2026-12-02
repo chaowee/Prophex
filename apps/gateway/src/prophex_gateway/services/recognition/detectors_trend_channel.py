@@ -418,10 +418,17 @@ def _try_build_channel(
     evidence_zh = f"对侧 {best_touches} 次触碰 · 当前通道上沿 {up_str} / 下沿 {lo_str}"
     evidence_en = f"{best_touches} opposite touches · channel {lo_str} – {up_str}"
 
+    p2 = p1 + slope * (i2 - i1)
+    opp_anchor_price = p1 + slope * (best_anchor_idx - i1) + best_offset
     anchors = [
         ctx.anchor(i1, p1),
         ctx.anchor(last_idx, base_now),
-        ctx.anchor(best_anchor_idx, p1 + slope * (best_anchor_idx - i1) + best_offset),
+        ctx.anchor(best_anchor_idx, opp_anchor_price),
+    ]
+    id_anchors = [
+        ctx.anchor(i1, p1),
+        ctx.anchor(i2, p2),
+        ctx.anchor(best_anchor_idx, opp_anchor_price),
     ]
     draft = ctx.draft(
         "parallel_channel",
@@ -435,7 +442,7 @@ def _try_build_channel(
         else lower_now
     )
     cand = CandidateItem(
-        item_id=stable_item_id("parallel_channel", direction, anchors),
+        item_id=stable_item_id("parallel_channel", direction, id_anchors),
         category="trend_channel",
         family="parallel_channel",
         direction=direction,

@@ -202,12 +202,106 @@ details[open] > .report-fold-summary .report-fold-chevron {
   transform: rotate(90deg);
 }
 
-.report-page__details-summary {
+/* 底部全宽折叠审计抽屉与制作溯源：延续全页 minmax(0, 1fr) 416px 同轴双栏与 1px 正交分割线。 */
+.report-page__details {
+  padding: 0;
+  border-top: 1px solid var(--surface-border);
+  background: var(--surface-page);
+  min-width: 0;
+}
+
+.report-page__details .report-page__note {
+  @apply type-body-xs;
+  color: var(--text-3);
+}
+
+.report-page summary.report-page__details-summary {
+  padding: var(--space-14) var(--space-20);
   @apply type-title-lg;
   color: var(--text);
 }
 
-/* 右栏质量与边界：默认收起机器审计原文，点开按发丝线清单排布，零左粗线与粉底盒。 */
+.report-page__details-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 416px;
+  gap: 0;
+  min-width: 0;
+  border-top: 1px solid var(--surface-border);
+}
+
+.report-page__details-body--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.report-page__details-main {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-18) var(--space-20);
+  min-width: 0;
+}
+
+.report-page__details-rail {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-18) var(--space-20);
+  border-left: 1px solid var(--surface-border);
+  min-width: 0;
+}
+
+.report-page__details-body--single .report-page__details-rail {
+  border-left: 0;
+  max-width: 680px;
+}
+
+@media (max-width: 1080px) {
+  .report-page__details-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .report-page__details-rail {
+    border-left: 0;
+  }
+
+  .report-page__details-main + .report-page__details-rail {
+    border-top: 1px solid var(--surface-border);
+  }
+}
+
+@media print {
+  .report-page__details-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .report-page__details-rail {
+    border-left: 0;
+  }
+
+  .report-page__details-main + .report-page__details-rail {
+    border-top: 1px solid var(--surface-border);
+  }
+}
+
+.report-page__section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-8) var(--space-10);
+  min-width: 0;
+}
+
+.report-page__section-count {
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+.report-input-provenance p {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--text-2);
+}
+
+/* 右栏与明细质量审计：默认按发丝线清单排布，严重/警告/提示三档描边标签零底色盒。 */
 .report-page__quality-fold {
   margin-top: var(--space-2);
   padding-top: var(--space-6);
@@ -250,6 +344,11 @@ details[open] > .report-fold-summary .report-fold-chevron {
 .report-rail__quality-issue--error .report-rail__quality-severity {
   border-color: var(--destructive-border);
   color: var(--destructive-text);
+}
+
+.report-rail__quality-issue--info .report-rail__quality-severity {
+  border-color: var(--surface-border);
+  color: var(--text-3);
 }
 
 .report-rail__quality-location {

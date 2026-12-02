@@ -10,6 +10,7 @@ from prophex_gateway.models.reports import PlanSetup, TradeSide
 ReportOutcomeStatus = Literal[
     "not_applicable",
     "no_post_data",
+    "data_gap",
     "awaiting_entry",
     "entered_open",
     "tp1_hit",

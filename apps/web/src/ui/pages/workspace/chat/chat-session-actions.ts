@@ -13,7 +13,8 @@ import type { RefObject } from "react";
 
 import { gatewayErrorFact, GatewayRequestError, type ErrorFact } from "@/ui/lib/gateway-client";
 
-import { createChatSession, deleteChatSession, patchChatSession, type ChatSession } from "./chat-client";
+import { createChatSession, deleteChatSession, patchChatSession } from "./chat-client";
+import type { ChatSession } from "./chat-types";
 
 interface ChatSessionActions {
   createSessionForDraft: (input: {

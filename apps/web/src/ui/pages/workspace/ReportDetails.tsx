@@ -34,9 +34,16 @@ function detailSummary(report: ReportRecordResponse, hasQualityBlock: boolean, t
   return parts.length ? t("数据明细（{parts}）", { parts: parts.join(" · ") }) : t("数据明细");
 }
 
+function qualityIssueClass(severity: string): string {
+  if (severity === "error") return "report-rail__quality-issue report-rail__quality-issue--error";
+  if (severity === "info") return "report-rail__quality-issue report-rail__quality-issue--info";
+  return "report-rail__quality-issue";
+}
+
 /**
- * 报告底部的「数据明细」全宽折叠审计抽屉：
- * 收纳制作溯源、完整信号事件流、五角色一手论证卡与质量评估明细。
+ * 报告底部的「数据明细」同轴双栏折叠审计抽屉：
+ * 延续全页 `minmax(0, 1fr) 416px` 纵向发丝线中轴——左主栏收纳各方观点与完整信号事件流，
+ * 右审计轨收纳制作溯源与质量审计明细；单侧缺失时自动退化为限宽单栏。
  */
 export function ReportDetails({
   report,
@@ -50,50 +57,83 @@ export function ReportDetails({
   const t = useT();
   const language = useUiLanguage();
   const issueList = issues ?? [];
+  const hasDimensions = Boolean(quality && Object.keys(quality.dimensions).length > 0);
   const hasQualityBlock = Boolean(quality) || issueList.length > 0;
   if (!hasDetailMaterial(report, hasQualityBlock)) return null;
+
+  const hasLeft = Boolean(report.persona_views?.length || report.signal_events?.length);
+  const hasRight = Boolean(report.provenance || hasQualityBlock);
+  const detailsSingle = !hasLeft || !hasRight;
+
   return (
-    <details className="report-page__details report-page__card" data-testid="report-details">
+    <details className="report-page__details" data-testid="report-details">
       <summary className="report-fold-summary report-page__details-summary">
         <ChevronRight aria-hidden="true" className="report-fold-chevron" size={14} strokeWidth={2} />
         <span>{detailSummary(report, hasQualityBlock, t)}</span>
       </summary>
-      <div className="report-page__details-body">
-        {report.provenance ? <InputProvenanceSection provenance={report.provenance} /> : null}
-        <SignalEventRail events={report.signal_events} />
-        <PersonaViewsRail plans={report.execution_plans} views={report.persona_views} />
-        {hasQualityBlock ? (
-          <section className="report-quality" aria-label={t("评估")} data-testid="report-quality">
-            <div className="report-rail__detail-head">
-              <h4>{t("评估")}</h4>
-            </div>
-            {quality && Object.keys(quality.dimensions).length > 0 ? (
-              <dl className="report-page__level-rows">
-                {Object.entries(quality.dimensions).map(([dimension, score]) => (
-                  <div key={dimension}>
-                    <dt>{formatQualityDimension(dimension, language)}</dt>
-                    <dd>{score}</dd>
+      <div
+        className={
+          detailsSingle ? "report-page__details-body report-page__details-body--single" : "report-page__details-body"
+        }
+      >
+        {hasLeft ? (
+          <div className="report-page__details-main" lang={report.output_language}>
+            <PersonaViewsRail plans={report.execution_plans} views={report.persona_views} />
+            <SignalEventRail events={report.signal_events} />
+          </div>
+        ) : null}
+        {hasRight ? (
+          <div className="report-page__details-rail">
+            {report.provenance ? <InputProvenanceSection provenance={report.provenance} /> : null}
+            {hasQualityBlock ? (
+              <section className="report-page__rail-section" aria-label={t("质量审计")} data-testid="report-quality">
+                <div className="report-page__section-head">
+                  <h4>{t("质量审计")}</h4>
+                  {issueList.length > 0 ? (
+                    <span className="report-page__section-count">{t("{count} 条", { count: issueList.length })}</span>
+                  ) : null}
+                </div>
+                {hasDimensions && quality ? (
+                  <div className="report-page__rail-group">
+                    <dl className="report-page__level-rows">
+                      {Object.entries(quality.dimensions).map(([dimension, score]) => (
+                        <div key={dimension}>
+                          <dt>{formatQualityDimension(dimension, language)}</dt>
+                          <dd>{score}</dd>
+                        </div>
+                      ))}
+                    </dl>
                   </div>
-                ))}
-              </dl>
+                ) : null}
+                {issueList.length > 0 ? (
+                  <div
+                    className={
+                      hasDimensions
+                        ? "report-page__rail-group report-page__rail-group--divided"
+                        : "report-page__rail-group"
+                    }
+                  >
+                    <ul className="report-page__quality-warnings">
+                      {issueList.map((issue, index) => {
+                        const location = formatIssueLocation(issue.location, language);
+                        return (
+                          <li key={`${issue.type}-${index}`} className={qualityIssueClass(issue.severity)}>
+                            <div className="report-rail__quality-head">
+                              <span className="report-rail__quality-severity">
+                                {t(QUALITY_SEVERITY_LABELS[issue.severity] ?? issue.severity)}
+                              </span>
+                              {location ? <span className="report-rail__quality-location">{location}</span> : null}
+                            </div>
+                            <span className="report-rail__quality-detail">{issue.detail || issue.type}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
+              </section>
             ) : null}
-            {issueList.length > 0 ? (
-              <ul className="report-quality__issues">
-                {issueList.map((issue, index) => {
-                  const location = formatIssueLocation(issue.location, language);
-                  return (
-                    <li key={`${issue.type}-${index}`}>
-                      <span className={`report-quality__severity report-quality__severity--${issue.severity}`}>
-                        {t(QUALITY_SEVERITY_LABELS[issue.severity] ?? issue.severity)}
-                      </span>
-                      <span>{issue.detail || issue.type}</span>
-                      {location ? <em className="report-quality__location">{location}</em> : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-          </section>
+          </div>
         ) : null}
       </div>
     </details>

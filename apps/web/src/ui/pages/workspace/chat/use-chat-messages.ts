@@ -3,35 +3,19 @@
  * 从 `use-chat-session` 抽出：这里只认 `activeSessionId`，不拥有会话列表或页签。
  * 切页签时 abort 当前流、推进 epoch、重载目标会话投影；旧会话的流/回调不能套到新会话。
  * 面板隐藏不改变 activeSessionId，所以流会继续；服务端 turn 本来就不依赖连接。
- * 出站发送原语（含草稿首条 `sendToSession`）拆在 `use-chat-turn-send`。
+ * 投影落盘在 `use-chat-projection`、SSE 流消费在 `use-chat-turn-stream`、出站发送在 `use-chat-turn-send`。
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useT } from "@/ui/lib/i18n/ui-language";
-import { logger } from "@/ui/lib/logger";
-import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
-import {
-  fetchChatMessages,
-  openChatReplayStream,
-  type ChatSend,
-  type ChatSendToSession,
-  type ChatSseLine,
-  type ChatTurnContext,
-  type ChatUiItem,
-  type ChatUiUserMessage,
-} from "./chat-client";
+import type { ErrorFact } from "@/ui/lib/gateway-client";
 import type { ChatContextUsage } from "./chat-context-types";
+import type { ChatStreamStatus, ChatStreamingDraft } from "./chat-stream";
+import type { ChatSend, ChatSendToSession, ChatTurnContext, ChatUiItem } from "./chat-types";
 import { useChatControls } from "./use-chat-controls";
-import {
-  consumeSessionStream,
-  routeActiveSseEvent,
-  scheduleStreamReconnect,
-  useSessionStreamControllers,
-} from "./chat-stream-controllers";
 import { useChatProjection } from "./use-chat-projection";
 import { useChatTurnSend } from "./use-chat-turn-send";
-import { createTurnStartGate, emptyDraft, type ChatStreamStatus, type ChatStreamingDraft } from "./chat-stream";
+import { useChatTurnStream } from "./use-chat-turn-stream";
 
 interface UseChatMessagesResult {
   items: ChatUiItem[];
@@ -72,7 +56,6 @@ export function useChatMessages({
   enabled: boolean;
   refreshSessions: () => Promise<unknown>;
 }): UseChatMessagesResult {
-  const t = useT();
   const [items, setItems] = useState<ChatUiItem[]>([]);
   const [referencedReports, setReferencedReports] = useState<Record<string, string>>({});
   const [retryableTurnId, setRetryableTurnId] = useState<string | null>(null);
@@ -88,39 +71,21 @@ export function useChatMessages({
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   const epochRef = useRef(0);
   const streamRef = useRef<{ sessionId: string; epoch: number; controller: AbortController } | null>(null);
-  const reconnectTimerRef = useRef<number | null>(null);
   const reconnectAttemptsRef = useRef(0);
-  const finalizedTurnRef = useRef<string | null>(null);
-  const overflowedRef = useRef(false);
-  const sawTurnEndRef = useRef(false);
   const finalizeRef = useRef<(sessionId: string, epoch: number) => Promise<void>>(async () => {});
   const loadRef = useRef<(sessionId: string, epoch: number) => Promise<void>>(async () => {});
   const startReplayRef = useRef<(sessionId: string, afterSeq: number, epoch: number) => void>(() => {});
-  const scheduleReconnectRef = useRef<(sessionId: string, epoch: number) => void>(() => {});
   /** 草稿晋升后的第一次进入目标会话由发送编排显式绑定；绑定到 id，见 use-chat-turn-send。 */
   const skipSessionEffectRef = useRef<string | null>(null);
-  const { registerSessionController, releaseSessionController, abortSessionController, abortAllSessionControllers } =
-    useSessionStreamControllers();
 
   const isCurrent = useCallback(
     (sessionId: string, epoch: number) => activeSessionIdRef.current === sessionId && epochRef.current === epoch,
     [],
   );
 
-  const stopStream = useCallback(() => {
-    const active = streamRef.current;
-    if (active !== null) {
-      releaseSessionController(active.sessionId, active.controller);
-      active.controller.abort();
-      streamRef.current = null;
-    }
-    if (reconnectTimerRef.current !== null) {
-      window.clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = null;
-    }
-  }, [releaseSessionController]);
-
-  const applyProjection = useChatProjection({
+  const { finalizeProjection, loadProjection, retryProjection } = useChatProjection({
+    activeSessionIdRef,
+    epochRef,
     isCurrent,
     startReplayRef,
     setItems,
@@ -131,248 +96,33 @@ export function useChatMessages({
     setStreamStatus,
     setIsLoadingMessages,
     setIsStopping,
+    setStreamNotice,
+    setProjectionError,
   });
 
-  const consumeStream = useCallback(
-    (
-      promise: Promise<number | null>,
-      sessionId: string,
-      epoch: number,
-      controller: AbortController,
-      recoverPrematureEnd: boolean,
-    ) =>
-      consumeSessionStream({
-        promise,
-        sessionId,
-        epoch,
-        controller,
-        recoverPrematureEnd,
-        isCurrent,
-        overflowedRef,
-        sawTurnEndRef,
-        scheduleReconnect: (sid, ep) => scheduleReconnectRef.current(sid, ep),
-        finalize: (sid, ep) => finalizeRef.current(sid, ep),
-        releaseSessionController,
-        setStreamError,
-        setStreaming,
-        setStreamStatus,
-        setIsStopping,
-      }),
-    [isCurrent, releaseSessionController],
-  );
+  const { stopStream, startReplayStream, openTurnStream, stopStreamIfSession } = useChatTurnStream({
+    activeSessionIdRef,
+    epochRef,
+    streamRef,
+    reconnectAttemptsRef,
+    finalizeRef,
+    loadRef,
+    isCurrent,
+    refreshSessions,
+    streaming,
+    setItems,
+    setRetryableTurnId,
+    setContext,
+    setStreaming,
+    setStreamStatus,
+    setIsStopping,
+    setStreamError,
+    setStreamNotice,
+  });
 
-  const scheduleReconnect = useCallback(
-    (sessionId: string, epoch: number) =>
-      scheduleStreamReconnect({
-        sessionId,
-        epoch,
-        isCurrent,
-        reconnectAttemptsRef,
-        reconnectTimerRef,
-        setStreamStatus,
-        reload: (sid, ep) => loadRef.current(sid, ep),
-      }),
-    [isCurrent],
-  );
-
-  const startReplayStream = useCallback(
-    (sessionId: string, afterSeq: number, epoch: number) => {
-      if (!isCurrent(sessionId, epoch)) return;
-      stopStream();
-      overflowedRef.current = false;
-      sawTurnEndRef.current = false;
-      const controller = registerSessionController(sessionId);
-      streamRef.current = { sessionId, epoch, controller };
-      const onEvent = (line: ChatSseLine) => {
-        if (!isCurrent(sessionId, epoch)) return;
-        routeActiveSseEvent({
-          line,
-          overflowedRef,
-          sawTurnEndRef,
-          finalizedTurnRef,
-          reconnectAttemptsRef,
-          setStreamNotice,
-          setContext,
-          setStreamStatus,
-          setStreaming,
-          setStreamError,
-          onFinalizeTurn: () => {
-            stopStream();
-            void finalizeRef.current(sessionId, epoch);
-            void refreshSessions();
-          },
-        });
-      };
-      const promise = openChatReplayStream(sessionId, afterSeq, onEvent, controller.signal);
-      void consumeStream(promise, sessionId, epoch, controller, false);
-    },
-    [consumeStream, isCurrent, refreshSessions, registerSessionController, stopStream],
-  );
-
-  const finalizeProjection = useCallback(
-    async (sessionId: string, epoch: number) => {
-      try {
-        const projection = await fetchChatMessages(sessionId);
-        if (!isCurrent(sessionId, epoch)) return;
-        applyProjection(projection, sessionId, epoch, false);
-        setStreamNotice(null);
-      } catch (err) {
-        if (!isCurrent(sessionId, epoch)) return;
-        setProjectionError(gatewayErrorFact(err, "会话"));
-        setStreaming(null);
-        setStreamStatus("idle");
-        setIsLoadingMessages(false);
-        setIsStopping(false);
-      }
-    },
-    [applyProjection, isCurrent],
-  );
-
-  const loadProjection = useCallback(
-    async (sessionId: string, epoch: number) => {
-      if (!isCurrent(sessionId, epoch)) return;
-      setIsLoadingMessages(true);
-      setProjectionError(null);
-      try {
-        const projection = await fetchChatMessages(sessionId);
-        if (!isCurrent(sessionId, epoch)) return;
-        applyProjection(projection, sessionId, epoch, true);
-        setStreamNotice(null);
-      } catch (err) {
-        if (!isCurrent(sessionId, epoch)) return;
-        setProjectionError(gatewayErrorFact(err, "会话"));
-        setIsLoadingMessages(false);
-      }
-    },
-    [applyProjection, isCurrent],
-  );
-
-  const openTurnStream = useCallback(
-    async ({
-      targetSessionId,
-      optimisticUser,
-      open,
-      finalizeOnFailure = true,
-      onBeforeStartFailure,
-    }: {
-      targetSessionId?: string;
-      optimisticUser: ChatUiUserMessage | null;
-      open: (sessionId: string, onEvent: (line: ChatSseLine) => void, signal: AbortSignal) => Promise<number | null>;
-      finalizeOnFailure?: boolean;
-      onBeforeStartFailure?: () => void;
-    }) => {
-      const sessionId = targetSessionId ?? activeSessionIdRef.current;
-      if (sessionId === null) throw new Error(t("请先新建会话"));
-      const matchesActive = activeSessionIdRef.current === sessionId;
-      if (matchesActive && streaming !== null) throw new Error(t("本轮还在生成，请先停止或等待完成"));
-      const epoch = epochRef.current;
-      if (matchesActive) {
-        if (optimisticUser !== null) {
-          setItems((current) => [...current, optimisticUser]);
-        }
-        setStreamError(null);
-        setStreamNotice(null);
-        setRetryableTurnId(null);
-        finalizedTurnRef.current = null;
-        setIsStopping(false);
-        stopStream();
-        overflowedRef.current = false;
-        sawTurnEndRef.current = false;
-        setStreaming(emptyDraft());
-        setStreamStatus("connecting");
-        reconnectAttemptsRef.current = 0;
-      }
-      const controller = registerSessionController(sessionId);
-      if (matchesActive) {
-        streamRef.current = { sessionId, epoch, controller };
-      }
-
-      const gate = createTurnStartGate();
-      let turnStartedOnServer = false;
-      let listed = false;
-      const refreshListOnce = () => {
-        if (listed) return;
-        listed = true;
-        void refreshSessions();
-      };
-      const onEvent = (line: ChatSseLine) => {
-        if (line.event.type === "turn_start" || line.event.type === "turn_end") {
-          turnStartedOnServer = true;
-          gate.markStarted();
-        }
-        if (line.event.type !== "error") refreshListOnce();
-        if (!isCurrent(sessionId, epoch)) return;
-        routeActiveSseEvent({
-          line,
-          overflowedRef,
-          sawTurnEndRef,
-          finalizedTurnRef,
-          reconnectAttemptsRef,
-          setStreamNotice,
-          setContext,
-          setStreamStatus,
-          setStreaming,
-          setStreamError,
-          onFinalizeTurn: () => {
-            stopStream();
-            void finalizeProjection(sessionId, epoch);
-            void refreshSessions();
-          },
-        });
-      };
-      const promise = open(sessionId, onEvent, controller.signal)
-        .then((seq) => {
-          turnStartedOnServer = true;
-          gate.markStarted();
-          return seq;
-        })
-        .catch((err: unknown) => {
-          gate.failStarted(err);
-          if (!controller.signal.aborted && isCurrent(sessionId, epoch)) {
-            setStreamError(gatewayErrorFact(err, "会话"));
-            if (!turnStartedOnServer && onBeforeStartFailure) {
-              onBeforeStartFailure();
-              setStreaming(null);
-              setStreamStatus("idle");
-            } else if (finalizeOnFailure) {
-              void finalizeProjection(sessionId, epoch);
-            }
-          }
-          throw err;
-        });
-      if (matchesActive) {
-        void consumeStream(promise, sessionId, epoch, controller, true);
-      } else {
-        void promise
-          .catch((err: unknown) => {
-            logger.debug("background chat stream closed with error", { sessionId, error: String(err) });
-          })
-          .finally(() => {
-            releaseSessionController(sessionId, controller);
-          });
-      }
-      await gate.started;
-    },
-    [
-      consumeStream,
-      finalizeProjection,
-      isCurrent,
-      refreshSessions,
-      registerSessionController,
-      releaseSessionController,
-      stopStream,
-      streaming,
-      t,
-    ],
-  );
-
-  const stopStreamIfSession = useCallback(
-    (sessionId: string) => {
-      abortSessionController(sessionId);
-      if (streamRef.current?.sessionId === sessionId) stopStream();
-    },
-    [abortSessionController, stopStream],
-  );
+  finalizeRef.current = finalizeProjection;
+  loadRef.current = loadProjection;
+  startReplayRef.current = startReplayStream;
 
   const { send, sendToSession, armDraftBinding, discardFirstSend, retryLastTurn, editLastTurn } = useChatTurnSend({
     openTurnStream,
@@ -404,11 +154,6 @@ export function useChatMessages({
     finalizeProjection,
     loadProjection,
   });
-
-  finalizeRef.current = finalizeProjection;
-  loadRef.current = loadProjection;
-  startReplayRef.current = startReplayStream;
-  scheduleReconnectRef.current = scheduleReconnect;
 
   // 活动会话变化：停旧流、推进 epoch、清空投影、取新投影。面板隐藏不触发——流继续。
   useEffect(() => {
@@ -448,14 +193,6 @@ export function useChatMessages({
       epochRef.current += 1;
     };
   }, [activeSessionId, enabled, loadProjection, stopStream]);
-
-  useEffect(() => () => abortAllSessionControllers(), [abortAllSessionControllers]);
-
-  const retryProjection = useCallback(() => {
-    const sessionId = activeSessionIdRef.current;
-    if (sessionId === null) return;
-    void loadProjection(sessionId, epochRef.current);
-  }, [loadProjection]);
 
   const clearStreamError = useCallback(() => setStreamError(null), []);
 

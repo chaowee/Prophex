@@ -66,6 +66,7 @@ export function ChartAlertPopover({
   symbol,
   timeframe,
   assets,
+  monitoringDegraded = false,
   onLocateAsset,
   onDismiss,
   triggerRef,
@@ -73,6 +74,7 @@ export function ChartAlertPopover({
   symbol: string;
   timeframe: string;
   assets: ChartAsset[];
+  monitoringDegraded?: boolean;
   onLocateAsset: (asset: ChartAsset) => void;
   onDismiss: (reason: ChartPopoverDismissReason) => void;
   triggerRef: RefObject<HTMLButtonElement | null>;
@@ -164,7 +166,9 @@ export function ChartAlertPopover({
               size="dense"
               variant="ghost"
               onClick={() => {
-                void acknowledgeAllPriceAlerts();
+                void acknowledgeAllPriceAlerts().catch(() => {
+                  setErrorMsg(t("提醒操作失败，请稍后重试。"));
+                });
               }}
             >
               {t("全部已读")}
@@ -207,6 +211,11 @@ export function ChartAlertPopover({
         </Button>
       </form>
       {errorMsg ? <p className="chart-panel__indicator-empty">{errorMsg}</p> : null}
+      {monitoringDegraded && sortedAlerts.some((item) => item.status === "armed") ? (
+        <p className="chart-panel__indicator-empty" data-testid="alert-monitoring-degraded-note">
+          {t("实时行情未就绪，已设防提醒将在行情恢复后自动补查。")}
+        </p>
+      ) : null}
 
       {sortedAlerts.length === 0 ? (
         <p className="chart-panel__indicator-empty">
@@ -220,7 +229,9 @@ export function ChartAlertPopover({
               item.symbol === symbol && item.asset_id ? assets.find((a) => a.asset_id === item.asset_id) : undefined;
             const statusText =
               item.status === "armed"
-                ? t("监控中")
+                ? monitoringDegraded
+                  ? t("待行情恢复")
+                  : t("监控中")
                 : item.status === "triggered_offline"
                   ? t("离线已越界")
                   : t("已触发");
@@ -232,7 +243,11 @@ export function ChartAlertPopover({
                   type="button"
                   className="chart-panel__layer-locate"
                   onClick={() => {
-                    if (isUnread) void acknowledgePriceAlert(item.alert_id);
+                    if (isUnread) {
+                      void acknowledgePriceAlert(item.alert_id).catch(() => {
+                        setErrorMsg(t("提醒操作失败，请稍后重试。"));
+                      });
+                    }
                     if (boundAsset) {
                       onLocateAsset(boundAsset);
                       onDismiss("outside");
@@ -256,7 +271,11 @@ export function ChartAlertPopover({
                       className="chart-panel__layer-icon-btn"
                       aria-label={t("标记提醒已读")}
                       title={t("标为已读")}
-                      onClick={() => void acknowledgePriceAlert(item.alert_id)}
+                      onClick={() =>
+                        void acknowledgePriceAlert(item.alert_id).catch(() => {
+                          setErrorMsg(t("提醒操作失败，请稍后重试。"));
+                        })
+                      }
                     >
                       <Check aria-hidden="true" size={13} />
                     </button>
@@ -267,7 +286,11 @@ export function ChartAlertPopover({
                       className="chart-panel__layer-icon-btn"
                       aria-label={t("重新设防提醒")}
                       title={t("重新设防")}
-                      onClick={() => void rearmPriceAlert(item.alert_id)}
+                      onClick={() =>
+                        void rearmPriceAlert(item.alert_id).catch(() => {
+                          setErrorMsg(t("提醒操作失败，请稍后重试。"));
+                        })
+                      }
                     >
                       <RotateCcw aria-hidden="true" size={13} />
                     </button>
@@ -277,7 +300,11 @@ export function ChartAlertPopover({
                     className="chart-panel__layer-icon-btn chart-panel__layer-delete"
                     aria-label={t("删除提醒")}
                     title={t("删除")}
-                    onClick={() => void deletePriceAlert(item.alert_id)}
+                    onClick={() =>
+                      void deletePriceAlert(item.alert_id).catch(() => {
+                        setErrorMsg(t("提醒操作失败，请稍后重试。"));
+                      })
+                    }
                   >
                     <Trash2 aria-hidden="true" size={13} />
                   </button>

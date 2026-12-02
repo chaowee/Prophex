@@ -4,6 +4,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Literal, cast
 
+import pytest
+
 from prophex_gateway.json_types import JSONObject, JSONValue
 from prophex_gateway.models.prompting import (
     DeterministicAnalysisBundle,
@@ -395,16 +397,16 @@ def test_the_section_bold_budget_is_shared_across_lines() -> None:
 
 
 def test_over_cap_lists_are_truncated_with_a_server_side_trace(
-    caplog: object,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """摘要列表超上限：按契约已声明的上限截断，并且留一条服务端痕迹。"""
     reasons: list[str] = []
-    with caplog.at_level(logging.INFO):  # type: ignore[attr-defined]
+    with caplog.at_level(logging.INFO):
         risks = normalize_risks(["a", "b", "c", "d"], reasons)
 
     assert risks == ["a", "b", "c"]
     assert reasons == [], "截断不是降级：理由列表保持干净"
-    assert "risks" in caplog.text and "cap" in caplog.text  # type: ignore[attr-defined]
+    assert "risks" in caplog.text and "cap" in caplog.text
 
 
 def test_a_tint_body_may_contain_its_own_delimiter_character() -> None:

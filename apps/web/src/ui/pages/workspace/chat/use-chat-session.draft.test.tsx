@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { formatErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { ChatAttachmentUploadError } from "./chat-attachment-client";
-import type { ChatMessagesResponse, ChatSseLine } from "./chat-client";
+import type { ChatMessagesResponse, ChatSseLine } from "./chat-types";
 import { useChatSession } from "./use-chat-session";
 
 const clientMocks = vi.hoisted(() => ({

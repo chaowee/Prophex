@@ -11,7 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from prophex_gateway.models.prompting import DeterministicAnalysisBundle
+from pydantic import TypeAdapter
+
+from prophex_gateway.models.prompting import DeterministicAnalysisBundle, PersonaType
 from prophex_gateway.models.reports import StructuredLevels
 
 SAMPLES_DIR = Path(__file__).resolve().parent / "samples"
@@ -41,7 +43,7 @@ def deterministic_bundle() -> DeterministicAnalysisBundle:
 @dataclass(frozen=True)
 class ProviderSample:
     path: Path
-    persona: str
+    persona: PersonaType
     source: str
     model: str | None
     finish_reason: str | None
@@ -64,13 +66,14 @@ def _require(payload: dict[str, Any], key: str, path: Path) -> Any:
 def load_samples() -> list[ProviderSample]:
     """按文件名排序读全部样本。**格式错了就抛**，不静默跳过（跳过会让这条账悄悄失效）。"""
     samples: list[ProviderSample] = []
+    persona_adapter: TypeAdapter[PersonaType] = TypeAdapter(PersonaType)
     for path in sorted(SAMPLES_DIR.glob("*.json")):
         payload = json.loads(path.read_text(encoding="utf-8"))
         expect = _require(payload, "expect", path)
         samples.append(
             ProviderSample(
                 path=path,
-                persona=str(_require(payload, "persona", path)),
+                persona=persona_adapter.validate_python(_require(payload, "persona", path)),
                 source=str(payload.get("source", "unknown")),
                 model=payload.get("model"),
                 finish_reason=payload.get("finish_reason"),

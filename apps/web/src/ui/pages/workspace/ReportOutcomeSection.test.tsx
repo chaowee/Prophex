@@ -94,7 +94,6 @@ describe("ReportOutcomeSection & SelectedPlanBlock alerts", () => {
     render(
       <UiLanguageProvider initialLanguage="zh-CN">
         <SelectedPlanBlock
-          hasPosition={false}
           levels={null}
           plans={{
             selected_direction: "long",
@@ -148,5 +147,43 @@ describe("ReportOutcomeSection & SelectedPlanBlock alerts", () => {
       }),
     );
     expect(screen.getByText("已设防入场与失效提醒")).toBeTruthy();
+  });
+
+  it("诚实渲染本地 K 线断档态（data_gap）并在读取失败时提供重试按钮", () => {
+    const onRetry = vi.fn();
+    render(
+      <UiLanguageProvider initialLanguage="zh-CN">
+        <ReportOutcomeSection onRetry={onRetry} state={{ kind: "error" }} variant="inline" />
+      </UiLanguageProvider>,
+    );
+    expect(screen.getByText("事后路径核验这次没读到。")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("retry-report-outcome"));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    cleanup();
+
+    render(
+      <UiLanguageProvider initialLanguage="zh-CN">
+        <ReportOutcomeSection
+          state={{
+            kind: "ready",
+            outcome: {
+              report_id: "rpt_gap",
+              symbol: "BTCUSDT",
+              timeframe: "1h",
+              status: "data_gap",
+              invalidation_before_entry: false,
+              tp1_reached: false,
+              bars_evaluated: 2,
+              note_code: "post_report_kline_gap",
+            },
+          }}
+          variant="inline"
+        />
+      </UiLanguageProvider>,
+    );
+    expect(screen.getByTestId("report-outcome-card").getAttribute("data-outcome-status")).toBe("data_gap");
+    expect(screen.getByText("本地 K 线断档")).toBeTruthy();
+    expect(screen.getByText(/存在时间断档/)).toBeTruthy();
   });
 });

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ChatAttachmentGallery } from "./ChatAttachmentGallery";
-import type { ChatAttachment } from "./chat-client";
+import type { ChatAttachment } from "./chat-types";
 
 const loadUrl = vi.hoisted(() => vi.fn());
 

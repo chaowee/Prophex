@@ -61,7 +61,6 @@ describe("ReportDataRail", () => {
   it("renders only the selected plan, the report-time grade and the self-scored quality", () => {
     render(
       <ReportDataRail
-        hasPosition
         issues={[{ type: "derived", severity: "warning", detail: "现价与参考价不同", location: null }]}
         levels={null}
         plans={plans}
@@ -96,7 +95,6 @@ describe("ReportDataRail", () => {
   it("renders the frozen live price with its moment when the report carries it", () => {
     render(
       <ReportDataRail
-        hasPosition={false}
         issues={[]}
         levels={null}
         livePrice="82078.00"
@@ -116,7 +114,6 @@ describe("ReportDataRail", () => {
   it("shows the structural level only when it differs from the plan", () => {
     render(
       <ReportDataRail
-        hasPosition={false}
         issues={[]}
         levels={{ observation_zone: "76015 - 77720", invalidation_level: "55905.83" }}
         plans={plans}
@@ -135,7 +132,6 @@ describe("ReportDataRail", () => {
   it("does not repeat the plan's levels when the basis names the plan", () => {
     render(
       <ReportDataRail
-        hasPosition={false}
         issues={[]}
         levels={{
           observation_zone: "57758.60 - 62202.58",
@@ -179,9 +175,7 @@ describe("ReportDataRail", () => {
       },
     };
 
-    render(
-      <ReportDataRail hasPosition={false} issues={[]} levels={null} plans={conditional} quality={null} signals={[]} />,
-    );
+    render(<ReportDataRail issues={[]} levels={null} plans={conditional} quality={null} signals={[]} />);
 
     expect(screen.getByText(/本次选定：/).textContent).toContain("趋势承接");
     expect(screen.getByText("等待收盘越过边界，并在回抽时不收回。")).toBeTruthy();
@@ -230,16 +224,7 @@ describe("ReportDataRail", () => {
       },
     };
 
-    render(
-      <ReportDataRail
-        hasPosition={false}
-        issues={[]}
-        levels={null}
-        plans={conditionalMap}
-        quality={null}
-        signals={[]}
-      />,
-    );
+    render(<ReportDataRail issues={[]} levels={null} plans={conditionalMap} quality={null} signals={[]} />);
 
     expect(screen.getByText("观察区")).toBeTruthy();
     expect(screen.getByText("暂定失效位")).toBeTruthy();
@@ -285,9 +270,7 @@ describe("ReportDataRail", () => {
       },
     };
 
-    render(
-      <ReportDataRail hasPosition={false} issues={[]} levels={null} plans={withMap} quality={null} signals={[]} />,
-    );
+    render(<ReportDataRail issues={[]} levels={null} plans={withMap} quality={null} signals={[]} />);
 
     expect(screen.getByText("TP1")).toBeTruthy();
     expect(screen.getByText(/110\.00/)).toBeTruthy();
@@ -305,7 +288,6 @@ describe("ReportDataRail", () => {
   it("shows the segment box one measure per row and the reference side as its own group", () => {
     render(
       <ReportDataRail
-        hasPosition={false}
         issues={[]}
         levels={null}
         plans={plans}
@@ -348,7 +330,6 @@ describe("ReportDataRail", () => {
   it("shows the higher and lower timeframe readings as a three-column table and omits an absent side", () => {
     render(
       <ReportDataRail
-        hasPosition={false}
         issues={[]}
         levels={null}
         plans={null}
@@ -382,7 +363,7 @@ describe("ReportDataRail", () => {
   });
 
   it("draws no card at all on a report without data", () => {
-    render(<ReportDataRail hasPosition={false} issues={[]} levels={null} plans={null} quality={null} signals={[]} />);
+    render(<ReportDataRail issues={[]} levels={null} plans={null} quality={null} signals={[]} />);
 
     expect(screen.queryByText("执行方案")).toBeNull();
     expect(screen.queryByText("关键价位")).toBeNull();
@@ -441,9 +422,7 @@ describe("ReportDataRail", () => {
       ],
     };
 
-    render(
-      <ReportDataRail hasPosition={false} issues={[]} levels={null} plans={withMenu} quality={null} signals={[]} />,
-    );
+    render(<ReportDataRail issues={[]} levels={null} plans={withMenu} quality={null} signals={[]} />);
 
     expect(screen.getByText(/本次选定：/).textContent).toContain("突破回抽");
     expect(screen.getAllByText(/等待触发/).length).toBeGreaterThan(0);
@@ -456,7 +435,6 @@ describe("ReportDataRail", () => {
   it("leaves sentiment signals to the sentiment chart", () => {
     render(
       <ReportDataRail
-        hasPosition={false}
         issues={[]}
         levels={null}
         plans={null}

@@ -451,7 +451,22 @@
   background: var(--ink-hover);
 }
 
+.chart-panel__object-toolbar button[aria-pressed="true"] {
+  border-color: var(--btn-solid-bg);
+  background: var(--btn-solid-bg);
+  color: var(--white);
+}
+
+.chart-panel__object-toolbar button[aria-pressed="true"]:hover {
+  background: var(--btn-solid-hover);
+}
+
 .chart-panel__object-toolbar .chart-panel__object-toolbar-delete {
+  color: var(--destructive-text);
+}
+
+.chart-object-editor__error {
+  margin: 0;
   color: var(--destructive-text);
 }
 

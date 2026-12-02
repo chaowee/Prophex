@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from prophex_gateway.models.chart_objects import ChartAnchor
 from prophex_gateway.models.recognition import RecognitionDirection, RecognitionState
 from prophex_gateway.services.recognition.context import (
     CandidateItem,
@@ -325,6 +326,7 @@ def _detect_range_box(
             evidence_zh = f"上沿 {up_str}（{high_touches} 触）· 下沿 {lo_str}（{low_touches} 触）· 持续 {window} 根"
             evidence_en = f"Upper {up_str} ({high_touches}x) · Lower {lo_str} ({low_touches}x) · {window} bars"
             anchors = [ctx.anchor(box_start, upper), ctx.anchor(last_idx, lower)]
+            id_anchors = [ChartAnchor(price=up_str), ChartAnchor(price=lo_str)]
             draft = ctx.draft(
                 "rectangle",
                 anchors,
@@ -335,7 +337,7 @@ def _detect_range_box(
                 upper if abs(ctx.last_close - upper) <= abs(ctx.last_close - lower) else lower
             )
             cand = CandidateItem(
-                item_id=stable_item_id("range_box", direction, anchors),
+                item_id=stable_item_id("range_box", direction, id_anchors),
                 category="sr_fib",
                 family="range_box",
                 direction=direction,
@@ -473,6 +475,7 @@ def _detect_major_fibonacci(
     evidence_en = f"Swing {orig_str} → {ext_str} · {retracement * 100:.1f}% retraced · near {ratio_txt} ({lvl_str})"
 
     anchors = [ctx.anchor(origin_idx, origin_price), ctx.anchor(last_idx, extreme_price)]
+    id_anchors = [ctx.anchor(origin_idx, origin_price), ctx.anchor(end_impulse_idx, extreme_price)]
     draft = ctx.draft(
         "fibonacci_retracement",
         anchors,
@@ -480,7 +483,7 @@ def _detect_major_fibonacci(
         f"[{ctx.timeframe}] {title_en} {lvl_str}",
     )
     cand = CandidateItem(
-        item_id=stable_item_id("fib_retracement", direction, anchors),
+        item_id=stable_item_id("fib_retracement", direction, id_anchors),
         category="sr_fib",
         family="fib_retracement",
         direction=direction,

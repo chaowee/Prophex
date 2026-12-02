@@ -15,7 +15,7 @@ import { Button } from "@/ui/primitives/button";
 import { InlineConfirm } from "@/ui/primitives/confirm";
 import { TextInput } from "@/ui/primitives/text-input/TextInput";
 
-import type { ChatSession } from "./chat-client";
+import type { ChatSession } from "./chat-types";
 import {
   CHAT_SESSION_EMPTY_TITLE,
   CHAT_SESSION_LOADING_TITLE,

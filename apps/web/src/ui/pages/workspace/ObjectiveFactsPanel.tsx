@@ -3,14 +3,13 @@ import { Check } from "lucide-react";
 
 import { formatErrorFact } from "@/ui/lib/gateway-client";
 import { currentUiLanguage, joinList, useT, zhKey } from "@/ui/lib/i18n/ui-language";
-import { MARKET_LEVEL_LABELS } from "@/ui/patterns/chart-panel/chart-level-marks";
 import { Button } from "@/ui/primitives/button";
 import { formatTimestampOrDash } from "@/ui/lib/presentation";
 import { timeframeOptionLabel } from "./constants";
 import type { LaneFactsCollection } from "./facts-client";
 import type { CandleSignalName } from "@/generated/gateway-contracts";
 import { MarketLevelRows } from "./market-level-rows";
-import { MARKET_DATA_SOURCE_LABELS } from "./workspace-labels";
+import { MARKET_DATA_SOURCE_LABELS, MARKET_LEVEL_LABELS } from "./workspace-labels";
 
 type BackgroundTimeframe = {
   timeframe: string;

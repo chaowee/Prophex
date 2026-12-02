@@ -256,6 +256,7 @@ export const EN_COPY_SHELL: Record<string, string> = {
   汇总: "Synthesis",
   "离线期间已有 {count} 条触价提醒越界，请在画布「提醒」浮层查看。":
     "{count} price alerts crossed while offline; inspect them in the chart Alerts popover.",
+  "离线期间已越界：{symbol} · {label}（{price}）": "Crossed while offline: {symbol} · {label} ({price})",
   "触价提醒：{symbol} · {label}（{price}）": "Price alert: {symbol} · {label} ({price})",
   有已触发提醒待查看: "Triggered alert pending review",
   已设防触价提醒: "Price alert armed",

@@ -173,7 +173,7 @@ def test_web_fetch_rejects_private_url_before_any_request() -> None:
 
 def test_web_not_configured_is_an_error_outcome() -> None:
     registry = _registry(web=FakeWebClient())
-    registry._web_credential_resolver = lambda: None  # noqa: SLF001 - 测试注入无凭据
+    registry._web_credential_resolver = lambda: None
     outcome = _call(registry, "web_search", {"query": "q"}, web_enabled=True)
     assert outcome.is_error is True
     assert _payload(outcome)["code"] == "web_not_configured"

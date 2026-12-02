@@ -9,7 +9,8 @@
 import { useCallback, useRef, useState, type RefObject } from "react";
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
-import { listChatSessions, type ChatSession } from "./chat-client";
+import { listChatSessions } from "./chat-client";
+import type { ChatSession } from "./chat-types";
 
 const SESSION_PAGE_SIZE = 50;
 

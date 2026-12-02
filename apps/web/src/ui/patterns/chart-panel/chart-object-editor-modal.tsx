@@ -314,7 +314,7 @@ export function ChartAssetEditorModal({
             ) : null}
           </section>
           {validationError ? (
-            <p className="type-label-sm" role="status">
+            <p className="type-label-sm chart-object-editor__error" role="alert">
               {validationError}
             </p>
           ) : null}

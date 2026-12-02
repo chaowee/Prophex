@@ -286,6 +286,40 @@
   color: var(--light-text-3);
 }
 
+/* 历史版本折叠：默认收起，新增版本只多一行摘要，不会把下方赞助二维码推走。 */
+.settings-release-notes__history {
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.settings-release-notes__history-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-12) var(--space-14) var(--space-12) var(--space-28);
+  list-style: none;
+  cursor: pointer;
+  @apply type-label-sm;
+  color: var(--light-text-3);
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.settings-release-notes__history-summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-release-notes__history-summary:hover {
+  background: var(--ink-hover);
+}
+
+.settings-release-notes__history[open] > .settings-release-notes__history-summary {
+  border-bottom: 1px solid var(--surface-border-faint);
+}
+
+.settings-release-notes__history .settings-release-notes {
+  padding-top: var(--space-16);
+}
+
 /* 赞助二维码卡片：二维码固定纸白底（--background-50）确保扫码对比度。 */
 .settings-sponsor {
   display: grid;

@@ -21,7 +21,7 @@ from prophex_gateway.models.technical import (
 )
 from prophex_gateway.services.deterministic.assessments import technical_assessment
 from prophex_gateway.services.technical.signal_event_service import (
-    _momentum_indicator_signals,  # noqa: SLF001
+    _momentum_indicator_signals,
 )
 from prophex_gateway.services.technical.technical_analysis_service import TechnicalAnalysisService
 

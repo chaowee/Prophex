@@ -99,6 +99,7 @@ export function ChartAssetToolbar({
       <button
         type="button"
         aria-label={locked ? t("解锁图层") : t("锁定图层")}
+        aria-pressed={locked}
         title={locked ? t("解锁") : t("锁定")}
         onClick={onToggleLock}
       >

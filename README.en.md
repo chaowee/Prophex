@@ -57,7 +57,7 @@ It is not:
 ## Features
 
 - **Canvas**: candlesticks, 35 technical indicators, and 20 hand-drawn asset kinds including anchored VWAP; hand-drawn content becomes structured analysis input.
-- **Recognition**: deterministic scans of closed local candles for trends and channels, horizontal support/resistance and role flips, POC and high-volume bands, AVWAP retests, range boxes, Fibonacci, classic patterns, 8 harmonic families, squeezes, divergences, and key-level signals.
+- **Recognition**: deterministic scans of closed local candles for trends and channels, horizontal support/resistance and role flips, POC, 70% value areas, and high-volume bands, AVWAP retests, range boxes, Fibonacci, classic patterns, 8 harmonic families, squeezes, divergences, and key-level signals.
 - **Analysis**: four style presets or a custom indicator plan, combining deterministic structure, volume profile, spot/perp order flow, and the canvas snapshot.
 - **Reports**: two-panel final verdict, execution plan, four-chapter analysis memo, price ladder, post-hoc path verification, quality warnings, and provenance; export to HTML or Markdown.
 - **Chat**: ask about the current report, recognized structures, and the canvas; optional web search and fetch.
@@ -83,19 +83,21 @@ The difference is not "more features"; it is **where the data lives, how the cha
 
 Recognition → Analysis → Report → Chat: one local chain, with no need to move data to another service.
 
-![Three-column workspace](.github/assets/readme/workspace.jpg)
+![Three-column workspace](.github/assets/readme/en/workspace.jpg)
 
 <p align="center"><em>Three-column workspace: watchlist, chart, and research dock; the right-hand tabs follow Recognition → Analysis → Report → Chat.</em></p>
 
 <table>
   <tr>
-    <td width="33%" align="center"><a href=".github/assets/readme/workflow-analysis.jpg"><img src=".github/assets/readme/workflow-analysis.jpg" alt="Analysis" width="100%"></a><br><sub>Analysis: indicator plan, position inputs, and run status</sub></td>
-    <td width="33%" align="center"><a href=".github/assets/readme/report.jpg"><img src=".github/assets/readme/report.jpg" alt="Report" width="100%"></a><br><sub>Report: final verdict, execution plan, and traceable body</sub></td>
-    <td width="33%" align="center"><a href=".github/assets/readme/workflow-chat.jpg"><img src=".github/assets/readme/workflow-chat.jpg" alt="Chat" width="100%"></a><br><sub>Chat: ask follow-ups against the report and structures</sub></td>
+    <td width="33%" align="center"><a href=".github/assets/readme/en/workflow-analysis.jpg"><img src=".github/assets/readme/en/workflow-analysis.jpg" alt="Analysis" width="100%"></a><br><sub>Analysis: indicator plan, position inputs, and start state</sub></td>
+    <td width="33%" align="center"><a href=".github/assets/readme/en/report.jpg"><img src=".github/assets/readme/en/report.jpg" alt="Report" width="100%"></a><br><sub>Report: plan projection, history, and one-click preview</sub></td>
+    <td width="33%" align="center"><a href=".github/assets/readme/en/workflow-chat.jpg"><img src=".github/assets/readme/en/workflow-chat.jpg" alt="Chat" width="100%"></a><br><sub>Chat: ask follow-ups against the report and structures</sub></td>
   </tr>
 </table>
 
-<p align="center"><em>The UI is shown in Chinese and is also available in English from Settings.</em></p>
+<a href=".github/assets/readme/en/report-body.jpg"><img src=".github/assets/readme/en/report-body.jpg" alt="Report body" width="100%"></a>
+
+<p align="center"><em>Report body: final verdict, execution plans, the four-chapter memo, and data provenance; exportable as HTML or Markdown.</em></p>
 
 ## The canvas is the analysis input
 
@@ -154,7 +156,7 @@ Keys are stored only in the local state directory and protected by the local acc
 - **Left rail**: watchlist (with local price-alert status dots), symbol search, add/remove; drag rows to reorder (or focus a row and press Alt+↑/↓).
 - **Center**: candlestick chart, timeframe switch, indicators, drawing tools (including anchored VWAP), local price alerts, and report plan-level preview overlays. Alerts support intraday touch and close confirmation, Web Audio sounds, and browser notifications; out-of-range events during downtime are clearly labeled after restart.
 - **Research dock on the right** (defaults to the Analysis tab):
-  - **Recognition**: deterministic scans of closed local candles for trendlines and channels, horizontal support/resistance and role flips, POC and high-volume bands, AVWAP retests, range boxes, Fibonacci, classic patterns, 8 harmonic families, squeezes, divergences, and key-level signals. It does not pollute the canvas by default: hover or click for dashed previews, pin a group preview, push all timeframes to the chart in one click, or bring a structure into chat.
+  - **Recognition**: deterministic scans of closed local candles for trendlines and channels, horizontal support/resistance and role flips, POC, 70% value areas, and high-volume bands, AVWAP retests, range boxes, Fibonacci, classic patterns, 8 harmonic families, squeezes, divergences, and key-level signals. It does not pollute the canvas by default: hover or click for dashed previews, pin a group preview, push all timeframes to the chart in one click, or bring a structure into chat.
   - **Analysis**: choose a timeframe, an indicator plan (four style presets or a custom plan, importable from the current chart, plus a zero-indicator naked-K option), a reference report, and position inputs; combine deterministic structure, volume profile, spot/perp order flow, and the canvas snapshot. When it finishes, the UI switches to the Report tab.
   - **Report**: click a card to preview its plan levels on the chart; click **Open** for the full report view with a two-panel final verdict, an execution plan (entry / invalidation / targets, with structure deductions and one-click price alerts), a four-chapter analysis memo, a price ladder, post-hoc path verification, volume profile and market readouts, and collapsible quality warnings and provenance. Export a standalone HTML file or plain-text Markdown.
   - **Chat**: ask questions about the current report, recognized structures, and the canvas.
@@ -237,7 +239,7 @@ notices         full third-party license texts
 
 ## Project status
 
-`0.1.0` Beta. Interfaces and database schemas may still change before 1.0; back up `.runtime/local-state/` before upgrading.
+`0.2.0` Beta. Interfaces and database schemas may still change before 1.0; back up `.runtime/local-state/` before upgrading.
 
 ## Contributing
 

@@ -1,4 +1,4 @@
-/** 上下文容量的跨层形状；`chat-client` re-export，调用方不改变导入路径。 */
+/** 上下文容量的跨层形状。 */
 
 export interface ChatContextBreakdown {
   system_tokens: number;

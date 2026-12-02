@@ -7,7 +7,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createChatSession, openChatMessageStream, openChatReplayStream, type ChatSseLine } from "./chat-client";
+import { createChatSession, openChatMessageStream, openChatReplayStream } from "./chat-client";
+import type { ChatSseLine } from "./chat-types";
 import { GatewayRequestError } from "@/ui/lib/gateway-client";
 import { readChatSseStream } from "./chat-sse-reader";
 

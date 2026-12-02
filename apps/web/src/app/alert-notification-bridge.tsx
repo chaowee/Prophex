@@ -46,11 +46,18 @@ export function AlertNotificationBridge({ gatewayConnected }: { gatewayConnected
   useEffect(() => {
     return subscribeLiveAlertTriggered((alert) => {
       const priceText = alert.triggered_price ?? alert.price_low;
-      const body = t("触价提醒：{symbol} · {label}（{price}）", {
-        symbol: alert.symbol,
-        label: alert.label,
-        price: priceText,
-      });
+      const body =
+        alert.status === "triggered_offline"
+          ? t("离线期间已越界：{symbol} · {label}（{price}）", {
+              symbol: alert.symbol,
+              label: alert.label,
+              price: priceText,
+            })
+          : t("触价提醒：{symbol} · {label}（{price}）", {
+              symbol: alert.symbol,
+              label: alert.label,
+              price: priceText,
+            });
       playAlertChime();
       notifyDesktopIfPermitted("Prophex", body);
       notifications.success(body, {

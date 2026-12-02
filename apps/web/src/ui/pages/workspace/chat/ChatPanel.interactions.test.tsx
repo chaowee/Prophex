@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GatewayRequestError } from "@/ui/lib/gateway-client";
 import { ChatPanel } from "./ChatPanel";
 import { ChatContextMeter } from "./ChatContextMeter";
-import type { ChatMessagesResponse } from "./chat-client";
+import type { ChatMessagesResponse } from "./chat-types";
 
 const clientMocks = vi.hoisted(() => ({
   listChatSessions: vi.fn(),

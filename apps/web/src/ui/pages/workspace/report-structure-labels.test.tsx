@@ -59,7 +59,6 @@ describe("方案结构扣分解析与筹码分布读数", () => {
 
     render(
       <ReportDataRail
-        hasPosition={false}
         issues={[]}
         levels={null}
         plans={plans}

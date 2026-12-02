@@ -9,16 +9,8 @@ import { useCallback } from "react";
 
 import { useT } from "@/ui/lib/i18n/ui-language";
 import type { ErrorFact } from "@/ui/lib/gateway-client";
-import {
-  editChatTurn,
-  openChatMessageStream,
-  retryChatTurn,
-  type ChatAttachment,
-  type ChatSseLine,
-  type ChatTurnContext,
-  type ChatUiItem,
-  type ChatUiUserMessage,
-} from "./chat-client";
+import { editChatTurn, openChatMessageStream, retryChatTurn } from "./chat-client";
+import type { ChatAttachment, ChatSseLine, ChatTurnContext, ChatUiItem, ChatUiUserMessage } from "./chat-types";
 import type { ChatStreamStatus, ChatStreamingDraft } from "./chat-stream";
 
 interface OpenTurnStreamInput {

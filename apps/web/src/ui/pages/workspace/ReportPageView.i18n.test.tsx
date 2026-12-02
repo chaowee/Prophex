@@ -215,7 +215,7 @@ describe("ReportPageView in English", () => {
     expect(screen.getByRole("heading", { name: "Analysis conclusions" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Order flow & derivatives positioning" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Spatial price ladder" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Assessment" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Quality audit" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "This run's inputs" })).toBeTruthy();
     expectNoCjk(baseElement);
   });

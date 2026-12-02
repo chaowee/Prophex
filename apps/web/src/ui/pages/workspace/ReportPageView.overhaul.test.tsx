@@ -169,13 +169,140 @@ describe("ReportPageView editorial overhaul & honest resting_watch guardrails", 
     expect(screen.getByText("高量筹码簇 1")).toBeTruthy();
     expect(screen.getByText("高量筹码簇 2")).toBeTruthy();
 
+    // 整张报告收纳于单一闭合账本外框（report-sheet），右栏各分段使用连续发丝线分段而非独立圆角卡
+    const sheet = screen.getByTestId("report-sheet");
+    expect(within(sheet).getByTestId("report-thesis")).toBeTruthy();
+    expect(within(sheet).getByTestId("report-narrative")).toBeTruthy();
+    expect(within(sheet).getByTestId("report-details")).toBeTruthy();
+    expect(sheet.querySelectorAll(".report-page__rail-section").length).toBeGreaterThan(0);
+    expect(sheet.querySelectorAll(".report-page__rail-card")).toHaveLength(0);
+
     // 旧报告 preset 模式下未记录指标列表时诚实显示「未记录」而非「纯裸 K」
     const details = screen.getByTestId("report-details");
     expect(within(details).queryByText("纯裸 K（无技术指标）")).toBeNull();
+    expect(
+      details.querySelector(".report-page__details-body")?.classList.contains("report-page__details-body--single"),
+    ).toBe(true);
+    expect(details.querySelector(".report-page__details-rail")).toBeTruthy();
+    expect(details.querySelector(".report-rail__signal-badge")).toBeNull();
+    expect(details.querySelector(".report-quality__issues")).toBeNull();
 
     const md = buildReportExportMarkdown(record, { language: "zh-CN" });
     expect(md).not.toContain("## 历史对比");
     expect(md).toContain("### 方案菜单（1）");
     expect(md).toContain("**价值区间**: 58,524.20 – 69,687.50");
+  });
+
+  it("collapses body to single-column when data rail has no content", async () => {
+    const narrativeOnly = reportRecord("r_single_body", {
+      status: "completed",
+      summary: {
+        direction: "neutral",
+        confidence: "50%",
+        thesis: "仅含正文备忘录、无右栏读数的极简报告。",
+        primary_timeframe: "1d",
+      },
+      digest: {
+        market_structure: ["日线横盘。"],
+      },
+      price_ladder: undefined,
+      segment_context: undefined,
+      timeframe_alignment: undefined,
+      signal_events: [],
+      quality_score: null,
+      quality_issues: [],
+    });
+
+    loadReportDetail.mockResolvedValueOnce(narrativeOnly);
+    renderPage("r_single_body");
+    expect(await screen.findByTestId("report-narrative")).toBeTruthy();
+
+    const sheet = screen.getByTestId("report-sheet");
+    const body = sheet.querySelector(".report-page__body");
+    expect(body?.classList.contains("report-page__body--single")).toBe(true);
+    expect(sheet.querySelector(".report-page__data")).toBeNull();
+  });
+
+  it("omits body row when both narrative and data rail are empty", async () => {
+    const heroOnly = reportRecord("r_hero_only", {
+      status: "completed",
+      summary: {
+        direction: "neutral",
+        confidence: "50%",
+        thesis: "仅含顶部结论与底部溯源抽屉。",
+        primary_timeframe: "1d",
+      },
+      digest: undefined,
+      derivatives_context: undefined,
+      reference: null,
+      price_ladder: undefined,
+      segment_context: undefined,
+      timeframe_alignment: undefined,
+      signal_events: [],
+      quality_score: null,
+      quality_issues: [],
+    });
+
+    loadReportDetail.mockResolvedValueOnce(heroOnly);
+    renderPage("r_hero_only");
+    expect(await screen.findByTestId("report-thesis")).toBeTruthy();
+    expect(screen.getByTestId("report-sheet").querySelector(".report-page__body")).toBeNull();
+  });
+
+  it("aligns expanded details drawer into co-axial dual columns when both arguments/signals and provenance/audit exist", async () => {
+    const fullDetails = reportRecord("r_dual_details", {
+      status: "completed",
+      summary: {
+        direction: "short",
+        confidence: "65%",
+        thesis: "双栏明细同轴贯通。",
+        primary_timeframe: "1d",
+      },
+      persona_views: [
+        {
+          persona: "Technical",
+          direction: "bearish",
+          confidence: 0.7,
+          summary_short: "均线空头排列。",
+          key_points: [{ point: "跌破箱体下沿", evidence: "market_facts.segment" }],
+          risks: ["超跌反抽"],
+        },
+      ],
+      signal_events: [
+        {
+          indicator: "rsi",
+          category: "momentum",
+          direction: "bearish",
+          strength: "strong",
+          value: "28.4",
+          basis: "RSI 进入弱势区",
+          timeframe: "1d",
+        },
+      ],
+      provenance: {
+        primary_timeframe: "1d",
+        reference_timeframes: ["4h"],
+        indicator_mode: "preset",
+        indicator_preset: "balanced",
+        indicators_used: ["RSI(14)"],
+        technical_input_keys: ["indicator_readings"],
+        backgrounds: [],
+        degradations: [],
+      },
+      quality_score: { overall: 86, dimensions: { consistency: 88 } },
+      quality_issues: [{ type: "note", severity: "info", detail: "核对无冲突。", location: null }],
+    });
+
+    loadReportDetail.mockResolvedValueOnce(fullDetails);
+    renderPage("r_dual_details");
+    expect(await screen.findByTestId("report-thesis")).toBeTruthy();
+
+    const details = screen.getByTestId("report-details");
+    const detailsBody = details.querySelector(".report-page__details-body");
+    expect(detailsBody?.classList.contains("report-page__details-body--single")).toBe(false);
+    expect(details.querySelector(".report-page__details-main")).toBeTruthy();
+    expect(details.querySelector(".report-page__details-rail")).toBeTruthy();
+    expect(within(details).getByRole("heading", { name: "质量审计" })).toBeTruthy();
+    expect(within(details).getByText("提示")).toBeTruthy();
   });
 });

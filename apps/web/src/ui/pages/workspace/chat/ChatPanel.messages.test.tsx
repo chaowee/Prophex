@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ChatPanel } from "./ChatPanel";
-import type { ChatMessagesResponse, ChatSseLine } from "./chat-client";
+import type { ChatMessagesResponse, ChatSseLine } from "./chat-types";
 
 const clientMocks = vi.hoisted(() => ({
   listChatSessions: vi.fn(),

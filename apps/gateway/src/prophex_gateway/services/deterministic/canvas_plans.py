@@ -1,6 +1,6 @@
 """用户手绘画布资产的执行计划候选构建器（`setup="canvas_level"`）。
 
-从当前可见的 `risk_reward`、`rectangle` 与 `horizontal_line` 图层中提取落在合理风控带
+从当前可见的 `risk_reward`、`rectangle`、`horizontal_line` 与 `anchored_vwap` 图层中提取落在合理风控带
 （止损距离 `0.3..3.5 × ATR`）且满足最低盈亏比 `MIN_PLAN_RR` 的多空候选 `long_canvas` / `short_canvas`，
 并复用系统统一的评级、结构扣分与现价复核逻辑，供 Judge 正式采纳与仓位阶段联动测算。
 """

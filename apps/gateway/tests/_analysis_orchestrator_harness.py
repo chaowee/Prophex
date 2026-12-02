@@ -291,13 +291,13 @@ class AnalysisHarness:
         self.market_service = StubMarketService(candles())
         self.runner = runner
         self.orchestrator = AnalysisOrchestratorService(
-            market_service=self.market_service,  # type: ignore[arg-type]
+            market_service=cast(Any, self.market_service),
             technical_analysis_service=TechnicalAnalysisService(),
             deterministic_analysis_service=DeterministicAnalysisService(),
             chart_asset_service=chart_assets,
             objective_facts_service=ObjectiveFactsService(cast(Any, self.market_service)),
             prompt_builder_service=PromptBuilderService(),
-            persona_runner_service=runner,  # type: ignore[arg-type]
+            persona_runner_service=cast(Any, runner),
             position_service=PositionService(),
             pop_validator_service=PopValidatorService(),
             report_assembler_service=ReportAssemblerService(),

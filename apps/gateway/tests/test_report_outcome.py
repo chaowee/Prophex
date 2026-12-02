@@ -256,3 +256,76 @@ def test_reference_card_and_chat_tool_expose_prior_plan_outcome() -> None:
     )
     assert missing_tool.is_error is True
     assert json.loads(missing_tool.content)["code"] == "report_not_found"
+
+
+def test_kline_gap_stops_replay_honestly_unless_already_resolved() -> None:
+    # 1. 首根盘后 K 线缺失（直接跳到 +3h）：不跨洞猜测，诚实返回 data_gap
+    initial_gap = _service([_bar(3, "101", "112", "100", "111")], live="115").evaluate(
+        _make_report()
+    )
+    assert initial_gap.status == "data_gap"
+    assert initial_gap.bars_evaluated == 0
+    assert initial_gap.evaluated_through is None
+    assert initial_gap.unrealized_r is None
+    assert initial_gap.note_code == "post_report_kline_gap"
+
+    # 2. 第 0 根入场但尚未终局，第 1..3 根缺失，第 4 根止盈：停在缺口前报 data_gap
+    mid_gap = _service(
+        [_bar(0, "103", "104", "100.5", "102"), _bar(4, "102", "122", "101", "121")],
+        live="121",
+    ).evaluate(_make_report())
+    assert mid_gap.status == "data_gap"
+    assert mid_gap.bars_evaluated == 1
+    assert mid_gap.unrealized_r is None
+    assert mid_gap.note_code == "post_report_kline_gap"
+
+    # 3. 缺口发生前已在连续前序根达成终局（第 1 根直达终极目标），后续第 5 根缺口不影响终局结论
+    resolved_before_gap = _service(
+        [
+            _bar(0, "102", "103", "100", "101"),
+            _bar(1, "101", "122", "101", "121"),
+            _bar(5, "90", "92", "88", "89"),
+        ]
+    ).evaluate(_make_report())
+    assert resolved_before_gap.status == "target_hit"
+    assert resolved_before_gap.realized_r == "4.00"
+    assert resolved_before_gap.bars_evaluated == 2
+
+
+def test_entered_open_clamps_mfe_and_mae_to_live_unrealized_r() -> None:
+    # 已收盘最高 104 (+0.80R)、最低 99 (-0.20R)，盘中实时价冲至 108 (+1.60R) 时 MFE 不得小于浮动赔率
+    bull_surge = _service(
+        [_bar(0, "103", "104", "100.5", "102"), _bar(1, "102", "103", "99", "102")],
+        live="108",
+    ).evaluate(_make_report())
+    assert bull_surge.status == "entered_open"
+    assert bull_surge.unrealized_r == "1.60"
+    assert bull_surge.mfe_r == "1.60"
+    assert bull_surge.mae_r == "-0.20"
+
+
+def test_session_taker_flow_covers_all_24_utc_hours_without_dropping_late_us() -> None:
+    from prophex_gateway.models.technical import MarketSnapshotCandle
+    from prophex_gateway.services.deterministic.price_volume import session_taker_flow_reading
+
+    origin = datetime(2026, 8, 10, 0, 0, tzinfo=UTC)
+    candles = [
+        MarketSnapshotCandle(
+            ts=origin + timedelta(hours=h),
+            open="100",
+            high="102",
+            low="99",
+            close="101",
+            volume="1000",
+            taker_buy_base_volume="620",
+        )
+        for h in range(24)
+    ]
+    reading = session_taker_flow_reading(candles, "1h")
+    assert reading is not None
+    assert reading["late_us_21_24"]["bars"] == 3
+    total_bucketed = sum(
+        reading[key]["bars"] for key in ("asia_00_08", "europe_08_13", "us_13_21", "late_us_21_24")
+    )
+    assert total_bucketed == reading["window_bars"] == 24
+    assert session_taker_flow_reading(candles, "5m") is None

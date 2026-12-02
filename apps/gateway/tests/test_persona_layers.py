@@ -232,7 +232,7 @@ def test_reference_context_is_wrapped_once_and_carries_its_scope() -> None:
 def test_rendering_matches_the_table_in_both_directions() -> None:
     builder = PromptBuilderService()
     for persona in sorted(ALL_PERSONAS):
-        built = builder.build(_request(persona))  # type: ignore[arg-type]
+        built = builder.build(_request(persona))
         rendered = _rendered_keys(built.full_prompt)
         expected = {key for key in BY_KEY if receives(persona, key)}
         # 层**内部**的子块可以有自己的渲染标题（`cross_persona_alerts` 就是追加进第 10 层的一段），
@@ -303,7 +303,7 @@ def test_the_rendered_contract_lists_exactly_the_layers_that_are_present() -> No
     """
     builder = PromptBuilderService()
     for persona in sorted(ALL_PERSONAS):
-        built = builder.build(_request(persona))  # type: ignore[arg-type]
+        built = builder.build(_request(persona))
         rendered = _rendered_keys(built.full_prompt)
         assert set(_contract_data_sources(built.full_prompt)) == set(
             citable_sources_in(persona, rendered)
@@ -451,7 +451,7 @@ def test_the_present_layers_drive_the_contract_list() -> None:
     """
     builder = PromptBuilderService()
     for persona in sorted(ALL_PERSONAS):
-        built = builder.build(_request(persona))  # type: ignore[arg-type]
+        built = builder.build(_request(persona))
         rendered = _rendered_keys(built.full_prompt)
         assert set(builder._default_data_sources_for_persona(persona, rendered)) == set(
             citable_sources_in(persona, rendered)

@@ -376,11 +376,48 @@ def test_poc_squeeze_anchored_vwap_and_divergence_name_purification() -> None:
     res = svc.scan(symbol="BTCUSDT", timeframe="4h", candles=squeeze_candles, language="zh-CN")
     families = {item.family for item in res.items}
     assert "volume_poc" in families
+    assert "volume_value_area" in families
+    assert "volume_hvn" in families
     assert "volatility_squeeze" in families
     assert "swing_anchored_vwap" in families
     for item in res.items:
         assert "MACD_HISTOGRAM" not in item.title
         assert "MACD_HISTOGRAM" not in item.evidence
+
+    # 追加一根同区间新收盘 K 线后，核心结构 item_id 不得因右端展示锚点顺移而漂移
+    next_candle = MarketSnapshotCandle(
+        ts=origin + timedelta(hours=56 * 4),
+        open="100.05",
+        high="100.25",
+        low="99.75",
+        close="100.12",
+        volume="1200.00",
+        taker_buy_base_volume="600.00",
+    )
+    res_next = svc.scan(
+        symbol="BTCUSDT",
+        timeframe="4h",
+        candles=[*squeeze_candles, next_candle],
+        language="zh-CN",
+    )
+    by_family_first = {item.family: item.item_id for item in res.items}
+    by_family_next = {item.family: item.item_id for item in res_next.items}
+    for stable_family in (
+        "volume_poc",
+        "volume_value_area",
+        "volume_hvn",
+        "volatility_squeeze",
+        "swing_anchored_vwap",
+    ):
+        assert by_family_first[stable_family] == by_family_next[stable_family]
+
+
+def test_price_ladder_parses_unspaced_hyphen_hvn_ranges() -> None:
+    from prophex_gateway.services.report.price_ladder import _parse_range
+
+    mid, range_text = _parse_range("65000.0000-65500.0000")
+    assert mid == 65250.0
+    assert range_text == "65000.0000 - 65500.0000"
 
 
 def test_insufficient_bars_and_router_validation(

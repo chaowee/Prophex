@@ -12,7 +12,7 @@ import { logger } from "@/ui/lib/logger";
 
 import { uploadChatAttachment } from "./chat-attachment-client";
 import { validateAttachmentFiles } from "./chat-attachment-files";
-import type { ChatAttachment } from "./chat-client";
+import type { ChatAttachment } from "./chat-types";
 import { NO_SESSION_DRAFT_KEY, type ChatDraftAttachment } from "./use-chat-drafts";
 
 interface UseChatAttachmentsInput {

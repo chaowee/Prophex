@@ -1,7 +1,7 @@
 /** `useChatSession` 的对外形状。单独放一处，避免 hook 文件继续膨胀。 */
 
 import type { ErrorFact } from "@/ui/lib/gateway-client";
-import type { ChatAttachment, ChatSession, ChatTurnContext, ChatUiItem } from "./chat-client";
+import type { ChatAttachment, ChatSession, ChatTurnContext, ChatUiItem } from "./chat-types";
 import type { ChatContextUsage } from "./chat-context-types";
 import type { ChatTab } from "./use-chat-tabs";
 import type { ChatStreamStatus, ChatStreamingDraft } from "./chat-stream";

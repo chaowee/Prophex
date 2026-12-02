@@ -96,6 +96,7 @@ export const EN_COPY_SETTINGS: Record<string, string> = {
   // --- 关于 ---
   "关于 Prophex": "About Prophex",
   版本迭代说明: "Release notes",
+  "历史版本（{count}）": "Version history ({count})",
   "正在读取版本…": "Reading the version…",
   当前版本: "Current version",
   当前: "Current",
@@ -363,6 +364,20 @@ export const EN_COPY_SETTINGS: Record<string, string> = {
   新增功能: "New features",
   体验优化: "Improvements",
   问题修复: "Bug fixes",
+  "识别补上 70% 价值区，报告、画布与提醒在异常状态下如实呈现。":
+    "Recognition gains the 70% value area, and reports, canvas and alerts stay honest when data is degraded.",
+  "识别：新增 70% 价值区（VAH–VAL）带，与 POC、高量带一起给出筹码分布读数。":
+    "Recognition: a new 70% value area band (VAH–VAL) joins POC and high-volume nodes in the volume profile readout.",
+  "报告：首屏增加快照与结构坐标，筹码峰与价值区分行展示；无数据栏时收为单栏，展开详情双栏对齐。":
+    "Report: the first screen gains a snapshot bar and a structural coordinate strip, HVN and value-area rows are split, the body collapses to one column without a data rail, and expanded details align in two columns.",
+  "画布：行情源未确认时显示等待卡片，有本地缓存直接出图；断流后保留已画图表，单品种失败不再关闭全局画布。":
+    "Canvas: a waiting card shows until the market source is confirmed, cached bars render immediately, the drawn chart survives a dropped stream, and a single-symbol failure no longer closes the global canvas.",
+  "提醒：行情未就绪时显示「待行情恢复」；画布资产更新或删除、报告删除后同步清理关联提醒。":
+    'Alerts: show "Awaiting live feed" while the market is not ready, and clean up bound alerts when a canvas asset is updated or deleted or a report is removed.',
+  "行情下载：面板打开时接续已在运行的任务，取消按请求反馈，不再把 409 当成失败。":
+    "Market data download: adopt a download already running when the panel opens, treat cancel as a request, and stop reporting a 409 as a failure.",
+  "会话：断线重连按序号去重，溢出与错误事件如实送达。":
+    "Session: deduplicate replayed events by sequence after a reconnect, and deliver overflow and error events as they are.",
   "首个可用版本：盘面研究、多空论证与可追问的报告在同一条链上。":
     "First usable release: chart research, bull-versus-bear argumentation and question-ready reports on one chain.",
   "工作台：K 线画布（35 种指标、20 种绘图对象）与本地行情库，覆盖 Binance USDT 永续 11 档周期。":

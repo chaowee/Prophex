@@ -183,151 +183,163 @@ export function InputProvenanceSection({ provenance }: { provenance: ReportInput
       })
     : null;
   return (
-    <section className="report-facts report-input-provenance" aria-label={t("本次输入")}>
+    <section className="report-page__rail-section report-input-provenance" aria-label={t("本次输入")}>
       <h4>{t("本次输入")}</h4>
-      <dl className="report-page__level-rows">
-        <div>
-          <dt>{t("分析周期")}</dt>
-          <dd>{timeframe(provenance.primary_timeframe, language)}</dd>
-        </div>
-        <div>
-          <dt>{t("参考周期")}</dt>
-          <dd>
-            {provenance.reference_timeframes.length
-              ? provenance.reference_timeframes.map((item) => timeframe(item, language)).join(" / ")
-              : t("无")}
-          </dd>
-        </div>
-        <div>
-          <dt>{t("目标周期")}</dt>
-          <dd>{objectiveText(provenance, language)}</dd>
-        </div>
-        {provenance.indicator_mode ? (
+      <div className="report-page__rail-group">
+        <dl className="report-page__level-rows">
           <div>
-            <dt>{t("指标方案")}</dt>
+            <dt>{t("分析周期")}</dt>
+            <dd>{timeframe(provenance.primary_timeframe, language)}</dd>
+          </div>
+          <div>
+            <dt>{t("参考周期")}</dt>
             <dd>
-              {provenance.indicator_mode === "custom"
-                ? t("自定义方案")
-                : provenance.indicator_preset
-                  ? `${t("流派预设")} · ${t(formatAnalysisPresetLabel(provenance.indicator_preset))}`
-                  : t("流派预设")}
+              {provenance.reference_timeframes.length
+                ? provenance.reference_timeframes.map((item) => timeframe(item, language)).join(" / ")
+                : t("无")}
             </dd>
           </div>
-        ) : null}
-        {provenance.indicator_mode ? (
           <div>
-            <dt>{t("使用指标")}</dt>
-            <dd>
-              {provenance.indicators_used && provenance.indicators_used.length > 0
-                ? provenance.indicators_used.join(" · ")
-                : provenance.indicator_mode === "preset"
-                  ? t("未记录")
-                  : t("纯裸 K（无技术指标）")}
-            </dd>
+            <dt>{t("目标周期")}</dt>
+            <dd>{objectiveText(provenance, language)}</dd>
           </div>
-        ) : null}
-      </dl>
+          {provenance.indicator_mode ? (
+            <div>
+              <dt>{t("指标方案")}</dt>
+              <dd>
+                {provenance.indicator_mode === "custom"
+                  ? t("自定义方案")
+                  : provenance.indicator_preset
+                    ? `${t("流派预设")} · ${t(formatAnalysisPresetLabel(provenance.indicator_preset))}`
+                    : t("流派预设")}
+              </dd>
+            </div>
+          ) : null}
+          {provenance.indicator_mode ? (
+            <div>
+              <dt>{t("使用指标")}</dt>
+              <dd>
+                {provenance.indicators_used && provenance.indicators_used.length > 0
+                  ? provenance.indicators_used.join(" · ")
+                  : provenance.indicator_mode === "preset"
+                    ? t("未记录")
+                    : t("纯裸 K（无技术指标）")}
+              </dd>
+            </div>
+          ) : null}
+        </dl>
+      </div>
 
-      <h5>{t("背景")}</h5>
-      {provenance.backgrounds.length ? (
-        <table className="report-input-provenance__table">
-          <thead>
-            <tr>
-              <th>{t("周期")}</th>
-              <th>{t("角色")}</th>
-              <th>{t("截至")}</th>
-              <th>{t("来源")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {provenance.backgrounds.map((background) => {
-              const row = backgroundRow(background, language);
+      <div className="report-page__rail-group report-page__rail-group--divided">
+        <h5>{t("背景")}</h5>
+        {provenance.backgrounds.length ? (
+          <table className="report-input-provenance__table">
+            <thead>
+              <tr>
+                <th>{t("周期")}</th>
+                <th>{t("角色")}</th>
+                <th>{t("截至")}</th>
+                <th>{t("来源")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {provenance.backgrounds.map((background) => {
+                const row = backgroundRow(background, language);
+                return (
+                  <tr key={background.timeframe}>
+                    <td>{row.timeframe}</td>
+                    <td>{row.roles}</td>
+                    <td>{row.asOf}</td>
+                    <td>{row.source}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        ) : (
+          <p>{t("未记录")}</p>
+        )}
+      </div>
+
+      <div className="report-page__rail-group report-page__rail-group--divided">
+        <h5>{t("注入块")}</h5>
+        {blocks.length ? (
+          <>
+            <p className="report-input-provenance__audience">{audienceSummary(provenance.technical_input_keys, t)}</p>
+            <ul className="report-input-provenance__blocks">
+              {blocks.map((group) => (
+                <li key={group.label}>
+                  <strong>{t("{label} · {count} 块", { label: group.label, count: group.labels.length })}</strong>
+                  <span>{joinList(language, group.labels)}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p>{t("未记录")}</p>
+        )}
+      </div>
+
+      <div className="report-page__rail-group report-page__rail-group--divided">
+        <h5>{t("画布输入")}</h5>
+        {canvasEntries ? (
+          canvasEntries.length ? (
+            <>
+              <p className="canvas-input__summary">{canvasSummary}</p>
+              <CanvasInputRows entries={canvasEntries} />
+            </>
+          ) : provenance.chart_content?.total ? (
+            <p>{t("旧报告没有逐条画布账（图表内容共 {count} 条）。", { count: provenance.chart_content.total })}</p>
+          ) : (
+            <p>{t("图上没有资产；这不是数据缺失。")}</p>
+          )
+        ) : (
+          <p>{t("未记录")}</p>
+        )}
+      </div>
+
+      <div className="report-page__rail-group report-page__rail-group--divided">
+        <h5>{t("系统识别结构")}</h5>
+        {provenance.recognized_structures == null ? (
+          <p>{t("未记录")}</p>
+        ) : provenance.recognized_structures.length > 0 ? (
+          <ul className="report-input-provenance__degradations" data-testid="report-recognized-structures">
+            {provenance.recognized_structures.map((item) => {
+              const meta = [
+                item.reference_price ? t("参考位 {price}", { price: formatReportNumber(item.reference_price) }) : null,
+                item.freshness_label ?? null,
+                item.confluence_note ?? null,
+              ]
+                .filter(Boolean)
+                .join(" · ");
               return (
-                <tr key={background.timeframe}>
-                  <td>{row.timeframe}</td>
-                  <td>{row.roles}</td>
-                  <td>{row.asOf}</td>
-                  <td>{row.source}</td>
-                </tr>
+                <li key={item.item_id}>
+                  <strong>{`${formatSignalDirectionLabel(item.direction, language)} · ${item.title}`}</strong>
+                  {meta ? <span>{meta}</span> : null}
+                </li>
               );
             })}
-          </tbody>
-        </table>
-      ) : (
-        <p>{t("未记录")}</p>
-      )}
+          </ul>
+        ) : (
+          <p>{t("当前窗口未识别出高置信度形态或共振带。")}</p>
+        )}
+      </div>
 
-      <h5>{t("注入块")}</h5>
-      {blocks.length ? (
-        <>
-          <p className="report-input-provenance__audience">{audienceSummary(provenance.technical_input_keys, t)}</p>
-          <ul className="report-input-provenance__blocks">
-            {blocks.map((group) => (
-              <li key={group.label}>
-                <strong>{t("{label} · {count} 块", { label: group.label, count: group.labels.length })}</strong>
-                <span>{joinList(language, group.labels)}</span>
+      <div className="report-page__rail-group report-page__rail-group--divided">
+        <h5>{t("降级")}</h5>
+        {degradations.length ? (
+          <ul className="report-input-provenance__degradations">
+            {degradations.map((group) => (
+              <li key={group.key}>
+                <strong>{t("{kind} · {reason}", { kind: group.kind, reason: group.reason })}</strong>
+                <span>{joinList(language, group.stages)}</span>
               </li>
             ))}
           </ul>
-        </>
-      ) : (
-        <p>{t("未记录")}</p>
-      )}
-
-      <h5>{t("画布输入")}</h5>
-      {canvasEntries ? (
-        canvasEntries.length ? (
-          <>
-            <p className="canvas-input__summary">{canvasSummary}</p>
-            <CanvasInputRows entries={canvasEntries} />
-          </>
-        ) : provenance.chart_content?.total ? (
-          <p>{t("旧报告没有逐条画布账（图表内容共 {count} 条）。", { count: provenance.chart_content.total })}</p>
         ) : (
-          <p>{t("图上没有资产；这不是数据缺失。")}</p>
-        )
-      ) : (
-        <p>{t("未记录")}</p>
-      )}
-
-      <h5>{t("系统识别结构")}</h5>
-      {provenance.recognized_structures == null ? (
-        <p>{t("未记录")}</p>
-      ) : provenance.recognized_structures.length > 0 ? (
-        <ul className="report-input-provenance__degradations" data-testid="report-recognized-structures">
-          {provenance.recognized_structures.map((item) => {
-            const meta = [
-              item.reference_price ? t("参考位 {price}", { price: formatReportNumber(item.reference_price) }) : null,
-              item.freshness_label ?? null,
-              item.confluence_note ?? null,
-            ]
-              .filter(Boolean)
-              .join(" · ");
-            return (
-              <li key={item.item_id}>
-                <strong>{`${formatSignalDirectionLabel(item.direction, language)} · ${item.title}`}</strong>
-                {meta ? <span>{meta}</span> : null}
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p>{t("当前窗口未识别出高置信度形态或共振带。")}</p>
-      )}
-
-      <h5>{t("降级")}</h5>
-      {degradations.length ? (
-        <ul className="report-input-provenance__degradations">
-          {degradations.map((group) => (
-            <li key={group.key}>
-              <strong>{t("{kind} · {reason}", { kind: group.kind, reason: group.reason })}</strong>
-              <span>{joinList(language, group.stages)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p>{t("本次无降级")}</p>
-      )}
+          <p>{t("本次无降级")}</p>
+        )}
+      </div>
     </section>
   );
 }

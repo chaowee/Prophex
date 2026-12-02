@@ -2,7 +2,8 @@ import { useEffect, useRef } from "react";
 
 import { GatewayRequestError } from "@/ui/lib/gateway-client";
 
-import { getChatSession, type ChatSession } from "./chat-client";
+import { getChatSession } from "./chat-client";
+import type { ChatSession } from "./chat-types";
 
 /**
  * 校验恢复页签里不在当前分页中的会话。

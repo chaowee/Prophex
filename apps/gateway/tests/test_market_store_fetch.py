@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from _market_store_helpers import _kline, _window_ts
+from _market_store_helpers import _kline, _window_ts, stub_fresh_tickers
 
 from prophex_gateway.error_codes import MARKET_LIVE_UNAVAILABLE
 from prophex_gateway.services.infra.protocols import SymbolStatusProvider
@@ -397,8 +397,7 @@ def _frozen_chart_service(
     )
     service.refresh_readiness(force=True)
     # 健康态：stream ticker 新鲜。
-    service._symbol_service.stream_ticker_is_fresh = lambda *_: True  # type: ignore[method-assign]
-    service._symbol_service.any_stream_ticker_is_fresh = lambda *_: True  # type: ignore[method-assign]
+    stub_fresh_tickers(service)
     # 时钟冻结：latest 窗口的终点与"现在"是两次独立取值，真实时钟跨过整点会让同一段请求算出
     # 不同的窗口（于是偶发失败）。取本文件其余用例用的同一个瞬间。
     _freeze_now(store, monkeypatch, 1_786_000_000_000)

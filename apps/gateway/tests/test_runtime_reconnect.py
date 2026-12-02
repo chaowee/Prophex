@@ -61,22 +61,34 @@ class _Readiness:
         return SimpleNamespace(runtime_status="connected", error_message=None)
 
 
+class _Alerts:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def evaluate_startup_gaps(self) -> int:
+        self.calls += 1
+        return 0
+
+
 def _runtime(*, egress_changed: bool) -> tuple[GatewayRuntime, dict[str, object]]:
     runtime = GatewayRuntime.__new__(GatewayRuntime)
     proxy = _Proxy(egress_changed=egress_changed)
     market = _Market()
     stream = _Stream()
     readiness = _Readiness()
+    alerts = _Alerts()
     runtime.proxy_runtime = cast(ProxyRuntime, proxy)
     runtime.market_service = cast(Any, market)
     runtime.market_stream_service = cast(Any, stream)
     runtime.readiness_service = cast(Any, readiness)
+    runtime.alert_service = cast(Any, alerts)
     runtime.log_service = cast(Any, SimpleNamespace(info=lambda *args: None))
     return runtime, {
         "proxy": proxy,
         "market": market,
         "stream": stream,
         "readiness": readiness,
+        "alerts": alerts,
     }
 
 
@@ -87,6 +99,7 @@ def test_reconnect_forces_the_proxy_reread_and_reprobes_every_direction() -> Non
 
     assert cast(_Proxy, parts["proxy"]).refreshes == 1
     assert cast(_Market, parts["market"]).calls == 1
+    assert cast(_Alerts, parts["alerts"]).calls == 1
     assert cast(_Stream, parts["stream"]).calls == 1
     assert cast(_Readiness, parts["readiness"]).calls == 1
     assert result.egress_changed is True

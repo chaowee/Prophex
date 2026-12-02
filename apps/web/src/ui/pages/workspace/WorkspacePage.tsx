@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatErrorFact } from "@/ui/lib/gateway-client";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { ChartPanel } from "@/ui/patterns/chart-panel";
-import type { ChartIndicatorInstance, MarketLevel } from "@/ui/patterns/chart-panel";
+import type { ChartIndicatorInstance } from "@/ui/patterns/chart-panel";
 import {
   useIndicatorPreference,
   writeIndicatorPreference,
@@ -64,8 +64,6 @@ interface WorkspacePageProps {
   /** Chat：报告页「在会话中提问」预置的引用 id；消费（抽屉打开并带上）后由这里清空。 */
   chatPendingReference?: string | null;
   onChatPendingReferenceConsumed?: () => void;
-  /** 可选量分布位只读叠加（POC / VAH / VAL）。 */
-  marketLevels?: MarketLevel[];
 }
 
 function WorkspacePageComponent({
@@ -76,7 +74,6 @@ function WorkspacePageComponent({
   onOpenReport = () => undefined,
   chatPendingReference = null,
   onChatPendingReferenceConsumed = () => undefined,
-  marketLevels,
   gatewayFailure = null,
   marketUnavailable = null,
   marketUnavailableDetail = null,
@@ -351,7 +348,6 @@ function WorkspacePageComponent({
               returnToLatestToken={returnToLatestToken}
               historyUnlockToken={market.historyUnlockToken}
               warmupShortfall={market.warmupShortfall}
-              marketLevels={marketLevels}
               onIndicatorsChange={handleIndicatorsChange}
               assets={chartAssets.chartAssets}
               preferences={chartAssets.chartPreferences}
@@ -415,7 +411,7 @@ function WorkspacePageComponent({
         onOpenReport={handleOpenReport}
         onDeleteReport={reports.deleteReport}
         analysisProps={analysisPanelProps({
-          groups: { analysis, market, reports, task, ui },
+          groups: { analysis, reports, task, ui },
           selectedSymbolId,
           readiness,
           marketBlockHint: marketFreshness.analysisHint,

@@ -19,8 +19,9 @@ from prophex_gateway.models.prompting import (
     SentimentAssessmentBlock,
     TechnicalAssessmentBlock,
 )
-from prophex_gateway.models.reports import ExecutionPlan
+from prophex_gateway.models.reports import ExecutionPlan, TradeSide
 from prophex_gateway.models.technical import (
+    DivergenceKind,
     DivergenceReading,
     MultiWindowStructure,
     NumericIndicator,
@@ -111,18 +112,20 @@ def _sentiment_quiet() -> SentimentAssessmentBlock:
     )
 
 
-def _plan(direction: str = "long", *, facts: TechnicalFacts | None = None) -> ExecutionPlan:
+def _plan(direction: TradeSide = "long", *, facts: TechnicalFacts | None = None) -> ExecutionPlan:
     return build_direction_plan(
-        direction=direction,  # type: ignore[arg-type]
+        direction=direction,
         technical_facts=facts or _facts(),
         technical_assessment=_technical_bias(direction),
         sentiment_assessment=_sentiment_quiet(),
     )
 
 
-def _reading(kind: str = "bearish_regular", *, bars_since_right: int = 1) -> DivergenceReading:
+def _reading(
+    kind: DivergenceKind = "bearish_regular", *, bars_since_right: int = 1
+) -> DivergenceReading:
     return DivergenceReading(
-        kind=kind,  # type: ignore[arg-type]
+        kind=kind,
         indicator="rsi",
         pairing_mode="adjacent",
         swing_window=SWING_WINDOW,

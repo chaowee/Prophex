@@ -13,31 +13,26 @@
 - 没有 `ChatStreamOverflow`、没有 `error` 事件。
 
 改大 `CHUNKS` 前先想清楚：10k 已对应一次 10 秒长回答；再大只会放大虚拟时间，
-不会多验证什么真实语义。溢出分支由 `test_chat_routes.py` 的有界队列用例覆盖。
+不会多验证什么真实语义。溢出分支由 `test_chat_sse_stream.py` 的有界队列用例覆盖。
 """
 
 from __future__ import annotations
 
 import queue
-import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "tests"))
+from chat_harness import FakeChatClient, _loop, _text_result, _wait_turn
 
-from chat_harness import FakeChatClient, _loop, _text_result, _wait_turn  # noqa: E402
-
-from prophex_gateway.models.chat import ChatSseEvent, ChatTextDeltaSse  # noqa: E402
-from prophex_gateway.services.chat.live_stream import ChatLiveAttempt  # noqa: E402
-from prophex_gateway.services.chat.session_store import ChatSessionStore  # noqa: E402
-from prophex_gateway.services.chat.turn_bus import (  # noqa: E402
+from prophex_gateway.models.chat import ChatSseEvent, ChatTextDeltaSse
+from prophex_gateway.services.chat.live_stream import ChatLiveAttempt
+from prophex_gateway.services.chat.session_store import ChatSessionStore
+from prophex_gateway.services.chat.turn_bus import (
     ChatSseItem,
     ChatStreamOverflow,
 )
-from prophex_gateway.services.infra.storage import SQLiteStorage  # noqa: E402
+from prophex_gateway.services.infra.storage import SQLiteStorage
 
 CHUNKS = 10_000
 MAX_FRAMES = 500

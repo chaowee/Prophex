@@ -92,10 +92,6 @@ export function readLayersHidden(): boolean {
   return readChartLayerView().hidden;
 }
 
-export function useLayersHidden(): boolean {
-  return useUiPreference("chart_layer_view", (raw) => resolveChartLayerView(raw).hidden);
-}
-
 export function writeLayersHidden(hidden: boolean): void {
   patchChartLayerView({ hidden }, { userInitiated: true });
 }

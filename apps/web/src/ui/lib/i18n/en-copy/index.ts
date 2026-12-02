@@ -7,6 +7,8 @@ import { registerEnCopy } from "../ui-language";
 import { EN_COPY_CHAT } from "./chat";
 import { EN_COPY_CHART } from "./chart";
 import { EN_COPY_REPORT } from "./report";
+import { EN_COPY_REPORT_OUTCOME } from "./report-outcome";
+import { EN_COPY_REPORT_QUALITY } from "./report-quality";
 import { EN_COPY_REPORT_STRUCTURE } from "./report-structure";
 import { EN_COPY_SETTINGS } from "./settings";
 import { EN_COPY_SHELL } from "./shell";
@@ -19,5 +21,7 @@ registerEnCopy({
   ...EN_COPY_CHAT,
   ...EN_COPY_CHART,
   ...EN_COPY_REPORT,
+  ...EN_COPY_REPORT_QUALITY,
+  ...EN_COPY_REPORT_OUTCOME,
   ...EN_COPY_REPORT_STRUCTURE,
 });

@@ -189,7 +189,7 @@ def test_the_technical_appendix_structure_is_unchanged() -> None:
     lows = [float(candle.low) for candle in candles]
     closes = [float(candle.close) for candle in candles]
 
-    structure = TechnicalAnalysisService._multi_window_structure(  # noqa: SLF001
+    structure = TechnicalAnalysisService._multi_window_structure(
         highs, lows, closes, [None] * len(closes)
     )
 

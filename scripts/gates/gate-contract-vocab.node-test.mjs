@@ -8,10 +8,11 @@ import { quotedNames, read, webTreeMatching } from "./gate-contract-support.mjs"
 
 const GENERATED_CONTRACTS = "apps/web/src/generated/gateway-contracts.ts";
 const SHARED_CONSTANTS = "apps/gateway/src/prophex_gateway/contracts/shared_constants.json";
+const GW_MODELS = "apps/gateway/src/prophex_gateway/models";
 
 test("the market data-source vocabulary is one list, spelled in one place", () => {
   const gateway = quotedNames(
-    read("apps/gateway/src/prophex_gateway/models/market.py"),
+    read(`${GW_MODELS}/market.py`),
     /MarketDataSource = Literal\[([^\]]*)\]/,
     "models/market.py 的 MarketDataSource",
   );
@@ -57,7 +58,7 @@ test("the output-language vocabulary is one list, spelled in one place", () => {
 
 test("the status-code vocabulary is one list, spelled in one place", () => {
   const gateway = quotedNames(
-    read("apps/gateway/src/prophex_gateway/models/common.py"),
+    read(`${GW_MODELS}/common.py`),
     /class StatusCode\(str, Enum\):([\s\S]*?)\n\n/,
     "models/common.py 的 StatusCode 枚举",
   );
@@ -70,101 +71,56 @@ test("the status-code vocabulary is one list, spelled in one place", () => {
   assert.deepEqual(frontend, gateway, "前端状态码值集与网关枚举不一致。");
 });
 
+function mirror(pyModel, pyName, tsName = pyName) {
+  return {
+    name: pyName,
+    gateway: [`${GW_MODELS}/${pyModel}`, new RegExp(`${pyName} = Literal\\[([^\\]]*)\\]`)],
+    frontend: [GENERATED_CONTRACTS, new RegExp(`export type ${tsName} =([^;]*);`)],
+  };
+}
+
 const CROSS_END_VOCABULARY_MIRRORS = [
-  {
-    name: "ChartAssetKind",
-    gateway: ["apps/gateway/src/prophex_gateway/models/chart_objects.py", /ChartAssetKind = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type ChartAssetKind =([^;]*);/],
-  },
-  {
-    name: "ReportStatus",
-    gateway: ["apps/gateway/src/prophex_gateway/models/reports.py", /ReportStatus = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type ReportStatus =([^;]*);/],
-  },
-  {
-    name: "SignalCategory",
-    gateway: ["apps/gateway/src/prophex_gateway/models/reports.py", /SignalCategory = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type SignalCategory =([^;]*);/],
-  },
-  {
-    name: "SignalDirection",
-    gateway: ["apps/gateway/src/prophex_gateway/models/reports.py", /SignalDirection = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type SignalDirection =([^;]*);/],
-  },
-  {
-    name: "SignalStrength",
-    gateway: ["apps/gateway/src/prophex_gateway/models/reports.py", /SignalStrength = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type SignalStrength =([^;]*);/],
-  },
-  {
-    name: "PromptTemplateGroupId",
-    gateway: ["apps/gateway/src/prophex_gateway/models/settings.py", /PromptTemplateGroupId = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type PromptTemplateGroupId =([^;]*);/],
-  },
-  {
-    name: "LevelKind",
-    gateway: ["apps/gateway/src/prophex_gateway/models/levels.py", /LevelKind = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type MarketLevelKind =([^;]*);/],
-  },
-  {
-    name: "PlanSetup",
-    gateway: ["apps/gateway/src/prophex_gateway/models/reports.py", /PlanSetup = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type PlanSetup =([^;]*);/],
-  },
-  {
-    name: "PlanRulingState",
-    gateway: ["apps/gateway/src/prophex_gateway/models/reports.py", /PlanRulingState = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type PlanRulingState =([^;]*);/],
-  },
-  {
-    name: "PlanTriggerState",
-    gateway: ["apps/gateway/src/prophex_gateway/models/reports.py", /PlanTriggerState = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type PlanTriggerState =([^;]*);/],
-  },
-  {
-    name: "PlanTargetSource",
-    gateway: ["apps/gateway/src/prophex_gateway/models/reports.py", /PlanTargetSource = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type PlanTargetSource =([^;]*);/],
-  },
-  {
-    name: "PlanTargetRole",
-    gateway: ["apps/gateway/src/prophex_gateway/models/reports.py", /PlanTargetRole = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type PlanTargetRole =([^;]*);/],
-  },
-  {
-    name: "PlanMapAlignment",
-    gateway: ["apps/gateway/src/prophex_gateway/models/reports.py", /PlanMapAlignment = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type PlanMapAlignment =([^;]*);/],
-  },
-  {
-    name: "PriceLadderRole",
-    gateway: ["apps/gateway/src/prophex_gateway/models/reports.py", /PriceLadderRole = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type PriceLadderRole =([^;]*);/],
-  },
-  {
-    name: "IndicatorId",
-    gateway: ["apps/gateway/src/prophex_gateway/models/technical.py", /IndicatorId = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type IndicatorId =([^;]*);/],
-  },
-  {
-    name: "IndicatorMode",
-    gateway: ["apps/gateway/src/prophex_gateway/models/technical.py", /IndicatorMode = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type IndicatorMode =([^;]*);/],
-  },
-  {
-    name: "IndicatorPresetId",
-    gateway: ["apps/gateway/src/prophex_gateway/models/technical.py", /IndicatorPresetId = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type IndicatorPresetId =([^;]*);/],
-  },
-  {
-    name: "WindowGapReason",
-    gateway: ["apps/gateway/src/prophex_gateway/models/market_store.py", /WindowGapReason = Literal\[([^\]]*)\]/],
-    frontend: [GENERATED_CONTRACTS, /export type WindowGapReason =([^;]*);/],
-  },
+  mirror("chart_objects.py", "ChartAssetKind"),
+  mirror("reports.py", "ReportStatus"),
+  mirror("report_outcome.py", "ReportOutcomeStatus"),
+  mirror("reports.py", "SignalCategory"),
+  mirror("reports.py", "SignalDirection"),
+  mirror("reports.py", "SignalStrength"),
+  mirror("settings.py", "PromptTemplateGroupId"),
+  mirror("tasks.py", "CoreWorkflowStep"),
+  mirror("levels.py", "LevelKind", "MarketLevelKind"),
+  mirror("reports.py", "PlanSetup"),
+  mirror("reports.py", "PlanRulingState"),
+  mirror("reports.py", "PlanTriggerState"),
+  mirror("reports.py", "PlanTargetSource"),
+  mirror("reports.py", "PlanTargetRole"),
+  mirror("reports.py", "PlanMapAlignment"),
+  mirror("reports.py", "PriceLadderRole"),
+  mirror("reports.py", "ReferenceAlignment"),
+  mirror("reports.py", "AlignmentSide"),
+  mirror("reports.py", "EmaTopology"),
+  mirror("reports.py", "AlignmentVsMain"),
+  mirror("technical.py", "IndicatorId"),
+  mirror("technical.py", "IndicatorGroup"),
+  mirror("technical.py", "IndicatorPane"),
+  mirror("technical.py", "IndicatorMode"),
+  mirror("technical.py", "IndicatorPresetId"),
+  mirror("market_store.py", "WindowGapReason"),
+  mirror("alerts.py", "PriceAlertSourceKind"),
+  mirror("alerts.py", "PriceAlertTriggerMode"),
+  mirror("alerts.py", "PriceAlertCondition"),
+  mirror("alerts.py", "PriceAlertStatus"),
+  mirror("recognition.py", "RecognitionCategory"),
+  mirror("recognition.py", "RecognitionScale"),
+  mirror("recognition.py", "RecognitionDirection"),
+  mirror("recognition.py", "RecognitionState"),
+  mirror("recognition.py", "RecognitionScanStatus"),
+  mirror("recognition.py", "HarmonicRatioKey"),
+  mirror("recognition.py", "HarmonicFamily"),
 ];
 
 test("every cross-end closed set still matches the gateway's declaration", () => {
-  assert.ok(CROSS_END_VOCABULARY_MIRRORS.length >= 15);
+  assert.ok(CROSS_END_VOCABULARY_MIRRORS.length >= 37);
   for (const { name, gateway, frontend } of CROSS_END_VOCABULARY_MIRRORS) {
     const back = quotedNames(read(gateway[0]), gateway[1], `网关 ${name} 的 Literal`);
     const face = quotedNames(read(frontend[0]), frontend[1], `前端 ${name} 的联合`);
@@ -175,25 +131,38 @@ test("every cross-end closed set still matches the gateway's declaration", () =>
 });
 
 const ONE_SPELLING_ONLY = [
-  {
-    what: "方案裁决状态",
-    pattern: /"actionable_selected"\s*\|\s*"resting_watch"/,
-    declaration: GENERATED_CONTRACTS,
-  },
-  {
-    what: "空间价位尺角色",
-    pattern: /"live_price"\s*\|\s*"plan_entry"/,
-    declaration: GENERATED_CONTRACTS,
-  },
+  ["方案裁决状态", /"actionable_selected"\s*\|\s*"resting_watch"/],
+  ["空间价位尺角色", /"live_price"\s*\|\s*"plan_entry"/],
+  ["画布资产类型", /"horizontal_line"\s*\|\s*"vertical_line"/],
+  ["事后路径核验状态", /"not_applicable"\s*\|\s*"no_post_data"/],
+  ["信号类别", /"trend"\s*\|\s*"momentum"\s*\|\s*"structure"/],
+  ["提示词模板分组", /"core_analysis"\s*\|\s*"debate_and_judge"/],
+  ["核心工作流步骤", /"technical"\s*\|\s*"sentiment"\s*\|\s*"debate"/],
+  ["方案类型", /"range_reversion"\s*\|\s*"trend_continuation"/],
+  ["方案触发状态", /"waiting"\s*\|\s*"triggered"\s*\|\s*"failed"/],
+  ["方案目标来源", /"wide_structure"\s*\|\s*"reference_timeframe"/],
+  ["方案目标角色", /"tp1"\s*\|\s*"tp2"\s*\|\s*"runner"/],
+  ["方案周期对齐", /"aligned"\s*\|\s*"conflicted"\s*\|\s*"unknown"/],
+  ["多周期对齐结论", /"aligned_bullish"\s*\|\s*"aligned_bearish"/],
+  ["指标预设方案", /"balanced"\s*\|\s*"trend_breakout"/],
+  ["窗口缺口理由", /"pending_fill"\s*\|\s*"beyond_upstream"/],
+  ["触价提醒来源", /"canvas_asset"\s*\|\s*"report_plan"/],
+  ["触价提醒条件", /"cross_any"\s*\|\s*"cross_up"/],
+  ["触价提醒状态", /"armed"\s*\|\s*"triggered"\s*\|\s*"triggered_offline"/],
+  ["识别大类", /"trend_channel"\s*\|\s*"sr_fib"/],
+  ["识别状态", /"testing"\s*\|\s*"active"\s*\|\s*"breakout"/],
+  ["谐波比值键", /"ab_xa"\s*\|\s*"bc_ab"/],
+  ["谐波族名", /"gartley"\s*\|\s*"bat"\s*\|\s*"butterfly"/],
 ];
 
 test("these vocabularies are spelled in exactly one place on the frontend", () => {
-  for (const { what, pattern, declaration } of ONE_SPELLING_ONLY) {
+  assert.ok(ONE_SPELLING_ONLY.length >= 22);
+  for (const [what, pattern] of ONE_SPELLING_ONLY) {
     const inlined = webTreeMatching(pattern);
     assert.ok(inlined.scanned > 150, `只扫到 ${inlined.scanned} 个前端源文件 = 遍历方式跟不上目录形状了。`);
     assert.deepEqual(
       inlined.matched,
-      [declaration],
+      [GENERATED_CONTRACTS],
       `${what}的联合被重复声明或内联重写了：请 import gateway-contracts.ts 的类型。`,
     );
   }
@@ -224,7 +193,7 @@ test("the indicator catalog stays a single 35-item source of truth across ends",
   const catalogIds = shared.indicators.catalog.map((item) => item.id);
   assert.equal(catalogIds.length, 35, "统一指标目录必须包含全部 35 项标准指标。");
   const gatewayIds = quotedNames(
-    read("apps/gateway/src/prophex_gateway/models/technical.py"),
+    read(`${GW_MODELS}/technical.py`),
     /IndicatorId = Literal\[([^\]]*)\]/,
     "models/technical.py 的 IndicatorId",
   );
@@ -261,9 +230,7 @@ test("the technical-input audience labels follow the prompt layer table", () => 
 });
 
 test("the digest sentinel is one word on both ends", () => {
-  const gateway = /DIGEST_UNCOVERED_SENTINEL\s*=\s*"([a-z]+)"/.exec(
-    read("apps/gateway/src/prophex_gateway/models/reports.py"),
-  );
+  const gateway = /DIGEST_UNCOVERED_SENTINEL\s*=\s*"([a-z]+)"/.exec(read(`${GW_MODELS}/reports.py`));
   assert.ok(gateway, "未能在 models/reports.py 中定位 DIGEST_UNCOVERED_SENTINEL");
   const generated = /DIGEST_UNCOVERED_SENTINEL\s*=\s*"([a-z]+)"/.exec(read(GENERATED_CONTRACTS));
   assert.ok(generated, "未能在 gateway-contracts.ts 中定位 DIGEST_UNCOVERED_SENTINEL");
@@ -276,20 +243,13 @@ test("the digest sentinel is one word on both ends", () => {
 });
 
 test("every quality-issue location the assembler writes is renderable on the frontend", () => {
-  // 质量项的 `location` 由装配层写、由前端词表念人话。两边各写各的形状的话：
-  // `final_report.summary.thesis` 这类点分串会在屏上原样露出内部名，
-  // 而 `execution_plans` 又能念对——同一栏两种待遇，没有任何断言看着。
-  // 这条钉两件事：装配层写的根名 ⊆ 根名表 ⊆ 前端词表的键。
-  const roots = /QUALITY_LOCATION_ROOTS[^=]*=\s*\(([\s\S]*?)\n\)/.exec(
-    read("apps/gateway/src/prophex_gateway/models/reports.py"),
-  );
+  const roots = /QUALITY_LOCATION_ROOTS[^=]*=\s*\(([\s\S]*?)\n\)/.exec(read(`${GW_MODELS}/reports.py`));
   assert.ok(roots, "未能在 models/reports.py 中定位 QUALITY_LOCATION_ROOTS");
   const declared = [...roots[1].matchAll(/"([a-z_]+)"/g)].map((match) => match[1]);
   assert.ok(declared.length > 1, "根名表解析出空清单 = 正则跟不上写法了");
 
   const qualitySource = read("apps/gateway/src/prophex_gateway/services/report/report_quality_issues.py");
   const written = [...qualitySource.matchAll(/location="([^"]+)"/g)].map((match) => match[1].split(".")[0]);
-  // 那条 f-string（`f"execution_plans.{direction}_plan..."`）另算：根名是字面量前缀。
   const fstringRoots = [...qualitySource.matchAll(/location=f"([^"{]+)/g)].map((match) => match[1].split(".")[0]);
   assert.ok(written.length > 0, "装配层一个 location 都没解析出来 = 正则跟不上写法了");
   for (const root of [...written, ...fstringRoots]) {
@@ -323,9 +283,7 @@ test("the signal indicator ids and digest chapter keys stay in step across ends"
     assert.ok(keys.has(id), `信号层会产出 indicator="${id}"，但前端词表没有它——「关键读数」会露英文 id。`);
   }
 
-  const chapterBlock = /REPORT_DIGEST_CHAPTER_KEYS[^=]*=\s*\(([\s\S]*?)\n\)/.exec(
-    read("apps/gateway/src/prophex_gateway/models/reports.py"),
-  );
+  const chapterBlock = /REPORT_DIGEST_CHAPTER_KEYS[^=]*=\s*\(([\s\S]*?)\n\)/.exec(read(`${GW_MODELS}/reports.py`));
   assert.ok(chapterBlock, "未能在 models/reports.py 中定位 REPORT_DIGEST_CHAPTER_KEYS");
   const gatewayChapters = [...chapterBlock[1].matchAll(/"([a-z_]+)"/g)].map((match) => match[1]);
   assert.equal(gatewayChapters.length, 4, "四章报告契约必须声明 4 个章节键");

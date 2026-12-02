@@ -16,8 +16,7 @@ import { PLAN_BOX_OVERLAY_NAME, planBoxPoints, planBoxPreviews } from "./chart-p
 import { withSuggestionColour } from "./chart-suggestion-colours";
 import { suggestionKeyOf, suggestionSideKeyOf } from "./chart-suggestion-key";
 import { renderReadonlyPreviews } from "./readonly-previews";
-import { renderLevelMarks } from "./chart-level-marks";
-import type { MarketLevel, RecognitionPreviewOverlay } from "./chart-types";
+import type { RecognitionPreviewOverlay } from "./chart-types";
 import { EMPTY_RECOGNITION_PREVIEWS, EMPTY_SUGGESTIONS } from "./chart-types";
 import type { ChartAsset, PlanBoxSuppression, ReportChartSuggestion } from "./chart-types";
 import type { normalizeChartPoints } from "./chart-utils";
@@ -59,8 +58,6 @@ type Options = {
   planBoxSuppression?: PlanBoxSuppression | null;
   /** 研究坞「识别」面板的只读虚线预览。 */
   recognitionPreviews?: RecognitionPreviewOverlay[];
-  /** E 位族的只读叠加：开关关掉时为空数组，renderLevelMarks 自会清场。 */
-  marketLevels?: MarketLevel[];
   timeframe: string;
 };
 
@@ -82,7 +79,6 @@ export function useChartOverlaySync({
   planBoxSuggestions = EMPTY_SUGGESTIONS,
   planBoxSuppression = null,
   recognitionPreviews = EMPTY_RECOGNITION_PREVIEWS,
-  marketLevels,
   timeframe,
 }: Options) {
   const language = useUiLanguage();
@@ -169,7 +165,6 @@ export function useChartOverlaySync({
   const previewSignaturesRef = useRef(new Map<string, string>());
   const planBoxSignaturesRef = useRef(new Map<string, string>());
   const recognitionSignaturesRef = useRef(new Map<string, string>());
-  const levelSignaturesRef = useRef(new Map<string, string>());
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -283,23 +278,6 @@ export function useChartOverlaySync({
       signatures: planBoxSignaturesRef.current,
     });
   }, [chartRef, chartVersion, layersHidden, windowKey, suggestions, planBoxSuggestions, planBoxSuppression, language]);
-
-  useEffect(() => {
-    const chart = chartRef.current;
-    if (!chart) return;
-    const data = parsedDataRef.current;
-    if (data.length === 0 || layersHidden) {
-      renderLevelMarks(chart, [], null, levelSignaturesRef.current, language);
-      return;
-    }
-    renderLevelMarks(
-      chart,
-      marketLevels ?? [],
-      data[data.length - 1]?.ts ?? null,
-      levelSignaturesRef.current,
-      language,
-    );
-  }, [chartRef, chartVersion, layersHidden, marketLevels, windowKey, language]);
 
   useEffect(() => {
     const chart = chartRef.current;

@@ -57,7 +57,7 @@ Prophex 面向自己做决策的主观交易者：
 ## 功能
 
 - **画布**：K 线、35 项技术指标与 20 种手绘资产（含锚定 VWAP）；手绘内容会作为结构化输入进入分析。
-- **识别**：基于本地已收盘 K 线确定性扫描趋势与通道、水平支阻与互换、POC 与高量带、AVWAP 回测、箱体、斐波那契、经典形态、8 族谐波、挤压、背离与关键位信号。
+- **识别**：基于本地已收盘 K 线确定性扫描趋势与通道、水平支阻与互换、POC、70% 价值区与高量带、AVWAP 回测、箱体、斐波那契、经典形态、8 族谐波、挤压、背离与关键位信号。
 - **分析**：四套流派预设或自定义指标方案，结合确定性结构、筹码分布、期现订单流与画布快照。
 - **报告**：双栏终审结论、执行方案、四章分析备忘录、价位尺、事后路径核验、质量告警与报告溯源；支持 HTML / Markdown 导出。
 - **会话**：围绕当前报告、识别结构与画布追问；可选联网搜索与抓取。
@@ -83,17 +83,21 @@ Prophex 的差异不在“功能更多”，而在**数据位置、输入形态�
 
 识别 → 分析 → 报告 → 会话：同一条本地链路，不需要把数据搬去另一个服务。
 
-![三栏工作台](.github/assets/readme/workspace.jpg)
+![三栏工作台](.github/assets/readme/zh/workspace.jpg)
 
 <p align="center"><em>三栏工作台：自选、图表、研究坞；右侧页签按「识别 → 分析 → 报告 → 会话」推进。</em></p>
 
 <table>
   <tr>
-    <td width="33%" align="center"><a href=".github/assets/readme/workflow-analysis.jpg"><img src=".github/assets/readme/workflow-analysis.jpg" alt="分析" width="100%"></a><br><sub>分析：指标方案、仓位输入与运行状态</sub></td>
-    <td width="33%" align="center"><a href=".github/assets/readme/report.jpg"><img src=".github/assets/readme/report.jpg" alt="报告" width="100%"></a><br><sub>报告：终审结论、执行方案与可追溯正文</sub></td>
-    <td width="33%" align="center"><a href=".github/assets/readme/workflow-chat.jpg"><img src=".github/assets/readme/workflow-chat.jpg" alt="会话" width="100%"></a><br><sub>会话：引用报告与结构继续追问</sub></td>
+    <td width="33%" align="center"><a href=".github/assets/readme/zh/workflow-analysis.jpg"><img src=".github/assets/readme/zh/workflow-analysis.jpg" alt="分析" width="100%"></a><br><sub>分析：指标方案、仓位输入与启动状态</sub></td>
+    <td width="33%" align="center"><a href=".github/assets/readme/zh/report.jpg"><img src=".github/assets/readme/zh/report.jpg" alt="报告" width="100%"></a><br><sub>报告：方案投影、历史报告与一键预览</sub></td>
+    <td width="33%" align="center"><a href=".github/assets/readme/zh/workflow-chat.jpg"><img src=".github/assets/readme/zh/workflow-chat.jpg" alt="会话" width="100%"></a><br><sub>会话：引用报告与结构继续追问</sub></td>
   </tr>
 </table>
+
+<a href=".github/assets/readme/zh/report-body.jpg"><img src=".github/assets/readme/zh/report-body.jpg" alt="报告正文" width="100%"></a>
+
+<p align="center"><em>报告正文：终审结论、执行方案、四章分析备忘录与数据溯源；可导出 HTML 或 Markdown。</em></p>
 
 ## 画布即分析输入
 
@@ -152,7 +156,7 @@ Prophex 的差异不在“功能更多”，而在**数据位置、输入形态�
 - **左栏**：自选列表（带本机触价提醒状态指示点）、交易对搜索、添加/移除自选；拖动自选行可调整顺序（也可聚焦后按 Alt+↑/↓）。
 - **中栏**：K 线图、周期切换、指标、绘图工具（含锚定 VWAP）、本机触价提醒与报告方案点位预览。提醒支持盘中触价与收盘确认、Web Audio 提示音与浏览器通知；停机期间越界会在重启后明确标注。
 - **右栏研究坞**（首屏默认停在分析页）：
-  - **识别**：基于本地已收盘 K 线确定性扫描趋势线/通道、水平支阻与互换、POC 与高量带、AVWAP 回测、箱体、斐波那契、经典形态、8 族谐波、挤压、背离与关键位信号。默认不污染画布：悬停或点选可虚线预览，支持整组常驻、一键全周期上图与带入会话。
+  - **识别**：基于本地已收盘 K 线确定性扫描趋势线/通道、水平支阻与互换、POC、70% 价值区与高量带、AVWAP 回测、箱体、斐波那契、经典形态、8 族谐波、挤压、背离与关键位信号。默认不污染画布：悬停或点选可虚线预览，支持整组常驻、一键全周期上图与带入会话。
   - **分析**：选择周期、指标方案（四套流派预设或自定义方案，可从当前图表导入，也支持 0 指标裸 K）、参考报告与仓位输入；结合确定性结构、筹码分布、期现订单流与画布快照运行分析。完成后自动切到「报告」。
   - **报告**：点选卡片可在 K 线图上预览方案点位；点「打开」进入完整报告页，查看双栏终审结论、执行方案（入场/失效/目标，含结构扣分与一键触价提醒）、四章分析备忘录、价位尺、事后路径核验、筹码与盘面读数，以及可折叠的质量告警与报告溯源。支持导出 HTML 或 Markdown。
   - **会话**：围绕当前报告、识别结构与画布提问。
@@ -235,7 +239,7 @@ notices         第三方许可全文
 
 ## 项目状态
 
-当前为 `0.1.0` Beta。1.0 之前接口与数据库结构仍可能变化，升级前请备份 `.runtime/local-state/`。
+当前为 `0.2.0` Beta。1.0 之前接口与数据库结构仍可能变化，升级前请备份 `.runtime/local-state/`。
 
 ## 参与贡献
 

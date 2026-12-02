@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { applyUiPreferencesSnapshot } from "@/ui/lib/ui-preferences-store";
 import { CHAT_SESSION_ID_PATTERN, createDraftSessionId } from "./chat-session-id";
-import type { ChatSession } from "./chat-client";
+import type { ChatSession } from "./chat-types";
 import { loadChatTabs, saveChatTabs } from "./chat-tab-storage";
 import { useChatTabs } from "./use-chat-tabs";
 

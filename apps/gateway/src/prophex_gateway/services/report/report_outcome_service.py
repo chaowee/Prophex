@@ -20,7 +20,11 @@ from typing import Protocol
 from prophex_gateway.models.report_outcome import ReportOutcomeStatus, ReportPlanOutcome
 from prophex_gateway.models.reports import AnalysisReport, ExecutionPlan, PlanMap, TradeSide
 from prophex_gateway.services.infra.price_decimal import finite_decimal, plain_decimal_str
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS, last_closed_epoch
+from prophex_gateway.services.market_store.coverage import (
+    TIMEFRAME_MS,
+    grid_floor,
+    last_closed_epoch,
+)
 from prophex_gateway.services.market_store.time_utils import datetime_to_epoch_ms, iso_to_epoch_ms
 from prophex_gateway.services.report.reference_card import selected_plan_for_report
 
@@ -316,6 +320,7 @@ class ReportOutcomeService:
             report=report,
             timeframe=timeframe,
             interval_ms=interval_ms,
+            start_ms=start_ms,
             plan=plan,
             entry_lo=entry_lo,
             entry_hi=entry_hi,
@@ -333,6 +338,7 @@ class ReportOutcomeService:
         report: AnalysisReport,
         timeframe: str,
         interval_ms: int,
+        start_ms: int,
         plan: ExecutionPlan,
         entry_lo: Decimal,
         entry_hi: Decimal,
@@ -372,8 +378,19 @@ class ReportOutcomeService:
         bars_evaluated = 0
 
         final_target = targets.runner or targets.tp2 or targets.tp1
+        floored_start = grid_floor(start_ms, timeframe)
+        expected_open_ms = (
+            floored_start if floored_start == start_ms else floored_start + interval_ms
+        )
 
         for bar in candles:
+            if bar.open_ms < expected_open_ms:
+                continue
+            if bar.open_ms > expected_open_ms:
+                status = "data_gap"
+                note_code = "post_report_kline_gap"
+                break
+            expected_open_ms = bar.open_ms + interval_ms
             bars_evaluated += 1
             if not entered:
                 touched_entry = bar.low <= entry_hi and bar.high >= entry_lo
@@ -496,15 +513,30 @@ class ReportOutcomeService:
                 resolved_at = bar.ts
                 break
 
-        last_bar = candles[min(bars_evaluated, len(candles)) - 1]
-        evaluated_through = datetime.fromtimestamp((last_bar.open_ms + interval_ms) / 1000, tz=UTC)
-        raw_live = self._live_price_reader(report.symbol) if self._live_price_reader else None
+        last_bar = candles[bars_evaluated - 1] if bars_evaluated > 0 else None
+        evaluated_through = (
+            datetime.fromtimestamp((last_bar.open_ms + interval_ms) / 1000, tz=UTC)
+            if last_bar is not None
+            else None
+        )
+        raw_live = (
+            self._live_price_reader(report.symbol)
+            if self._live_price_reader and status != "data_gap"
+            else None
+        )
         live_dec = finite_decimal(raw_live)
-        latest_dec = live_dec if live_dec is not None and live_dec > 0 else last_bar.close
+        latest_dec = (
+            live_dec
+            if live_dec is not None and live_dec > 0
+            else (last_bar.close if last_bar is not None else None)
+        )
 
         unrealized_r: Decimal | None = None
         if status == "awaiting_entry" and entered:
+            assert latest_dec is not None
             unrealized_r = r_of(latest_dec)
+            max_favorable = max(max_favorable, unrealized_r)
+            max_adverse = min(max_adverse, unrealized_r)
             if tp2_reached and targets.tp2 is not None:
                 status = "tp2_hit"
                 realized_r = r_of(targets.tp2)
@@ -537,7 +569,7 @@ class ReportOutcomeService:
             bars_evaluated=bars_evaluated,
             entry_triggered_at=entry_at,
             resolved_at=resolved_at,
-            latest_price=plain_decimal_str(latest_dec),
+            latest_price=plain_decimal_str(latest_dec) if latest_dec is not None else None,
             realized_r=_format_r(realized_r) if realized_r is not None else None,
             unrealized_r=_format_r(unrealized_r) if unrealized_r is not None else None,
             mfe_r=_format_r(max_favorable) if entered else None,

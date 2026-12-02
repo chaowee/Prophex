@@ -157,19 +157,20 @@ def chat_tool_schemas(*, web_enabled: bool) -> list[dict[str, object]]:
         _schema(
             "get_report_outcome",
             "读一份历史分析报告选定执行方案的事后确定性 K 线实盘路径核验（纯本地已收盘 K 线回放，不联网）。"
-            "返回 status（not_applicable / no_post_data / awaiting_entry / entered_open / tp1_hit / "
+            "返回 status（not_applicable / no_post_data / data_gap / awaiting_entry / entered_open / tp1_hit / "
             "tp2_hit / target_hit / invalidated / missed / ambiguous_intrabar）、"
             "bars_evaluated、entry_triggered_at、resolved_at、realized_r、unrealized_r、mfe_r、mae_r "
-            "与 note_code；单根 K 线同时穿刺冲突价位时如实返回 ambiguous_intrabar，绝不猜测先后。",
+            "与 note_code；遇到本地 K 线断档报 data_gap，单根 K 线同时穿刺冲突价位时如实返回 ambiguous_intrabar，绝不猜测先后。",
             {"report_id": {"type": "string"}},
             ["report_id"],
         ),
         _schema(
             "scan_chart_recognition",
             "基于本地已收盘 K 线即时扫描指定交易对与周期的传统图表结构与形态（纯本地确定性计算，不联网）。"
-            "覆盖四大类：trend_channel（上升/下降趋势线与突破回踩、平行通道）、sr_fib（水平关键支阻、支阻互换位、"
-            "横盘箱体、主波段斐波那契黄金回调）、classic_pattern（三角形/楔形/牛熊旗形、双顶底、头肩顶底、8 族标准谐波含投影 PRZ）、"
-            "signal_divergence（常规顶底背离与关键位门控 K 线反转信号），并附带跨维价格带客观共振说明 confluence_note。",
+            "覆盖四大类：trend_channel（上升/下降趋势线与突破回踩、平行通道、波段极值锚定 VWAP 回测）、"
+            "sr_fib（水平关键支阻、支阻互换位、突出筹码峰 POC、70% 价值区带 VAH–VAL、高量筹码带 HVN、横盘箱体、主波段斐波那契黄金回调）、"
+            "classic_pattern（三角形/楔形/牛熊旗形、双顶底、头肩顶底、BOLL/KC 波动率挤压蓄势带、8 族标准谐波含投影 PRZ）、"
+            "signal_divergence（常规顶底背离、趋势门控顺势隐性背离与关键位门控 K 线反转信号），并附带跨维价格带客观共振说明 confluence_note。",
             {
                 "symbol": {"type": "string", "description": "交易对，如 BTCUSDT"},
                 "timeframe": {"type": "string", "enum": list(TIMEFRAME_KEYS)},

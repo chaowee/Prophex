@@ -1,0 +1,154 @@
+/* Chat 消息正文的 Markdown 排版规则。 */
+
+.chat-markdown {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.chat-markdown > :first-child {
+  margin-top: 0;
+}
+
+.chat-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.chat-markdown p {
+  margin: 0 0 var(--space-12);
+}
+
+/* Tailwind 的 preflight 把列表标记清零；聊天正文里列表要读成列表。 */
+.chat-markdown ul {
+  margin: 0 0 var(--space-12);
+  padding-left: var(--space-20);
+  list-style: disc;
+}
+
+.chat-markdown ol {
+  margin: 0 0 var(--space-12);
+  padding-left: var(--space-20);
+  list-style: decimal;
+}
+
+.chat-markdown li::marker {
+  color: var(--text-3);
+}
+
+.chat-markdown li {
+  margin: var(--space-4) 0;
+}
+
+.chat-markdown li > p {
+  margin: 0 0 var(--space-6);
+}
+
+.chat-markdown li > :first-child {
+  margin-top: 0;
+}
+
+.chat-markdown li > :last-child {
+  margin-bottom: 0;
+}
+
+.chat-markdown h1,
+.chat-markdown h2 {
+  @apply type-title-lg;
+  margin: var(--space-20) 0 var(--space-8);
+}
+
+.chat-markdown h3,
+.chat-markdown h4 {
+  @apply type-body-lg;
+  margin: var(--space-16) 0 var(--space-6);
+  line-height: var(--leading-snug);
+  font-weight: var(--weight-semibold);
+}
+
+.chat-markdown strong {
+  font-weight: var(--weight-semibold);
+}
+
+.chat-markdown code {
+  @apply type-body-2xs;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-tag);
+  background: var(--surface-row);
+  font-family: var(--font-mono);
+}
+
+.chat-markdown pre {
+  @apply type-body-2xs;
+  margin: 0 0 var(--space-12);
+  padding: var(--space-10) var(--space-12);
+  overflow-x: auto;
+  border: 0;
+  border-radius: var(--radius-input);
+  background: var(--surface-row);
+  font-family: var(--font-mono);
+  line-height: var(--leading-relaxed);
+}
+
+.chat-markdown pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.chat-markdown table {
+  @apply type-body-2xs;
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  margin: 0 0 var(--space-12);
+  border-collapse: collapse;
+  overflow-x: auto;
+  line-height: var(--leading-normal);
+}
+
+.chat-markdown td {
+  padding: var(--space-8) var(--space-10);
+  border: 0;
+  border-bottom: 1px solid var(--surface-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.chat-markdown th {
+  padding: var(--space-8) var(--space-10);
+  border: 0;
+  border-bottom: 1px solid var(--surface-border);
+  text-align: left;
+  vertical-align: top;
+  color: var(--text-2);
+  font-weight: var(--weight-medium);
+}
+
+.chat-markdown tr:last-child td {
+  border-bottom: 0;
+}
+
+.chat-markdown blockquote {
+  margin: 0 0 var(--space-12);
+  padding-left: var(--space-12);
+  border-left: 2px solid var(--surface-border-strong);
+  color: var(--text-2);
+}
+
+.chat-markdown a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--surface-border-strong);
+  text-underline-offset: 2px;
+}
+
+.chat-markdown a:hover {
+  text-decoration-color: var(--text);
+}
+
+.chat-markdown hr {
+  margin: var(--space-16) 0;
+  border: 0;
+  border-top: 1px solid var(--surface-border);
+}

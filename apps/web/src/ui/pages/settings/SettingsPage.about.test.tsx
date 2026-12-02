@@ -25,7 +25,7 @@ describe("SettingsPage · 关于", () => {
     stubModelActions(settings);
   });
 
-  it("shows the product intro, current version, release notes and an honest empty sponsor state", async () => {
+  it("shows the current version expanded and older versions behind a collapsed history toggle", async () => {
     stubDiagnosticsActions();
     const { container } = render(<SettingsPage activeSection="about" onRuntimeSync={vi.fn()} />);
 
@@ -37,12 +37,20 @@ describe("SettingsPage · 关于", () => {
     expect(within(versionRow as HTMLElement).getByText("0.1.0")).toBeTruthy();
 
     expect(screen.getByText("版本迭代说明")).toBeTruthy();
+    expect(screen.getByText("v0.2.0")).toBeTruthy();
     expect(screen.getByText("v0.1.0")).toBeTruthy();
-    expect(screen.getByText("新增功能")).toBeTruthy();
+    expect(screen.getAllByText("新增功能").length).toBeGreaterThan(0);
     expect(screen.getByText(/多空论证管线/)).toBeTruthy();
 
-    // 0.1.0 没有可查证的发布日期：时间轴只渲染版本 pill，不编日期。
+    // 两个版本都没有可查证的发布日期：时间轴只渲染版本 pill，不编日期。
     expect(container.querySelector(".settings-release-notes__date")).toBeNull();
+
+    // 当前版本展开，旧版本默认收起：新增版本不会把下方赞助区一路推走。
+    const history = container.querySelector<HTMLDetailsElement>(".settings-release-notes__history");
+    expect(history?.open).toBe(false);
+    expect(within(history as HTMLElement).getByText("v0.2.0")).toBeTruthy();
+    fireEvent.click(within(history as HTMLElement).getByText("历史版本（1）"));
+    expect(history?.open).toBe(true);
 
     // 只读页不放保存/全局重置：它们在这里没有对象，重置还会顺手覆盖别处的设置。
     expect(screen.queryByRole("button", { name: "保存更改" })).toBeNull();

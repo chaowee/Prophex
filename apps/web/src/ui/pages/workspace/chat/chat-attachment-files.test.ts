@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_CHAT_ATTACHMENTS, MAX_CHAT_ATTACHMENT_BYTES, MAX_CHAT_ATTACHMENTS_TOTAL_BYTES } from "./chat-client";
-import { validateAttachmentFiles } from "./chat-attachment-files";
+import {
+  MAX_CHAT_ATTACHMENTS,
+  MAX_CHAT_ATTACHMENT_BYTES,
+  MAX_CHAT_ATTACHMENTS_TOTAL_BYTES,
+  validateAttachmentFiles,
+} from "./chat-attachment-files";
 
 function file(name: string, type = "image/png", size = 1024): File {
   const created = new File(["x"], name, { type });

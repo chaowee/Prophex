@@ -1,13 +1,14 @@
-/* 报告整页（买方战术作战单 1260px 三层架构）：
+/* 报告整页（买方战术研报 1260px 单张十字发丝线账本）：
+ * 唯一外框 `.report-page__sheet` 内按全页同轴双栏（`minmax(0, 1fr) 416px`）与 `1px` 正交分割线组织三层：
  * 1. 顶部双联决断与执行票据（`.report-page__hero`）
- * 2. 中部单张连续备忘录底纸 + 右侧空间价位尺与客观读数（`.report-page__body`）
+ * 2. 中部连续四章备忘录 + 右侧空间价位尺与客观读数（`.report-page__body`）
  * 3. 底部全宽折叠溯源与审计抽屉（`.report-page__details`）
  */
 
 .report-page {
   display: grid;
   align-content: start;
-  gap: var(--space-16);
+  gap: var(--space-14);
   width: 100%;
   max-width: 1260px;
   min-width: 0;
@@ -38,7 +39,9 @@
 }
 
 .report-page .page-head {
-  padding-bottom: var(--space-12);
+  min-height: 0;
+  padding-bottom: var(--space-2);
+  border-bottom: 0;
 }
 
 .report-page__degraded {
@@ -52,16 +55,33 @@
   color: var(--warning-text);
 }
 
-/* 第一层：顶部双联决断与战术执行票据（紧凑对称排版，消除中部断层留白）。 */
+.report-page__sheet {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-page);
+  overflow: hidden;
+}
+
+/* 第一层与第二层共享唯一纵向中轴（右栏固定 416px），消除层间中缝错位。 */
 .report-page__hero {
   display: grid;
-  grid-template-columns: minmax(0, 1.12fr) minmax(380px, 0.88fr);
-  gap: var(--space-20);
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) 416px;
+  gap: 0;
   min-width: 0;
 }
 
-.report-page__hero--single {
+.report-page__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 416px;
+  gap: 0;
+  min-width: 0;
+  border-top: 1px solid var(--surface-border);
+}
+
+.report-page__hero--single,
+.report-page__body--single {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -69,11 +89,24 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-12);
+  padding: var(--space-18) var(--space-20);
+  min-width: 0;
+}
+
+.report-page__hero-bottom {
+  display: grid;
+  gap: var(--space-12);
+  margin-top: auto;
+  padding-top: var(--space-4);
   min-width: 0;
 }
 
 .report-page__hero-ticket {
+  display: grid;
   align-content: start;
+  gap: var(--space-10);
+  padding: var(--space-18) var(--space-20);
+  border-left: 1px solid var(--surface-border);
   min-width: 0;
 }
 
@@ -91,27 +124,42 @@
   color: var(--text);
 }
 
-/* 第二层：左栏连续四章备忘录 + 右侧空间价位尺与客观读数。 */
-.report-page__body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 380px;
-  gap: var(--space-20);
-  align-items: start;
-  min-width: 0;
-}
-
 .report-page__main {
   display: grid;
   align-content: start;
   gap: var(--space-20);
+  padding: var(--space-18) var(--space-20);
   min-width: 0;
 }
 
 .report-page__data {
-  display: grid;
-  gap: var(--space-14);
-  align-content: start;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-18) var(--space-20);
+  border-left: 1px solid var(--surface-border);
   min-width: 0;
+}
+
+.report-page__body--single .report-page__data {
+  border-left: 0;
+}
+
+.report-page__rail-section {
+  display: grid;
+  gap: var(--space-10);
+  min-width: 0;
+}
+
+.report-page__rail-section + .report-page__rail-section {
+  margin-top: var(--space-18);
+  padding-top: var(--space-18);
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.report-page__rail-section h4 {
+  @apply type-title-sm;
+  margin: 0;
+  color: var(--text);
 }
 
 @media (max-width: 1080px) {
@@ -119,22 +167,12 @@
   .report-page__body {
     grid-template-columns: minmax(0, 1fr);
   }
-}
 
-.report-page__rail-card {
-  display: grid;
-  gap: var(--space-8);
-  min-width: 0;
-  padding: var(--space-14);
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-card);
-  background: var(--surface-page);
-}
-
-.report-page__rail-card h4 {
-  @apply type-title-sm;
-  margin: 0;
-  color: var(--text);
+  .report-page__hero-ticket,
+  .report-page__data {
+    border-left: 0;
+    border-top: 1px solid var(--surface-border);
+  }
 }
 
 .report-page__rail-group {
@@ -246,16 +284,6 @@
   color: var(--text-3);
 }
 
-.report-page__card {
-  display: grid;
-  gap: var(--space-10);
-  min-width: 0;
-  padding: var(--space-16);
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-card);
-  background: var(--surface-page);
-}
-
 .report-page__gap {
   @apply type-body-md;
   margin: 0;
@@ -267,11 +295,6 @@
   margin: 0;
   color: var(--text-3);
   overflow-wrap: anywhere;
-}
-
-.report-page__details .report-page__note {
-  @apply type-body-xs;
-  color: var(--text-3);
 }
 
 /* 顶部决断卡内联的实盘核验底条。 */
@@ -302,66 +325,6 @@
 .report-outcome-block {
   display: grid;
   gap: var(--space-8);
-}
-
-/* 质量评估明细。 */
-.report-quality {
-  display: grid;
-  gap: var(--space-10);
-  padding: var(--space-12);
-  border: 1px solid var(--surface-border-faint);
-  border-radius: var(--radius-card);
-  background: var(--surface-page);
-}
-
-.report-quality__issues {
-  display: grid;
-  gap: var(--space-6);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.report-quality__issues li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-6);
-  padding: var(--space-6) var(--space-8);
-  border-radius: var(--radius-row);
-  background: var(--surface-subtle);
-  @apply type-body-xs;
-  color: var(--text-2);
-}
-
-.report-quality__severity {
-  @apply type-label-sm;
-  padding: 0 var(--space-6);
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-tool);
-  color: var(--text-3);
-}
-
-.report-quality__severity--error {
-  border-color: var(--destructive-border);
-  color: var(--destructive-text);
-}
-
-.report-quality__location {
-  @apply type-label-sm;
-  color: var(--text-3);
-  font-style: normal;
-}
-
-.report-rail__detail-head {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-12);
-}
-
-.report-rail__detail-head h4 {
-  @apply type-title-sm;
-  color: var(--text);
 }
 
 .report-rail__thesis {
@@ -432,9 +395,11 @@
   @apply type-body-md;
 }
 
-/* 单张连续四章备忘录底纸：章间仅用 1px 底噪分割线，消除多层盒套盒。 */
+/* 连续四章备忘录：章间以 1px 底噪分割线推进，外框统一归属 `.report-page__sheet`。 */
 .report-narrative {
+  display: grid;
   gap: var(--space-18);
+  min-width: 0;
 }
 
 .report-narrative__chapter {
@@ -445,7 +410,7 @@
 
 .report-narrative__chapter + .report-narrative__chapter {
   padding-top: var(--space-18);
-  border-top: 1px solid var(--surface-border);
+  border-top: 1px solid var(--surface-border-faint);
 }
 
 .report-narrative__chapter-head {
@@ -503,35 +468,6 @@
   border-top: 1px solid var(--surface-border-faint);
 }
 
-/* 第三层：底部全宽折叠审计抽屉。 */
-.report-page__details-body {
-  display: grid;
-  gap: var(--space-14);
-  margin-top: var(--space-12);
-}
-
-.report-page__details-body > * + * {
-  border-top: 1px solid var(--surface-border-faint);
-  padding-top: var(--space-14);
-}
-
-.report-input-provenance {
-  display: grid;
-  gap: var(--space-10);
-}
-
-.report-input-provenance h5 {
-  @apply type-label-sm;
-  margin: 0;
-  color: var(--text-3);
-}
-
-.report-input-provenance p {
-  @apply type-body-xs;
-  margin: 0;
-  color: var(--text-2);
-}
-
 @media print {
   body {
     overflow-y: visible;
@@ -551,12 +487,16 @@
   .report-page__hero,
   .report-page__body {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-16);
+  }
+
+  .report-page__hero-ticket,
+  .report-page__data {
+    border-left: 0;
+    border-top: 1px solid var(--surface-border);
   }
 
   .report-narrative__chapter,
-  .report-page__rail-card,
-  .report-page__card {
+  .report-page__rail-section {
     break-inside: avoid;
   }
 }

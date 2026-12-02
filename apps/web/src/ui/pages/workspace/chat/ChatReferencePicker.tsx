@@ -13,7 +13,7 @@ import { TextInput } from "@/ui/primitives/text-input/TextInput";
 
 import type { ReportRecordResponse } from "../report-client";
 import { reportRowConclusionLabel, reportRowPlanLabel } from "../report-row-meta";
-import type { ChatReferenceCandidate } from "./chat-client";
+import type { ChatReferenceCandidate } from "./chat-types";
 
 export function ChatReferencePicker({
   isOpen,

@@ -16,11 +16,9 @@ import pytest
 
 from prophex_gateway.config import AppSettings
 from prophex_gateway.models.settings import SettingsUpdateRequest
+from prophex_gateway.services.infra.chat_migrations import _apply_chat_untitled_titles
 from prophex_gateway.services.infra.storage import SQLiteStorage
-from prophex_gateway.services.infra.storage_schema import (
-    GATEWAY_MIGRATIONS,
-    _apply_chat_untitled_titles,
-)
+from prophex_gateway.services.infra.storage_schema import GATEWAY_MIGRATIONS
 from prophex_gateway.services.settings.settings_service import SettingsService
 
 

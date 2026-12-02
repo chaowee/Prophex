@@ -6,7 +6,7 @@ import type { useWorkspaceController } from "./useWorkspaceController";
  * 把分析操作台要的 props 从控制器那几组状态里挑出来。
  */
 export function analysisPanelProps(input: {
-  groups: Pick<ReturnType<typeof useWorkspaceController>, "analysis" | "market" | "reports" | "task" | "ui">;
+  groups: Pick<ReturnType<typeof useWorkspaceController>, "analysis" | "reports" | "task" | "ui">;
   selectedSymbolId: string;
   /** 任务/行情就绪态的唯一出口，由 `useSymbolReadiness` 合并。 */
   readiness: SymbolReadiness;

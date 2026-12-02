@@ -106,12 +106,12 @@ test("frontend write clients consume generated request and workflow contracts wi
 });
 
 // 写死色预算的唯一落点在 `apps/web/scripts/check-style-usage.mjs`，这里钉的是"改动必须可见"。
-// 上限贴住实测存量（现测 0 / 2）：留着余量会让「新增写死色即失败」名不副实。
+// 上限贴住实测存量（现测 0 / 1）：留着余量会让「新增写死色即失败」名不副实。
 // 两个数都是逐面烘焙（把写死值换成令牌）后的实测值——**下调是有意识的动作**，
-// 再要一个写死色就必须先有意上调这里。（ts 预算贴住 2：`drawing-style` 的默认绘制色
-// 与 rgba 模板；图表文字/方案框/画布标签等其余写死色已收进 `color.chart`。）
+// 再要一个写死色就必须先有意上调这里。（ts 预算贴住 1：`drawing-style` 的 rgba 模板；
+// 默认绘制色、图表文字、方案框、画布标签等其余色值均收进 `color.chart`。）
 // 计数按"声明"算且只看 background|border(-color)|color|box-shadow —— 令牌定义不入库。
-const EXPECTED_COLOR_BUDGETS = { css: 0, ts: 2 };
+const EXPECTED_COLOR_BUDGETS = { css: 0, ts: 1 };
 // .py 的 750 按 ruff format 实测校准（其重排是机械换行，同样的逻辑内容长约 20%）。
 // 放宽必须是有意识的动作——改这里才能改它。
 const EXPECTED_LINE_BUDGETS = { py: 750, ts: 500, tsx: 500, css: 600, mjs: 500 };

@@ -35,6 +35,7 @@ export type ReportStatus = "completed" | "partial" | "cancelled";
 export type ReportOutcomeStatus =
   | "not_applicable"
   | "no_post_data"
+  | "data_gap"
   | "awaiting_entry"
   | "entered_open"
   | "tp1_hit"
@@ -134,7 +135,7 @@ export type WindowGapReason = "pending_fill" | "beyond_upstream" | "outside_auto
 export type PriceAlertSourceKind = "canvas_asset" | "report_plan" | "manual";
 export type PriceAlertTriggerMode = "touch" | "close";
 export type PriceAlertCondition = "cross_any" | "cross_up" | "cross_down" | "enter_zone";
-export type PriceAlertStatus = "armed" | "triggered" | "triggered_offline" | "paused";
+export type PriceAlertStatus = "armed" | "triggered" | "triggered_offline";
 export type RecognitionCategory = "trend_channel" | "sr_fib" | "classic_pattern" | "signal_divergence";
 export type RecognitionScale = "standard" | "macro";
 export type RecognitionDirection = "bullish" | "bearish" | "neutral";

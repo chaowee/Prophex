@@ -110,11 +110,11 @@ def test_a_denied_delete_is_retried_once_after_the_same_repair(
     calls = {"unlink": 0, "repair": 0}
     real_unlink = os.unlink
 
-    def flaky_unlink(path: object, *args: object, **kwargs: object) -> None:
+    def flaky_unlink(path: str | os.PathLike[str], *args: object, **kwargs: object) -> None:
         calls["unlink"] += 1
         if calls["unlink"] == 1:
             raise PermissionError(5, "拒绝访问。")
-        real_unlink(path)  # type: ignore[arg-type]
+        real_unlink(path)
 
     def repair(_path: Path) -> bool:
         calls["repair"] += 1

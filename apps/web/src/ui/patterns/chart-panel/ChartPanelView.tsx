@@ -190,6 +190,7 @@ export function ChartPanelView(props: ChartPanelViewProps) {
         {alertsOpen ? (
           <ChartAlertPopover
             assets={props.assets}
+            monitoringDegraded={props.gapSourceUnavailable || props.streamConnected === false}
             onDismiss={closeAlertPopover}
             onLocateAsset={props.onLocateAsset}
             symbol={props.symbol}

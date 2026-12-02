@@ -90,8 +90,10 @@ def truncate_to_cap(items: list[_Truncatable], cap: int, label: str) -> list[_Tr
 
 
 def normalize_persona(value: object, degraded_reasons: list[str]) -> PersonaType:
-    if isinstance(value, str) and value in ALL_PERSONAS:
-        return cast(PersonaType, value)
+    if isinstance(value, str):
+        for candidate in ALL_PERSONAS:
+            if value == candidate:
+                return candidate
     degraded_reasons.append("invalid_persona")
     return "Technical"
 

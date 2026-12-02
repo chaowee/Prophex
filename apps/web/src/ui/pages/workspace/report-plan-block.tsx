@@ -103,7 +103,6 @@ export function SelectedPlanBlock({
 }: {
   plans: ReportExecutionPlans;
   levels: Record<string, string | null> | null | undefined;
-  hasPosition?: boolean;
   position?: ReportPositionResult | null;
   livePrice?: string | null;
   livePriceAt?: string | null;

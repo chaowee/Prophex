@@ -145,9 +145,9 @@ test("no pending-work markers, debugger residue, empty except, or silent catch i
 
 // 绕过门禁的逃生口：只许减少，不许增加。
 const ESCAPE_BUDGETS = [
-  { name: "type-ignore", pattern: /# type: ignore|@ts-ignore|@ts-expect-error/g, budget: 29 },
+  { name: "type-ignore", pattern: /# type: ignore|@ts-ignore|@ts-expect-error/g, budget: 0 },
   { name: "eslint-disable", pattern: /eslint-disable/g, budget: 2 },
-  { name: "noqa", pattern: /# noqa/g, budget: 15 },
+  { name: "noqa", pattern: /# noqa/g, budget: 0 },
 ];
 
 test("escape hatches only shrink", () => {

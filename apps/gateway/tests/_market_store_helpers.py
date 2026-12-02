@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from prophex_gateway.services.market.market_service import MarketService
 from prophex_gateway.services.market_store.store import TIMEFRAME_MS, MarketDataStore
 from prophex_gateway.services.market_store.time_utils import epoch_ms_to_iso
 
@@ -55,8 +56,7 @@ def _write(store: MarketDataStore, symbol: str, ts_ms_list: list[int]) -> None:
     )
 
 
-def stub_fresh_tickers(service: object) -> None:
+def stub_fresh_tickers(service: MarketService) -> None:
     """把「流新鲜」摆成健康态。**两个名字都要摆**。"""
-    symbol_service = service._symbol_service  # type: ignore[attr-defined]
-    symbol_service.stream_ticker_is_fresh = lambda *_: True
-    symbol_service.any_stream_ticker_is_fresh = lambda *_: True
+    service._symbol_service.__dict__["stream_ticker_is_fresh"] = lambda *_: True
+    service._symbol_service.__dict__["any_stream_ticker_is_fresh"] = lambda *_: True

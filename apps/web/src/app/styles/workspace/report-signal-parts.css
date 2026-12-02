@@ -1,53 +1,26 @@
-/* --- 报告：信号事件流（分组聚合 + 可展开） --- */
+/* --- 报告：信号事件流（去盒化发丝线分组折叠 + 四轨对齐读数） --- */
 
-.report-rail__signals {
+.report-rail__signal-groups {
   display: grid;
-  gap: var(--space-8);
-  padding-top: var(--space-10);
-  border-top: 1px solid var(--surface-border);
+  min-width: 0;
 }
 
-.report-rail__signals-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-10);
-}
-
-.report-rail__signals-head h5,
-.report-rail__persona-views-head h5 {
-  @apply type-title-sm;
-  margin: 0;
-  color: var(--text);
-}
-
-.report-rail__signals-count,
-.report-rail__persona-views-count {
-  @apply type-label-sm;
-  color: var(--text-3);
-}
-
-/* 信号分组与角色卡都住在明细那张卡里：卡内细线走底噪档，外框才用标准档。 */
 .report-rail__signal-group {
-  border: 1px solid var(--surface-border-faint);
-  border-radius: var(--radius-card);
-  background: var(--surface-page);
-  overflow: hidden;
+  border-top: 1px solid var(--surface-border-faint);
+  min-width: 0;
 }
 
 .report-rail__signal-group summary {
   display: flex;
   align-items: center;
   gap: var(--space-8);
-  padding: var(--space-8) var(--space-10);
+  padding: var(--space-8) 0;
   cursor: pointer;
   @apply type-title-sm;
   color: var(--text-2);
 }
 
-/* 展开指示符：`display: flex` 的 <summary> 不渲染原生三角（原生标记只长在 list-item 上），
-   于是分组看着像普通标题、收起后也看不出还能展开。指示符随 [open] 旋转给出状态。
-   报告页的角色卡是同一个配方。 */
+/* 展开指示符：`display: flex` 的 <summary> 不渲染原生三角，指示符随 [open] 旋转给出状态。 */
 .report-rail__signal-chevron,
 .report-rail__persona-chevron {
   flex: 0 0 auto;
@@ -73,16 +46,14 @@
 
 .report-rail__signal-list {
   display: grid;
-  /* 行与行之间（10）比行内两行之间（4）宽：16 条两行读数并排时，靠这个差才看得出"哪两行是一行"。 */
+  /* 行与行之间（10）比行内两行之间（4）宽：多条两行读数并排时，靠这个差看清行边界。 */
   gap: var(--space-10);
   margin: 0;
-  padding: var(--space-6) var(--space-12) var(--space-12);
+  padding: var(--space-2) 0 var(--space-12) var(--space-20);
   list-style: none;
 }
 
-/* 值跟着强度排；四轨宽度定死：`auto` 轨道会被默认的 `justify-content: stretch`
-   平分剩余空间——实测四轨被撑成 365/390/293/346px，名称与读数隔着几百像素。
-   前三轨定宽让所有行纵向对齐，末轨取内容宽（左缘对齐后自然成一列）。 */
+/* 值跟着强度排；四轨宽度定死，前三轨定宽让所有行纵向对齐，末轨取内容宽。 */
 .report-rail__signal-row {
   display: grid;
   grid-template-columns: 12em 48px 3em max-content;
@@ -94,32 +65,6 @@
 
 .report-rail__signal-name {
   color: var(--text-3);
-}
-
-.report-rail__signal-badge {
-  @apply type-label-sm;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  min-height: 18px;
-  padding: 0 var(--space-6);
-  border-radius: var(--radius-tag);
-  color: var(--text-3);
-  background: var(--surface-panel);
-  border: 1px solid var(--surface-border-strong);
-}
-
-.report-rail__signal-badge--bullish {
-  color: var(--success-text);
-  background: var(--success-subtle);
-  border-color: var(--success-border);
-}
-
-.report-rail__signal-badge--bearish {
-  color: var(--destructive-text);
-  background: var(--destructive-subtle);
-  border-color: var(--destructive-border);
 }
 
 /* 技术读数：去背景框的精密语义方向字 + 居中底缘比例强度尺，对齐单族黑白灰骨架。 */
@@ -196,35 +141,37 @@
   color: var(--text-3);
 }
 
-/* --- 报告：角色分歧视图 --- */
+/* --- 报告：各方观点（去盒化发丝线折叠 + 无底框圆点印章） --- */
 
-.report-rail__persona-views {
+.report-rail__persona-notes {
   display: grid;
-  gap: var(--space-8);
-  padding-top: var(--space-10);
-  border-top: 1px solid var(--surface-border);
+  gap: var(--space-4);
 }
 
-.report-rail__persona-views-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-10);
+.report-rail__persona-list {
+  display: grid;
+  min-width: 0;
 }
 
 .report-rail__persona-card {
-  display: grid;
-  gap: var(--space-10);
-  padding: var(--space-12);
-  border: 1px solid var(--surface-border-faint);
-  border-radius: var(--radius-card);
-  background: var(--surface-page);
+  border-top: 1px solid var(--surface-border-faint);
+  min-width: 0;
+}
+
+.report-rail__persona-card[open] {
+  padding-bottom: var(--space-12);
+}
+
+.report-rail__persona-card > :not(summary) {
+  margin-top: var(--space-8);
+  padding-left: var(--space-20);
 }
 
 .report-rail__persona-card-head {
   display: flex;
   align-items: center;
   gap: var(--space-8);
+  padding: var(--space-8) 0;
   cursor: pointer;
 }
 
@@ -237,7 +184,7 @@
 .report-rail__persona-confidence {
   margin-left: auto;
   font-style: normal;
-  @apply type-body-xs;
+  @apply type-data-xs;
   color: var(--text-3);
 }
 

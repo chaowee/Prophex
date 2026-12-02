@@ -1,4 +1,4 @@
-import type { MarketDataSource, StatusCode } from "@/generated/gateway-contracts";
+import type { MarketDataSource, MarketLevelKind, StatusCode } from "@/generated/gateway-contracts";
 import { formatErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { actionableMarketBlockFact } from "@/ui/lib/market-diagnostics";
 import { MARKET_UNAVAILABLE_NOTICE } from "@/ui/lib/market-notices";
@@ -10,6 +10,13 @@ export const MARKET_DATA_SOURCE_LABELS: Record<MarketDataSource, string> = {
   live: "实时",
   cached: "本地快照",
   unavailable: "不可用",
+};
+
+/** 客观技术事实面板的筹码位显示名。 */
+export const MARKET_LEVEL_LABELS: Record<MarketLevelKind, string> = {
+  poc: "POC",
+  vah: "价值区上沿",
+  val: "价值区下沿",
 };
 
 /** 报告列表读取失败的标题：右栏空态与历史引用弹窗共用一份。 */

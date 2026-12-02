@@ -40,3 +40,5 @@ jobs:
         run: pnpm runtime:prepare
       - name: Run quality gates
         run: pnpm check
+      - name: Run settings test suite
+        run: pnpm --filter web test:settings

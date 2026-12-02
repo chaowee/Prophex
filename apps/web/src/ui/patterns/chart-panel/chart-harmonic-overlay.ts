@@ -1,7 +1,7 @@
 import { registerOverlay } from "klinecharts";
 
 import { currentUiLanguage, joinList, translate } from "@/ui/lib/i18n/ui-language";
-import type { OutputLanguage } from "@/generated/gateway-contracts";
+import type { HarmonicRatioKey, OutputLanguage } from "@/generated/gateway-contracts";
 import { TOOL_META } from "./chart-tool-meta";
 import {
   figureStyles,
@@ -39,7 +39,7 @@ const HARMONIC_LETTERS = ["X", "A", "B", "C", "D"] as const;
 
 /** 五组腿长比值标签（含 Cypher 族专用的 `CD/XC`）：`leg` 是坐标对下标。 */
 const LEG_RATIO_LABELS: ReadonlyArray<{
-  key: "ab_xa" | "bc_ab" | "cd_bc" | "ad_xa" | "cd_xc";
+  key: HarmonicRatioKey;
   text: string;
   leg: readonly [number, number];
   dy?: number;

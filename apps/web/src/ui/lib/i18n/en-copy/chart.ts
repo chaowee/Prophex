@@ -22,10 +22,9 @@ export const EN_COPY_CHART: Record<string, string> = {
   副图: "Sub-pane",
   已启用指标: "Enabled indicators",
   "参数不能为空，已恢复原值。": "Parameter cannot be empty; the original value was restored.",
-  // --- chart-level-marks ---
+  // --- workspace-labels ---
   价值区上沿: "Value area high",
   价值区下沿: "Value area low",
-  价值区已迁移: "Value area has moved",
   // --- chart-object-context-menu ---
   图层操作菜单: "Layer actions menu",
   关闭图层菜单: "Close the layer menu",
@@ -409,7 +408,12 @@ export const EN_COPY_CHART: Record<string, string> = {
   "暂无触价提醒。可在上方输入价位，或在水平线、矩形、锚定 VWAP 上点铃铛设防。":
     "No price alerts yet. Enter a level above or click the bell on a horizontal line, rectangle, or Anchored VWAP.",
   监控中: "Armed",
+  待行情恢复: "Awaiting live feed",
   离线已越界: "Crossed offline",
+  "实时行情未就绪，已设防提醒将在行情恢复后自动补查。":
+    "Live market feed is unavailable; armed alerts are checked automatically once it recovers.",
+  "提醒操作失败，请稍后重试。": "Alert action failed; try again shortly.",
+  触价提醒: "Price alert",
   "{timeframe} 收盘": "{timeframe} close",
   "触发价 {price}": "hit {price}",
   标记提醒已读: "Mark alert read",

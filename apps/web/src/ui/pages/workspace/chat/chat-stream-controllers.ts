@@ -6,7 +6,7 @@
 import { useCallback, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 
 import { gatewayErrorFact, GatewayRequestError, type ErrorFact } from "@/ui/lib/gateway-client";
-import type { ChatSseLine } from "./chat-client";
+import type { ChatSseLine } from "./chat-types";
 import type { ChatContextUsage } from "./chat-context-types";
 import { applySseLine, emptyDraft, type ChatStreamStatus, type ChatStreamingDraft } from "./chat-stream";
 

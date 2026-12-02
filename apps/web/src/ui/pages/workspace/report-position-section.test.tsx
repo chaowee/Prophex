@@ -32,7 +32,6 @@ describe("ReportPositionSection", () => {
   it("renders capital, risk cap and suggested size when position sizing is actionable", () => {
     render(
       <ReportDataRail
-        hasPosition
         issues={[]}
         levels={null}
         plans={null}
@@ -53,7 +52,6 @@ describe("ReportPositionSection", () => {
   it("explains why sizing is watch-only instead of printing placeholder zeros", () => {
     render(
       <ReportDataRail
-        hasPosition
         issues={[]}
         levels={null}
         plans={null}

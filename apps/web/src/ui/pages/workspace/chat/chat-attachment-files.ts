@@ -1,14 +1,12 @@
-/** 图片选择的前置校验。服务端仍按魔数/尺寸复核；这里只挡能立刻说清的错误。 */
+/** 图片选择的前置校验与附件预算常量（与网关 `services/chat/attachments.py` 同值；服务端仍是权威）。 */
 
 import { currentUiLanguage, translate } from "@/ui/lib/i18n/ui-language";
 import type { OutputLanguage } from "@/generated/gateway-contracts";
 
-import {
-  CHAT_ATTACHMENT_MIME_TYPES,
-  MAX_CHAT_ATTACHMENTS,
-  MAX_CHAT_ATTACHMENT_BYTES,
-  MAX_CHAT_ATTACHMENTS_TOTAL_BYTES,
-} from "./chat-client";
+export const MAX_CHAT_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+export const MAX_CHAT_ATTACHMENTS = 4;
+export const MAX_CHAT_ATTACHMENTS_TOTAL_BYTES = 20 * 1024 * 1024;
+export const CHAT_ATTACHMENT_MIME_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 
 const MIME_LABEL = "PNG、JPEG、WebP";
 

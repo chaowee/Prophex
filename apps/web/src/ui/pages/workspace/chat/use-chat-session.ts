@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { ChatAttachmentUploadError } from "./chat-attachment-client";
-import type { ChatAttachment, ChatSession, ChatTurnContext } from "./chat-client";
+import type { ChatAttachment, ChatSession, ChatTurnContext } from "./chat-types";
 import { createChatSessionActions } from "./chat-session-actions";
 import { useChatMessages } from "./use-chat-messages";
 import { useChatSessionList } from "./use-chat-session-list";

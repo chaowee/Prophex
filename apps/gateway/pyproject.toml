@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "prophex-gateway"
-version = "0.1.0"
+version = "0.2.0"
 description = "Prophex Python Gateway：本地优先主观交易工作站的唯一业务运行时（FastAPI + SQLite）"
 readme = "README.md"
 requires-python = ">=3.12"

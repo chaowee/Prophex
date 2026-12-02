@@ -163,7 +163,7 @@ def test_runtime_resolves_chat_indicators_across_school_presets_custom_and_naked
     client: TestClient, auth_headers: dict[str, str]
 ) -> None:
     runtime = cast(GatewayRuntime, cast(FastAPI, client.app).state.runtime)
-    mode_default, specs_default = runtime._resolve_chat_indicators()  # noqa: SLF001
+    mode_default, specs_default = runtime._resolve_chat_indicators()
     assert mode_default == "preset"
     assert specs_default == list(PRESET_INDICATOR_SPECS)
 
@@ -173,7 +173,7 @@ def test_runtime_resolves_chat_indicators_across_school_presets_custom_and_naked
         json={"payload": "range_reversion"},
     )
     assert resp_preset.status_code == 200
-    mode_preset, specs_preset = runtime._resolve_chat_indicators()  # noqa: SLF001
+    mode_preset, specs_preset = runtime._resolve_chat_indicators()
     assert mode_preset == "preset"
     assert specs_preset == list(PRESET_SPECS_BY_ID["range_reversion"])
 
@@ -194,7 +194,7 @@ def test_runtime_resolves_chat_indicators_across_school_presets_custom_and_naked
         },
     )
     assert resp_custom.status_code == 200
-    mode_custom, specs_custom = runtime._resolve_chat_indicators()  # noqa: SLF001
+    mode_custom, specs_custom = runtime._resolve_chat_indicators()
     assert mode_custom == "custom"
     assert specs_custom == [
         IndicatorSpec(type="kc", params=[20, 1.5]),
@@ -207,7 +207,7 @@ def test_runtime_resolves_chat_indicators_across_school_presets_custom_and_naked
         headers=auth_headers,
         json={"payload": []},
     )
-    mode_naked, specs_naked = runtime._resolve_chat_indicators()  # noqa: SLF001
+    mode_naked, specs_naked = runtime._resolve_chat_indicators()
     assert mode_naked == "custom"
     assert specs_naked == []
 

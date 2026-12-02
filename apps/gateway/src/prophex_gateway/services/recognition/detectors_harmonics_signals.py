@@ -270,7 +270,7 @@ def _detect_harmonics(
                     )
                     items.append(
                         CandidateItem(
-                            item_id=stable_item_id(f"harmonic_prz_{fam}", direction, anchors),
+                            item_id=stable_item_id(f"harmonic_prz_{fam}", direction, anchors[:4]),
                             category="classic_pattern",
                             family="harmonic",
                             direction=direction,

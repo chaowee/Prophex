@@ -189,6 +189,9 @@ def test_alerts_api_crud_rearm_and_acknowledge(
     assert ack_res.status_code == 200
     assert ack_res.json()["data"]["acknowledged"] is True
 
+    bad_ack_all = client.post("/api/v1/alerts/acknowledge-all?symbol=bad!sym", headers=auth_headers)
+    assert bad_ack_all.status_code == 422
+
     rearm_res = client.post(f"/api/v1/alerts/{alert_id}/rearm", headers=auth_headers)
     assert rearm_res.status_code == 200
     assert rearm_res.json()["data"]["status"] == "armed"
@@ -196,3 +199,117 @@ def test_alerts_api_crud_rearm_and_acknowledge(
     del_res = client.delete(f"/api/v1/alerts/{alert_id}", headers=auth_headers)
     assert del_res.status_code == 200
     assert del_res.json()["data"] is True
+
+
+def test_report_delete_clears_armed_cache_and_avwap_sync_respects_alert_timeframe(
+    tmp_path: Path,
+) -> None:
+    from prophex_gateway.models.alerts import MAX_ALERTS_TOTAL
+    from prophex_gateway.models.reports import AnalysisReport, ReportSummary
+    from prophex_gateway.services.report.report_service import ReportService
+
+    storage = SQLiteStorage(tmp_path / "prophex.db")
+    storage.initialize()
+    try:
+        assets = ChartAssetService(storage)
+        vwap_by_tf = {"1h": "101.2", "4h": "108.5"}
+        fired: list[PriceAlertResponse] = []
+        alerts = AlertService(
+            storage,
+            live_price_reader=lambda _s: None,
+            anchored_vwap_reader=lambda _aid, tf: vwap_by_tf.get(tf),
+            on_alert_triggered=fired.append,
+        )
+        reports = ReportService(storage, on_deleted=alerts.on_report_deleted)
+        assets.set_lifecycle_callbacks(
+            on_updated=alerts.sync_asset_updated,
+            on_deleted=alerts.delete_by_asset,
+        )
+
+        # 1. 报告删除后同步失效 _armed_cache 与后台流订阅集合
+        rpt = AnalysisReport(
+            report_id="rpt_del_1",
+            task_id="tsk_del_1",
+            symbol="SOLUSDT",
+            status="completed",
+            summary=ReportSummary(direction="long", confidence="70%", thesis="test"),
+        )
+        reports.save(rpt)
+        alerts.create_alert(
+            PriceAlertCreateRequest(
+                symbol="SOLUSDT",
+                timeframe="1h",
+                source_kind="report_plan",
+                report_id="rpt_del_1",
+                target_role="entry",
+                label="报告入场",
+                price_low="150",
+            )
+        )
+        assert alerts.internal_streams()[0] == frozenset({"SOLUSDT"})
+        reports.delete("rpt_del_1")
+        assert alerts.internal_streams() == (frozenset(), frozenset())
+
+        # 2. 全周期可见 anchored_vwap 图层拖动后按各自提醒的 timeframe 更新阈值
+        ts = datetime(2026, 8, 1, tzinfo=UTC)
+        avwap_asset = assets.create_asset(
+            ChartAssetCreateRequest(
+                symbol="BTCUSDT",
+                kind="anchored_vwap",
+                anchors=[ChartAnchor(time=ts, price="99")],
+            )
+        )
+        a_4h = alerts.create_alert(
+            PriceAlertCreateRequest(
+                symbol="BTCUSDT",
+                timeframe="4h",
+                source_kind="canvas_asset",
+                asset_id=avwap_asset.asset_id,
+                target_role="anchored_vwap",
+                label="4h AVWAP",
+                condition="cross_up",
+                price_low="100",
+            )
+        )
+        assets.update_asset(
+            avwap_asset.asset_id,
+            ChartAssetUpdateRequest(
+                kind="anchored_vwap",
+                anchors=[ChartAnchor(time=ts, price="98")],
+                version=avwap_asset.version,
+            ),
+        )
+        refreshed = [a for a in alerts.list_alerts(symbol="BTCUSDT") if a.alert_id == a_4h.alert_id]
+        assert refreshed[0].price_low == "108.5"
+
+        # 3. 离线创建（last_seen_price=None）后首拍恰好触及 cross_up 边界时不漏记
+        alerts.handle_stream_event({"type": "ticker", "symbol": "BTCUSDT", "price": "108.5"})
+        assert any(item.alert_id == a_4h.alert_id and item.status == "triggered" for item in fired)
+
+        # 4. 达到 MAX_ALERTS_TOTAL 上限时，幂等覆盖已有图层提醒不得误报上限错误
+        for idx in range(MAX_ALERTS_TOTAL - len(alerts.list_alerts())):
+            alerts.create_alert(
+                PriceAlertCreateRequest(
+                    symbol="ETHUSDT",
+                    timeframe="1h",
+                    source_kind="manual",
+                    label=f"fill-{idx}",
+                    price_low=str(2000 + idx),
+                )
+            )
+        upserted = alerts.create_alert(
+            PriceAlertCreateRequest(
+                symbol="BTCUSDT",
+                timeframe="4h",
+                source_kind="canvas_asset",
+                asset_id=avwap_asset.asset_id,
+                target_role="anchored_vwap",
+                label="4h AVWAP 重设防",
+                condition="cross_up",
+                price_low="109",
+            )
+        )
+        assert upserted.alert_id == a_4h.alert_id
+        assert upserted.status == "armed"
+    finally:
+        storage.close()

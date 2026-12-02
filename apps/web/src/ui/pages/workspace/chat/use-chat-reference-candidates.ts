@@ -7,7 +7,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
-import { listChatReferenceCandidates, type ChatReferenceCandidate } from "./chat-client";
+import { listChatReferenceCandidates } from "./chat-client";
+import type { ChatReferenceCandidate } from "./chat-types";
 
 export function useChatReferenceCandidates({ isVisible, pickerOpen }: { isVisible: boolean; pickerOpen: boolean }) {
   const [candidates, setCandidates] = useState<ChatReferenceCandidate[]>([]);

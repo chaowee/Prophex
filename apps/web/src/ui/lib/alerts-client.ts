@@ -60,7 +60,7 @@ function subscribeAlerts(listener: Listener): () => void {
   return () => listeners.delete(listener);
 }
 
-export function getPriceAlertsSnapshot(): readonly PriceAlertItem[] {
+function getPriceAlertsSnapshot(): readonly PriceAlertItem[] {
   return alertsSnapshot;
 }
 
@@ -83,6 +83,25 @@ export function upsertPriceAlertInStore(item: PriceAlertItem): void {
 
 export function removePriceAlertFromStore(alertId: string): void {
   const next = alertsSnapshot.filter((entry) => entry.alert_id !== alertId);
+  if (next.length !== alertsSnapshot.length) {
+    alertsSnapshot = next;
+    emitAlertsChange();
+  }
+}
+
+export function removeAlertsByAssetIdsInStore(assetIds: Iterable<string>): void {
+  const idSet = new Set(assetIds);
+  if (idSet.size === 0) return;
+  const next = alertsSnapshot.filter((entry) => !entry.asset_id || !idSet.has(entry.asset_id));
+  if (next.length !== alertsSnapshot.length) {
+    alertsSnapshot = next;
+    emitAlertsChange();
+  }
+}
+
+export function removeAlertsByReportIdInStore(reportId: string): void {
+  if (!reportId) return;
+  const next = alertsSnapshot.filter((entry) => entry.report_id !== reportId);
   if (next.length !== alertsSnapshot.length) {
     alertsSnapshot = next;
     emitAlertsChange();

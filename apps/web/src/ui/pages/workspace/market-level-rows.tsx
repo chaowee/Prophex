@@ -1,6 +1,6 @@
 import { useT } from "@/ui/lib/i18n/ui-language";
-import { MARKET_LEVEL_LABELS } from "@/ui/patterns/chart-panel/chart-level-marks";
 import type { MarketLevel } from "@/ui/patterns/chart-panel/chart-types";
+import { MARKET_LEVEL_LABELS } from "./workspace-labels";
 
 /**
  * 技术输入「客观背景」的只读读数：一行一个 POC/VAH/VAL。

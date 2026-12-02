@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import type { ChartAssetKind } from "@/generated/gateway-contracts";
 import type { ChartAsset, ChartAssetAnchor, ChartAssetDraft, ChartToolPreference } from "@/ui/patterns/chart-panel";
 import { sameAnchors, toChartAssetDraft } from "@/ui/patterns/chart-panel/chart-panel-runtime";
+import { loadPriceAlerts, removeAlertsByAssetIdsInStore } from "@/ui/lib/alerts-client";
 import type { ErrorFact } from "@/ui/lib/gateway-client";
+import { logger } from "@/ui/lib/logger";
 import { createChartAsset, deleteChartAsset, loadChartAssets } from "./chart-objects-client";
 import { loadChartPreferences, saveChartPreference } from "./chart-workspace-client";
 import {
@@ -178,6 +180,7 @@ export function useChartAssets(symbol: string) {
         assetIds: [object.asset_id],
         undo: () => {
           remove();
+          removeAlertsByAssetIdsInStore([object.asset_id]);
           enqueueSave(
             session,
             () => deleteChartAsset(object.asset_id),
@@ -347,10 +350,12 @@ export function useChartAssets(symbol: string) {
       const applyDelete = () => {
         setObjects((current) => current.filter((item) => !deleteSet.has(item.asset_id)));
         clearAssetStates([...deleteSet]);
+        removeAlertsByAssetIdsInStore(deleteSet);
         previous.forEach((object) => {
           const removeOne = () => {
             setObjects((current) => current.filter((item) => item.asset_id !== object.asset_id));
             clearAssetStates([object.asset_id]);
+            removeAlertsByAssetIdsInStore([object.asset_id]);
           };
           enqueueSave(
             session,
@@ -362,6 +367,9 @@ export function useChartAssets(symbol: string) {
               setObjects((current) =>
                 current.some((item) => item.asset_id === object.asset_id) ? current : [...current, object],
               );
+              void loadPriceAlerts().catch((error: unknown) => {
+                logger.debug("refresh alerts after delete rollback skipped", { error: String(error) });
+              });
             },
             undefined,
             true,

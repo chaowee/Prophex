@@ -11,7 +11,7 @@ vi.mock("./chat-client", () => ({
 
 import { GatewayRequestError } from "@/ui/lib/gateway-client";
 
-import type { ChatSession } from "./chat-client";
+import type { ChatSession } from "./chat-types";
 import { useChatTabRestore } from "./use-chat-tab-restore";
 
 const SESSION: ChatSession = {

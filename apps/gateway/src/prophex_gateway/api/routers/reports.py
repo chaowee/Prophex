@@ -39,7 +39,8 @@ def list_reports(
     symbol: str | None = Query(default=None),
     runtime: GatewayRuntime = Depends(get_runtime),
 ) -> ListEnvelope[ReportListItem]:
-    items, total = runtime.report_service.list(limit=limit, offset=offset, symbol=symbol)
+    normalized_symbol = symbol.strip().upper() if symbol and symbol.strip() else None
+    items, total = runtime.report_service.list(limit=limit, offset=offset, symbol=normalized_symbol)
     return ListEnvelope(items=items, total=total)
 
 

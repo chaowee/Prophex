@@ -85,7 +85,7 @@ export function ReportNarrative({
   if (chapters.length === 0) return null;
 
   return (
-    <div className="report-narrative report-page__card" data-testid="report-narrative">
+    <div className="report-narrative" data-testid="report-narrative">
       {chapters.map((chapter) => (
         <section key={chapter.id} className="report-narrative__chapter" aria-label={chapter.title}>
           <div className="report-narrative__chapter-head">

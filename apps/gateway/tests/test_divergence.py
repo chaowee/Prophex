@@ -21,6 +21,7 @@ from _golden_candles import golden_candles
 from prophex_gateway.models.prompting import PromptBuildRequest
 from prophex_gateway.models.tasks import TaskCreateRequest, WorkflowConfig
 from prophex_gateway.models.technical import (
+    DivergenceKind,
     DivergenceReading,
     MarketSnapshotCandle,
 )
@@ -344,7 +345,7 @@ def test_compute_fills_the_field_and_the_appendix_carries_it() -> None:
         deterministic_analysis=_deterministic(),
         derivatives_context=_derivatives(),
     )
-    block = PromptBuilderService()._build_technical_appendix(request)  # noqa: SLF001
+    block = PromptBuilderService()._build_technical_appendix(request)
 
     assert block.divergence_readings == [
         item.model_dump(mode="json") for item in facts.divergence_readings
@@ -355,10 +356,10 @@ def test_compute_fills_the_field_and_the_appendix_carries_it() -> None:
 
 
 def _reading(
-    kind: str = "bearish_regular", *, bars_since_right: int = 1, right_index: int = 10
+    kind: DivergenceKind = "bearish_regular", *, bars_since_right: int = 1, right_index: int = 10
 ) -> DivergenceReading:
     return DivergenceReading(
-        kind=kind,  # type: ignore[arg-type]
+        kind=kind,
         indicator="rsi",
         pairing_mode="adjacent",
         swing_window=SWING_WINDOW,

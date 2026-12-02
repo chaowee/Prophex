@@ -7,7 +7,8 @@
 import { tWarn } from "@/ui/lib/i18n/ui-language";
 import { getGatewayOrigin } from "@/ui/lib/runtime-config";
 
-import { localTokenHeaders, type ChatAttachment } from "./chat-client";
+import { localTokenHeaders } from "./chat-client";
+import type { ChatAttachment } from "./chat-types";
 
 async function errorMessage(response: Response, fallback: string): Promise<string> {
   const body: unknown = await response.json().catch(() => ({}));

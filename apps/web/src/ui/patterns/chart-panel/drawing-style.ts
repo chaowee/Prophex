@@ -13,7 +13,7 @@ const DEFAULT_LINE_SIZE = 1;
 const DEFAULT_TEXT_SIZE = 14;
 
 /** 图层没有颜色时渲染器真正用的那个色——编辑器要用同一份，别各留一个默认。 */
-export const DEFAULT_DRAWING_COLOR = "#2563eb";
+export const DEFAULT_DRAWING_COLOR = rawDesignTokens.color.chart.drawingDefault;
 
 function record(value: unknown): StyleRecord {
   return typeof value === "object" && value !== null ? (value as StyleRecord) : {};

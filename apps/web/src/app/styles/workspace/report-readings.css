@@ -152,24 +152,41 @@
 .report-input-provenance__table {
   width: 100%;
   border-collapse: collapse;
-  @apply type-label-sm;
 }
 
 .report-input-provenance__table th {
   padding: var(--space-4) var(--space-6);
   border-bottom: 1px solid var(--surface-border-faint);
   text-align: left;
-  vertical-align: top;
+  vertical-align: baseline;
+  @apply type-label-sm;
   color: var(--text-3);
-  font-weight: 500;
+  font-weight: var(--weight-regular);
 }
 
 .report-input-provenance__table td {
   padding: var(--space-4) var(--space-6);
   border-bottom: 1px solid var(--surface-border-faint);
   text-align: left;
-  vertical-align: top;
-  color: var(--text-2);
+  vertical-align: baseline;
+  @apply type-data-xs;
+  color: var(--text);
+}
+
+.report-input-provenance__table th:first-child,
+.report-input-provenance__table td:first-child {
+  padding-left: 0;
+}
+
+.report-input-provenance__table th:last-child,
+.report-input-provenance__table td:last-child {
+  padding-right: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.report-input-provenance__table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 /* 注入块的受众摘要：报告里只写一次，不逐块重复。 */
@@ -187,30 +204,7 @@ p.report-input-provenance__audience {
   list-style: none;
 }
 
-.report-input-provenance__blocks li {
-  display: grid;
-  gap: var(--space-2);
-  padding-bottom: var(--space-6);
-  border-bottom: 1px solid var(--surface-border-faint);
-}
-
-.report-input-provenance__blocks li:last-child {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.report-input-provenance__blocks strong {
-  @apply type-label-sm;
-  color: var(--text);
-  font-weight: var(--weight-medium);
-}
-
-.report-input-provenance__blocks span {
-  display: block;
-  @apply type-label-sm;
-  color: var(--text-3);
-}
-
+.report-input-provenance__blocks li,
 .report-input-provenance__degradations li {
   display: grid;
   gap: var(--space-2);
@@ -218,13 +212,22 @@ p.report-input-provenance__audience {
   border-bottom: 1px solid var(--surface-border-faint);
 }
 
+.report-input-provenance__blocks li:last-child,
+.report-input-provenance__degradations li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.report-input-provenance__blocks strong,
 .report-input-provenance__degradations strong {
   @apply type-label-sm;
   color: var(--text);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
+.report-input-provenance__blocks span,
 .report-input-provenance__degradations span {
+  display: block;
   @apply type-label-sm;
   color: var(--text-3);
 }

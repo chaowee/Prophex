@@ -26,6 +26,7 @@ from _provider_samples import (
 
 from prophex_gateway.config import AppSettings
 from prophex_gateway.models.prompting import (
+    PersonaType,
     PopValidationResult,
     PromptBuildRequest,
     PromptBuildResult,
@@ -46,10 +47,10 @@ def test_the_replay_fixture_has_at_least_one_sample() -> None:
     )
 
 
-def _prompt_for(persona: str) -> PromptBuildResult:
+def _prompt_for(persona: PersonaType) -> PromptBuildResult:
     """这一份样本要重放成哪个角色的提示词（`_normalize_provider_output` 只读 persona 与语言）。"""
     request = PromptBuildRequest(
-        persona=persona,  # type: ignore[arg-type]
+        persona=persona,
         output_language="zh-CN",
         task=TaskCreateRequest(symbol="BTCUSDT", workflow=WorkflowConfig(core_steps=["technical"])),
         snapshot=_snapshot(),
@@ -140,7 +141,7 @@ def test_record_provider_samples() -> None:
     print("已录样本：", *[path.name for path in recorded], sep="\n  ")
 
 
-def _replay_raw(persona: str, raw_output: str) -> PopValidationResult:
+def _replay_raw(persona: PersonaType, raw_output: str) -> PopValidationResult:
     """录制路径用的同一套重放（与 `_replay` 只差一个入参形态）。"""
     payload = PersonaRunnerService._normalize_provider_output(_prompt_for(persona), raw_output)
     return PopValidatorService().validate(payload, deterministic_analysis=deterministic_bundle())

@@ -482,6 +482,8 @@ def _detect_head_and_shoulders(
                 hd_price=hd_p,
                 nk1_idx=nk1.index,
                 nk1_p=nk1_p,
+                nk2_idx=nk2.index,
+                nk2_p=nk2_p,
                 nk_slope=nk_slope,
             )
             if res is not None:
@@ -504,6 +506,8 @@ def _detect_head_and_shoulders(
                 hd_price=hd_p,
                 nk1_idx=nk1.index,
                 nk1_p=nk1_p,
+                nk2_idx=nk2.index,
+                nk2_p=nk2_p,
                 nk_slope=nk_slope,
             )
             if res is not None:
@@ -520,6 +524,8 @@ def _build_hs_candidate(
     hd_price: float,
     nk1_idx: int,
     nk1_p: float,
+    nk2_idx: int,
+    nk2_p: float,
     nk_slope: float,
 ) -> tuple[CandidateItem, KeyLevelZone] | None:
     atr = ctx.latest_atr
@@ -582,6 +588,7 @@ def _build_hs_candidate(
     evidence_en = f"Head {hd_str} · Neckline {nk_str}"
 
     anchors = [ctx.anchor(nk1_idx, nk1_p), ctx.anchor(last_idx, nk_now)]
+    id_anchors = [ctx.anchor(nk1_idx, nk1_p), ctx.anchor(nk2_idx, nk2_p)]
     draft = ctx.draft(
         "trend_line",
         anchors,
@@ -589,7 +596,7 @@ def _build_hs_candidate(
         f"[{ctx.timeframe}] {title_en} · Neckline {nk_str}",
     )
     cand = CandidateItem(
-        item_id=stable_item_id(family, direction, anchors),
+        item_id=stable_item_id(family, direction, id_anchors),
         category="classic_pattern",
         family=family,
         direction=direction,

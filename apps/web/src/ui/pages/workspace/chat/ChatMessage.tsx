@@ -20,7 +20,7 @@ import type {
   ChatUiItem,
   ChatUiTurnNotice,
   ChatUiUserMessage,
-} from "./chat-client";
+} from "./chat-types";
 
 export const ChatMessageRow = memo(function ChatMessageRow({
   item,

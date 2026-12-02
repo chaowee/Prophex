@@ -23,7 +23,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final, Mapping, get_args
+from typing import Final, Mapping, cast, get_args
 
 from prophex_gateway.models.prompting import (
     _VISIBLE_PRIOR_PERSONAS,
@@ -31,7 +31,9 @@ from prophex_gateway.models.prompting import (
     PersonaType,
 )
 
-ALL_PERSONAS: Final[frozenset[str]] = frozenset(get_args(PersonaType))
+ALL_PERSONAS: Final[frozenset[PersonaType]] = frozenset(
+    cast(tuple[PersonaType, ...], get_args(PersonaType))
+)
 
 _PRIOR_SUMMARY_AUDIENCE: Final[frozenset[str]] = frozenset({"Evaluator"}) | frozenset(
     # **从可见性那张表派生**：`models.prompting._VISIBLE_PRIOR_PERSONAS` 是"谁能看到谁的摘要"

@@ -17,7 +17,7 @@ import { Button } from "@/ui/primitives/button";
 import { IconButton } from "@/ui/primitives/icon-button";
 import { Textarea } from "@/ui/primitives/textarea/Textarea";
 
-import type { ChatUiItem } from "./chat-client";
+import type { ChatUiItem } from "./chat-types";
 import { ChatDisclosure } from "./ChatDisclosure";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { ChatMessageRow } from "./ChatMessage";

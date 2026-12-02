@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
+
 import { formatErrorFact } from "@/ui/lib/gateway-client";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button/Button";
@@ -42,13 +44,47 @@ const SPONSOR_CHANNELS: readonly SponsorChannel[] = [
 
 type CopyState = "idle" | "copied" | "failed";
 
+type ReleaseNote = (typeof RELEASE_NOTES)[number];
+
+/** 一条版本说明：版本 pill、摘要与按类分组的事实条目。 */
+function ReleaseNoteEntry({ entry, current }: { entry: ReleaseNote; current: boolean }) {
+  const t = useT();
+  return (
+    <section className="settings-release-notes__entry">
+      <div className="settings-release-notes__meta">
+        {entry.date !== null ? <span className="settings-release-notes__date">{entry.date}</span> : null}
+        <span className="settings-release-notes__version">
+          {`v${entry.version}`}
+          {current ? <span className="settings-release-notes__current">{t("当前")}</span> : null}
+        </span>
+      </div>
+      <div className="settings-release-notes__body">
+        <p className="settings-release-notes__summary">{t(entry.summary)}</p>
+        {entry.groups.map((group) => (
+          <section key={group.label} className="settings-release-notes__group">
+            <h4>{t(group.label)}</h4>
+            <ul>
+              {group.items.map((line) => (
+                <li key={line}>{t(line)}</li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 /** 设置页「关于」：产品介绍、版本迭代说明与赞助。只读。zh 文案在渲染点过 t()。 */
 export function SettingsAboutPanel() {
   const { migrations, loading, error, reload } = useMigrationsStatus();
   const t = useT();
   const currentVersion = migrations?.app_version ?? null;
-  const hasCurrentHighlight =
-    currentVersion !== null && RELEASE_NOTES.some((entry) => entry.version === currentVersion);
+  const currentEntry =
+    currentVersion !== null ? (RELEASE_NOTES.find((entry) => entry.version === currentVersion) ?? null) : null;
+  // 当前版本展开，其余版本收进一个折叠区：每加一个版本只多一行，不会把赞助二维码一路推下去。
+  // 版本号读不到时没有「当前」可锚定，全部按历史版本收起，避免加载完成时整页先展开再收起。
+  const historyEntries = RELEASE_NOTES.filter((entry) => entry !== currentEntry);
   // 点击码图放大成灯箱；地址复制给两秒反馈，失败也要说出来——按钮不许点了没反应。
   const [zoomedId, setZoomedId] = useState<string | null>(null);
   const [copyState, setCopyState] = useState<CopyState>("idle");
@@ -121,37 +157,25 @@ export function SettingsAboutPanel() {
             title={t("当前版本")}
           />
           <div className="settings-release-notes">
-            {RELEASE_NOTES.map((entry) => {
-              const current = entry.version === currentVersion;
-              return (
-                <section key={entry.version} className="settings-release-notes__entry">
-                  <div className="settings-release-notes__meta">
-                    {entry.date !== null ? <span className="settings-release-notes__date">{entry.date}</span> : null}
-                    <span className="settings-release-notes__version">
-                      {`v${entry.version}`}
-                      {current ? <span className="settings-release-notes__current">{t("当前")}</span> : null}
-                    </span>
-                  </div>
-                  <div className="settings-release-notes__body">
-                    <p className="settings-release-notes__summary">{t(entry.summary)}</p>
-                    {entry.groups.map((group) => (
-                      <section key={group.label} className="settings-release-notes__group">
-                        <h4>{t(group.label)}</h4>
-                        <ul>
-                          {group.items.map((line) => (
-                            <li key={line}>{t(line)}</li>
-                          ))}
-                        </ul>
-                      </section>
-                    ))}
-                  </div>
-                </section>
-              );
-            })}
-            {!loading && currentVersion !== null && !hasCurrentHighlight ? (
+            {currentEntry !== null ? <ReleaseNoteEntry entry={currentEntry} current /> : null}
+            {!loading && currentVersion !== null && currentEntry === null ? (
               <p className="settings-release-notes__missing">{t("这个版本还没有更新说明。")}</p>
             ) : null}
           </div>
+          {historyEntries.length > 0 ? (
+            <details className="settings-release-notes__history settings-collapse">
+              <summary className="settings-release-notes__history-summary">
+                <span>{t("历史版本（{count}）", { count: historyEntries.length })}</span>
+                {/* summary 设为 flex 后原生三角消失，指示符必须真实存在（AGENTS §6）。 */}
+                <ChevronRight size={12} strokeWidth={2} aria-hidden className="settings-collapse__chevron" />
+              </summary>
+              <div className="settings-release-notes settings-release-notes--history">
+                {historyEntries.map((entry) => (
+                  <ReleaseNoteEntry key={entry.version} entry={entry} current={false} />
+                ))}
+              </div>
+            </details>
+          ) : null}
         </div>
       </section>
 

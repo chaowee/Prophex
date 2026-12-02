@@ -62,12 +62,20 @@ def _evaluate_crossing(
         return True, matched
 
     if condition == "cross_up":
-        if prev is not None and prev < high and probe_high >= high:
+        if prev is None:
+            if probe_high >= high:
+                return True, max(close, high) if not close_only else close
+            return False, close
+        if prev < high and probe_high >= high:
             return True, max(close, high) if not close_only else close
         return False, close
 
     if condition == "cross_down":
-        if prev is not None and prev > low and probe_low <= low:
+        if prev is None:
+            if probe_low <= low:
+                return True, min(close, low) if not close_only else close
+            return False, close
+        if prev > low and probe_low <= low:
             return True, min(close, low) if not close_only else close
         return False, close
 
@@ -148,9 +156,6 @@ class AlertService:
         initial_price = self._current_price_str(payload.symbol)
         alert_id = f"alt_{uuid.uuid4().hex[:12]}"
         with self._storage.write_connection() as conn:
-            total = int(conn.execute("SELECT COUNT(*) FROM price_alerts").fetchone()[0])
-            if total >= MAX_ALERTS_TOTAL:
-                raise ValueError("alert_limit_exceeded")
             existing: sqlite3.Row | None = None
             if payload.source_kind == "canvas_asset" and payload.asset_id:
                 existing = conn.execute(
@@ -200,6 +205,10 @@ class AlertService:
                 model = self._row_to_model(updated_row)
                 self._invalidate_cache_and_notify()
                 return model
+
+            total = int(conn.execute("SELECT COUNT(*) FROM price_alerts").fetchone()[0])
+            if total >= MAX_ALERTS_TOTAL:
+                raise ValueError("alert_limit_exceeded")
 
             conn.execute(
                 """
@@ -327,20 +336,62 @@ class AlertService:
             self._invalidate_cache_and_notify()
         return count
 
+    def on_report_deleted(self, _report_id: str) -> None:
+        """报告删除事务已清理关联 `price_alerts` 行后，同步清空内存缓存并刷新后台流订阅。"""
+        self._invalidate_cache_and_notify()
+
     def sync_asset_updated(self, asset: ChartAssetResponse) -> None:
-        """画布图层编辑/拖动后自动同步其绑定的提醒阈值。"""
+        """画布图层编辑/拖动后自动同步其绑定的已设防提醒阈值。"""
+        now = utc_now_iso()
+        initial_price = self._current_price_str(asset.symbol)
+        if asset.kind == "anchored_vwap" and self._anchored_vwap_reader is not None:
+            with self._storage.read_connection() as conn:
+                armed_rows = conn.execute(
+                    """
+                    SELECT alert_id, timeframe FROM price_alerts
+                    WHERE source_kind = 'canvas_asset' AND asset_id = ? AND status = 'armed'
+                    """,
+                    (asset.asset_id,),
+                ).fetchall()
+            if not armed_rows:
+                return
+            updates: list[tuple[str, str, str | None, str, str]] = []
+            for row in armed_rows:
+                row_tf = (
+                    asset.visibility_timeframes[0]
+                    if len(asset.visibility_timeframes) == 1
+                    else str(row["timeframe"])
+                )
+                vwap_dec = finite_decimal(self._anchored_vwap_reader(asset.asset_id, row_tf))
+                if vwap_dec is None or vwap_dec <= 0:
+                    continue
+                vwap_plain = plain_decimal_str(vwap_dec)
+                updates.append((vwap_plain, vwap_plain, initial_price, now, str(row["alert_id"])))
+            if not updates:
+                return
+            with self._storage.write_connection() as conn:
+                conn.executemany(
+                    """
+                    UPDATE price_alerts
+                    SET price_low = ?, price_high = ?, last_seen_price = COALESCE(?, last_seen_price), updated_at = ?
+                    WHERE alert_id = ? AND status = 'armed'
+                    """,
+                    updates,
+                )
+                conn.commit()
+            self._invalidate_cache()
+            return
+
         bounds = self._extract_asset_bounds(asset)
         if bounds is None:
             return
         low_str, high_str = bounds
-        now = utc_now_iso()
-        initial_price = self._current_price_str(asset.symbol)
         with self._storage.write_connection() as conn:
             cur = conn.execute(
                 """
                 UPDATE price_alerts
                 SET price_low = ?, price_high = ?, last_seen_price = COALESCE(?, last_seen_price), updated_at = ?
-                WHERE source_kind = 'canvas_asset' AND asset_id = ?
+                WHERE source_kind = 'canvas_asset' AND asset_id = ? AND status = 'armed'
                 """,
                 (low_str, high_str, initial_price, now, asset.asset_id),
             )
@@ -350,7 +401,7 @@ class AlertService:
             self._invalidate_cache()
 
     def evaluate_startup_gaps(self) -> list[PriceAlertResponse]:
-        """启动或重连时核查停机期间是否已越界；若上次已知价在一侧而当前价已越过，诚实标记 `triggered_offline`。"""
+        """启动或重连时核查断流期间是否已越界；若上次已知价在一侧而当前价已越过，诚实标记 `triggered_offline`。"""
         armed = list(self._armed_snapshot().values())
         triggered_list: list[PriceAlertResponse] = []
         for alert in armed:
@@ -381,6 +432,8 @@ class AlertService:
                 )
                 if updated is not None:
                     triggered_list.append(updated)
+                    if self._on_alert_triggered is not None:
+                        self._on_alert_triggered(updated)
         return triggered_list
 
     def handle_stream_event(self, event: Mapping[str, object]) -> None:
@@ -546,13 +599,6 @@ class AlertService:
             d1 = finite_decimal(asset.anchors[1].price)
             if d0 is not None and d1 is not None and d0 > 0 and d1 > 0:
                 return plain_decimal_str(min(d0, d1)), plain_decimal_str(max(d0, d1))
-        if asset.kind == "anchored_vwap" and self._anchored_vwap_reader is not None:
-            tf = asset.visibility_timeframes[0] if asset.visibility_timeframes else "1h"
-            vwap_str = self._anchored_vwap_reader(asset.asset_id, tf)
-            dec = finite_decimal(vwap_str)
-            if dec is not None and dec > 0:
-                s = plain_decimal_str(dec)
-                return s, s
         return None
 
     def _mark_triggered(

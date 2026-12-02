@@ -11,7 +11,7 @@ import { Button } from "@/ui/primitives/button";
 import { Modal } from "@/ui/primitives/modal/Modal";
 
 import { loadChatAttachmentUrl } from "./chat-attachment-client";
-import type { ChatAttachment } from "./chat-client";
+import type { ChatAttachment } from "./chat-types";
 
 function useAttachmentUrl(attachmentId: string) {
   const [url, setUrl] = useState<string | null>(null);

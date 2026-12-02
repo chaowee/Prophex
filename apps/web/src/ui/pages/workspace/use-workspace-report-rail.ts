@@ -9,6 +9,7 @@ import {
   type MessageFact,
 } from "@/ui/lib/gateway-client";
 import { logger } from "@/ui/lib/logger";
+import { removeAlertsByReportIdInStore } from "@/ui/lib/alerts-client";
 import { useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { useNotify } from "@/ui/notifications/notification-contract";
 import type { PlanBoxSuppression } from "@/ui/patterns/chart-panel";
@@ -93,7 +94,6 @@ export function useWorkspaceReportRail({
     }
   }, [hasMoreReports, isReportDeleted, referenceReportId, reportDetails, reports, reportsLoaded, selectedSymbolId]);
 
-  const [isLoadingLevels, setIsLoadingLevels] = useState(false);
   const [referenceLevelsError, setReferenceLevelsError] = useState<ErrorFact | null>(null);
   const [referenceLevelsRevision, setReferenceLevelsRevision] = useState(0);
 
@@ -147,35 +147,27 @@ export function useWorkspaceReportRail({
     resetReportDetails();
     setPreviewDisabledIds(new Set());
     setReferenceReportId("");
-    setIsLoadingLevels(false);
     setReferenceLevelsError(null);
   }, [resetReportDetails, selectedSymbolId]);
 
   useEffect(() => {
     if (!referenceReportId) {
-      setIsLoadingLevels(false);
       setReferenceLevelsError(null);
       return;
     }
     if (reportDetails[referenceReportId] || isReportDeleted(referenceReportId)) {
-      setIsLoadingLevels(false);
       return;
     }
     let disposed = false;
-    setIsLoadingLevels(true);
     setReferenceLevelsError(null);
-    void loadReportDetails(referenceReportId)
-      .catch((error: unknown) => {
-        if (disposed || (error instanceof DOMException && error.name === "AbortError")) return;
-        if (error instanceof GatewayRequestError && error.status === 404) {
-          setReferenceReportId("");
-          return;
-        }
-        setReferenceLevelsError(gatewayErrorFact(error, "引用报告"));
-      })
-      .finally(() => {
-        if (!disposed) setIsLoadingLevels(false);
-      });
+    void loadReportDetails(referenceReportId).catch((error: unknown) => {
+      if (disposed || (error instanceof DOMException && error.name === "AbortError")) return;
+      if (error instanceof GatewayRequestError && error.status === 404) {
+        setReferenceReportId("");
+        return;
+      }
+      setReferenceLevelsError(gatewayErrorFact(error, "引用报告"));
+    });
     return () => {
       disposed = true;
     };
@@ -204,9 +196,9 @@ export function useWorkspaceReportRail({
       try {
         await deleteReportRequest(reportId);
         markReportDeleted(reportId);
+        removeAlertsByReportIdInStore(reportId);
         if (referenceReportId === reportId) {
           setReferenceReportId("");
-          setIsLoadingLevels(false);
           setReferenceLevelsError(null);
         }
         refreshReports(true);
@@ -268,7 +260,6 @@ export function useWorkspaceReportRail({
       chartPreviewSuggestions,
       chartPlanBoxSuggestions,
       planBoxSuppression,
-      isLoadingLevels,
       isLoadingChartLevels: Boolean(selectedReportId && loadingReportIds.has(selectedReportId)),
       referenceLevelsError,
       retryReferenceLevels,

@@ -43,7 +43,7 @@ def _fast_retry(retry_index: int) -> ChatRetry | None:
 def test_retryable_provider_error_retries_before_any_output(
     store: ChatSessionStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("prophex_gateway.services.chat.agent_loop.next_retry", _fast_retry)
+    monkeypatch.setattr("prophex_gateway.services.chat.step_runner.next_retry", _fast_retry)
     client = FakeChatClient(
         [
             ChatProviderError("http_5xx_server"),
@@ -72,7 +72,7 @@ def test_retryable_provider_error_retries_before_any_output(
 def test_non_retryable_provider_error_does_not_retry(
     store: ChatSessionStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("prophex_gateway.services.chat.agent_loop.next_retry", _fast_retry)
+    monkeypatch.setattr("prophex_gateway.services.chat.step_runner.next_retry", _fast_retry)
     client = FakeChatClient([ChatProviderError("http_401_unauthorized")])
     loop, registry, broker = _loop(store, client=client)
     session_id = store.create_session().session_id
@@ -90,7 +90,7 @@ def test_non_retryable_provider_error_does_not_retry(
 def test_retry_exhaustion_reports_the_provider_error(
     store: ChatSessionStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("prophex_gateway.services.chat.agent_loop.next_retry", _fast_retry)
+    monkeypatch.setattr("prophex_gateway.services.chat.step_runner.next_retry", _fast_retry)
     client = FakeChatClient([ChatProviderError("http_429_rate_limited", "慢一点")] * 3)
     loop, registry, broker = _loop(store, client=client)
     session_id = store.create_session().session_id

@@ -9,6 +9,7 @@ import { currentUiLanguage, translate } from "@/ui/lib/i18n/ui-language";
 const REPORT_OUTCOME_STATUS_LABELS: Record<ReportOutcomeStatus, string> = {
   not_applicable: "无可执行方案",
   no_post_data: "暂无后续 K 线",
+  data_gap: "本地 K 线断档",
   awaiting_entry: "待触及入场区",
   entered_open: "已入场·持仓观察中",
   tp1_hit: "已达 TP1",
@@ -25,6 +26,7 @@ const REPORT_OUTCOME_NOTE_LABELS: Record<string, string> = {
   insufficient_plan_levels: "方案缺少完整入场或止损价位。",
   unsupported_timeframe: "管理周期不支持本地回放。",
   no_closed_bars_after_report: "报告生成后本地尚无已收盘的管理周期 K 线。",
+  post_report_kline_gap: "报告生成后本地已收盘 K 线存在时间断档，补齐行情前无法诚实核验完整路径。",
   stop_loss_hit: "入场后触及止损失效位。",
   pre_entry_invalidation: "尚未触及入场区即先跌破/涨破失效位，前提破坏。",
   missed_entry_to_tp1: "价格未回踩入场区即直达第一止盈位。",

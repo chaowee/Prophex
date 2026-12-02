@@ -295,7 +295,9 @@ def test_an_empty_historical_range_while_offline_keeps_the_cached_stamp(tmp_path
     assert upstream.calls == []
 
 
-def test_a_failed_fetch_is_not_read_as_an_empty_history(tmp_path: Path) -> None:
+def test_a_failed_fetch_is_not_read_as_an_empty_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """取数**失败** ≠ "库里没有"：**库里这一段也空**时，历史窗口照旧 503。
 
     否则一次网络抖动会被前端读成"更老的历史已到头"，它就不再往回翻页了。这次放松没有动它：它
@@ -305,7 +307,7 @@ def test_a_failed_fetch_is_not_read_as_an_empty_history(tmp_path: Path) -> None:
     upstream = _Upstream()
     store = MarketDataStore(tmp_path, upstream, max_pages_per_request=2, auto_fill_limit=10_000)
     service = _service(upstream, store=store)
-    upstream.get_klines = _raise_network_error  # type: ignore[method-assign]
+    monkeypatch.setattr(upstream, "get_klines", _raise_network_error)
 
     with pytest.raises(ValueError, match=MARKET_LIVE_UNAVAILABLE):
         service.get_chart_window(
@@ -484,7 +486,9 @@ def test_chart_request_logs_the_pages_the_store_had_to_fetch(tmp_path: Path) -> 
     assert int(fields["store_pages"]) >= 1
 
 
-def test_chart_request_logs_latest_as_the_cursor_and_the_failure_duration() -> None:
+def test_chart_request_logs_latest_as_the_cursor_and_the_failure_duration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """`cursor=latest` 表示没给 `end_time`；失败那条也带时长（否则"卡在哪"只能靠猜）。"""
     upstream = _Upstream()
     recorder = _RecordingLog()
@@ -492,7 +496,7 @@ def test_chart_request_logs_latest_as_the_cursor_and_the_failure_duration() -> N
     _seed_snapshot(service, upstream)
     recorder.infos.clear()
 
-    upstream.get_klines = _raise_network_error  # type: ignore[method-assign]
+    monkeypatch.setattr(upstream, "get_klines", _raise_network_error)
     with pytest.raises(ValueError, match=MARKET_LIVE_UNAVAILABLE):
         service.get_chart_window("BTCUSDT", timeframe="1h", limit=100)
 
@@ -645,7 +649,7 @@ def test_a_timed_out_join_cannot_produce_a_second_refresher_thread() -> None:
         assert thread is not None and thread.is_alive()
         assert upstream.entered.wait(timeout=3), "后台线没进到上游那一步，摆不出'停机超时'"
         # 模拟停机超时：join 到点返回，而线程仍卡在上游里（真实那一次是 BinanceClient 已关）。
-        thread.join = lambda timeout=None: None  # type: ignore[method-assign]
+        thread.__dict__["join"] = lambda timeout=None: None
         service._stop_snapshot_refresher()
         assert thread.is_alive(), "线程仍活着——正是 join 超时那一刻的实际状态"
         assert service._refresher_thread is thread, "活着的线程不许把引用丢掉"

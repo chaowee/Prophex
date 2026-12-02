@@ -37,7 +37,6 @@ export const EMPTY_ASSETS: ChartAsset[] = [];
 export const EMPTY_PREFERENCES: ChartToolPreference[] = [];
 export const EMPTY_SUGGESTIONS: ReportChartSuggestion[] = [];
 export const EMPTY_RECOGNITION_PREVIEWS: RecognitionPreviewOverlay[] = [];
-export const EMPTY_MARKET_LEVELS: MarketLevel[] = [];
 export const EMPTY_INSTANCES: ChartIndicatorInstance[] = [];
 export const EMPTY_WINDOW_GAPS: ChartGapRun[] = [];
 
@@ -298,11 +297,6 @@ export interface ChartPanelProps {
   saveError?: ErrorFact | null;
   /** Per-object persistence state for the selected layer action surface. */
   assetSaveStates?: Record<string, ChartAssetSaveState>;
-  /**
-   * 量分布位的只读叠加：POC 画水平线、VAH/VAL 合成价值区带。
-   * 同样是背景事实——开关关掉时传空数组即可（按前缀清场）。
-   */
-  marketLevels?: MarketLevel[];
   streamLastEventAt?: string | null;
   /** 当前窗口已对账出的 K 线缺口：控制栏以摘要胶囊呈现，点击展开分段明细，不在画布上常驻遮挡。 */
   windowGaps?: ChartGapRun[];

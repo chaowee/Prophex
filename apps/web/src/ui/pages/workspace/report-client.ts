@@ -2,7 +2,9 @@ import type {
   IndicatorMode,
   IndicatorPresetId,
   OutputLanguage,
+  PlanMapAlignment,
   PlanRulingState,
+  PlanTargetRole,
   PriceLadderRole,
   ReportOutcomeStatus,
   ReportStatus,
@@ -88,7 +90,7 @@ export interface ReportExecutionPlan {
 
 /** 目标地图里的一档：结构目标 + 它自己的 RR；没有分批权重。 */
 export interface ReportPlanMapTarget {
-  role: "tp1" | "tp2" | "runner" | string;
+  role: PlanTargetRole | string;
   price: string;
   source: string;
   timeframe?: string | null;
@@ -105,7 +107,7 @@ export interface ReportPlanMap {
   entry_price?: string | null;
   stop_loss?: string | null;
   targets: ReportPlanMapTarget[];
-  alignment: "aligned" | "conflicted" | "unknown" | string;
+  alignment: PlanMapAlignment | string;
   notes?: string[];
 }
 

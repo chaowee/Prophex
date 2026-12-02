@@ -12,6 +12,7 @@ import { SelectedPlanBlock } from "./report-plan-block";
 import { resolveExecutionRulingState } from "./report-plan-box";
 import { ReportPositionSection } from "./report-position-section";
 import { formatPlanRulingState } from "./report-quality-labels";
+import { hasReportDataRailContent, hasReportNarrativeContent } from "./report-rail-model";
 import { KeyLevelsFallback, ReportDataRail } from "./report-rail-sections";
 import { ReportBackground } from "./report-background";
 import { ReportDetails } from "./ReportDetails";
@@ -51,6 +52,7 @@ export const ReportPageView = memo(function ReportPageView({
   const [outcomeState, setOutcomeState] = useState<OutcomeLoadState>({ kind: "idle" });
   const [referenceNote, setReferenceNote] = useState<ReferenceNote>(null);
   const [revision, setRevision] = useState(0);
+  const [outcomeRevision, setOutcomeRevision] = useState(0);
 
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -73,8 +75,13 @@ export const ReportPageView = memo(function ReportPageView({
   useEffect(() => {
     const controller = new AbortController();
     setState({ kind: "loading" });
-    setOutcomeState({ kind: "loading" });
     void load(controller.signal);
+    return () => controller.abort();
+  }, [load, reportId, revision]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setOutcomeState({ kind: "loading" });
     void loadReportOutcome(reportId, { signal: controller.signal })
       .then((outcome) => {
         if (!controller.signal.aborted) setOutcomeState({ kind: "ready", outcome });
@@ -83,7 +90,7 @@ export const ReportPageView = memo(function ReportPageView({
         if (!controller.signal.aborted) setOutcomeState({ kind: "error" });
       });
     return () => controller.abort();
-  }, [load, reportId, revision]);
+  }, [outcomeRevision, reportId, revision]);
 
   const report = state.kind === "ready" ? state.report : null;
   const titleSymbol = report?.symbol ?? symbol;
@@ -153,6 +160,7 @@ export const ReportPageView = memo(function ReportPageView({
       {state.kind === "ready" ? (
         <ReportBody
           onOpenReport={onOpenReport}
+          onRetryOutcome={() => setOutcomeRevision((current) => current + 1)}
           outcomeState={outcomeState}
           referenceNote={referenceNote}
           report={state.report}
@@ -178,11 +186,13 @@ function ReportBody({
   outcomeState,
   referenceNote,
   onOpenReport,
+  onRetryOutcome,
 }: {
   report: ReportRecordResponse;
   outcomeState: OutcomeLoadState;
   referenceNote: ReferenceNote;
   onOpenReport: (reportId: string) => void;
+  onRetryOutcome: () => void;
 }) {
   const t = useT();
   const language = useUiLanguage();
@@ -228,14 +238,32 @@ function ReportBody({
     </p>
   ) : null;
 
+  const hasBackground = Boolean(report.derivatives_context);
+  const hasReference = Boolean(report.reference);
+  const hasNarrative = hasReportNarrativeContent({
+    digest: report.digest,
+    comparisonFallback,
+    hasBackground,
+    hasDataGapExtra: dataGap,
+    hasReference,
+    hasHistory: hasReference,
+  });
+  const hasDataRail = hasReportDataRailContent({
+    priceLadder: report.price_ladder,
+    segment: report.segment_context,
+    timeframeAlignment: report.timeframe_alignment,
+    signals: report.signal_events,
+    quality,
+    issues,
+    language,
+  });
+  const hasBody = hasNarrative || hasDataRail;
+  const bodySingle = hasBody && (!hasNarrative || !hasDataRail);
+
   return (
-    <>
+    <div className="report-page__sheet" data-testid="report-sheet">
       <div className={hasTicket ? "report-page__hero" : "report-page__hero report-page__hero--single"}>
-        <section
-          className="report-page__card report-page__hero-verdict"
-          aria-label={t("分析结论")}
-          lang={report.output_language}
-        >
+        <section className="report-page__hero-verdict" aria-label={t("分析结论")} lang={report.output_language}>
           <div className="report-page__hero-head">
             <h3>{t("分析结论")}</h3>
             {rulingState ? (
@@ -272,20 +300,22 @@ function ReportBody({
           <p className="report-rail__thesis" data-testid="report-thesis">
             <EmphasisText text={report.summary?.thesis?.trim() ? report.summary.thesis : t("报告尚未生成核心结论。")} />
           </p>
-          <HeroCoordinateStrip report={report} />
-          <div className="report-page__verdict-footer">
-            <ReportOutcomeSection state={outcomeState} variant="inline" />
-            {report.summary ? (
-              <p className="report-page__note">
-                {t("置信度是模型自评的把握度，不是概率；与「数据明细」里各方的自评不可横向比较。")}
-              </p>
-            ) : null}
+          <div className="report-page__hero-bottom">
+            <HeroCoordinateStrip report={report} />
+            <div className="report-page__verdict-footer">
+              <ReportOutcomeSection onRetry={onRetryOutcome} state={outcomeState} variant="inline" />
+              {report.summary ? (
+                <p className="report-page__note">
+                  {t("置信度是模型自评的把握度，不是概率；与「数据明细」里各方的自评不可横向比较。")}
+                </p>
+              ) : null}
+            </div>
           </div>
         </section>
 
         {hasTicket ? (
           <section
-            className="report-page__rail-card report-page__hero-ticket"
+            className="report-page__hero-ticket"
             aria-label={hasPlans ? t("执行方案") : hasLevels ? t("关键价位") : t("仓位换算")}
           >
             <h3 className="report-page__ticket-title">
@@ -293,7 +323,6 @@ function ReportBody({
             </h3>
             {hasPlans && plans ? (
               <SelectedPlanBlock
-                hasPosition={Boolean(report.position_result)}
                 levels={report.structured_levels}
                 livePrice={report.live_price}
                 livePriceAt={report.live_price_at}
@@ -313,31 +342,37 @@ function ReportBody({
         ) : null}
       </div>
 
-      <div className="report-page__body">
-        <div className="report-page__main" lang={report.output_language}>
-          <ReportNarrative
-            background={report.derivatives_context ? <ReportBackground report={report} /> : null}
-            comparisonFallback={comparisonFallback}
-            dataGapExtra={dataGapNode}
-            digest={report.digest}
-            hasReference={Boolean(report.reference)}
-            history={historyNode}
-          />
+      {hasBody ? (
+        <div className={bodySingle ? "report-page__body report-page__body--single" : "report-page__body"}>
+          {hasNarrative ? (
+            <div className="report-page__main" lang={report.output_language}>
+              <ReportNarrative
+                background={hasBackground ? <ReportBackground report={report} /> : null}
+                comparisonFallback={comparisonFallback}
+                dataGapExtra={dataGapNode}
+                digest={report.digest}
+                hasReference={hasReference}
+                history={historyNode}
+              />
+            </div>
+          ) : null}
+          {hasDataRail ? (
+            <aside className="report-page__data" aria-label={t("数据栏")}>
+              <ReportDataRail
+                issues={issues}
+                priceLadder={report.price_ladder}
+                quality={quality}
+                segment={report.segment_context}
+                showExecutionPlan={false}
+                signals={report.signal_events}
+                timeframeAlignment={report.timeframe_alignment}
+              />
+            </aside>
+          ) : null}
         </div>
-        <aside className="report-page__data" aria-label={t("数据栏")}>
-          <ReportDataRail
-            issues={issues}
-            priceLadder={report.price_ladder}
-            quality={quality}
-            segment={report.segment_context}
-            showExecutionPlan={false}
-            signals={report.signal_events}
-            timeframeAlignment={report.timeframe_alignment}
-          />
-        </aside>
-      </div>
+      ) : null}
 
       <ReportDetails report={report} quality={quality} issues={issues} />
-    </>
+    </div>
   );
 }

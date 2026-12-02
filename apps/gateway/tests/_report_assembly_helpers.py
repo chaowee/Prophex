@@ -10,13 +10,14 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from prophex_gateway.models.prompting import (
+    DeterministicAnalysisBundle,
     PersonaExecutionResult,
     PersonaPop,
     PersonaPopAnalysis,
     PopValidationResult,
 )
 from prophex_gateway.models.reports import AnalysisReport
-from prophex_gateway.models.technical import DerivativeMarketContext
+from prophex_gateway.models.technical import DerivativeMarketContext, TechnicalFacts
 from prophex_gateway.services.report.report_assembler_service import ReportAssemblerService
 
 
@@ -45,9 +46,9 @@ def assemble_report(
     payload: dict[str, object],
     *,
     task_id: str = "task_report_assembly",
-    deterministic_analysis: object = None,
+    deterministic_analysis: DeterministicAnalysisBundle | None = None,
     derivatives_context: DerivativeMarketContext | None = None,
-    technical_facts: object = None,
+    technical_facts: TechnicalFacts | None = None,
     final: PersonaExecutionResult | None = None,
     reference_report_id: str | None = None,
     live_price: str | None = None,
@@ -60,9 +61,9 @@ def assemble_report(
         symbol="BTCUSDT",
         status="completed",
         persona_results=[final or final_result(payload)],
-        deterministic_analysis=deterministic_analysis,  # type: ignore[arg-type]
+        deterministic_analysis=deterministic_analysis,
         derivatives_context=derivatives_context,
-        technical_facts=technical_facts,  # type: ignore[arg-type]
+        technical_facts=technical_facts,
         reference_report_id=reference_report_id,
         output_language=output_language,
         live_price=live_price,

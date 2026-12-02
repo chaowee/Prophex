@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
-from types import SimpleNamespace
 
-from prophex_gateway.models.prompting import SentimentFactsPlaceholder
-from prophex_gateway.models.technical import DerivativeMarketContext
+from prophex_gateway.models.prompting import PromptBuildRequest, SentimentFactsPlaceholder
+from prophex_gateway.models.technical import DerivativeMarketContext, MarketAnalysisSnapshot
 from prophex_gateway.services.market.market_sentiment_collector import SentimentValues
 from prophex_gateway.services.prompt_builder import payloads
 from prophex_gateway.services.prompt_builder.persona_layers import receives
@@ -76,13 +75,15 @@ def _context(**overrides: object) -> DerivativeMarketContext:
 
 
 def _appendix(context: DerivativeMarketContext) -> SentimentFactsPlaceholder:
-    request = SimpleNamespace(
+    request = PromptBuildRequest.model_construct(
         derivatives_context=context,
-        snapshot=SimpleNamespace(quote_volume_24h="123", trade_count_24h="456"),
-        # 证据行按输出语言现造：窄用例的命名空间请求也要带语言（zh 定稿面）。
+        snapshot=MarketAnalysisSnapshot.model_construct(
+            quote_volume_24h="123",
+            trade_count_24h="456",
+        ),
         output_language="zh-CN",
     )
-    return payloads.sentiment_appendix(request)  # type: ignore[arg-type]
+    return payloads.sentiment_appendix(request)
 
 
 def test_the_payload_carries_every_declared_key_and_the_declaration_is_exact() -> None:

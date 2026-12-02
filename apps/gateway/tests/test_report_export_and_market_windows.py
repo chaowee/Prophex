@@ -195,18 +195,19 @@ def test_the_assembler_takes_the_sentiment_states_from_the_last_sentiment_pop() 
         PersonaExecutionResult,
         PersonaPop,
         PersonaPopAnalysis,
+        PersonaType,
         PopValidationResult,
     )
     from prophex_gateway.models.reports import PersonaView
     from prophex_gateway.models.technical import SentimentStates
     from prophex_gateway.services.report.report_assembler_service import ReportAssemblerService
 
-    def _result(persona: str, states: SentimentStates | None) -> PersonaExecutionResult:
+    def _result(persona: PersonaType, states: SentimentStates | None) -> PersonaExecutionResult:
         return PersonaExecutionResult.model_construct(
             persona=persona,
             validation=PopValidationResult(
                 pop=PersonaPop(
-                    persona=persona,  # type: ignore[arg-type]
+                    persona=persona,
                     analysis=PersonaPopAnalysis(direction="neutral", confidence=0.5),
                     generated_at=dt(2026, 10, 11, tzinfo=timezone.utc),
                     sentiment_states=states,
@@ -485,8 +486,8 @@ def test_chart_requests_share_short_lived_cache_and_inflight_fetch() -> None:
     )
     _seed_live_market_snapshot(service)
     # 健康态：stream ticker 新鲜 + 只含已收盘 → latest 走短 TTL 缓存 + single-flight 去重
-    service._symbol_service.stream_ticker_is_fresh = lambda *_: True  # type: ignore[method-assign]
-    service._symbol_service.any_stream_ticker_is_fresh = lambda *_: True  # type: ignore[method-assign]
+    service._symbol_service.__dict__["stream_ticker_is_fresh"] = lambda *_: True
+    service._symbol_service.__dict__["any_stream_ticker_is_fresh"] = lambda *_: True
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         first = executor.submit(

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import cast
+from collections.abc import Sequence
 
 from prophex_gateway.models.market_store import CoverageRecord, WindowGap
 from prophex_gateway.services.market_store.coverage import (
@@ -24,15 +24,20 @@ HOUR_MS = TIMEFRAME_MS["1h"]
 START = 1_800_000_000_000  # 毫秒时间轴上的一个任意整点
 
 
-def _record(covered_from: int | None, covered_to: int | None, **kwargs: object) -> CoverageRecord:
-    holes = kwargs.get("holes", ())
+def _record(
+    covered_from: int | None,
+    covered_to: int | None,
+    *,
+    holes: Sequence[tuple[int, int]] = (),
+    earliest_known_epoch: int | None = None,
+) -> CoverageRecord:
     return CoverageRecord(
         timeframe="1h",
         covered_from=covered_from,
         covered_to=covered_to,
-        holes=tuple(holes),  # type: ignore[arg-type]
+        holes=tuple(holes),
         updated_at="2026-01-01T00:00:00+00:00",
-        earliest_known_epoch=cast("int | None", kwargs.get("earliest_known_epoch")),
+        earliest_known_epoch=earliest_known_epoch,
     )
 
 

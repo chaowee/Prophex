@@ -270,7 +270,7 @@ describe("useWorkspaceController", () => {
     await waitFor(() => expect(screen.queryAllByTestId("notification-card")).toHaveLength(0));
   });
 
-  it("clears the reference-levels loading flag when the symbol changes mid-flight", async () => {
+  it("clears the selected reference report when the symbol changes mid-flight", async () => {
     mocks.loadReports.mockImplementation((options: { symbol?: string }) =>
       Promise.resolve(reportPage([reportRecord("r1", options.symbol ?? BTC)])),
     );
@@ -284,13 +284,13 @@ describe("useWorkspaceController", () => {
     await act(async () => {
       result.current.analysis.selectReferenceReport("ref1");
     });
-    await waitFor(() => expect(result.current.reports.isLoadingLevels).toBe(true));
+    expect(result.current.reports.referenceReportId).toBe("ref1");
 
     await act(async () => {
       rerender({ selectedSymbolId: ETH });
     });
 
-    expect(result.current.reports.isLoadingLevels).toBe(false);
+    expect(result.current.reports.referenceReportId).toBe("");
   });
 
   it("never re-reads the detail of a report that was just deleted", async () => {

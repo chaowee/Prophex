@@ -13,7 +13,6 @@ const LazyChartAssetEditorModal = lazy(async () => {
 import {
   EMPTY_ASSETS,
   EMPTY_INSTANCES,
-  EMPTY_MARKET_LEVELS,
   EMPTY_PREFERENCES,
   EMPTY_RECOGNITION_PREVIEWS,
   EMPTY_SUGGESTIONS,
@@ -93,7 +92,6 @@ export const ChartPanel = memo(function ChartPanel({
   saveError = null,
   streamLastEventAt = null,
   assetSaveStates = {},
-  marketLevels = EMPTY_MARKET_LEVELS,
   windowGaps = EMPTY_WINDOW_GAPS,
   gapSourceUnavailable = false,
   suppressPersistentSourceBadge = false,
@@ -265,7 +263,6 @@ export const ChartPanel = memo(function ChartPanel({
     layersHidden,
     magnetMode: layerView.magnetMode,
     assets,
-    marketLevels,
     overlaySignaturesRef,
     parsedData,
     updateSelection,
@@ -385,6 +382,7 @@ export const ChartPanel = memo(function ChartPanel({
         indicatorInstances={indicatorInstances}
         windowGaps={windowGaps}
         gapSourceUnavailable={gapSourceUnavailable}
+        streamConnected={streamConnected}
         timezone={timezone}
         layersHidden={layersHidden}
         layerCount={assets.length}

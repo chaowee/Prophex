@@ -1,9 +1,8 @@
-"""SQLite schema migrations for the gateway storage backend.
+"""SQLite schema 迁移注册表、迁移前备份轮转与原子执行器。
 
-v1–v15 的历史迁移住在 [storage_schema_history.py](storage_schema_history.py)（v22 加入后
-本文件超 750 行预算、按 check-maintainability 的处置拆出）；本文件保留 `_run_script`、
-v16 起的迁移、注册表与 runner。迁移史是**只追加**的：历史函数体不再改写，新迁移写在
-本文件并追加注册表。
+迁移按业务域分置在同包协作模块（`storage_schema_history`、`chat_migrations`、
+`report_migrations`、`alert_migrations`、`retire_migrations`、`legacy_payload_migrations`）；
+本文件集中维护 `GATEWAY_MIGRATIONS` 顺序注册表与只追加执行器。
 """
 
 from __future__ import annotations
@@ -15,10 +14,22 @@ from pathlib import Path
 
 from prophex_gateway._utils import utc_now_iso
 from prophex_gateway.services.infra.alert_migrations import _apply_price_alerts_schema
+from prophex_gateway.services.infra.chat_migrations import (
+    _apply_chat_attachments_schema,
+    _apply_chat_event_format_version,
+    _apply_chat_events_ignorable,
+    _apply_chat_sessions_schema,
+    _apply_chat_untitled_titles,
+)
 from prophex_gateway.services.infra.legacy_payload_migrations import (
     _apply_normalize_legacy_payloads,
 )
 from prophex_gateway.services.infra.log_service import LogService
+from prophex_gateway.services.infra.report_migrations import (
+    _apply_refresh_reports_payload_sync_trigger,
+    _apply_report_inputs_schema,
+    _apply_report_summary_projection_and_indexes,
+)
 from prophex_gateway.services.infra.retire_migrations import (
     _apply_drop_empty_v3_archives,
     _apply_retire_diagnostics_preferences,
@@ -30,7 +41,6 @@ from prophex_gateway.services.infra.retire_migrations import (
     _apply_retire_workspace_live_refresh_setting,
     _apply_tactical_report_v2_schema,
 )
-from prophex_gateway.services.infra.storage_reports import project_report_row_columns
 from prophex_gateway.services.infra.storage_schema_history import (
     _apply_chart_object_origin_report_index,
     _apply_chart_object_version_schema,
@@ -56,10 +66,6 @@ class MigrationRecord:
     version: int
     name: str
     apply: Callable[[sqlite3.Connection], None]
-
-
-# v1–v15 的历史迁移住在 storage_schema_history.py（v22 超预算后拆出）；
-# 下面这些名字是测试与注册表的既有访问面，经 re-export 保持不变。
 
 
 def _apply_chart_asset_schema(connection: sqlite3.Connection) -> None:
@@ -139,7 +145,7 @@ def _apply_chart_asset_schema(connection: sqlite3.Connection) -> None:
 
 
 def _apply_remove_recognition_domain(connection: sqlite3.Connection) -> None:
-    """v19：识别域整体移除；识别资产与决定直接删除，旧手画资产的 origin/state 由读路径忽略。"""
+    """v19：识别决策旧表移除，旧手画资产的 origin/state 由读路径忽略。"""
     _run_script(
         connection,
         """
@@ -152,118 +158,8 @@ def _apply_remove_recognition_domain(connection: sqlite3.Connection) -> None:
     )
 
 
-def _apply_report_inputs_schema(connection: sqlite3.Connection) -> None:
-    """报告输入快照，一份报告一行；随报告删除，不自动保留。"""
-    _run_script(
-        connection,
-        """
-        CREATE TABLE IF NOT EXISTS report_inputs (
-            report_id TEXT PRIMARY KEY,
-            symbol TEXT NOT NULL,
-            payload_json TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            FOREIGN KEY (report_id) REFERENCES reports(report_id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_report_inputs_symbol
-            ON report_inputs(symbol, updated_at DESC);
-        """,
-    )
-
-
-def _apply_chat_event_format_version(connection: sqlite3.Connection) -> None:
-    """v23：事件日志格式版本。已有行按 v1 认（它们就是 v1 写下的）。
-
-    门在**读侧**：高于当前支持版本的行让投影失败关闭，不能把未来 payload 当空事件跳过。
-    """
-    columns = {str(row["name"]) for row in connection.execute("PRAGMA table_info(chat_events)")}
-    if "format_version" not in columns:
-        connection.execute(
-            "ALTER TABLE chat_events ADD COLUMN format_version INTEGER NOT NULL DEFAULT 1"
-        )
-
-
-def _apply_chat_events_ignorable(connection: sqlite3.Connection) -> None:
-    """v25：未知事件类型的可跳过标记。
-
-    默认 0 = required：读到不认识的 type 就必须失败关闭；写入方显式标 1 才能让
-    旧读侧跳过它。当前没有事件使用 1；这是给未来 log-only 类型的逃生口。
-    """
-    columns = {str(row["name"]) for row in connection.execute("PRAGMA table_info(chat_events)")}
-    if "ignorable" not in columns:
-        connection.execute(
-            "ALTER TABLE chat_events ADD COLUMN ignorable INTEGER NOT NULL DEFAULT 0"
-        )
-
-
-def _apply_chat_attachments_schema(connection: sqlite3.Connection) -> None:
-    """v26：Chat 图片附件元数据表（文件按 sha256 存磁盘）。"""
-    _run_script(
-        connection,
-        """
-        CREATE TABLE IF NOT EXISTS chat_attachments (
-            attachment_id TEXT PRIMARY KEY,
-            session_id TEXT NOT NULL,
-            sha256 TEXT NOT NULL,
-            mime TEXT NOT NULL,
-            width INTEGER NOT NULL,
-            height INTEGER NOT NULL,
-            bytes INTEGER NOT NULL,
-            name TEXT NOT NULL,
-            message_id TEXT,
-            created_at TEXT NOT NULL,
-            UNIQUE (session_id, sha256),
-            FOREIGN KEY (session_id) REFERENCES chat_sessions(session_id) ON DELETE CASCADE
-        );
-        CREATE INDEX IF NOT EXISTS idx_chat_attachments_session
-            ON chat_attachments(session_id);
-        CREATE INDEX IF NOT EXISTS idx_chat_attachments_sha
-            ON chat_attachments(sha256);
-        """,
-    )
-
-
-def _apply_chat_untitled_titles(connection: sqlite3.Connection) -> None:
-    """v32：未命名会话标题归一为空串哨兵。"""
-    connection.execute("UPDATE chat_sessions SET title = '' WHERE title IN ('新会话', '图片')")
-
-
-def _apply_chat_sessions_schema(connection: sqlite3.Connection) -> None:
-    """v22：Chat 会话与追加事件日志。"""
-    _run_script(
-        connection,
-        """
-        CREATE TABLE IF NOT EXISTS chat_sessions (
-            session_id TEXT PRIMARY KEY,
-            title TEXT NOT NULL,
-            model TEXT,
-            web_enabled INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS chat_events (
-            session_id TEXT NOT NULL,
-            seq INTEGER NOT NULL,
-            event_id TEXT NOT NULL,
-            type TEXT NOT NULL,
-            payload_json TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            PRIMARY KEY (session_id, seq),
-            FOREIGN KEY (session_id) REFERENCES chat_sessions(session_id)
-        );
-        """,
-    )
-
-
 def _apply_drop_history_entries_schema(connection: sqlite3.Connection) -> None:
-    """`history_entries` 已无任何写入方与读取方（报告内容全进 `reports.payload_json`）。
-
-    表是空壳加三个死索引，留着只会让 schema 谎报还有一个在用的"历史条目"概念。有意保留的
-    历史形状：全新库仍会在 v1 建出这张表、到 v24 再删掉——迁移史是**只追加**的，v1/v9 不能
-    被改写（否则全新库与已升过级的库会有两条不同的迁移轨迹）。v9 归档出的
-    `history_entries_v3_archived` 是用户历史数据，这里不动。
-    """
+    """v24：移除无读写方的空壳 `history_entries` 表。"""
     _run_script(
         connection,
         """
@@ -273,12 +169,7 @@ def _apply_drop_history_entries_schema(connection: sqlite3.Connection) -> None:
 
 
 def _apply_ui_preferences_schema(connection: sqlite3.Connection) -> None:
-    """v28：界面偏好独立成表。
-
-    业务库已经是本机唯一的持久化来源；图表指标、图层显隐、右侧留白、聊天页签、
-    工作台视图这些浏览器视图偏好也跟随它走，备份只需复制状态目录。payload 的形状
-    由前端持有，服务端只按 key 存取，避免把同一份 schema 抄成两处。
-    """
+    """v28：界面偏好独立成表，随本机业务库统一持久化与备份。"""
     _run_script(
         connection,
         """
@@ -291,132 +182,6 @@ def _apply_ui_preferences_schema(connection: sqlite3.Connection) -> None:
     )
 
 
-def _apply_report_summary_projection_and_indexes(connection: sqlite3.Connection) -> None:
-    """v33：报告列表摘要投影列、接力引用索引与运行期任务更新时间索引。"""
-    existing_columns = {
-        str(row[1]) for row in connection.execute("PRAGMA table_info(reports)").fetchall()
-    }
-    if "summary_json" not in existing_columns:
-        connection.execute("ALTER TABLE reports ADD COLUMN summary_json TEXT")
-    if "reference_report_id" not in existing_columns:
-        connection.execute("ALTER TABLE reports ADD COLUMN reference_report_id TEXT")
-
-    rows = connection.execute("SELECT report_id, payload_json FROM reports").fetchall()
-    if rows:
-        updates = [
-            (*project_report_row_columns(str(row["payload_json"])), str(row["report_id"]))
-            for row in rows
-        ]
-        connection.executemany(
-            "UPDATE reports SET summary_json = ?, reference_report_id = ? WHERE report_id = ?",
-            updates,
-        )
-
-    connection.execute(
-        "CREATE INDEX IF NOT EXISTS idx_reports_updated_at ON reports(updated_at DESC, report_id DESC)"
-    )
-    connection.execute(
-        "CREATE INDEX IF NOT EXISTS idx_reports_symbol_updated_at ON reports(symbol, updated_at DESC, report_id DESC)"
-    )
-    connection.execute(
-        "CREATE INDEX IF NOT EXISTS idx_reports_reference_id ON reports(reference_report_id) WHERE reference_report_id IS NOT NULL"
-    )
-    connection.execute(
-        "CREATE INDEX IF NOT EXISTS idx_runtime_tasks_updated_at ON runtime_tasks(updated_at DESC)"
-    )
-    _install_reports_payload_sync_trigger(connection)
-
-
-def _install_reports_payload_sync_trigger(connection: sqlite3.Connection) -> None:
-    """确保直接修改 `reports.payload_json` 时同步重算 `reference_report_id` 与 `summary_json`。"""
-    connection.execute("DROP TRIGGER IF EXISTS trg_reports_payload_sync")
-    connection.execute(
-        """
-        CREATE TRIGGER trg_reports_payload_sync
-        AFTER UPDATE OF payload_json ON reports
-        WHEN NEW.summary_json IS OLD.summary_json
-        BEGIN
-            UPDATE reports
-            SET reference_report_id = CASE
-                    WHEN json_valid(NEW.payload_json) THEN COALESCE(
-                        json_extract(NEW.payload_json, '$.report.reference.report_id'),
-                        json_extract(NEW.payload_json, '$.reference.report_id')
-                    )
-                    ELSE NULL
-                END,
-                summary_json = (
-                    SELECT CASE
-                        WHEN doc IS NOT NULL
-                         AND json_type(doc) = 'object'
-                         AND json_extract(doc, '$.report_id') IS NOT NULL
-                         AND json_extract(doc, '$.task_id') IS NOT NULL
-                         AND json_extract(doc, '$.symbol') IS NOT NULL
-                         AND json_extract(doc, '$.status') IN ('completed', 'partial', 'cancelled')
-                        THEN json_object(
-                            'report_id', json_extract(doc, '$.report_id'),
-                            'task_id', json_extract(doc, '$.task_id'),
-                            'symbol', json_extract(doc, '$.symbol'),
-                            'output_language', CASE
-                                WHEN json_extract(doc, '$.output_language') IN ('zh-CN', 'en-US')
-                                THEN json_extract(doc, '$.output_language')
-                                ELSE 'zh-CN'
-                            END,
-                            'status', json_extract(doc, '$.status'),
-                            'created_at', COALESCE(json_extract(doc, '$.created_at'), NEW.created_at),
-                            'updated_at', COALESCE(json_extract(doc, '$.updated_at'), NEW.updated_at),
-                            'summary', CASE
-                                WHEN json_type(doc, '$.summary') = 'object'
-                                THEN json(json_extract(doc, '$.summary'))
-                                ELSE NULL
-                            END,
-                            'data_quality', CASE
-                                WHEN json_type(doc, '$.data_quality') = 'object'
-                                THEN json(json_extract(doc, '$.data_quality'))
-                                ELSE NULL
-                            END,
-                            'reference_report_id', json_extract(doc, '$.reference.report_id'),
-                            'ruling_state', CASE
-                                WHEN json_extract(doc, '$.execution_plans.ruling_state') IN ('actionable_selected', 'resting_watch', 'standby')
-                                THEN json_extract(doc, '$.execution_plans.ruling_state')
-                                ELSE 'standby'
-                            END
-                        )
-                        ELSE NULL
-                    END
-                    FROM (
-                        SELECT CASE
-                            WHEN NOT json_valid(NEW.payload_json) THEN NULL
-                            WHEN json_type(NEW.payload_json, '$.report') = 'object'
-                            THEN json_extract(NEW.payload_json, '$.report')
-                            ELSE NEW.payload_json
-                        END AS doc
-                    )
-                )
-            WHERE report_id = NEW.report_id;
-        END
-        """
-    )
-
-
-def _apply_refresh_reports_payload_sync_trigger(connection: sqlite3.Connection) -> None:
-    """v34：刷新 `trg_reports_payload_sync`，使直接更新 `payload_json` 时重算 `summary_json`。"""
-    rows = connection.execute("SELECT report_id, payload_json FROM reports").fetchall()
-    if rows:
-        updates = [
-            (*project_report_row_columns(str(row["payload_json"])), str(row["report_id"]))
-            for row in rows
-        ]
-        connection.executemany(
-            "UPDATE reports SET summary_json = ?, reference_report_id = ? WHERE report_id = ?",
-            updates,
-        )
-    _install_reports_payload_sync_trigger(connection)
-
-
-# --- Migration registry (moved from storage.py) ---
-# 迁移注册表与它的迁移、MigrationRecord、runner 同住一处；settings 域的退役清库三迁移
-# 住在 `services/settings/retire_migrations.py`（退役键是 settings 的事实）。
-# SQLiteStorage._MIGRATIONS 只是引用它（测试经类属性访问，契约不变）。
 GATEWAY_MIGRATIONS = (
     MigrationRecord(version=1, name="initial_schema", apply=_apply_initial_schema),
     MigrationRecord(version=2, name="watchlist_schema", apply=_apply_watchlist_schema),
@@ -572,8 +337,6 @@ GATEWAY_MIGRATIONS = (
     ),
 )
 
-# --- Migration runner + pre-migration backup (moved from storage.py) ---
-
 BACKUP_KEEP = 3
 BACKUP_SUFFIX = ".bak-v"
 
@@ -707,9 +470,6 @@ def run_migrations(
     for migration in migrations:
         if migration.version <= current_ver:
             continue
-        # Python 3.12 sqlite3 legacy 事务模式下 `with conn:` 不包裹 DDL
-        # （CREATE TABLE 等会隐式提交），迁移失败将无法回滚。
-        # 显式 BEGIN IMMEDIATE 保证整个迁移原子性。
         conn.execute("BEGIN IMMEDIATE")
         try:
             migration.apply(conn)

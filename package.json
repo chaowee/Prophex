@@ -1,6 +1,6 @@
 {
   "name": "prophex",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Prophex — 本地优先的主观交易工作站（Web 画布 + 本地 FastAPI Gateway）",

@@ -1,15 +1,17 @@
 import { createRef } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as alertsClient from "@/ui/lib/alerts-client";
 import { UiLanguageProvider } from "@/ui/lib/i18n/ui-language";
 
 import { ChartAlertPopover, ChartAlertTrigger } from "./chart-alert-popover";
+import { ChartAssetToolbar } from "./chart-panel-overlays";
+import type { ChartAsset } from "./chart-types";
 
 afterEach(() => {
-  alertsClient.resetPriceAlertsStoreForTests();
   cleanup();
+  alertsClient.resetPriceAlertsStoreForTests();
   vi.restoreAllMocks();
 });
 
@@ -90,5 +92,106 @@ describe("ChartAlertPopover & ChartAlertTrigger", () => {
       );
     });
     expect(screen.getByText("BTCUSDT · 价位 70500")).toBeTruthy();
+  });
+
+  it("断流或行情源降级时诚实显示「待行情恢复」，并支持按图层/报告清理提醒缓存", () => {
+    alertsClient.setPriceAlertsInStore([
+      {
+        alert_id: "alt_asset_1",
+        symbol: "BTCUSDT",
+        timeframe: "1h",
+        source_kind: "canvas_asset",
+        asset_id: "asset_line_1",
+        label: "水平线 70000",
+        trigger_mode: "touch",
+        condition: "cross_any",
+        price_low: "70000",
+        price_high: "70000",
+        status: "armed",
+        acknowledged: false,
+        created_at: "2026-08-10T00:00:00Z",
+        updated_at: "2026-08-10T00:00:00Z",
+      },
+      {
+        alert_id: "alt_report_1",
+        symbol: "BTCUSDT",
+        timeframe: "1h",
+        source_kind: "report_plan",
+        report_id: "rpt_del_1",
+        label: "方案入场区",
+        trigger_mode: "touch",
+        condition: "enter_zone",
+        price_low: "68000",
+        price_high: "68500",
+        status: "armed",
+        acknowledged: false,
+        created_at: "2026-08-10T00:00:00Z",
+        updated_at: "2026-08-10T00:00:00Z",
+      },
+    ]);
+
+    const triggerRef = createRef<HTMLButtonElement>();
+    render(
+      <UiLanguageProvider initialLanguage="zh-CN">
+        <ChartAlertPopover
+          assets={[]}
+          monitoringDegraded
+          onDismiss={() => undefined}
+          onLocateAsset={() => undefined}
+          symbol="BTCUSDT"
+          timeframe="1h"
+          triggerRef={triggerRef}
+        />
+      </UiLanguageProvider>,
+    );
+
+    expect(screen.getByTestId("alert-monitoring-degraded-note")).toBeTruthy();
+    expect(screen.getAllByText("待行情恢复")).toHaveLength(2);
+    expect(screen.queryByText("监控中")).toBeNull();
+
+    act(() => {
+      alertsClient.removeAlertsByAssetIdsInStore(["asset_line_1"]);
+    });
+    expect(screen.queryByText("BTCUSDT · 水平线 70000")).toBeNull();
+
+    act(() => {
+      alertsClient.removeAlertsByReportIdInStore("rpt_del_1");
+    });
+    expect(screen.queryByText("BTCUSDT · 方案入场区")).toBeNull();
+  });
+
+  it("画布图层浮动工具条为周期限制与锁定按钮标注 aria-pressed", () => {
+    const asset: ChartAsset = {
+      asset_id: "asset_lock_1",
+      symbol: "BTCUSDT",
+      kind: "horizontal_line",
+      anchors: [{ time: null, price: "70000" }],
+      style: { locked: true },
+      visibility_mode: "timeframe_restricted",
+      visibility_timeframes: ["15m", "1h"],
+      created_at: "2026-08-10T00:00:00Z",
+      updated_at: "2026-08-10T00:00:00Z",
+    };
+
+    render(
+      <UiLanguageProvider initialLanguage="zh-CN">
+        <ChartAssetToolbar
+          alertArmed
+          anchor={{ x: 120, y: 80 }}
+          asset={asset}
+          onDelete={() => undefined}
+          onDuplicate={() => undefined}
+          onOpenEditor={() => undefined}
+          onToggleAlert={() => undefined}
+          onToggleLock={() => undefined}
+          onToggleTimeframeScope={() => undefined}
+          saveState={null}
+        />
+      </UiLanguageProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: "解锁图层" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "切回全周期可见" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("object-toolbar-alert").getAttribute("aria-pressed")).toBe("true");
   });
 });

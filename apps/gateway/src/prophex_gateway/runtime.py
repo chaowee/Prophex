@@ -173,7 +173,11 @@ class GatewayRuntime:
             on_updated=self.alert_service.sync_asset_updated,
             on_deleted=self.alert_service.delete_by_asset,
         )
+        self.report_service.set_on_deleted(self.alert_service.on_report_deleted)
         self.market_stream_service.set_frame_listener(self.alert_service.handle_stream_event)
+        self.market_stream_service.set_reconnect_gap_listener(
+            lambda: None if not self.alert_service.evaluate_startup_gaps() else None
+        )
         self.watchlist_service = WatchlistService(self.storage, self.market_service)
         self.derivatives_warmup_service = DerivativesWarmupService(
             watchlist_symbols=self.watchlist_service.list_symbols,
@@ -475,6 +479,8 @@ class GatewayRuntime:
         plan = self.proxy_runtime.refresh()
         egress_changed = plan.egress_fingerprint != previous.egress_fingerprint
         market = self.market_service.reconnect()
+        if market.status == "ok":
+            self.alert_service.evaluate_startup_gaps()
         self.market_stream_service.request_reconnect()
         model_status = "not_probed"
         model_error: str | None = None

@@ -27,9 +27,7 @@ from prophex_gateway.services.market.helpers import price_is_usable
 from prophex_gateway.services.market.market_levels import volume_profile_zones
 from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
 
-_SESSION_ELIGIBLE_TIMEFRAMES: Final[frozenset[str]] = frozenset(
-    {"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h"}
-)
+_SESSION_ELIGIBLE_TIMEFRAMES: Final[frozenset[str]] = frozenset({"15m", "30m", "1h", "2h", "4h"})
 
 
 def find_swing_points(
@@ -411,6 +409,7 @@ def session_taker_flow_reading(
         "asia_00_08": [],
         "europe_08_13": [],
         "us_13_21": [],
+        "late_us_21_24": [],
     }
     for candle in window:
         ts = candle.ts if candle.ts.tzinfo else candle.ts.replace(tzinfo=timezone.utc)
@@ -422,6 +421,8 @@ def session_taker_flow_reading(
             buckets["europe_08_13"].append(candle)
         elif utc_hour < 21:
             buckets["us_13_21"].append(candle)
+        else:
+            buckets["late_us_21_24"].append(candle)
 
     summary: dict[str, Any] = {"window_bars": len(window)}
     populated = 0

@@ -215,11 +215,10 @@ export function analyzeStructuralColorBudget(styleContents, budget = STRUCTURAL_
 
 // TS/TSX 生产源码里写死色（#hex / rgba()）的当前存量（以 analyzeSourceRawColors 实测为准），
 // 与 CSS 结构色同一「计数 -> 预算」收敛策略：新增写死色立即失败；减少存量后**下调**常量
-// （当前实测 2：`drawing-style.ts` 的 DEFAULT_DRAWING_COLOR 与 rgba 模板；
-// `chart-panel-styles.ts` 已取图表令牌。
-// 改这里要同步 `scripts/gate-contract.node-test.mjs` 的 `EXPECTED_COLOR_BUDGETS.ts`）。
+// （当前实测 1：`drawing-style.ts` 的 withOpacity rgba 模板；默认绘制色与其余画布色均取 `color.chart` 令牌。
+// 改这里要同步 `scripts/gates/gate-contract.node-test.mjs` 的 `EXPECTED_COLOR_BUDGETS.ts`）。
 // tokens 目录是原始色的合法定义源（等价于 CSS 自定义属性声明），不纳入统计。
-export const TS_RAW_COLOR_BUDGET = 2;
+export const TS_RAW_COLOR_BUDGET = 1;
 
 export function analyzeSourceRawColors(files) {
   const issues = [];

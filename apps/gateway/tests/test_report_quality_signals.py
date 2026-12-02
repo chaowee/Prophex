@@ -3,15 +3,15 @@ from __future__ import annotations
 from _report_assembly_helpers import assemble_report, final_result
 
 from prophex_gateway.models.prompting import DeterministicAnalysisBundle, TechnicalAssessmentBlock
-from prophex_gateway.models.reports import ExecutionPlans, StructuredLevels
+from prophex_gateway.models.reports import ExecutionPlans, StructuredLevels, TradeBias
 from prophex_gateway.services.report.report_assembler_service import ReportAssemblerService
 
 
-def _bundle(direction: str) -> DeterministicAnalysisBundle:
+def _bundle(direction: TradeBias) -> DeterministicAnalysisBundle:
     return DeterministicAnalysisBundle.model_construct(
         technical_assessment=TechnicalAssessmentBlock.model_construct(),
         structured_levels=StructuredLevels(),
-        execution_plans=ExecutionPlans(selected_direction=direction),  # type: ignore[arg-type]
+        execution_plans=ExecutionPlans(selected_direction=direction),
     )
 
 

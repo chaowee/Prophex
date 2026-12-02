@@ -75,8 +75,20 @@ def create_price_alert(
 def acknowledge_all_price_alerts(
     symbol: str | None = Query(default=None),
     runtime: GatewayRuntime = Depends(get_runtime),
+    language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[PriceAlertAcknowledgeAllResponse]:
-    count = runtime.alert_service.acknowledge_all(symbol=symbol)
+    normalized: str | None = None
+    if symbol is not None and symbol.strip():
+        try:
+            normalized = normalize_chart_symbol(symbol)
+        except ValueError as exc:
+            raise_api_error(
+                422,
+                "invalid_symbol",
+                "Invalid symbol." if language == "en-US" else "交易对代码无效。",
+                cause=exc,
+            )
+    count = runtime.alert_service.acknowledge_all(symbol=normalized)
     return DataEnvelope(data=PriceAlertAcknowledgeAllResponse(acknowledged_count=count))
 
 

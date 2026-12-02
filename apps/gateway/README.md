@@ -91,7 +91,7 @@ pnpm local:start
 - `market/`：行情服务、同出口限流预算与前后台节拍调度（`request_budget`）、流与双通道静默看门狗（`stream_health`）及客户端队列合并（`stream_client_queue`）、下载、情绪增量采集与自选预热、同窗公开现货订单流对照（`spot_perp_flow`）、品种目录
 - `market_store/`：按交易对分文件的行情库（K 线、覆盖台账、已核实空段、衍生品网格序列与快照；LRU 连接池、只读连接与按标的写锁）。`observed_coverage` 从实际 K 线派生缺口/理由，`window_coverage` 提供窗口完整性读数，`coverage_facts` 是台账/空段事实的读写，`reconcile` 是一次性对账 CLI
 - `report/`：四章战术报告装配、纵向空间价位尺聚合（`price_ladder`）、输入溯源、选定方案事后 K 线回放核验（`report_outcome_service`）、存量报告读时兼容净化（`report_read_sanitizer`）、数值与资产标识脱敏审计、按语言生成的确定性文案
-- `recognition/`：基于本地已收盘 K 线的确定性趋势线与通道、水平支阻与斐波那契、突出筹码峰与高量带、波段极值锚定 VWAP 回测、经典反转与收敛形态、8 族标准谐波（含投影反转区）、BOLL/KC 波动率挤压带、常规与顺势隐性背离、关键位门控 K 线信号与跨维价格带共振（`recognition_service`）
+- `recognition/`：基于本地已收盘 K 线的确定性趋势线与通道、水平支阻与斐波那契、突出筹码峰、70% 价值区与高量带、波段极值锚定 VWAP 回测、经典反转与收敛形态、8 族标准谐波（含投影反转区）、BOLL/KC 波动率挤压带、常规与顺势隐性背离、关键位门控 K 线信号与跨维价格带共振（`recognition_service`）
 - `task/`：任务生命周期、状态机与取消信号
 - `chart/`：画布对象、语义、读数
 - `technical/`：客观价格结构底座、统一 35 项参数化技术指标算子与结构化读数、常规背离与信号事件

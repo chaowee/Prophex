@@ -26,7 +26,8 @@ import { Textarea } from "@/ui/primitives/textarea/Textarea";
 
 import type { ReportRecordResponse } from "../report-client";
 import { formatReportCompactSummary } from "../report-row-meta";
-import { CHAT_ATTACHMENT_MIME_TYPES, MAX_CHAT_ATTACHMENTS, type ChatReferenceCandidate } from "./chat-client";
+import { CHAT_ATTACHMENT_MIME_TYPES, MAX_CHAT_ATTACHMENTS } from "./chat-attachment-files";
+import type { ChatReferenceCandidate } from "./chat-types";
 import type { ChatContextUsage } from "./chat-context-types";
 import { ChatContextMeter } from "./ChatContextMeter";
 import type { ChatDraftAttachment } from "./use-chat-drafts";
@@ -273,7 +274,7 @@ export function ChatComposer({
                 <button
                   type="button"
                   className="chat-composer__chip-remove"
-                  aria-label={t("移除引用 {id}", { id: reportId })}
+                  aria-label={t("移除引用 {id}", { id: chipLabel })}
                   onClick={() => onRemoveReference(reportId)}
                 >
                   <X aria-hidden="true" size={12} />

@@ -26,7 +26,8 @@ from prophex_gateway.services.deterministic.helpers import (
 from prophex_gateway.services.deterministic.plans import plan_atr, plan_stop_level
 from prophex_gateway.services.deterministic.values import fmt_price, to_float
 
-_RANGE_NUMBERS_RE = re.compile(r"([+-]?(?:\d+(?:\.\d+)?|\.\d+))")
+_RANGE_SPLIT_RE = re.compile(r"\s*(?:–|—|-(?=\s*\d)|\.\.|~)\s*")
+_POS_NUMBERS_RE = re.compile(r"(\d+(?:\.\d+)?|\.\d+)")
 _STALE_PROJECTION_RE = re.compile(r"\s*·\s*投影\s*([+-]?\d+(?:\.\d+)?)\s*$")
 _MAX_LADDER_ITEMS = 10
 
@@ -50,7 +51,25 @@ class _LadderCluster:
 def _parse_range(raw: str | None) -> tuple[float | None, str | None]:
     if not raw:
         return None, None
-    matches = [to_float(item) for item in _RANGE_NUMBERS_RE.findall(raw)]
+    parts = [part for part in _RANGE_SPLIT_RE.split(raw.strip()) if part]
+    if len(parts) >= 2:
+        left_m = _POS_NUMBERS_RE.search(parts[0])
+        right_m = _POS_NUMBERS_RE.search(parts[1])
+        left_v = to_float(left_m.group(1)) if left_m is not None else None
+        right_v = to_float(right_m.group(1)) if right_m is not None else None
+        if (
+            left_v is not None
+            and right_v is not None
+            and math.isfinite(left_v)
+            and math.isfinite(right_v)
+            and left_v > 0
+            and right_v > 0
+        ):
+            low, high = min(left_v, right_v), max(left_v, right_v)
+            if abs(high - low) > 1e-9:
+                return (low + high) / 2.0, f"{fmt_price(low)} - {fmt_price(high)}"
+            return low, None
+    matches = [to_float(item) for item in _POS_NUMBERS_RE.findall(raw)]
     nums = [val for val in matches if val is not None and math.isfinite(val) and val > 0]
     if not nums:
         return None, None

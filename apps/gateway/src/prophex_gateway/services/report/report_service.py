@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from typing import List
 
 from pydantic import ValidationError
@@ -25,8 +26,17 @@ _TRANSIENT_REPORT_FIELDS: set[str] = {"older_report_id", "newer_report_id"}
 class ReportService:
     """Persists the minimal public report record and its shared input snapshot."""
 
-    def __init__(self, storage: SQLiteStorage) -> None:
+    def __init__(
+        self,
+        storage: SQLiteStorage,
+        *,
+        on_deleted: Callable[[str], None] | None = None,
+    ) -> None:
         self._storage = storage
+        self._on_deleted = on_deleted
+
+    def set_on_deleted(self, callback: Callable[[str], None] | None) -> None:
+        self._on_deleted = callback
 
     def save(
         self,
@@ -109,6 +119,8 @@ class ReportService:
     def delete(self, report_id: str) -> None:
         """原子检查存在性与接力引用并删除报告及其输入快照与关联提醒。"""
         self._storage.delete_report_and_history(report_id, strict=True)
+        if self._on_deleted is not None:
+            self._on_deleted(report_id)
 
     def list(
         self,

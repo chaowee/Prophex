@@ -41,6 +41,7 @@ from prophex_gateway.api.routers import (
     tasks,
     watchlist,
 )
+from prophex_gateway import __version__
 from prophex_gateway.contracts import SHARED_CONSTANTS
 from prophex_gateway.localization import OutputLanguage
 from prophex_gateway.models import (
@@ -74,7 +75,7 @@ routes = [
     *debug.router.routes,
     *system.router.routes,
 ]
-openapi = get_openapi(title="Prophex Gateway", version="0.1.0", routes=routes)
+openapi = get_openapi(title="Prophex Gateway", version=__version__, routes=routes)
 schemas = openapi["components"]["schemas"]
 
 chart_params = openapi["paths"]["/api/v1/market/symbol/{symbol}/chart"]["get"]["parameters"]

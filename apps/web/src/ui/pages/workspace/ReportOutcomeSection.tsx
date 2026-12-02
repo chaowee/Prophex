@@ -1,5 +1,6 @@
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { formatTimeframeLabel, formatTimestampOrDash } from "@/ui/lib/presentation";
+import { Button } from "@/ui/primitives/button/Button";
 
 import type { ReportPlanOutcomeResponse } from "./report-client";
 import { formatReportNumber } from "./report-numbers";
@@ -21,9 +22,11 @@ export type OutcomeLoadState =
 export function ReportOutcomeSection({
   state,
   variant = "card",
+  onRetry,
 }: {
   state: OutcomeLoadState;
   variant?: "inline" | "card";
+  onRetry?: () => void;
 }) {
   const t = useT();
   const language = useUiLanguage();
@@ -38,9 +41,14 @@ export function ReportOutcomeSection({
   }
   if (state.kind === "error") {
     return (
-      <p className="report-page__note" data-testid="report-outcome-error">
-        {t("事后路径核验这次没读到。")}
-      </p>
+      <div className="report-outcome-inline" data-testid="report-outcome-error">
+        <span className="report-page__note">{t("事后路径核验这次没读到。")}</span>
+        {onRetry ? (
+          <Button data-testid="retry-report-outcome" size="dense" variant="ghost" onClick={onRetry}>
+            {t("重试")}
+          </Button>
+        ) : null}
+      </div>
     );
   }
 
@@ -67,7 +75,7 @@ export function ReportOutcomeSection({
       realizedR ? `${t("达成赔率")} ${realizedR}` : null,
       unrealizedR ? `${t("浮动赔率")} ${unrealizedR}` : null,
       mfeR || maeR ? `MFE/MAE ${mfeR ?? "--"}/${maeR ?? "--"}` : null,
-      outcome.bars_evaluated === 0 && noteText ? noteText : null,
+      (outcome.bars_evaluated === 0 || outcome.status === "data_gap") && noteText ? noteText : null,
     ].filter((part): part is string => Boolean(part));
 
     return (

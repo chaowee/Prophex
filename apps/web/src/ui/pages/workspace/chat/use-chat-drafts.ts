@@ -7,7 +7,7 @@
 
 import { useCallback, useRef, useState } from "react";
 
-import type { ChatAttachment } from "./chat-client";
+import type { ChatAttachment } from "./chat-types";
 
 export const NO_SESSION_DRAFT_KEY = "__no_session__";
 

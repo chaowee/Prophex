@@ -2,7 +2,9 @@ import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction 
 
 import type { ChartAsset } from "@/ui/patterns/chart-panel";
 import { toChartAssetDraft } from "@/ui/patterns/chart-panel/chart-panel-runtime";
+import { loadPriceAlerts } from "@/ui/lib/alerts-client";
 import { GatewayRequestError, type ErrorFact } from "@/ui/lib/gateway-client";
+import { logger } from "@/ui/lib/logger";
 import { createChartAsset, loadChartAssets, restoreChartAsset, updateChartAsset } from "./chart-objects-client";
 import { ChartSaveConflictError, type ChartAssetCommand, type ChartAssetSession } from "./chart-object-state";
 
@@ -121,6 +123,11 @@ export function useChartAssetPersistence({
       const payload = version === value.version ? value : { ...value, version };
       const saved = await persistUpdate(payload);
       applySavedAssetIfCurrent(session, value, saved, baseline);
+      if (value.kind === "horizontal_line" || value.kind === "rectangle" || value.kind === "anchored_vwap") {
+        void loadPriceAlerts().catch((error: unknown) => {
+          logger.debug("refresh alerts after asset update skipped", { error: String(error) });
+        });
+      }
     },
     [applySavedAssetIfCurrent, persistUpdate, serverVersionsRef],
   );

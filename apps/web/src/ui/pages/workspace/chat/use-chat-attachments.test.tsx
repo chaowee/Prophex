@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ChatAttachmentUploadError } from "./chat-attachment-client";
-import type { ChatAttachment } from "./chat-client";
+import type { ChatAttachment } from "./chat-types";
 import { useChatAttachments } from "./use-chat-attachments";
 import type { ChatDraftAttachment } from "./use-chat-drafts";
 

@@ -3,7 +3,7 @@ import { useCallback } from "react";
 import type { AnalysisTimeframe, ChartAssetKind } from "@/generated/gateway-contracts";
 import type { KLineData } from "klinecharts";
 import { createPriceAlert, deletePriceAlert, usePriceAlerts } from "@/ui/lib/alerts-client";
-import { keyFact, type MessageFact } from "@/ui/lib/gateway-client";
+import { gatewayErrorFact, keyFact, type MessageFact } from "@/ui/lib/gateway-client";
 
 import { computeAnchoredVwapSeries } from "./chart-anchored-vwap-overlay";
 import { chartToolLabel } from "./chart-labels";
@@ -43,9 +43,13 @@ export function useSelectedAssetAlert({
   const toggleSelectedAssetAlert = useCallback(() => {
     if (!selectedAsset) return;
     if (activeAssetAlert) {
-      void deletePriceAlert(activeAssetAlert.alert_id).then(() => {
-        setNotice(keyFact("已取消图层触价提醒"));
-      });
+      void deletePriceAlert(activeAssetAlert.alert_id)
+        .then(() => {
+          setNotice(keyFact("已取消图层触价提醒"));
+        })
+        .catch((error: unknown) => {
+          setNotice(gatewayErrorFact(error, "触价提醒"));
+        });
       return;
     }
     let priceLow: string | null = null;
@@ -91,9 +95,13 @@ export function useSelectedAssetAlert({
       condition,
       price_low: priceLow,
       price_high: priceHigh,
-    }).then(() => {
-      setNotice(keyFact("已设防图层触价提醒"));
-    });
+    })
+      .then(() => {
+        setNotice(keyFact("已设防图层触价提醒"));
+      })
+      .catch((error: unknown) => {
+        setNotice(gatewayErrorFact(error, "触价提醒"));
+      });
   }, [activeAssetAlert, dataPricePrecision, klineData, selectedAsset, setNotice, symbol, timeframe]);
 
   return {

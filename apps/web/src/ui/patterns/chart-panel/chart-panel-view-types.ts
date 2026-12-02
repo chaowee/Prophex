@@ -27,6 +27,7 @@ export interface ChartPanelViewProps {
   indicatorInstances: ChartIndicatorInstance[];
   windowGaps: ChartGapRun[];
   gapSourceUnavailable: boolean;
+  streamConnected?: boolean;
   /** 图表时区：缺口弹层的时刻与坐标轴一致，不用浏览器本地时区。 */
   timezone: string;
   /** 打开选中图层的编辑浮层（备注/颜色/线型）。 */
