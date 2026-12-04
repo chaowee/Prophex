@@ -310,8 +310,11 @@ describe("renderRailContent", () => {
     fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
 
     await waitFor(() => expect(onDeleteReport).toHaveBeenCalledWith("rpt_delete"));
-    expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "确认删除" })).toBeTruthy();
+    // 请求 promise 落地不等于 React 已重渲染：等失败态回到可重试的「确认删除」再断言。
+    await waitFor(() => {
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "确认删除" })).toBeTruthy();
+    });
   });
 });
 
