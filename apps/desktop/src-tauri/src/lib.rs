@@ -125,16 +125,6 @@ fn desktop_open_data_dir(state: State<'_, Arc<AppState>>) {
 }
 
 #[tauri::command]
-fn desktop_open_external_url(url: String) -> Result<(), String> {
-    let parsed = tauri::Url::parse(&url).map_err(|_| "无效的链接地址。".to_string())?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err("仅允许打开 http/https 外部链接。".to_string());
-    }
-    open_url_in_browser(parsed.as_str());
-    Ok(())
-}
-
-#[tauri::command]
 fn desktop_sync_state(state: State<'_, Arc<AppState>>) {
     state.refresh_notify.notify_one();
 }
@@ -428,7 +418,6 @@ pub fn run() {
             desktop_window_is_maximized,
             desktop_window_hide_to_tray,
             desktop_open_data_dir,
-            desktop_open_external_url,
             desktop_sync_state,
             desktop_quit,
         ])

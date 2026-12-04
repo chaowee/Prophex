@@ -23,6 +23,16 @@
     "core:window:allow-hide",
     "core:window:allow-show",
     "core:window:allow-unminimize",
-    "core:window:allow-set-focus"
+    "core:window:allow-set-focus",
+    "allow-desktop-get-boot-state",
+    "allow-desktop-retry-boot",
+    "allow-desktop-handoff-to-workspace",
+    "allow-desktop-window-minimize",
+    "allow-desktop-window-toggle-maximize",
+    "allow-desktop-window-is-maximized",
+    "allow-desktop-window-hide-to-tray",
+    "allow-desktop-open-data-dir",
+    "allow-desktop-sync-state",
+    "allow-desktop-quit"
   ]
 }
