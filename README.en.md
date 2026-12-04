@@ -12,7 +12,7 @@
   <a href="https://github.com/chaowee/Prophex/releases"><img src="https://img.shields.io/github/v/release/chaowee/Prophex" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-lightgrey" alt="Platform">
-  <img src="https://img.shields.io/badge/node-%3E%3D20-339933" alt="Node">
+  <img src="https://img.shields.io/badge/edition-Portable-18181b" alt="Portable">
   <img src="https://img.shields.io/badge/status-beta-orange" alt="Status">
 </p>
 
@@ -20,7 +20,7 @@
 Charting, drawing, deterministic structure recognition, AI analysis, and traceable reports live on one machine;<br>
 it never connects to a trading account or places orders.</p>
 
-<p><strong>Quick start</strong>: <code>pnpm install</code> → <code>pnpm local:start</code> → open <a href="http://127.0.0.1:18432">http://127.0.0.1:18432</a>. Windows x64 · Node.js 20+</p>
+<p><strong>Quick start</strong>: download <code>Prophex-v*-win-x64-portable.zip</code> from <a href="https://github.com/chaowee/Prophex/releases">GitHub Releases</a> → extract to any writable folder → double-click <code>Prophex.exe</code>. Windows 10/11 x64 · zero-install portable edition</p>
 
 [Why Prophex](#why-prophex) · [Capabilities](#capabilities-and-workflow) · [Canvas Input](#the-canvas-is-the-analysis-input) · [Install](#install-and-setup) · [Architecture](#architecture) · [Operations](#operations-and-troubleshooting) · [Privacy](#privacy-and-boundaries)
 
@@ -59,7 +59,7 @@ It is not:
 | Model | Your own API key; choose from built-in supported DeepSeek models, with an editable endpoint for compatible proxies |
 | Execution | Research and local alerts only, with no exchange account integration |
 | Users | Single local user; no accounts or cloud sync |
-| Storage | SQLite business database plus per-symbol market databases under `.runtime/local-state/` |
+| Storage | SQLite business database plus per-symbol market databases in the sibling `data/` folder (`.runtime/local-state/` in source dev mode) |
 | License | Apache-2.0, see [`LICENSE`](LICENSE) |
 
 ## Why Prophex
@@ -83,7 +83,7 @@ The difference is not "more features"; it is **where the data lives, how the cha
 Recognition → Analysis → Report → Chat: one local chain, with no need to move data to another service.
 
 - **Left rail (watchlist)**: watchlist with local price-alert status dots, symbol search, and add/remove; drag rows to reorder (or focus a row and press Alt+↑/↓).
-- **Center (canvas & alerts)**: candlestick chart, timeframe switch, 35 technical indicators, 20 hand-drawn asset kinds (including anchored VWAP), report plan-level preview overlays, and local price alerts. Alerts support intraday touch and close confirmation, Web Audio sounds, and browser notifications; events that crossed during downtime are clearly labeled after restart.
+- **Center (canvas & alerts)**: candlestick chart, timeframe switch, 35 technical indicators, 20 hand-drawn asset kinds (including anchored VWAP), report plan-level preview overlays, and local price alerts. Alerts support intraday touch and close confirmation, native Windows notifications (click to jump straight to the symbol and Alerts popover), dual-tone alert audio, and a tray badge; closing the window hides Prophex to the system tray by default so armed alerts keep watching, and events that crossed during downtime are clearly labeled after restart.
 - **Right research dock** (defaults to the Analysis tab):
   - **Recognition**: deterministic scans of closed local candles for trendlines and channels, horizontal support/resistance and role flips, POC, 70% value areas, and high-volume bands, AVWAP retests, range boxes, Fibonacci, classic patterns, 8 harmonic families, squeezes, divergences, and key-level signals. It does not pollute the canvas by default: hover or click for dashed previews, pin a group preview, push all timeframes to the chart in one click, or bring a structure into chat.
   - **Analysis**: choose a timeframe, an indicator plan (four style presets or a custom plan, importable from the current chart, plus a zero-indicator price-action-only option), a reference report, and position inputs; combine deterministic structure, volume profile, spot/perp order flow, and the canvas snapshot. When it finishes, the UI switches to the Report tab.
@@ -116,27 +116,31 @@ Every mark on the chart is part of the evidence, not decoration.
 
 ### Requirements
 
-- Windows 10/11 x64
-- Node.js 20 or newer (used for on-demand frontend builds in source mode; no prebuilt installer is provided in this repository)
-- pnpm 10 (Node.js ships Corepack; enable it with `corepack enable`)
-- Internet access is required on first launch (to download the runtime, fetch market data, and call the model); offline you can still view cached market data, but analysis is unavailable
-- No Python installation needed: the first launch downloads and verifies a pinned Windows CPython runtime and offline wheelhouse (~48 MB, one time); you can also run `pnpm runtime:fetch` in advance
+- Windows 10/11 x64 (Windows 11 includes WebView2; on Windows 10, install Microsoft Edge WebView2 Runtime if absent)
+- **Zero-install, no runtime prerequisites**: the portable bundle ships the desktop shell, standalone Python runtime, and prebuilt web assets — no Node.js or Python installation is needed
+- Internet access is required to fetch live market data and call the model; offline you can still view cached market data, while analysis is unavailable
 
-### Install and start
+### Download and launch (portable edition)
 
-Clone (or unzip) the repository into a writable directory, then run the following from the repository root:
+1. Download `Prophex-v<version>-win-x64-portable.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/chaowee/Prophex/releases) (optional integrity check: `Get-FileHash Prophex-v*-win-x64-portable.zip -Algorithm SHA256`).
+2. Extract the archive into **any writable folder** (for example `D:\Tools\Prophex\`; do not place it under protected locations such as `C:\Program Files\` or run it directly from inside a zip preview).
+3. Double-click `Prophex.exe` to open the frameless desktop window.
 
-```powershell
-git clone https://github.com/chaowee/Prophex.git
-cd Prophex
-corepack enable      # if pnpm is not enabled yet
-pnpm install         # one-time setup; not run automatically by Start Prophex.cmd
-pnpm local:start
+Folder layout:
+
+```text
+Prophex/
+  Prophex.exe                   Desktop application (double-click to launch)
+  app/                          Bundled standalone Python runtime and web assets (replace on upgrade)
+  data/                         Created on first launch; holds all local data, keys, logs, and WebView2 cache
+  LICENSE / THIRD_PARTY_NOTICES.md / notices/
 ```
 
-Then open <http://127.0.0.1:18432>. The UI and API share the same origin and are served by the gateway; the frontend carries the local token automatically.
+Notes:
 
-For daily launches, double-click `Start Prophex.cmd` or run `pnpm local:start`. `Start Prophex.cmd` checks Node.js, prepares the managed Python environment (downloading and verifying the ~48 MB runtime on first run), builds the frontend when needed, and starts the gateway; it skips rebuilding when frontend artifacts are unchanged. The first frontend build fails without `node_modules`, so run `pnpm install` once beforehand.
+- **Windows SmartScreen prompt**: the portable binary is unsigned. If Windows shows "Windows protected your PC" on first launch, verify the archive against `SHA256SUMS.txt`, then click **More info → Run anyway**.
+- **Closing hides to system tray by default**: clicking `×` hides the window instead of exiting so the local market stream stays connected and armed price alerts keep watching. To exit completely, right-click the tray icon and choose **Quit Prophex**.
+- **Portability boundary**: all databases, keys, logs, and WebView2 user data live inside the sibling `data/` folder. The only system-level write is a single per-user registry key (`HKCU\Software\Classes\AppUserModelId\Prophex.Desktop`) required for native Windows toast notifications; no administrator privileges are required.
 
 ### First configuration
 
@@ -153,77 +157,88 @@ Keys are stored only in the local state directory and protected by the local acc
 
 ```mermaid
 flowchart LR
-  UI["Browser UI<br/>React 19 + KLineCharts"] <-->|HTTP / WebSocket<br/>local token| GW["Local Gateway<br/>FastAPI"]
+  SHELL["Desktop Shell Prophex.exe<br/>Tauri v2 / WebView2 + System Tray & Native Alerts"] <-->|HTTP / WebSocket<br/>local token| GW["Local Gateway<br/>FastAPI"]
   GW <--> DB[("Business DB<br/>SQLite")]
   GW <--> MD[("Market DBs<br/>one file per symbol")]
   GW <-->|REST / WebSocket| BN["Binance<br/>public market data"]
   GW <-->|HTTPS| LLM["Configured model service<br/>DeepSeek or compatible proxy"]
 ```
 
-Local-first boundary: the browser only talks to the gateway; the business database, market databases, local token, and encryption key live under `.runtime/local-state/`; business data is never written to a cloud service, and there is no telemetry.
+Local-first boundary: the UI only talks to the local gateway; the business database, market databases, local token, and encryption key live in the sibling `data/` folder (`.runtime/local-state/` in source dev mode); business data is never written to a cloud service, and there is no telemetry.
 
 ## Operations and troubleshooting
 
-### Daily operations
+### Daily operations & system tray
 
 | Action | Entry |
 |---|---|
-| Start | `Start Prophex.cmd` or `pnpm local:start` |
-| Stop | `pnpm local:stop` |
-| Status | `pnpm local:status` |
-| Diagnostics | `pnpm local:doctor` |
+| Launch / focus window | Double-click `Prophex.exe` (re-launching brings the existing window to front) or click the tray icon |
+| Keep alerts armed in background | Click `×` to hide to the system tray; price alerts and audio stay active |
+| Tray quick menu | Right-click the tray icon to inspect armed/unread counts, jump to the latest trigger, mark all read, or toggle sound mute |
+| Open data folder | Tray menu → **Open Data Folder** (or copy the path under **Settings → Data**) |
+| Quit completely | Tray menu → **Quit Prophex** |
 
-Use these entries to stop the app; do not kill the process directly. The gateway needs to finish saving tasks and databases before exit.
+Use **Quit Prophex** from the tray menu instead of killing the process in Task Manager so the gateway can flush tasks and SQLite WAL cleanly before exit.
 
-### Data and backup
+### Data, backup, and upgrades
 
-Default state directory: `.runtime/local-state/`
+Default data directory: sibling `data/` next to `Prophex.exe` (`.runtime/local-state/` in source dev mode)
 
 | Content | Location |
 |---|---|
 | Business database (settings, reports, tasks, canvas, price alerts, watchlist, UI preferences) | `prophex.db` |
 | Market data (one file per symbol: candles, coverage ledger/upstream-empty facts, derivatives history/snapshots) | `market-data/<SYMBOL>.db` |
 | Chat attachments | `chat-attachments/` |
+| WebView2 local cache | `webview/` |
 | Local access token | `.token` |
 | Settings encryption key | `encryption.key` |
 | Gateway structured logs | `gateway.log`, `gateway-stdout.log` |
 | Pre-migration backups | `prophex.db.bak-v1` … `prophex.db.bak-v3` |
 
-**Backup**: stop Prophex first, then copy the entire `.runtime/local-state/`. Copying only `prophex.db` loses market caches; omitting `encryption.key` makes saved model keys undecryptable, so you will have to enter them again. Chart indicators, layer visibility, UI preferences, and the workspace symbol/timeframe also live in this business database, so back up the whole directory; the browser does not keep a second copy. Pre-migration backups are created only during schema upgrades, not periodically.
+**Backup**: quit Prophex from the tray menu first, then copy the entire `data/` folder (`webview/` is browser cache and can be skipped). Copying only `prophex.db` loses market caches; omitting `encryption.key` makes saved model keys undecryptable, so you will have to enter them again. Chart indicators, layer visibility, UI preferences, and the workspace symbol/timeframe also live in this business database, so back up the whole directory. Pre-migration backups are created only during schema upgrades, not periodically.
 
-**Restore**: stop Prophex, overwrite `.runtime/local-state/` with the backup, then start again.
+**Upgrade**: quit the existing version completely, copy its `data/` folder beside the newly extracted `Prophex.exe` (or keep `data/` in place and replace `Prophex.exe`, `app/`, and the license files), then launch the new version.
+
+**Restore**: quit Prophex completely, overwrite `data/` with the backup, then launch again.
 
 ### Common states
 
 - **Market data unavailable**: the upstream request timed out or was rate-limited. If cached candles exist locally, the canvas still renders and labels the cache source; if not, the UI explains the reason and offers a retry, and analysis waits for live market data to recover.
 - **Proxy required (Clash / VPN)**: the gateway uses only the Windows system proxy or the `HTTPS_PROXY` / `ALL_PROXY` environment variables; there is no in-app proxy setting. There is no required start order: you can start Prophex first and Clash later. Click **Retry connection** in the UI to re-read the system proxy and rebuild all upstream connections for market data, models, chat, and search. A rate-limit message means the same proxy node is still cooling down; switch nodes and reconnect to clear the wait.
 - **Model not configured / test failed**: check the API key, endpoint, and network, and confirm the endpoint serves the built-in supported DeepSeek models; keys stay on the local machine.
-- **UI will not open**: run `pnpm local:status` first to confirm the gateway is running, then check `.runtime/local-state/gateway-stdout.log`.
-- **Port in use**: the default is 18432 (UI and API on the same origin); `pnpm dev` uses 5174 separately. Close the program using the port and retry.
+- **Startup fails or UI will not open**: verify the archive was extracted to a writable folder (not `Program Files` or a zip preview), inspect `data/gateway-stdout.log` and `data/gateway.log`, and on Windows 10 ensure Microsoft Edge WebView2 Runtime is installed.
+- **Port in use**: the portable edition automatically selects an available loopback port starting at 18432 (18432–18447); in source dev mode, the gateway defaults to 18432 and `pnpm dev` uses 5174.
 
 ## Privacy and boundaries
 
 - Market-data requests go to Binance; analysis and chat requests go to the model service you configure. In a web-enabled chat, search queries and target URLs are sent to that model service; nothing else is sent externally, and there is no telemetry.
-- API keys are stored only in the local state directory, never in logs or frontend artifacts.
+- API keys are stored only in the local data directory, never in logs or frontend artifacts.
 - The app does not place orders or connect to trading accounts; all trading decisions and execution are yours.
 
 ## Development and contributing
 
 ### Development commands and repository layout
 
+Source development requires Windows x64, Node.js 20+, and pnpm 10 (`corepack enable`). No local Python installation is needed: the first gateway command downloads and verifies the managed runtime bundle (~48 MB).
+
 ```powershell
-pnpm dev                    # frontend only (5174, standalone HMR)
-pnpm runtime:fetch          # optional: pre-download the runtime bundle
-pnpm --filter web build     # full frontend build, including type checking
+pnpm install                # one-time frontend dependency setup
+pnpm runtime:fetch          # optional: pre-download the managed Python runtime bundle
+pnpm gateway:dev            # terminal 1: start the local Gateway API (18432)
+pnpm dev                    # terminal 2: start the frontend dev server (5174, HMR + proxy to 18432)
+pnpm desktop:smoke          # isolated verification of the portable Python runtime + built web UI
 pnpm check                  # full quality gate (15 stages)
 ```
+
+Portable releases are built on GitHub Actions (`windows-latest`) by `.github/workflows/release-portable.yml`, which compiles the Tauri desktop shell and packages `Prophex-v*-win-x64-portable.zip` + `SHA256SUMS.txt` into a Draft Release on `v*` tags (and also supports manual `workflow_dispatch` preview builds).
 
 Repository layout:
 
 ```text
+apps/desktop    Tauri v2 desktop shell (startup animation, frameless window, single instance, tray, native alerts)
 apps/web        React 19 + TypeScript + Vite + KLineCharts
 apps/gateway    FastAPI + SQLite + Binance/DeepSeek clients
-scripts         contracts / gates / runtime / licenses
+scripts         contracts / gates / runtime (managed runtime & portable bundler) / licenses
 vendor          runtime drop point (only README is tracked; content is fetched by runtime:fetch)
 notices         full third-party license texts
 ```
@@ -243,7 +258,7 @@ If you use AI assistance, disclose it in the PR description and make sure you un
 
 ## Project status
 
-`0.2.0` Beta. Interfaces and database schemas may still change before 1.0; back up `.runtime/local-state/` before upgrading.
+`0.2.0` Beta. Interfaces and database schemas may still change before 1.0; back up `data/` (`.runtime/local-state/` in source dev mode) before upgrading.
 
 ## Security
 

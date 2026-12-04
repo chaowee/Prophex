@@ -33,7 +33,7 @@ const MS_PER_SECOND = 1000;
  * 请求被拒时区分"鉴权失败"与"够不着"。
  *
  * 客户端在 401/403 上会抛 `kind: "auth"` 的 `GatewayRequestError`；本地 token 不匹配
- * （例如前端不是由 `local:start` 拉起、构建时没注入 token）就属于这一类。两者混成"网关离线"
+ * （例如独立开发模式未配置与网关一致的 token）就属于这一类。两者混成"网关离线"
  * 一种显示，会把排查方向误导到网络上。
  */
 function rejectionReasonOf(results: Array<PromiseSettledResult<unknown>>): "auth" | "unreachable" {

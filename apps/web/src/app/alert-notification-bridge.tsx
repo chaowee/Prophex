@@ -2,8 +2,15 @@ import { useEffect, useRef } from "react";
 
 import { notifyDesktopIfPermitted, playAlertChime } from "@/ui/lib/alert-sound";
 import { loadPriceAlerts, subscribeLiveAlertTriggered } from "@/ui/lib/alerts-client";
+import {
+  isDesktopHost,
+  notifyDesktopStateChanged,
+  subscribeDesktopAlertsChanged,
+  subscribeDesktopSoundMutedChanged,
+} from "@/ui/lib/desktop-bridge";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { createLogger } from "@/ui/lib/logger";
+import { writeUiPreferenceRaw } from "@/ui/lib/ui-preferences-store";
 import { useNotify } from "@/ui/notifications/notification-contract";
 
 const log = createLogger("alert-bridge");
@@ -44,6 +51,24 @@ export function AlertNotificationBridge({ gatewayConnected }: { gatewayConnected
   }, [gatewayConnected, notifications, t]);
 
   useEffect(() => {
+    const unsubMute = subscribeDesktopSoundMutedChanged((muted) => {
+      writeUiPreferenceRaw("alert_sound_muted", muted, { broadcast: false });
+    });
+    const unsubAlerts = subscribeDesktopAlertsChanged(() => {
+      void loadPriceAlerts().catch((error: unknown) => {
+        log.debug("Desktop alert sync reload failed", { error: String(error) });
+      });
+    });
+    const onSettingsUpdated = () => notifyDesktopStateChanged();
+    window.addEventListener("prophex:settings-updated", onSettingsUpdated);
+    return () => {
+      unsubMute();
+      unsubAlerts();
+      window.removeEventListener("prophex:settings-updated", onSettingsUpdated);
+    };
+  }, []);
+
+  useEffect(() => {
     return subscribeLiveAlertTriggered((alert) => {
       const priceText = alert.triggered_price ?? alert.price_low;
       const body =
@@ -58,8 +83,10 @@ export function AlertNotificationBridge({ gatewayConnected }: { gatewayConnected
               label: alert.label,
               price: priceText,
             });
-      playAlertChime();
-      notifyDesktopIfPermitted("Prophex", body);
+      if (!isDesktopHost()) {
+        playAlertChime();
+        notifyDesktopIfPermitted("Prophex", body);
+      }
       notifications.success(body, {
         key: `price-alert-${alert.alert_id}`,
         dismissAfterMs: 8_000,

@@ -19,7 +19,7 @@ vendor/*
 *.key
 .token
 discovery.json
-local-control.json
+gateway.lock
 chat-attachments/
 exports/
 market-data/
@@ -28,6 +28,7 @@ market-data/
 dist/
 .vite/
 *.tsbuildinfo
+apps/desktop/src-tauri/target/
 
 # --- Python 缓存（含 vendor 树里随运行长出来的 __pycache__）---
 __pycache__/

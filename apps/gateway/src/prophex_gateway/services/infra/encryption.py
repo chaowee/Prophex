@@ -206,8 +206,7 @@ def resolve_encryption_key(
             with contextlib.suppress(OSError):
                 os.unlink(tmp_path)
             raise
-        # 收成本账户读写（Unix 0600；Windows 走 icacls，授权是 modify 而不是只读——与 `.token`
-        # 和 `local_control` 的 control 文件同一记调用，/）。
+        # 收成本账户读写（Unix 0600；Windows 走 icacls，授权是 modify 而不是只读——与 `.token` 同一记调用）。
         restrict_to_owner(key_file)
         return key
     raise RuntimeError(

@@ -94,8 +94,8 @@ def test_each_sample_is_handled_the_way_it_was_recorded(sample: ProviderSample) 
 def test_record_provider_samples() -> None:
     """本机录样本：按角色真调一次模型，把**原始输出**与当时的真实结论写成一份样本。
 
-    它标了 `live`：默认不在门禁链里跑（`addopts` 按设计排除），由你本机执行——
-    需要与 `pnpm local:start` 同一套 provider 环境（密钥在设置库里或 env 里）。
+    它标了 `live`：默认不在门禁链里跑（`addopts` 按设计排除），由本机手动执行——
+    复用同一份状态目录下的 provider 环境（密钥在设置库里或 env 里）。
     """
     from prophex_gateway.services.infra.provider_registry_service import DeepSeekProviderClient
     from prophex_gateway.services.infra.storage import SQLiteStorage

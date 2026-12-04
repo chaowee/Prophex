@@ -20,14 +20,14 @@
 
 | 包（版本） | 许可 | 读自 |
 |---|---|---|
-| `certifi` 2026.4.22 | **MPL-2.0** | `License: MPL-2.0`，另有 classifier `License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)` |
+| `certifi` 2026.11.20 | **MPL-2.0** | `License: MPL-2.0`，另有 classifier `License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)` |
 | `pathspec` 1.1.1 | **MPL-2.0** | **只有** classifier `… (MPL 2.0)`——该 wheel 没有 `License` / `License-Expression` 字段 |
 | `typing_extensions` 4.15.0 | **PSF-2.0** | `License-Expression: PSF-2.0` |
-| `cryptography` 44.0.3 | **Apache-2.0 OR BSD-3-Clause** | `License: Apache-2.0 OR BSD-3-Clause`；wheel 内三份文本都在（`LICENSE`、`LICENSE.APACHE`、`LICENSE.BSD`） |
+| `cryptography` 50.0.2 | **Apache-2.0 OR BSD-3-Clause** | `License: Apache-2.0 OR BSD-3-Clause`；wheel 内三份文本都在（`LICENSE`、`LICENSE.APACHE`、`LICENSE.BSD`） |
 | `packaging` 26.2 | **Apache-2.0 OR BSD-2-Clause** | `License-Expression: Apache-2.0 OR BSD-2-Clause` |
 
-`certifi` / `pathspec` 两份 MPL-2.0 都在箱里，随 `vendor/wheels/` 到达收件人（上表其余三包
-`typing_extensions`、`cryptography`、`packaging` 同在那里，其中 `pathspec` 与 `packaging` 归属构建与开发工具链）。
+`certifi` / `pathspec` 两份 MPL-2.0 都在箱里，随 `vendor/wheels/` 到达源码收件人（便携压缩包中则随预安装的
+`app/python/Lib/site-packages/*.dist-info/` 到达收件人；`pathspec` 与 `packaging` 仅归属构建与开发工具链，不进入便携运行时）。
 
 **MPL-2.0 是文件级弱著佐权**：不改动那些文件，
 义务就只是"随附许可文本 + 指出它在哪"（这一条满足，见上表的 wheel 内文件）；一旦我们**改动**其中
@@ -136,6 +136,13 @@ Gateway 的出站行情流客户端用它。METADATA 的 `License-Expression` �
 在 wheel 内（`websockets-16.1.1-…whl` 的 `*.dist-info/LICENSE`），随 `vendor/wheels/` 到达。
 
 Source: https://github.com/python-websockets/websockets
+
+## 桌面便携壳（`apps/desktop/src-tauri/`，Tauri v2 / Rust）
+
+Windows 便携版可执行文件 `Prophex.exe` 基于 Tauri v2 与 Rust 构建，调用系统自带 Microsoft Edge WebView2 运行时，不捆绑 Chromium。直接声明的 Rust 依赖均采用 MIT 或 Apache-2.0 双许可：
+
+- `tauri` 2 / `tauri-build` 2 / `tauri-plugin-single-instance` 2 / `tauri-winrt-notification` 0.7（Apache-2.0 OR MIT）
+- `tokio` 1 / `tokio-tungstenite` 0.26 / `futures-util` 0.3 / `reqwest` 0.12 / `serde` 1 / `serde_json` 1 / `url` 2 / `windows-sys` 0.59（MIT 或 Apache-2.0 OR MIT）
 
 ## TA-Lib（`ta_lib` 0.8.0）——没有进箱，但缺口读清楚了
 

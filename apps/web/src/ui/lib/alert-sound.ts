@@ -1,3 +1,4 @@
+import { notifyDesktopStateChanged } from "@/ui/lib/desktop-bridge";
 import { createLogger } from "@/ui/lib/logger";
 import { writeUiPreference } from "@/ui/lib/ui-preferences";
 import { readUiPreferenceRaw, useUiPreference } from "@/ui/lib/ui-preferences-store";
@@ -18,6 +19,7 @@ export function useAlertSoundMuted(): boolean {
 
 export function writeAlertSoundMuted(muted: boolean): void {
   writeUiPreference("alert_sound_muted", muted, { userInitiated: true });
+  notifyDesktopStateChanged();
 }
 
 let sharedAudioContext: AudioContext | null = null;

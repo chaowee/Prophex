@@ -206,3 +206,18 @@ def test_index_sets_csp_nonce_and_blocks_foreign_host_dns_rebinding(
     assert rebind_index.status_code == 421
     assert "localToken" not in rebind_index.text
     assert rebind_health.status_code == 421
+
+
+def test_desktop_host_flag_injects_flag_and_allows_tauri_ipc_in_csp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PROPHEX_DESKTOP_HOST", "1")
+    with _web_client(tmp_path, monkeypatch) as (client, _dist):
+        response = client.get("/")
+
+    assert response.status_code == 200
+    assert '"desktopHost":true' in response.text
+    assert (
+        "connect-src 'self' ws: wss: ipc: http://ipc.localhost;"
+        in response.headers["content-security-policy"]
+    )

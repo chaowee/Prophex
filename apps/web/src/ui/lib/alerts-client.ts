@@ -8,6 +8,7 @@ import type {
   PriceAlertTriggerMode,
 } from "@/generated/gateway-contracts";
 import type { PriceAlertCreatePayload } from "@/generated/gateway-request-contracts";
+import { notifyDesktopStateChanged } from "@/ui/lib/desktop-bridge";
 import { fetchGatewayJson } from "@/ui/lib/gateway-client";
 import { buildQuery } from "@/ui/lib/query-utils";
 
@@ -40,6 +41,16 @@ type TriggerListener = (item: PriceAlertItem) => void;
 let alertsSnapshot: readonly PriceAlertItem[] = [];
 const listeners = new Set<Listener>();
 const triggerListeners = new Set<TriggerListener>();
+const openPopoverListeners = new Set<Listener>();
+
+export function requestOpenChartAlertsPopover(): void {
+  for (const listener of openPopoverListeners) listener();
+}
+
+export function subscribeOpenChartAlertsPopover(listener: Listener): () => void {
+  openPopoverListeners.add(listener);
+  return () => openPopoverListeners.delete(listener);
+}
 
 function emitAlertsChange(): void {
   for (const listener of listeners) listener();
@@ -133,6 +144,7 @@ export async function createPriceAlert(payload: PriceAlertCreatePayload): Promis
     body: JSON.stringify(payload),
   });
   upsertPriceAlertInStore(response.data);
+  notifyDesktopStateChanged();
   return response.data;
 }
 
@@ -142,6 +154,7 @@ export async function rearmPriceAlert(alertId: string): Promise<PriceAlertItem> 
     { method: "POST" },
   );
   upsertPriceAlertInStore(response.data);
+  notifyDesktopStateChanged();
   return response.data;
 }
 
@@ -151,6 +164,7 @@ export async function acknowledgePriceAlert(alertId: string): Promise<PriceAlert
     { method: "POST" },
   );
   upsertPriceAlertInStore(response.data);
+  notifyDesktopStateChanged();
   return response.data;
 }
 
@@ -165,6 +179,7 @@ export async function acknowledgeAllPriceAlerts(symbol?: string): Promise<number
       : item,
   );
   emitAlertsChange();
+  notifyDesktopStateChanged();
   return response.data.acknowledged_count;
 }
 
@@ -173,5 +188,6 @@ export async function deletePriceAlert(alertId: string): Promise<boolean> {
     method: "DELETE",
   });
   removePriceAlertFromStore(alertId);
+  notifyDesktopStateChanged();
   return response.data;
 }

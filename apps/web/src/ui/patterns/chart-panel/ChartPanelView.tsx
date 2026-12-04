@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 
+import { subscribeOpenChartAlertsPopover } from "@/ui/lib/alerts-client";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button/Button";
 import { ConfirmDialog } from "@/ui/primitives/confirm";
@@ -38,6 +39,15 @@ export function ChartPanelView(props: ChartPanelViewProps) {
   const [layersOpen, setLayersOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [clearCanvasOpen, setClearCanvasOpen] = useState(false);
+
+  useEffect(() => {
+    return subscribeOpenChartAlertsPopover(() => {
+      setIndicatorsOpen(false);
+      setGapsOpen(false);
+      setLayersOpen(false);
+      setAlertsOpen(true);
+    });
+  }, []);
   const indicatorTriggerRef = useRef<HTMLButtonElement>(null);
   const gapTriggerRef = useRef<HTMLButtonElement>(null);
   const layerTriggerRef = useRef<HTMLButtonElement>(null);

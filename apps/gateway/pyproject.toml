@@ -33,7 +33,6 @@ dependencies = [
 ]
 
 [project.scripts]
-prophex-local = "prophex_gateway.local_control:main"
 prophex-gateway = "prophex_gateway.serve:main"
 
 [project.optional-dependencies]

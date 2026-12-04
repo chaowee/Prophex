@@ -17,6 +17,8 @@ interface ProphexRuntimeConfig {
   logLevel?: string;
   /** 网关托管 index.html 时注入的当前 `system.language`；首帧语言据此确定。 */
   language?: string;
+  /** 由 Tauri 桌面宿主启动网关时置真。 */
+  desktopHost?: boolean;
 }
 
 declare global {

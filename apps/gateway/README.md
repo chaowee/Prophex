@@ -15,13 +15,13 @@ Gateway 是唯一的业务运行时（FastAPI + Python + SQLite，Windows x64）
 pnpm gateway:dev   # 拉起网关（Python 环境由受管运行时准备）
 ```
 
-网关 + 界面一起的标准起停见根 [`README.md`](../../README.md)；构建、测试与质检命令见 [`AGENTS.md`](../../AGENTS.md) §3。
+便携桌面版运行方式见根 [`README.md`](../../README.md)；构建、测试与质检命令见 [`AGENTS.md`](../../AGENTS.md) §3。
 
 ## Web UI 托管
 
-`pnpm local:start` 设置 `PROPHEX_SERVE_WEB=1` 与 `PROPHEX_WEB_DIST=<apps/web/dist>`，由 `web_static.py` 同源提供 `/`、`/assets/*` 与根静态文件，并在 `index.html` 中注入 `window.__PROPHEX_CONFIG__`（本地 token、日志级别、当前 `system.language`）。界面与 API 因此共用一个端口，不需要 `vite preview`、CORS 或第二份 token 配置。
+便携桌面宿主（`apps/desktop/src-tauri`）启动网关时设置 `PROPHEX_SERVE_WEB=1`、`PROPHEX_WEB_DIST=<app/web>` 与 `PROPHEX_DESKTOP_HOST=1`，由 `web_static.py` 同源提供 `/`、`/assets/*` 与根静态文件，在 `index.html` 中注入 `window.__PROPHEX_CONFIG__`（本地 token、日志级别、当前 `system.language`、桌面宿主标识 `desktopHost`），并在 CSP `connect-src` 中放行 WebView2 本地 IPC。界面与 API 因此共用一个端口，不需要 `vite preview`、CORS 或第二份 token 配置。
 
-`pnpm gateway:dev` 默认不托管界面（`PROPHEX_SERVE_WEB` 未设置），供 `pnpm dev` 的 5174 代理使用。`serve.py` 直接把 app 对象交给 uvicorn，不依赖 import 字符串，便于后续冻结/封装。
+`pnpm gateway:dev` 默认不托管界面（`PROPHEX_SERVE_WEB` 未设置），供 `pnpm dev` 的 5174 代理使用。`serve.py` 直接把 app 对象交给 uvicorn，不依赖 import 字符串，适配便携打包形态。
 
 ## 边界与安全模型
 
@@ -45,10 +45,10 @@ pnpm gateway:dev   # 拉起网关（Python 环境由受管运行时准备）
 
 ## 进程生命周期
 
-- `local:start` 拉起的是一条**常驻 supervisor**（`local_runtime_supervisor`），它再 spawn serve 子进程：网关崩溃后按退避（2s/4s/8s）自动重启，上限与任务层一致（3 次）；每次重启把 local-control.json 的 gateway 字段刷新到最新一代。重启额度耗尽时 supervisor 删掉 control 文件退出——下一次 start 从干净状态开始。supervisor 与启动它的控制台共享控制台（关掉 Start Prophex 窗口仍然停掉整个运行时），自成进程组。
-- `local:stop` **先终止 supervisor、再请求网关受控停机**：`local-control.json` 不保存明文令牌，停机命令读取 `.token` 调用 `POST /api/v1/system/shutdown` 触发完整 lifespan 收口（刷写 SQLite WAL、回收后台刷新线与会话线程），超时后才回退信号终止。
-- 网关持有 `gateway.lock`（state 目录内）：同一事实库同时只允许一个网关写库，dev 与 managed 共库时由它互斥——第二个进程启动即被拒绝并说明原因。崩溃残留的锁由"持锁者已死即接管"消化。
-- `local:start` 的健康等待超时会**清掉本次拉起的进程**再报失败，不留下无人认领的网关。
+- 便携桌面宿主（`apps/desktop/src-tauri`）以无控制台子进程拉起 `prophex_gateway.serve`，并绑定 Windows Job Object（`KILL_ON_JOB_CLOSE`）确保宿主异常退出时不遗留孤儿网关；单实例互斥由桌面壳与 `gateway.lock` 双层兜底。
+- 托盘「退出 Prophex」先通过带令牌的 `POST /api/v1/system/shutdown` 触发完整 lifespan 收口（刷写 SQLite WAL、回收后台刷新线与会话线程），超时后才回退强杀子进程。
+- 网关持有 `gateway.lock`（state 目录内）：同一事实库同时只允许一个网关写库，桌面宿主与 `pnpm gateway:dev` 共库时由它互斥——第二个进程启动即被拒绝并说明原因。崩溃残留的锁由"持锁者已死即接管"消化。
+- 桌面宿主启动阶段若健康检查超时或失败，会先回收本次拉起的子进程再向启动页展示错误诊断与日志入口，不留下无人认领的网关。
 
 ## 行情库：数据与台账
 
@@ -59,20 +59,19 @@ pnpm gateway:dev   # 拉起网关（Python 环境由受管运行时准备）
 - `coverage_upstream_empty` 是**另一条事实**：上游已核实没有 K 线的区间。它不销本地洞；声明按它给出 `upstream_empty` 理由。
 - 空页要复核一次（同段两次空页）才记录上游空段；近期尾窗不记。确认请求计入页预算。
 
-存量台账与 K 线不一致时用一次性对账命令修正（会写 `coverage`，不动 K 线）：
+存量台账与 K 线不一致时用一次性对账命令修正（会写 `coverage`，不动 K 线；便携版可传 `--state-dir <data 路径>`）：
 
 ```powershell
-pnpm local:stop
-# 手动复制 .runtime/local-state/ 到外部备份（没有自动备份）
+# 先彻底退出 Prophex（托盘菜单 → 退出 Prophex）或停掉 pnpm gateway:dev
+# 手动复制状态目录到外部备份（没有自动备份）
 pnpm market:reconcile            # dry-run：只读，打印差异
 pnpm market:reconcile --apply    # 写回从 K 线反推的 covered/holes
 pnpm check
-pnpm local:start
 ```
 
 ## 数据布局
 
-默认状态目录 `.runtime/local-state/`：
+便携版位于 `Prophex.exe` 同级 `data/`；源码开发模式默认 `.runtime/local-state/`：
 
 | 内容 | 位置 |
 |---|---|

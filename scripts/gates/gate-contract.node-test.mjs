@@ -332,19 +332,6 @@ test("the rate-limit reason is one string on both ends", () => {
   }
 });
 
-test("the backup suffix the doctor scans for is the storage layer's own", () => {
-  // doctor 是刻意不引服务层的独立 CLI，所以它自己写了一份备份后缀（在本文件里收成一处
-  // `_BACKUP_SUFFIX`）。重复是有意的，但**失配的表现是静默的**：只改存储层那一份，
-  // 这条只读诊断就会说"没有备份"——而它正是排查迁移时唯一说明备份在哪的格子。
-  const storage = read("apps/gateway/src/prophex_gateway/services/infra/storage_schema.py");
-  const doctorSource = read("apps/gateway/src/prophex_gateway/local_control_doctor.py");
-  const authority = /^\s*BACKUP_SUFFIX = "([^"]+)"/m.exec(storage);
-  assert.ok(authority, "未能在 storage_schema.py 中定位 BACKUP_SUFFIX");
-  const scanned = /^\s*_BACKUP_SUFFIX = "([^"]+)"/m.exec(doctorSource);
-  assert.ok(scanned, "未能在 local_control_doctor.py 中定位 _BACKUP_SUFFIX");
-  assert.equal(scanned[1], authority[1], "doctor 扫的备份后缀与存储层写入的不是同一个串：改一端必须改另一端。");
-});
-
 test("the provider base URL default is the catalog's own value", () => {
   // 模型字段的默认值与 `provider_catalog.DEEPSEEK_BASE_URL`（归一化与校验用的权威值）分两处写：
   // 换端点时只改一处，则回落默认值那条路径会带着旧 URL 进 `_persist`，再被

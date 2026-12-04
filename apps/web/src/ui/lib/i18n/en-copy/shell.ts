@@ -260,4 +260,9 @@ export const EN_COPY_SHELL: Record<string, string> = {
   "触价提醒：{symbol} · {label}（{price}）": "Price alert: {symbol} · {label} ({price})",
   有已触发提醒待查看: "Triggered alert pending review",
   已设防触价提醒: "Price alert armed",
+  窗口控制: "Window controls",
+  最小化: "Minimize",
+  最大化: "Maximize",
+  还原窗口: "Restore window",
+  隐藏到系统托盘: "Hide to system tray",
 };

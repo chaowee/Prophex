@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Prophex</title>
+    <style>
+      :root {
+        --paper: #fafafa;
+        --card: #ffffff;
+        --ink: #18181b;
+        --muted: #71717a;
+        --border: #e4e4e7;
+        --ink-hover: rgba(119, 119, 119, 0.09);
+        --danger-bg: #fef2f2;
+        --danger-text: #b91c1c;
+        --font-sans: "Geist Variable", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+        --font-mono: "Geist Mono Variable", "Cascadia Mono", Consolas, monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: var(--font-sans);
+        user-select: none;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .drag-bar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 30px;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        padding: 0 4px;
+        z-index: 20;
+      }
+
+      .win-controls {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+      }
+
+      .win-btn {
+        width: 34px;
+        height: 24px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition:
+          background-color 120ms ease,
+          color 120ms ease;
+      }
+
+      .win-btn:hover {
+        background: var(--ink-hover);
+        color: var(--ink);
+      }
+
+      .win-btn--close:hover {
+        background: var(--danger-bg);
+        color: var(--danger-text);
+      }
+
+      .stage {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        background: var(--paper);
+        overflow: hidden;
+        transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .stage.is-dissolving {
+        opacity: 0;
+      }
+
+      .cam {
+        position: absolute;
+        inset: 0;
+        transform-origin: center center;
+        will-change: transform;
+      }
+
+      .datum-line {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 64px;
+        height: 2.6px;
+        background: var(--ink);
+        transform-origin: center center;
+        opacity: 0;
+        will-change: transform, opacity;
+      }
+
+      .lockup-layer {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+
+      .sp-mark {
+        position: absolute;
+        left: 0;
+        top: 0;
+        opacity: 0;
+        will-change: transform, width, height, opacity;
+      }
+
+      .sp-mark svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        overflow: visible;
+      }
+
+      .sp-wick {
+        transform-origin: 100px 113px;
+      }
+
+      .sp-body {
+        transform-origin: 100px 116px;
+      }
+
+      .sp-ring {
+        transform-origin: 146px 58px;
+      }
+
+      .sp-wordmark {
+        position: absolute;
+        left: 0;
+        top: 0;
+        font-family: var(--font-sans);
+        font-size: 64px;
+        font-weight: 520;
+        font-synthesis: none;
+        line-height: 1;
+        letter-spacing: -1.5px;
+        white-space: nowrap;
+        display: flex;
+      }
+
+      .sp-wordmark > span {
+        display: inline-block;
+        opacity: 0;
+        will-change: transform, filter, opacity;
+      }
+
+      .boot-status {
+        position: absolute;
+        left: 50%;
+        top: calc(50% + 66px);
+        transform: translateX(-50%);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--muted);
+        letter-spacing: 0.02em;
+        opacity: 0;
+        transition: opacity 220ms ease;
+        white-space: nowrap;
+      }
+
+      .boot-status.is-visible {
+        opacity: 1;
+      }
+
+      .error-card {
+        position: fixed;
+        left: 50%;
+        top: calc(50% + 56px);
+        transform: translateX(-50%);
+        width: min(460px, calc(100vw - 48px));
+        padding: 18px 20px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--card);
+        box-shadow:
+          0 12px 20px -6px rgba(0, 0, 0, 0.08),
+          0 4px 8px -2px rgba(0, 0, 0, 0.04);
+        display: none;
+        flex-direction: column;
+        gap: 10px;
+        z-index: 15;
+      }
+
+      .error-card.is-open {
+        display: flex;
+      }
+
+      .error-card__title {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .error-card__detail {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.55;
+        color: var(--muted);
+        word-break: break-word;
+        user-select: text;
+      }
+
+      .error-card__actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 4px;
+      }
+
+      .btn {
+        height: 30px;
+        padding: 0 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--ink);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 120ms ease;
+      }
+
+      .btn:hover {
+        background: var(--ink-hover);
+      }
+
+      .btn--solid {
+        border-color: var(--ink);
+        background: var(--ink);
+        color: var(--paper);
+      }
+
+      .btn--solid:hover {
+        background: #27272a;
+      }
+
+      .preview-replay {
+        position: fixed;
+        right: 16px;
+        bottom: 16px;
+        z-index: 25;
+        display: none;
+      }
+
+      .preview-replay.is-visible {
+        display: inline-flex;
+        align-items: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="drag-bar" data-tauri-drag-region>
+      <div class="win-controls" id="win-controls" hidden>
+        <button type="button" class="win-btn" id="btn-min" aria-label="最小化">
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <line x1="1" y1="5" x2="9" y2="5" stroke="currentColor" stroke-width="1.2" />
+          </svg>
+        </button>
+        <button type="button" class="win-btn win-btn--close" id="btn-close" aria-label="关闭">
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <line x1="1.5" y1="1.5" x2="8.5" y2="8.5" stroke="currentColor" stroke-width="1.2" />
+            <line x1="8.5" y1="1.5" x2="1.5" y2="8.5" stroke="currentColor" stroke-width="1.2" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="stage" id="stage">
+      <div class="cam" id="cam">
+        <div class="datum-line" id="datum-line"></div>
+        <div class="lockup-layer" id="lockup-layer" aria-label="Prophex">
+          <div class="sp-mark" id="sp-mark" aria-hidden="true">
+            <svg viewBox="0 0 200 200">
+              <line
+                class="sp-wick"
+                id="sp-wick"
+                x1="100"
+                y1="50"
+                x2="100"
+                y2="176"
+                stroke="#18181b"
+                stroke-width="6"
+                stroke-linecap="round"
+              />
+              <rect class="sp-body" id="sp-body" x="84" y="78" width="32" height="76" rx="5" fill="#18181b" />
+              <circle
+                class="sp-ring"
+                id="sp-ring"
+                cx="146"
+                cy="58"
+                r="17"
+                fill="none"
+                stroke="#18181b"
+                stroke-width="7"
+              />
+            </svg>
+          </div>
+          <div class="sp-wordmark" id="sp-wordmark" aria-hidden="true">
+            <span>P</span><span>r</span><span>o</span><span>p</span><span>h</span><span>e</span><span>x</span>
+          </div>
+        </div>
+        <div class="boot-status" id="boot-status" role="status" aria-live="polite"></div>
+      </div>
+    </div>
+
+    <section class="error-card" id="error-card" role="alert">
+      <h2 class="error-card__title" id="error-title">Prophex 启动失败</h2>
+      <p class="error-card__detail" id="error-detail"></p>
+      <div class="error-card__actions">
+        <button type="button" class="btn" id="btn-open-logs">打开日志目录</button>
+        <button type="button" class="btn" id="btn-quit">退出</button>
+        <button type="button" class="btn btn--solid" id="btn-retry">重试</button>
+      </div>
+    </section>
+
+    <button type="button" class="btn preview-replay" id="btn-replay">重播启动动画</button>
+
+    <script>
+      (() => {
+        const tauri = window.__TAURI__;
+        const isDesktop = Boolean(tauri && tauri.core && typeof tauri.core.invoke === "function");
+        const isEn = (navigator.language || "").toLowerCase().startsWith("en");
+        const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+        const copy = isEn
+          ? {
+              starting_gateway: "Starting local engine…",
+              checking_storage: "Verifying local data and armed alerts…",
+              loading_workspace: "Opening workspace…",
+              failed_title: "Prophex failed to start",
+              open_logs: "Open data folder",
+              quit: "Quit",
+              retry: "Retry",
+              replay: "Replay animation",
+            }
+          : {
+              starting_gateway: "正在启动本地引擎…",
+              checking_storage: "正在校验数据与设防提醒…",
+              loading_workspace: "正在载入工作台…",
+              failed_title: "Prophex 启动失败",
+              open_logs: "打开数据目录",
+              quit: "退出",
+              retry: "重试",
+              replay: "重播启动动画",
+            };
+
+        const stageEl = document.getElementById("stage");
+        const camEl = document.getElementById("cam");
+        const lineEl = document.getElementById("datum-line");
+        const markEl = document.getElementById("sp-mark");
+        const wickEl = document.getElementById("sp-wick");
+        const bodyEl = document.getElementById("sp-body");
+        const ringEl = document.getElementById("sp-ring");
+        const wordEl = document.getElementById("sp-wordmark");
+        const wordChars = Array.from(wordEl.children);
+        const statusEl = document.getElementById("boot-status");
+        const errorCard = document.getElementById("error-card");
+        const errorTitle = document.getElementById("error-title");
+        const errorDetail = document.getElementById("error-detail");
+        const btnOpenLogs = document.getElementById("btn-open-logs");
+        const btnQuit = document.getElementById("btn-quit");
+        const btnRetry = document.getElementById("btn-retry");
+        const btnReplay = document.getElementById("btn-replay");
+        const winControls = document.getElementById("win-controls");
+
+        errorTitle.textContent = copy.failed_title;
+        btnOpenLogs.textContent = copy.open_logs;
+        btnQuit.textContent = copy.quit;
+        btnRetry.textContent = copy.retry;
+        btnReplay.textContent = copy.replay;
+
+        if (isDesktop) {
+          winControls.hidden = false;
+          document.getElementById("btn-min").addEventListener("click", () => {
+            void tauri.core.invoke("desktop_window_minimize");
+          });
+          document.getElementById("btn-close").addEventListener("click", () => {
+            void tauri.core.invoke("desktop_quit");
+          });
+          btnOpenLogs.addEventListener("click", () => {
+            void tauri.core.invoke("desktop_open_data_dir");
+          });
+          btnQuit.addEventListener("click", () => {
+            void tauri.core.invoke("desktop_quit");
+          });
+          btnRetry.addEventListener("click", () => {
+            errorCard.classList.remove("is-open");
+            bootError = null;
+            setStatus(copy.starting_gateway, true);
+            void tauri.core.invoke("desktop_retry_boot");
+          });
+        } else {
+          btnReplay.classList.add("is-visible");
+          btnReplay.addEventListener("click", () => {
+            startAt = performance.now();
+            handoffStarted = false;
+            stageEl.classList.remove("is-dissolving");
+          });
+        }
+
+        // 缓动函数与宣发片 sample/motion.js 保持一致（零 bounce，克制物理收束）。
+        const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+        const mix = (a, b, u) => a + (b - a) * u;
+        const ramp = (t, a, b) => clamp((t - a) / (b - a));
+        const E = {
+          sine: (u) => 0.5 - Math.cos(Math.PI * u) / 2,
+          cubicIO: (u) => (u < 0.5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2),
+          cubicOut: (u) => 1 - (1 - u) ** 3,
+          expoIO: (u) =>
+            u <= 0 ? 0 : u >= 1 ? 1 : u < 0.5 ? 2 ** (20 * u - 10) / 2 : (2 - 2 ** (-20 * u + 10)) / 2,
+          expoOut: (u) => (u >= 1 ? 1 : 1 - 2 ** (-10 * u)),
+        };
+        const seg = (t, a, b, ease = E.cubicIO) => ease(ramp(t, a, b));
+
+        const LOCKUP_SIZE = 66;
+        const LOCK_GAP = 22;
+        const LINE_BASE_W = 64;
+        const LINE_H = 2.6;
+        const MEET_T = 0.96;
+        const MIN_PLAY_T = reducedMotion ? 0.28 : 1.95;
+
+        let layout = null;
+        function computeLayout() {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const cx = vw / 2;
+          const lockCy = vh / 2 - 6;
+          const seedY = lockCy + 28;
+          const wordW = wordEl.offsetWidth || 240;
+          const wordH = wordEl.offsetHeight || 64;
+          const left = cx - (LOCKUP_SIZE + LOCK_GAP + wordW) / 2;
+          wordEl.style.left = `${(left + LOCKUP_SIZE + LOCK_GAP).toFixed(2)}px`;
+          wordEl.style.top = `${(lockCy - wordH / 2 + 3).toFixed(2)}px`;
+          const spanW = Math.min(vw * 0.72, 920);
+          layout = { cx, lockCy, seedY, markCx: left + LOCKUP_SIZE / 2, spanW };
+        }
+        computeLayout();
+        window.addEventListener("resize", computeLayout);
+
+        function paintLine(cx, cy, width, opacity) {
+          lineEl.style.transform = `translate3d(${(cx - LINE_BASE_W / 2).toFixed(2)}px, ${(cy - LINE_H / 2).toFixed(2)}px, 0) scaleX(${(width / LINE_BASE_W).toFixed(5)})`;
+          lineEl.style.opacity = opacity.toFixed(4);
+        }
+
+        function paintMark(cx, cy, size, p, opacity) {
+          markEl.style.width = `${size.toFixed(2)}px`;
+          markEl.style.height = `${size.toFixed(2)}px`;
+          markEl.style.transform = `translate3d(${(cx - size / 2).toFixed(2)}px, ${(cy - size / 2).toFixed(2)}px, 0)`;
+          markEl.style.opacity = opacity.toFixed(4);
+          const w = clamp(p / 0.45);
+          const b = clamp((p - 0.25) / 0.5);
+          const r = clamp((p - 0.6) / 0.4);
+          wickEl.style.transform = `scaleY(${w.toFixed(4)})`;
+          bodyEl.style.transform = `scaleY(${b.toFixed(4)})`;
+          ringEl.style.opacity = r.toFixed(4);
+          ringEl.style.transform = `scale(${(0.9 + 0.1 * r).toFixed(4)})`;
+        }
+
+        function paintWord(t, startAtSec) {
+          const spacing = seg(t, startAtSec, startAtSec + 1.0, E.expoOut);
+          wordChars.forEach((el, i) => {
+            const st = startAtSec + i * 0.042;
+            const u = seg(t, st, st + 0.88, E.expoOut);
+            const blur = mix(11, 0, u);
+            const x = i * mix(6, 0, spacing) + mix(10, 0, u);
+            el.style.opacity = u.toFixed(4);
+            el.style.filter = blur > 0.08 ? `blur(${blur.toFixed(2)}px)` : "none";
+            el.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
+          });
+        }
+
+        function setStatus(text, visible) {
+          if (text) statusEl.textContent = text;
+          statusEl.classList.toggle("is-visible", Boolean(visible && text && !bootError));
+        }
+
+        let bootReady = false;
+        let bootError = null;
+        let handoffStarted = false;
+        let currentStageText = copy.starting_gateway;
+
+        function applyBootState(payload) {
+          if (!payload || typeof payload !== "object") return;
+          if (payload.stage === "error") {
+            bootError = payload.detail || copy.failed_title;
+            errorDetail.textContent = bootError;
+            errorCard.classList.add("is-open");
+            setStatus("", false);
+            return;
+          }
+          if (payload.stage === "ready") {
+            bootReady = true;
+            currentStageText = copy.loading_workspace;
+            return;
+          }
+          if (payload.stage && copy[payload.stage]) {
+            currentStageText = copy[payload.stage];
+            setStatus(currentStageText, performance.now() - startAt > 1550);
+          }
+        }
+
+        function beginHandoff() {
+          if (handoffStarted || !isDesktop) return;
+          handoffStarted = true;
+          stageEl.classList.add("is-dissolving");
+          window.setTimeout(() => {
+            void tauri.core.invoke("desktop_handoff_to_workspace");
+          }, 240);
+        }
+
+        let startAt = performance.now();
+
+        function tick(now) {
+          if (!layout) computeLayout();
+          const t = reducedMotion ? 2.5 : (now - startAt) / 1000;
+
+          if (reducedMotion) {
+            paintLine(layout.cx, layout.seedY, 0, 0);
+            paintMark(layout.markCx, layout.lockCy, LOCKUP_SIZE, 1, 1);
+            wordChars.forEach((el) => {
+              el.style.opacity = "1";
+              el.style.filter = "none";
+              el.style.transform = "none";
+            });
+            camEl.style.transform = "none";
+          } else {
+            // 0.00-0.28s 墨线自中心舒展 → 0.28-0.96s 向 markCx 收缩化生 → 0.96s 交棒字标与光学变焦
+            const expand = seg(t, 0.0, 0.28, E.expoOut);
+            const take = seg(t, 0.28, MEET_T, E.expoIO);
+            const vanish = 1 - seg(t, MEET_T - 0.04, MEET_T + 0.16, E.cubicOut);
+            const curLineW = mix(mix(48, layout.spanW, expand), 10, take) * vanish;
+            paintLine(
+              mix(layout.cx, layout.markCx, take),
+              layout.seedY,
+              curLineW,
+              seg(t, 0.0, 0.1, E.sine) * vanish,
+            );
+
+            const lift = seg(t, MEET_T - 0.04, 1.44, E.expoIO);
+            const grow = seg(t, 1.0, 1.62, E.expoOut);
+            paintMark(
+              layout.markCx,
+              mix(layout.seedY, layout.lockCy, lift),
+              mix(12, LOCKUP_SIZE, grow),
+              seg(t, MEET_T, 1.66, E.cubicIO),
+              t < MEET_T - 0.04 ? 0 : 1,
+            );
+            paintWord(t, 1.04);
+
+            const bAmt = seg(t, 1.2, 2.0, E.sine);
+            const bx = (3.2 * Math.sin(t * 0.45 + 0.6) + 1.4 * Math.sin(t * 0.9)) * bAmt * 0.5;
+            const by = 2.4 * Math.sin(t * 0.38 + 1.9) * bAmt * 0.5;
+            const bs = 1 + 0.003 * Math.sin(t * 0.52 + 0.3) * bAmt;
+            camEl.style.transform = `translate3d(${bx.toFixed(2)}px, ${by.toFixed(2)}px, 0) scale(${bs.toFixed(5)})`;
+          }
+
+          if (isDesktop) {
+            if (!bootReady && !bootError && t >= 1.55) {
+              setStatus(currentStageText, true);
+            }
+            if (bootReady && !bootError && t >= MIN_PLAY_T) {
+              beginHandoff();
+              return;
+            }
+          }
+
+          requestAnimationFrame(tick);
+        }
+
+        requestAnimationFrame(tick);
+
+        if (isDesktop) {
+          void tauri.event.listen("prophex://boot-state", (event) => {
+            applyBootState(event.payload);
+          });
+          void tauri.core.invoke("desktop_get_boot_state").then((state) => {
+            applyBootState(state);
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>

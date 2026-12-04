@@ -151,7 +151,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     state_dir = args.state_dir.resolve()
     lock_path = state_dir / "gateway.lock"
     if lock_path.exists():
-        print(f"Gateway is running ({lock_path}); run `pnpm local:stop` first.")
+        print(f"Gateway is running ({lock_path}); quit Prophex or stop the gateway first.")
         return 2
     if args.apply:
         print(

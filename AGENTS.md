@@ -4,12 +4,12 @@
 
 ## 0. 项目与运行
 
-React 19 + KLineCharts 画布（`apps/web`）+ 本地 FastAPI/SQLite 网关（`apps/gateway`）。单人使用、本机运行、Windows x64。
+React 19 + KLineCharts 画布（`apps/web`）+ 本地 FastAPI/SQLite 网关（`apps/gateway`）+ Tauri v2 Windows 便携桌面壳（`apps/desktop`）。单人使用、本机运行、Windows x64。
 
-- 标准起停：`pnpm local:start` / `local:stop` / `local:status` / `local:doctor`
-- 只起前端：`pnpm dev`（5174，独立 HMR 入口）
-- 界面与网关：<http://127.0.0.1:18432>（同源托管）
-- 状态目录：`.runtime/local-state/`（业务库、行情库、令牌、密钥、日志）
+- 最终用户运行形态：免安装便携版 `Prophex.exe`（由 GitHub Actions `.github/workflows/release-portable.yml` 云端编译打包），点击关闭默认隐藏到托盘维持触价提醒，数据目录在同级 `data/`
+- 源码开发启动：`pnpm gateway:dev`（18432）+ `pnpm dev`（5174，独立 HMR 入口）
+- 便携运行时校验：`pnpm desktop:smoke`（无源码隔离验证便携 Python 运行时与前端产物）；桌面图标生成：`pnpm desktop:icons`
+- 开发态状态目录：`.runtime/local-state/`（业务库、行情库、令牌、密钥、日志）
 
 ## 1. 硬约束（违反即事故）
 
@@ -43,7 +43,7 @@ React 19 + KLineCharts 画布（`apps/web`）+ 本地 FastAPI/SQLite 网关（`a
 |---|---|---|
 | 1 | `security:exceptions` | 无输出即通过（校验例外台账，不是 CVE 扫描） |
 | 2 | `maintainability` | `Maintainability check passed.` |
-| 3 | `dependencies:consistency` | 无输出即通过（依赖声明 + 五处版本一致） |
+| 3 | `dependencies:consistency` | 无输出即通过（依赖声明 + 七处版本一致） |
 | 4 | `gate:contract` | `fail 0`（`pass N` 会随断言增加，别把 N 当契约） |
 | 5 | `gateway:lint` | `All checks passed!` |
 | 6 | `gateway:typecheck` | `Success: no issues found in N source files` |
@@ -57,13 +57,14 @@ React 19 + KLineCharts 画布（`apps/web`）+ 本地 FastAPI/SQLite 网关（`a
 | 14 | `format:check` | `All matched files use Prettier code style!` |
 | 15 | `gateway:format:check` | `N files already formatted` |
 
-链外：`pnpm --filter web test:settings`（动设置页时单独跑，跑整个 `ui/pages/settings/**` 并带类型检查）。
+链外：`pnpm --filter web test:settings`（动设置页时单独跑，跑整个 `ui/pages/settings/**` 并带类型检查）；`pnpm desktop:smoke`（隔离验证便携运行时与前端产物启动）。
 
-`pnpm local:start` 的前端按需构建复用 `dist/.prophex-build.json` 指纹，不属于第 11 段；门禁里的 `web build` 始终完整执行 `tsc -b`、样式检查与 Vite 构建。
+门禁里的第 11 段 `web build` 始终完整执行 `tsc -b`、样式检查与 Vite 构建，并写入 `dist/.prophex-build.json` 指纹。
 
 ## 4. 仓库布局
 
 ```text
+apps/desktop             Tauri v2 桌面壳（启动过渡页、无边框窗口、单实例、系统托盘、原生触价提醒、便携目录管理）
 apps/web                 React 应用（含 src/generated/ 自动生成契约）
 apps/gateway             FastAPI 网关
   src/prophex_gateway/
@@ -89,7 +90,7 @@ apps/gateway             FastAPI 网关
 scripts/
   contracts/             OpenAPI + 共享常量前端契约生成（contracts:generate）
   gates/                 15 段门禁与契约测试
-  runtime/               本地运行时、bundle 获取、清理、wheelhouse
+  runtime/               受管运行时、bundle 获取、便携版打包与图标生成、清理、wheelhouse
   licenses/              npm 许可扫描
 vendor/                  运行时落点（仅 README 入库；内容由 runtime:fetch 下载）
 notices/                 第三方许可全文

@@ -1,0 +1,85 @@
+/* 无边框桌面壳顶轨与启动交棒幕布；颜色全部取设计令牌，保持零写死色。 */
+html.is-desktop-handoff,
+html.is-desktop-handoff body {
+  background: var(--brand-50);
+}
+
+.app-shell.is-desktop-shell {
+  grid-template-rows: 30px minmax(0, 1fr);
+  row-gap: 0;
+  padding: 0 var(--space-14) var(--space-14);
+}
+
+.app-shell.is-desktop-shell .sidebar,
+.app-shell.is-desktop-shell .workspace {
+  height: calc(100vh - 44px);
+}
+
+.desktop-window-bar {
+  grid-column: 1 / -1;
+  height: 30px;
+  margin: 0 calc(var(--space-14) * -1);
+  padding: 0 var(--space-4) 0 var(--space-14);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  background: var(--bg-app);
+  user-select: none;
+}
+
+.desktop-window-bar__drag {
+  flex: 1 1 auto;
+  height: 100%;
+}
+
+.desktop-window-bar__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+}
+
+.desktop-window-bar__btn {
+  width: 34px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-tool);
+  background: transparent;
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.desktop-window-bar__btn:hover {
+  background: var(--ink-hover);
+  color: var(--text);
+}
+
+.desktop-window-bar__btn--close:hover {
+  background: var(--destructive-subtle);
+  color: var(--destructive-text);
+}
+
+.desktop-handoff-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: var(--brand-50);
+  opacity: 1;
+  pointer-events: none;
+  transition: opacity 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.desktop-handoff-veil.is-revealing {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-handoff-veil {
+    transition-duration: 1ms;
+  }
+}

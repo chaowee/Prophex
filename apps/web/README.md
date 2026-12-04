@@ -28,11 +28,11 @@ src/styles/                 生成的令牌样式
 ## 单跑方式
 
 ```powershell
-pnpm local:start --no-web   # 只启动 Gateway API
-pnpm --filter web dev       # 5174；/api 与 /health 代理到 VITE_PROPHEX_GATEWAY_ORIGIN
+pnpm gateway:dev            # 终端 1：启动 Gateway API（18432）
+pnpm --filter web dev       # 终端 2：5174；/api 与 /health 代理到 VITE_PROPHEX_GATEWAY_ORIGIN
 ```
 
-标准路径由 `pnpm local:start` 拉起：按源码指纹判断 `dist` 是否过期，过期才构建；随后由 Gateway 同源托管 `/` 与 `/assets/*`，并在 `index.html` 中注入 `window.__PROPHEX_CONFIG__`（本地 token、日志级别、当前语言）。`pnpm dev` 是独立的 HMR 入口，固定 5174，不参与标准启动链路。
+便携桌面版由 `Prophex.exe` 拉起 Gateway 并设置 `PROPHEX_SERVE_WEB=1` 与 `PROPHEX_DESKTOP_HOST=1`，同源托管预构建产物并在 `index.html` 中注入 `window.__PROPHEX_CONFIG__`（本地 token、日志级别、当前语言、桌面宿主标识）。桌面宿主模式下前端挂载 30px 无边框窗口栏与启动衔接白幕，并与桌面原生触价通知、提示音及托盘菜单同步；`pnpm dev` 是独立的 HMR 开发入口，固定 5174。
 
 构建、测试与质检命令见根 [`README.md`](../../README.md) 与 [`AGENTS.md`](../../AGENTS.md) §3。
 

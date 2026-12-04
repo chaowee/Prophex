@@ -1,0 +1,134 @@
+import { createLogger } from "@/ui/lib/logger";
+
+const log = createLogger("desktop-bridge");
+
+export interface DesktopFocusAlertPayload {
+  symbol: string | null;
+  alert_id: string | null;
+  open_popover: boolean;
+}
+
+interface TauriGlobal {
+  core?: {
+    invoke?: <T = unknown>(command: string, args?: Record<string, unknown>) => Promise<T>;
+  };
+  event?: {
+    listen?: <T = unknown>(event: string, handler: (payload: { payload: T }) => void) => Promise<() => void>;
+  };
+}
+
+declare global {
+  interface Window {
+    __PROPHEX_DESKTOP__?: boolean;
+    __TAURI__?: TauriGlobal;
+  }
+}
+
+function getTauriGlobal(): TauriGlobal | undefined {
+  if (typeof window === "undefined") return undefined;
+  return window.__TAURI__;
+}
+
+/** 当前是否运行在 Prophex Tauri 桌面宿主中。 */
+export function isDesktopHost(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean(
+    window.__PROPHEX_DESKTOP__ ||
+    window.__PROPHEX_CONFIG__?.desktopHost ||
+    typeof getTauriGlobal()?.core?.invoke === "function",
+  );
+}
+
+/** 是否刚由桌面端纯纸白启动过渡动画交棒进入工作台。 */
+export function isDesktopHandoff(): boolean {
+  if (typeof document === "undefined") return false;
+  return document.documentElement.classList.contains("is-desktop-handoff");
+}
+
+export function clearDesktopHandoff(): void {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  document.documentElement.classList.remove("is-desktop-handoff");
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("desktop_handoff")) {
+      url.searchParams.delete("desktop_handoff");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+  } catch (error: unknown) {
+    log.debug("Failed to normalize desktop handoff URL", { error: String(error) });
+  }
+}
+
+async function invokeDesktop<T = unknown>(command: string, args?: Record<string, unknown>): Promise<T | undefined> {
+  const invoke = getTauriGlobal()?.core?.invoke;
+  if (typeof invoke !== "function") return undefined;
+  try {
+    return await invoke<T>(command, args);
+  } catch (error: unknown) {
+    log.debug("Desktop IPC command failed", { command, error: String(error) });
+    return undefined;
+  }
+}
+
+export function minimizeDesktopWindow(): void {
+  void invokeDesktop("desktop_window_minimize");
+}
+
+export async function toggleMaximizeDesktopWindow(): Promise<boolean> {
+  const result = await invokeDesktop<boolean>("desktop_window_toggle_maximize");
+  return result === true;
+}
+
+export async function isDesktopWindowMaximized(): Promise<boolean> {
+  const result = await invokeDesktop<boolean>("desktop_window_is_maximized");
+  return result === true;
+}
+
+export function hideDesktopWindowToTray(): void {
+  void invokeDesktop("desktop_window_hide_to_tray");
+}
+
+/** 提醒列表、静音开关或语言变化后即时通知托盘刷新状态与徽章。 */
+export function notifyDesktopStateChanged(): void {
+  if (!isDesktopHost()) return;
+  void invokeDesktop("desktop_sync_state");
+}
+
+function subscribeDesktopEvent<T>(eventName: string, handler: (payload: T) => void): () => void {
+  const listen = getTauriGlobal()?.event?.listen;
+  if (typeof listen !== "function") return () => undefined;
+  let disposed = false;
+  let unlisten: (() => void) | null = null;
+  void listen<T>(eventName, (event) => {
+    if (!disposed) handler(event.payload);
+  })
+    .then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    })
+    .catch((error: unknown) => {
+      log.debug("Desktop event listen skipped", { eventName, error: String(error) });
+    });
+  return () => {
+    disposed = true;
+    if (unlisten) {
+      unlisten();
+      unlisten = null;
+    }
+  };
+}
+
+export function subscribeDesktopFocusAlert(handler: (payload: DesktopFocusAlertPayload) => void): () => void {
+  return subscribeDesktopEvent<DesktopFocusAlertPayload>("prophex://focus-alert", handler);
+}
+
+export function subscribeDesktopSoundMutedChanged(handler: (muted: boolean) => void): () => void {
+  return subscribeDesktopEvent<boolean>("prophex://sound-muted-changed", handler);
+}
+
+export function subscribeDesktopAlertsChanged(handler: () => void): () => void {
+  return subscribeDesktopEvent<boolean>("prophex://alerts-changed", () => handler());
+}

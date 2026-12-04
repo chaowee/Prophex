@@ -9,6 +9,7 @@ import { WorkspaceNoSymbol, WorkspacePage } from "@/ui/pages/workspace";
 import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
 import type { SymbolReadinessSeed } from "@/ui/pages/workspace/symbol-readiness";
 import { AppSidebar } from "./app-sidebar";
+import { DesktopWindowBar } from "./desktop-window-bar";
 import type { AppMode, SettingsSectionId } from "./app-mode";
 
 const LazySettingsPage = lazy(async () => {
@@ -23,6 +24,7 @@ const LazyReportPageView = lazy(async () => {
 
 type AppShellViewProps = {
   appShellClassName: string;
+  desktopShell?: boolean;
   activeSettingsSection: SettingsSectionId;
   filteredSymbols: MarketSymbolsResponseItem[];
   gatewayConnected: boolean | null;
@@ -90,6 +92,7 @@ type AppShellViewProps = {
 export function AppShellView(props: AppShellViewProps) {
   const {
     appShellClassName,
+    desktopShell = false,
     activeSettingsSection,
     filteredSymbols,
     gatewayConnected,
@@ -183,6 +186,7 @@ export function AppShellView(props: AppShellViewProps) {
   return (
     <ErrorBoundary>
       <div className={appShellClassName}>
+        {desktopShell ? <DesktopWindowBar /> : null}
         <a href="#main-content" className="skip-link">
           {t("跳到主内容")}
         </a>

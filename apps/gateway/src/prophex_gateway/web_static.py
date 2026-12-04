@@ -166,13 +166,16 @@ class WebAssetsMiddleware:
 
 
 def _injected_index(index_html: str, settings: AppSettings, language: str, nonce: str) -> str:
+    payload: dict[str, object] = {
+        "localToken": settings.token,
+        "gatewayOrigin": "",
+        "logLevel": settings.web_log_level,
+        "language": normalize_output_language(language),
+    }
+    if settings.desktop_host:
+        payload["desktopHost"] = True
     config = json.dumps(
-        {
-            "localToken": settings.token,
-            "gatewayOrigin": "",
-            "logLevel": settings.web_log_level,
-            "language": normalize_output_language(language),
-        },
+        payload,
         ensure_ascii=True,
         separators=(",", ":"),
     )
@@ -235,13 +238,18 @@ def install_web_ui(
     @app.get("/", include_in_schema=False)
     def web_index() -> HTMLResponse:
         nonce = secrets.token_urlsafe(16)
+        connect_src = (
+            "connect-src 'self' ws: wss: ipc: http://ipc.localhost; "
+            if settings.desktop_host
+            else "connect-src 'self' ws: wss:; "
+        )
         csp = (
             "default-src 'self'; "
             f"script-src 'self' 'nonce-{nonce}'; "
             "style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: blob:; "
             "font-src 'self' data:; "
-            "connect-src 'self' ws: wss:; "
+            f"{connect_src}"
             "object-src 'none'; "
             "base-uri 'self'; "
             "frame-ancestors 'none'"

@@ -1,0 +1,130 @@
+name: Build & release portable
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      skip_quality_gates:
+        description: "Skip full pnpm check (only for quick preview builds)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-portable-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  portable-windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify release tag matches package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $pkgVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($tag -ne $pkgVersion) {
+            throw "Release tag v$tag does not match package.json version $pkgVersion."
+          }
+
+      - name: Restore Python runtime bundle
+        uses: actions/cache@v6
+        with:
+          path: vendor
+          key: runtime-vendor-${{ hashFiles('scripts/runtime/runtime-bundle.json') }}
+
+      - name: Restore Cargo cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            apps/desktop/src-tauri/target/
+          key: cargo-win-x64-${{ hashFiles('apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/src-tauri/tauri.conf.json') }}
+          restore-keys: |
+            cargo-win-x64-
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.11.0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Prepare gateway runtime
+        run: pnpm runtime:prepare
+
+      - name: Run quality gates
+        if: ${{ !inputs.skip_quality_gates || startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          pnpm check
+          pnpm --filter web test:settings
+
+      - name: Build web frontend
+        if: ${{ inputs.skip_quality_gates && !startsWith(github.ref, 'refs/tags/v') }}
+        run: pnpm --filter web build
+
+      - name: Build Tauri v2 desktop executable
+        run: cargo build --release --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+      - name: Package & smoke-test portable bundle
+        run: node scripts/runtime/pack_portable.mjs
+
+      - name: Upload portable archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prophex-windows-x64-portable
+          path: |
+            .runtime/dist/Prophex-*-windows-x64-portable.zip
+            .runtime/dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Create Draft GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $zip = (Get-ChildItem .runtime\dist\Prophex-*-windows-x64-portable.zip | Select-Object -First 1).FullName
+          $sums = (Get-Item .runtime\dist\SHA256SUMS.txt).FullName
+          $exists = $true
+          try {
+            gh release view $tag *> $null
+          } catch {
+            $exists = $false
+          }
+          if ($exists) {
+            gh release upload $tag $zip $sums --clobber
+          } else {
+            $notes = @"
+          ## Prophex $tag — Windows x64 便携版
+
+          - **解压即用**：下载下方 ``Prophex-*-windows-x64-portable.zip`` 解压至任意可写目录（勿放 ``C:\Program Files``），双击 ``Prophex.exe`` 即可启动。
+          - **零前置依赖**：已内嵌独立 Python 运行时、网关服务与前端界面，无需安装 Node.js、pnpm 或 Python。
+          - **托盘与设防提醒**：关闭窗口默认最小化至系统托盘并持续监控已设防触价提醒，支持 Windows 原生通知与提示音；右键托盘图标可退出。
+          - **数据与升级**：所有数据保存在同级 ``data/`` 目录；升级时先右键托盘退出旧版，将旧 ``data/`` 完整备份并复制到新版目录即可。
+          - **SmartScreen 提示**：本开源版本未购置商业代码签名证书，首次运行如遇 Windows SmartScreen 提示，核对 ``SHA256SUMS.txt`` 一致后点「更多信息 → 仍要运行」。
+          "@
+            gh release create $tag $zip $sums --draft --verify-tag --title "Prophex $tag" --notes $notes
+          }

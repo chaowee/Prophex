@@ -28,10 +28,6 @@ const bootstrapStatePath = path.join(managedRoot, "bootstrap-state.json");
 const bootstrapSchemaVersion = 2;
 
 const commandMap = {
-  "local:start": (args) => ["-m", "prophex_gateway.local_control", "start", ...args],
-  "local:stop": (args) => ["-m", "prophex_gateway.local_control", "stop", ...args],
-  "local:status": (args) => ["-m", "prophex_gateway.local_control", "status", ...args],
-  "local:doctor": (args) => ["-m", "prophex_gateway.local_control", "doctor", ...args],
   "gateway:dev": (args) => ["-m", "prophex_gateway.serve", ...args],
   "gateway:test": (args) => ["-m", "pytest", "tests", ...args],
   "gateway:test:live": (args) => ["-m", "pytest", "tests", "-m", "live", ...args],

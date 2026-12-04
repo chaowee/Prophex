@@ -115,9 +115,11 @@ class AppSettings(BaseModel):
     environment: str = Field(alias="PROPHEX_ENV")
     token: str = Field(min_length=12, alias="PROPHEX_LOCAL_TOKEN")
     web_allowed_origins: list[str] = Field(alias="PROPHEX_WEB_ALLOWED_ORIGINS")
-    # 由网关同源托管已构建的前端产物；源码模式由 local:start 设置，冻结模式由启动器设置。
+    # 由网关同源托管已构建的前端产物；桌面便携宿主启动时置真并指向 `app/web`。
     serve_web: bool = Field(alias="PROPHEX_SERVE_WEB")
     web_dist_dir: Path | None = Field(alias="PROPHEX_WEB_DIST")
+    # 由 Tauri 桌面宿主启动时置真：开放 WebView2 本地 IPC 连接并向前端宣告桌面宿主能力。
+    desktop_host: bool = Field(alias="PROPHEX_DESKTOP_HOST")
     # 浏览器控制台级别；与网关 LogService、uvicorn 的级别词表分开，不互相冒充。
     web_log_level: str = Field(alias="PROPHEX_WEB_LOG_LEVEL")
     default_deepseek_api_key: str | None = Field(alias="PROPHEX_DEEPSEEK_API_KEY")
@@ -161,16 +163,13 @@ class AppSettings(BaseModel):
     @classmethod
     def _resolve_token(cls, v: object, info: ValidationInfo) -> object:
         if v and isinstance(v, str) and len(v) >= 12:
-            # env 令牌路径**不读也不写** `.token`：`.token` 只是无 env 启动的种子，
-            # 用 env 启动时它与运行令牌可能漂移且无对账机制；漂移由 doctor 的 gateway_auth
-            # 检查（local_control_doctor.py）暴露。
+            # env 令牌路径不读也不写 `.token`：`.token` 只是无 env 启动的本地种子。
             return v
         env = info.data.get("environment", "development")
         if env == "production":
             raise ValueError("PROPHEX_LOCAL_TOKEN must be set in production (length >= 12)")
-        # 明文 token 不进 stderr：local_control.py 会把 stderr 重定向到
-        # gateway-stdout.log（systemd journal / Docker logs / Windows 服务日志同理），
-        # 落盘即泄露。令牌写入 state_dir/.token（权限 0o600），stderr 仅提示文件路径。
+        # 明文 token 不进 stderr：桌面宿主会把子进程 stderr 重定向到
+        # gateway-stdout.log，落盘即泄露。令牌写入 state_dir/.token（属主读写），stderr 仅提示文件路径。
         state_dir = Path(os.getenv("PROPHEX_STATE_DIR", Path.cwd() / ".runtime" / "local-state"))
         token_file = state_dir / ".token"
         try:
@@ -256,6 +255,7 @@ class AppSettings(BaseModel):
                 "web_allowed_origins": os.getenv("PROPHEX_WEB_ALLOWED_ORIGINS", default_origins),
                 "serve_web": _env_bool("PROPHEX_SERVE_WEB", False),
                 "web_dist_dir": Path(web_dist_value) if web_dist_value else None,
+                "desktop_host": _env_bool("PROPHEX_DESKTOP_HOST", False),
                 "web_log_level": _normalize_web_log_level(
                     os.getenv("PROPHEX_WEB_LOG_LEVEL", "info")
                 ),

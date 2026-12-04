@@ -12,13 +12,13 @@
 ## 本地开发
 
 ```powershell
-pnpm dev                 # 只启动前端（5174）
-pnpm local:start         # 启动完整应用（18432）
-pnpm local:status        # 查看运行状态
-pnpm local:doctor        # 诊断
+pnpm gateway:dev         # 终端 1：启动本地网关（18432）
+pnpm dev                 # 终端 2：启动前端开发服务器（5174）
+pnpm desktop:smoke       # 隔离验证便携版运行时与前端产物启动
+pnpm check               # 完整 15 段质量门禁
 ```
 
-首次 `pnpm local:start` 会自动下载并校验运行时 bundle（约 48 MB，只需一次）；也可以先执行 `pnpm runtime:fetch`。
+首次运行 `pnpm gateway:dev` 会自动下载并校验受管 Python 运行时 bundle（约 48 MB，只需一次）；也可以先执行 `pnpm runtime:fetch`。桌面壳（`apps/desktop/src-tauri/`）在 GitHub Actions `windows-latest` 上编译校验与打包。
 
 ## 提交前
 

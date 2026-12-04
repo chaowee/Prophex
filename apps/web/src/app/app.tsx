@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { logger } from "@/ui/lib/logger";
-import { notifyLiveAlertTriggered } from "@/ui/lib/alerts-client";
+import { notifyLiveAlertTriggered, requestOpenChartAlertsPopover } from "@/ui/lib/alerts-client";
+import { isDesktopHost, subscribeDesktopFocusAlert } from "@/ui/lib/desktop-bridge";
 import { UiLanguageProvider } from "@/ui/lib/i18n/ui-language";
 import { getInitialUiLanguage } from "@/ui/lib/runtime-config";
 import { NotificationProvider } from "@/ui/notifications/notification-context";
@@ -16,6 +17,7 @@ import { TaskStatusContext } from "@/ui/streams/task-status-context";
 import type { AppMode, SettingsSectionId } from "./app-mode";
 import { AlertNotificationBridge } from "./alert-notification-bridge";
 import { AppShellView } from "./app-shell-view";
+import { DesktopHandoffVeil } from "./desktop-handoff-veil";
 import { shouldCloseReportOnSymbolRemoval } from "./app-utils";
 import { SettingsLeaveDialog } from "./settings-leave-dialog";
 import { useGatewayStatusController } from "./use-gateway-status-controller";
@@ -157,9 +159,29 @@ export function App() {
     [candidates, watchlist.symbols],
   );
 
+  const desktopShell = isDesktopHost();
   const appShellClassName = useMemo(() => {
-    return `app-shell${mode === "settings" ? " is-settings-mode" : ""}`;
-  }, [mode]);
+    const classes = ["app-shell"];
+    if (desktopShell) classes.push("is-desktop-shell");
+    if (mode === "settings") classes.push("is-settings-mode");
+    return classes.join(" ");
+  }, [desktopShell, mode]);
+
+  useEffect(() => {
+    return subscribeDesktopFocusAlert((payload) => {
+      const symbolToFocus = payload.symbol?.trim();
+      requestMode("workspace", () => {
+        clearFeedback();
+        if (symbolToFocus) {
+          setSelectedSymbolId(symbolToFocus);
+        }
+        setOpenReportId(null);
+        if (payload.open_popover) {
+          window.requestAnimationFrame(() => requestOpenChartAlertsPopover());
+        }
+      });
+    });
+  }, [clearFeedback, requestMode, setSelectedSymbolId]);
 
   useEffect(() => {
     const previous = previousTaskStatusRef.current;
@@ -203,6 +225,7 @@ export function App() {
           onAlertTriggered={notifyLiveAlertTriggered}
         >
           <TaskStatusContext.Provider value={taskStatusContextValue}>
+            <DesktopHandoffVeil />
             <AlertNotificationBridge gatewayConnected={gateway.gatewayConnected} />
             <NotificationViewport />
             <SettingsLeaveDialog
@@ -214,6 +237,7 @@ export function App() {
             <AppShellView
               activeSettingsSection={activeSettingsSection}
               appShellClassName={appShellClassName}
+              desktopShell={desktopShell}
               filteredSymbols={filteredSymbols}
               gatewayConnected={gateway.gatewayConnected}
               gatewayFailureReason={gateway.gatewayFailureReason}

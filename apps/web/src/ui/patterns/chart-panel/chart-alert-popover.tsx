@@ -18,6 +18,7 @@ import {
   usePriceAlerts,
   type PriceAlertItem,
 } from "@/ui/lib/alerts-client";
+import { isDesktopHost } from "@/ui/lib/desktop-bridge";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button";
 
@@ -150,7 +151,7 @@ export function ChartAlertPopover({
           {t("本机触价提醒（{count}）", { count: alerts.length })}
         </span>
         <div className="chart-panel__layer-actions">
-          {canUseDesktopNotifications() && notifPerm === "default" ? (
+          {!isDesktopHost() && canUseDesktopNotifications() && notifPerm === "default" ? (
             <Button
               size="dense"
               variant="ghost"

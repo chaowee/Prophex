@@ -1,6 +1,7 @@
 // check-version-consistency.mjs — 版本一致性校验
-// 比对五处版本声明字面量：根 package.json / apps/web package.json / pyproject.toml /
-//   apps/gateway/src/prophex_gateway/__init__.py 的 __version__ / config.py 的默认值。
+// 比对七处版本声明字面量：根 package.json / apps/web package.json / pyproject.toml /
+//   apps/gateway/src/prophex_gateway/__init__.py 的 __version__ / config.py 的默认值 /
+//   apps/desktop/src-tauri/Cargo.toml / apps/desktop/src-tauri/tauri.conf.json。
 // 由 `dependencies:consistency` 以 `--quiet` 调用：成功不输出，保持第 3 段“无输出即通过”；
 // 失败仍打印差异。升级版本时改漏一处会立刻让门禁变红。
 import fs from "node:fs";
@@ -50,6 +51,21 @@ const sources = [
       if (!match) throw new Error("config.py 缺少 PROPHEX_VERSION 默认值");
       return match[1];
     },
+  },
+  {
+    label: "desktop Cargo.toml",
+    read: () => {
+      const text = fs.readFileSync(path.join(repoRoot, "apps", "desktop", "src-tauri", "Cargo.toml"), "utf8");
+      const match = /^version\s*=\s*["']([^"']+)["']/m.exec(text);
+      if (!match) throw new Error("apps/desktop/src-tauri/Cargo.toml 缺少 version 字段");
+      return match[1];
+    },
+  },
+  {
+    label: "desktop tauri.conf.json",
+    read: () =>
+      JSON.parse(fs.readFileSync(path.join(repoRoot, "apps", "desktop", "src-tauri", "tauri.conf.json"), "utf8"))
+        .version,
   },
 ];
 

@@ -42,3 +42,26 @@ jobs:
         run: pnpm check
       - name: Run settings test suite
         run: pnpm --filter web test:settings
+      - name: Smoke-test portable Python runtime bundle
+        run: node scripts/runtime/pack_portable.mjs --smoke-runtime-only
+
+  desktop-check:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+      - name: Restore Cargo cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            apps/desktop/src-tauri/target/
+          key: cargo-check-win-x64-${{ hashFiles('apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/src-tauri/tauri.conf.json') }}
+          restore-keys: |
+            cargo-check-win-x64-
+      - name: Check Tauri desktop Rust crate
+        run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
