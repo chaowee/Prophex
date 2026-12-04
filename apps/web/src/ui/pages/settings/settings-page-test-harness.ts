@@ -81,7 +81,7 @@ export function stubDiagnosticsActions() {
     },
   ]);
   clientActions.loadMigrations.mockResolvedValue({
-    app_version: "0.1.0",
+    app_version: "0.3.0",
     schema_version: 1,
     status: "up_to_date",
     last_migrated_at: "2026-07-17T00:00:00Z",

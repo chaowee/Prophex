@@ -258,7 +258,7 @@ If you use AI assistance, disclose it in the PR description and make sure you un
 
 ## Project status
 
-`0.2.0` Beta. Interfaces and database schemas may still change before 1.0; back up `data/` (`.runtime/local-state/` in source dev mode) before upgrading.
+`0.3.0` Beta. Interfaces and database schemas may still change before 1.0; back up `data/` (`.runtime/local-state/` in source dev mode) before upgrading.
 
 ## Security
 

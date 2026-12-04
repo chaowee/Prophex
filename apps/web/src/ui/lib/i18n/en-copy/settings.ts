@@ -364,6 +364,22 @@ export const EN_COPY_SETTINGS: Record<string, string> = {
   新增功能: "New features",
   体验优化: "Improvements",
   问题修复: "Bug fixes",
+  "新增 Tauri v2 免安装便携桌面版，关闭窗口后仍在托盘监控触价提醒。":
+    "A new Tauri v2 portable desktop edition keeps monitoring armed price alerts in the tray after the window closes.",
+  "桌面版：提供免安装便携包，内置独立 Python 运行时、网关与前端，解压双击 Prophex.exe 即可使用，无需安装 Node.js 或 Python。":
+    "Desktop: a portable package bundles its own Python runtime, gateway and frontend; unzip and double-click Prophex.exe, with no Node.js or Python installation required.",
+  "提醒：关闭窗口默认隐藏到系统托盘，已设防触价提醒继续监控；触发时发送 Windows 原生通知并播放提示音，托盘图标显示未读与已设防状态。":
+    "Alerts: closing the window hides it to the system tray while armed price alerts keep watching; triggers raise native Windows notifications with a chime, and the tray icon reflects unread and armed counts.",
+  "托盘菜单：可查看最近触发、全部标为已读、切换提醒静音、打开数据目录与退出。":
+    "Tray menu: view the latest trigger, mark all as read, mute alert sound, open the data folder and quit.",
+  "窗口：无边框顶轨提供最小化、最大化、隐藏到托盘，双击顶轨切换最大化；启动过渡页在网关就绪后交接工作台。":
+    "Window: a frameless top rail offers minimize, maximize and hide-to-tray, double-clicking it toggles maximize, and a startup transition page hands over to the workspace once the gateway is ready.",
+  "数据：便携版把业务数据、日志与 WebView 缓存放在程序同级 data/，升级前整体备份即可迁移。":
+    "Data: the portable edition keeps business data, logs and the WebView cache in a sibling data/ folder; back up that folder before upgrading.",
+  "工作台：修复窗口控制命令在远端页面被权限拦截，导致最小化、最大化与关闭到托盘无响应的问题。":
+    "Workspace: fixed window-control commands being blocked by permissions on the remote page, which left minimize, maximize and hide-to-tray unresponsive.",
+  "启动器：移除旧的本地控制脚本与后台守护进程，网关生命周期统一由桌面壳托管。":
+    "Launcher: removed the legacy local control scripts and background supervisor; the desktop shell now owns the gateway lifecycle.",
   "识别补上 70% 价值区，报告、画布与提醒在异常状态下如实呈现。":
     "Recognition gains the 70% value area, and reports, canvas and alerts stay honest when data is degraded.",
   "识别：新增 70% 价值区（VAH–VAL）带，与 POC、高量带一起给出筹码分布读数。":

@@ -248,7 +248,7 @@ class AppSettings(BaseModel):
             {
                 "host": os.getenv("PROPHEX_HOST", "127.0.0.1"),
                 "port": _env_int("PROPHEX_PORT", 18432),
-                "version": os.getenv("PROPHEX_VERSION", "0.2.0"),
+                "version": os.getenv("PROPHEX_VERSION", "0.3.0"),
                 "app_name": os.getenv("PROPHEX_APP_NAME", "Prophex Gateway"),
                 "environment": environment,
                 "token": os.getenv("PROPHEX_LOCAL_TOKEN"),

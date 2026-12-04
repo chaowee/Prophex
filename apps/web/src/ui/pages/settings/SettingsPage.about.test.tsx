@@ -34,9 +34,10 @@ describe("SettingsPage · 关于", () => {
 
     await waitFor(() => expect(actions.loadMigrations).toHaveBeenCalled());
     const versionRow = screen.getByText("当前版本").closest(".settings-action-row");
-    expect(within(versionRow as HTMLElement).getByText("0.1.0")).toBeTruthy();
+    expect(within(versionRow as HTMLElement).getByText("0.3.0")).toBeTruthy();
 
     expect(screen.getByText("版本迭代说明")).toBeTruthy();
+    expect(screen.getByText("v0.3.0")).toBeTruthy();
     expect(screen.getByText("v0.2.0")).toBeTruthy();
     expect(screen.getByText("v0.1.0")).toBeTruthy();
     expect(screen.getAllByText("新增功能").length).toBeGreaterThan(0);
@@ -49,7 +50,7 @@ describe("SettingsPage · 关于", () => {
     const history = container.querySelector<HTMLDetailsElement>(".settings-release-notes__history");
     expect(history?.open).toBe(false);
     expect(within(history as HTMLElement).getByText("v0.2.0")).toBeTruthy();
-    fireEvent.click(within(history as HTMLElement).getByText("历史版本（1）"));
+    fireEvent.click(within(history as HTMLElement).getByText("历史版本（2）"));
     expect(history?.open).toBe(true);
 
     // 只读页不放保存/全局重置：它们在这里没有对象，重置还会顺手覆盖别处的设置。
