@@ -108,12 +108,8 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $zip = (Get-ChildItem .runtime\dist\Prophex-*-windows-x64-portable.zip | Select-Object -First 1).FullName
           $sums = (Get-Item .runtime\dist\SHA256SUMS.txt).FullName
-          $exists = $true
-          try {
-            gh release view $tag *> $null
-          } catch {
-            $exists = $false
-          }
+          gh release view $tag *> $null
+          $exists = $LASTEXITCODE -eq 0
           if ($exists) {
             gh release upload $tag $zip $sums --clobber
           } else {
