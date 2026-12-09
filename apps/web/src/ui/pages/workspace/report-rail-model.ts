@@ -2,7 +2,8 @@ import type { OutputLanguage } from "@/generated/gateway-contracts";
 import { translate } from "@/ui/lib/i18n/ui-language";
 import { formatDirectionLabel, formatTimeframeLabel } from "@/ui/lib/presentation";
 
-import type { PriceLadderItemResponse, ReportDigestSections, ReportRecordResponse } from "./report-client";
+import type { PriceLadderItemResponse, ReportDigestSections } from "@/generated/gateway-response-contracts";
+import type { ReportRecordResponse } from "./report-client";
 import { formatReportNumber, formatReportRange } from "./report-numbers";
 import {
   formatAlignmentSide,
@@ -47,16 +48,27 @@ export function segmentContextRows(
     });
     rows.push({
       label: translate("触碰", language),
-      value: box.touches != null ? translate("{count} 次", language, { count: box.touches }) : "--",
+      value:
+        box.touches != null
+          ? translate(
+              "{count} 次",
+              language,
+              { count: box.touches },
+              box.touches === 1 ? "report.times.one" : undefined,
+            )
+          : "--",
     });
   }
   rows.push({ label: translate("位置", language), value: formatSegmentLocation(segment.location, language) });
   if (departure) {
     rows.push({
       label: translate("离开箱体", language),
-      value: `${formatDirectionLabel(departure.direction, language)} · ${translate("{count} 根前", language, {
-        count: departure.bars,
-      })}`,
+      value: `${formatDirectionLabel(departure.direction, language)} · ${translate(
+        "{count} 根前",
+        language,
+        { count: departure.bars },
+        departure.bars === 1 ? "report.bars_ago.one" : undefined,
+      )}`,
     });
     rows.push({
       label: translate("幅度", language),
@@ -69,7 +81,12 @@ export function segmentContextRows(
       label: translate("回抽", language),
       value: `${formatDepartureRetestOutcome(departure.retest, language)}${
         departure.retest_bars != null
-          ? ` · ${translate("{count} 根前", language, { count: departure.retest_bars })}`
+          ? ` · ${translate(
+              "{count} 根前",
+              language,
+              { count: departure.retest_bars },
+              departure.retest_bars === 1 ? "report.bars_ago.one" : undefined,
+            )}`
           : ""
       }`,
     });

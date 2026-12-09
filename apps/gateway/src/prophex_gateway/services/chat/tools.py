@@ -1,4 +1,4 @@
-"""Chat 的只读工具面：ToolRegistry + 十三个工具（十一个本地只读已存数据工具 + 两个按需启用的联网工具）。
+"""Chat 的只读工具面：ToolRegistry + 十六个工具（十四个本地只读已存数据工具 + 两个按需启用的联网工具）。
 
 只读边界在这里执行：没有 SQL、没有文件读取、没有写方法；行情只走**本地读路径**
 （`read_window` / `build_fact_snapshot` 一族从不发上游），衍生品只读已采集缓存
@@ -18,7 +18,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal, cast
 
 from prophex_gateway._utils import utc_now_iso
 from prophex_gateway.models.chart_objects import normalize_chart_symbol
@@ -30,14 +30,17 @@ from prophex_gateway.models.technical import (
 )
 from prophex_gateway.services.chart.fibonacci_readout import fibonacci_readouts_for
 from prophex_gateway.services.chat.contracts import (
+    ChatAlertReader,
     ChatAssetReader,
     ChatKlineReader,
     ChatMarketReader,
     ChatObjectiveFactsReader,
+    ChatPositionEstimator,
     ChatRecognitionScanner,
     ChatReportOutcomeReader,
     ChatReportReader,
     ChatTechnicalFactsComputer,
+    ChatWatchlistReader,
     ChatWebClient,
     ToolRunBudget,
 )
@@ -73,6 +76,11 @@ from prophex_gateway.services.chat.tool_limits import (
 from prophex_gateway.services.chat.tool_recognition import scan_chart_recognition_tool
 from prophex_gateway.services.chat.tool_report_outcome import read_report_outcome_tool
 from prophex_gateway.services.chat.tool_schemas import chat_tool_schemas
+from prophex_gateway.services.chat.tool_trading import (
+    estimate_position_tool,
+    get_watchlist_tool,
+    list_alerts_tool,
+)
 from prophex_gateway.services.geometry_readout import geometry_readouts_for
 from prophex_gateway.services.market.helpers import usable_live_price
 from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
@@ -137,6 +145,9 @@ class ChatToolRegistry:
         web_credential_resolver: Callable[[], tuple[str, str] | None],
         report_outcome_service: ChatReportOutcomeReader | None = None,
         recognition_service: ChatRecognitionScanner | None = None,
+        alert_service: ChatAlertReader | None = None,
+        watchlist_service: ChatWatchlistReader | None = None,
+        position_service: ChatPositionEstimator | None = None,
         chart_indicators_resolver: Callable[[], tuple[IndicatorMode, list[IndicatorSpec]]]
         | None = None,
         language_resolver: Callable[[], str] | None = None,
@@ -149,6 +160,9 @@ class ChatToolRegistry:
         self._report_service = report_service
         self._report_outcome_service = report_outcome_service
         self._recognition_service = recognition_service
+        self._alert_service = alert_service
+        self._watchlist_service = watchlist_service
+        self._position_service = position_service
         self._objective_facts_service = objective_facts_service
         self._technical_analysis_service = technical_analysis_service
         self._web_client = web_client
@@ -181,6 +195,18 @@ class ChatToolRegistry:
                 recognition_service=self._recognition_service,
                 chart_indicators_resolver=self._chart_indicators_resolver,
                 language=self._language_resolver() if self._language_resolver else "zh-CN",
+            ),
+            "list_alerts": lambda args, _b: list_alerts_tool(
+                args, alert_service=self._alert_service, market_service=self._market_service
+            ),
+            "get_watchlist": lambda args, _b: get_watchlist_tool(
+                args, watchlist_service=self._watchlist_service, market_service=self._market_service
+            ),
+            "estimate_position": lambda args, _b: estimate_position_tool(
+                args,
+                position_service=self._position_service,
+                market_service=self._market_service,
+                output_language=self._language_resolver() if self._language_resolver else "zh-CN",
             ),
             "web_search": self._web_search,
             "web_fetch": self._web_fetch,
@@ -297,13 +323,24 @@ class ChatToolRegistry:
             price_at, _snapshot_at = self._market_service.live_symbol_ticker_times(symbol)
         except (KeyError, ValueError):
             live_price = None
+        raw_scale = args.get("price_scale")
+        if raw_scale in {"linear", "log"}:
+            price_scale = cast(Literal["linear", "log"], raw_scale)
+        else:
+            scale_reader = getattr(self._chart_asset_service, "current_price_scale", None)
+            price_scale = scale_reader() if callable(scale_reader) else "linear"
         if source == "none":
             basis_payload: JsonDict = {"fibonacci_readouts": [], "geometry_readouts": []}
         else:
             basis_payload = {
-                "fibonacci_readouts": fibonacci_readouts_for(chart_content, basis_price=live_price),
+                "fibonacci_readouts": fibonacci_readouts_for(
+                    chart_content, basis_price=live_price, price_scale=price_scale
+                ),
                 "geometry_readouts": geometry_readouts_for(
-                    chart_content, snapshot=fact_snapshot, current_price=live_price
+                    chart_content,
+                    snapshot=fact_snapshot,
+                    current_price=live_price,
+                    price_scale=price_scale,
                 ),
             }
         payload: JsonDict = {"symbol": symbol, "chart_content": chart_content, **basis_payload}

@@ -80,7 +80,21 @@ export function useChartAssetPersistence({
     async (asset: ChartAsset) => {
       try {
         const restored = await restoreChartAsset(asset.asset_id);
-        rememberServerVersion(restored);
+        const { restored_paused_alerts: pausedAlerts = 0, ...cleanRestored } = restored;
+        rememberServerVersion(cleanRestored);
+        if (pausedAlerts > 0) {
+          void loadPriceAlerts().catch((error: unknown) => {
+            logger.debug("refresh alerts after asset restore skipped", { error: String(error) });
+          });
+          setChartAssetNotice({
+            message: {
+              kind: "key",
+              zh: "已恢复图层，关联的 {count} 条触价提醒已按暂停状态恢复，可随时重新启用。",
+              params: { count: pausedAlerts },
+            },
+            tone: "info",
+          });
+        }
       } catch (error) {
         if (error instanceof GatewayRequestError && error.status === 404) {
           const created = await createChartAsset(asset.symbol, {
@@ -93,7 +107,7 @@ export function useChartAssetPersistence({
         throw error;
       }
     },
-    [rememberServerVersion],
+    [rememberServerVersion, setChartAssetNotice],
   );
 
   const refreshObjects = useCallback(async () => {

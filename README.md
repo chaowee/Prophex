@@ -20,7 +20,7 @@
 把看盘、画图、确定性结构识别、AI 分析与可追溯报告放在同一台机器上；<br>
 不连接交易账户，也不自动下单。</p>
 
-<p><strong>快速开始</strong>：从 <a href="https://github.com/chaowee/Prophex/releases">GitHub Releases</a> 下载 <code>Prophex-v*-win-x64-portable.zip</code> → 解压到任意可写目录 → 双击 <code>Prophex.exe</code>。Windows 10/11 x64 · 免安装便携版</p>
+<p><strong>快速开始</strong>：从 <a href="https://github.com/chaowee/Prophex/releases">GitHub Releases</a> 下载 <code>Prophex-*-windows-x64-portable.zip</code> → 解压到任意可写目录 → 双击 <code>Prophex.exe</code>。Windows 10/11 x64 · 免安装便携版</p>
 
 [为什么是 Prophex](#为什么是-prophex) · [核心能力](#核心能力与工作链路) · [画布输入](#画布即分析输入) · [安装](#安装与使用) · [架构](#架构) · [运维排障](#运维与排障) · [隐私与边界](#隐私与边界)
 
@@ -122,7 +122,7 @@ Prophex 的差异不在“功能更多”，而在**数据位置、输入形态�
 
 ### 获取与启动（免安装便携版）
 
-1. 前往 [GitHub Releases](https://github.com/chaowee/Prophex/releases) 下载 `Prophex-v<版本>-win-x64-portable.zip` 与 `SHA256SUMS.txt`（可选校验完整性：`Get-FileHash Prophex-v*-win-x64-portable.zip -Algorithm SHA256`）。
+1. 前往 [GitHub Releases](https://github.com/chaowee/Prophex/releases) 下载 `Prophex-<版本>-windows-x64-portable.zip` 与 `SHA256SUMS.txt`（可选校验完整性：`Get-FileHash Prophex-*-windows-x64-portable.zip -Algorithm SHA256`）。
 2. 将压缩包解压到**任意可写目录**（例如 `D:\Tools\Prophex\`；不要放进 `C:\Program Files\` 等受系统保护的目录，也不要直接在压缩包预览里双击运行）。
 3. 双击 `Prophex.exe` 启动独立无边框桌面窗口。
 
@@ -140,7 +140,7 @@ Prophex/
 
 - **Windows SmartScreen 提示**：便携版未做商业代码签名，首次双击若弹出「Windows 已保护你的电脑」，可先比对 `SHA256SUMS.txt`，确认无误后点击「更多信息 → 仍要运行」。
 - **关闭窗口默认最小化到托盘**：点击右上角 `×` 会隐藏窗口而非退出进程，保持本机行情流在线以持续监控已设防的触价提醒；需要彻底关闭时，在系统托盘图标上右键选择「退出 Prophex」。
-- **便携边界**：所有业务库、行情库、密钥与 WebView2 用户数据均写入同级 `data/`；唯一系统写入是在当前用户注册表（`HKCU\Software\Classes\AppUserModelId\Prophex.Desktop`）登记通知标识，供 Windows 原生触价提醒使用，不需要管理员权限。
+- **便携边界**：所有业务库、行情库、密钥与 WebView2 用户数据均写入同级 `data/`；唯一系统写入是在当前用户注册表（`HKCU\Software\Classes\AppUserModelId\Prophex.Desktop`）登记通知标识，供 Windows 原生触价提醒使用，不需要管理员权限，移除程序时可删除该项且不影响系统。
 
 ### 首次配置
 
@@ -230,7 +230,7 @@ pnpm desktop:smoke          # 本地隔离验证便携版运行时与前端产�
 pnpm check                  # 完整质量门禁（15 段）
 ```
 
-便携版打包由 GitHub Actions `.github/workflows/release-portable.yml` 在 `windows-latest` 上编译 Tauri 桌面壳并组装 `Prophex-v*-win-x64-portable.zip` 与 `SHA256SUMS.txt`（推送 `v*` 标签生成 Draft Release，也可在 Actions 页面手动触发预览构建）。
+便携版打包由 GitHub Actions `.github/workflows/release-portable.yml` 在 `windows-latest` 上编译 Tauri 桌面壳并输出到 `release/Prophex-*-windows-x64-portable.zip` 与 `release/SHA256SUMS.txt`（推送 `v*` 标签生成 Draft Release，也可在 Actions 页面手动触发预览构建）。
 
 仓库结构：
 

@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -15,6 +15,9 @@ const MAX_RESTARTS: u8 = 3;
 const RESTART_BACKOFF_SECS: [u64; 3] = [2, 4, 8];
 const STABLE_UPTIME_SECS: u64 = 60;
 const LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
+const LOG_TAIL_MAX_BYTES: u64 = 64 * 1024;
+
+pub type WatchdogExhaustedCallback = Arc<dyn Fn(String) + Send + Sync>;
 
 #[derive(Clone, Debug)]
 pub struct GatewayConnection {
@@ -93,6 +96,7 @@ pub struct GatewayManager {
     paths: DesktopPaths,
     inner: Mutex<ManagedChild>,
     connection: Mutex<Option<GatewayConnection>>,
+    on_watchdog_exhausted: Mutex<Option<WatchdogExhaustedCallback>>,
     shutting_down: AtomicBool,
     watchdog_started: AtomicBool,
 }
@@ -107,6 +111,7 @@ impl GatewayManager {
                 job: None,
             }),
             connection: Mutex::new(None),
+            on_watchdog_exhausted: Mutex::new(None),
             shutting_down: AtomicBool::new(false),
             watchdog_started: AtomicBool::new(false),
         }
@@ -119,6 +124,7 @@ impl GatewayManager {
     pub fn start_and_wait<F>(
         self: &Arc<Self>,
         mut on_stage: F,
+        on_watchdog_exhausted: Option<WatchdogExhaustedCallback>,
     ) -> Result<GatewayConnection, String>
     where
         F: FnMut(&str),
@@ -196,6 +202,9 @@ impl GatewayManager {
         };
         if let Ok(mut guard) = self.connection.lock() {
             *guard = Some(conn.clone());
+        }
+        if let Ok(mut guard) = self.on_watchdog_exhausted.lock() {
+            *guard = on_watchdog_exhausted;
         }
 
         self.ensure_watchdog_thread(port);
@@ -334,6 +343,27 @@ impl GatewayManager {
                     restarts = 0;
                 }
                 if restarts >= MAX_RESTARTS {
+                    let tail = read_log_tail(&manager.paths.data_dir.join("gateway-stdout.log"), 6);
+                    let detail = if tail.is_empty() {
+                        format!(
+                            "本地网关在连续重启 {MAX_RESTARTS} 次后再次异常退出（退出码：{code}）。"
+                        )
+                    } else {
+                        format!(
+                            "本地网关在连续重启 {MAX_RESTARTS} 次后再次异常退出（退出码：{code}）：\n{tail}"
+                        )
+                    };
+                    if let Ok(mut conn_guard) = manager.connection.lock() {
+                        *conn_guard = None;
+                    }
+                    let callback = manager
+                        .on_watchdog_exhausted
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.clone());
+                    if let Some(cb) = callback {
+                        cb(detail);
+                    }
                     break;
                 }
                 let delay = RESTART_BACKOFF_SECS[usize::from(restarts).min(RESTART_BACKOFF_SECS.len() - 1)];
@@ -449,15 +479,91 @@ fn read_log_tail(log_path: &Path, max_lines: usize) -> String {
     let Ok(mut file) = fs::File::open(log_path) else {
         return String::new();
     };
-    let mut buf = String::new();
-    if file.read_to_string(&mut buf).is_err() {
+    let Ok(meta) = file.metadata() else {
+        return String::new();
+    };
+    let start_offset = meta.len().saturating_sub(LOG_TAIL_MAX_BYTES);
+    if start_offset > 0 && file.seek(SeekFrom::Start(start_offset)).is_err() {
         return String::new();
     }
-    let lines: Vec<&str> = buf
+    let mut raw = Vec::new();
+    if file.read_to_end(&mut raw).is_err() {
+        return String::new();
+    }
+    let buf = String::from_utf8_lossy(&raw);
+    let mut lines: Vec<&str> = buf
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .collect();
+    if start_offset > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
     let start = lines.len().saturating_sub(max_lines);
     lines[start..].join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_temp_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "prophex-gw-test-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("create temp test dir");
+        dir
+    }
+
+    #[test]
+    fn read_log_tail_handles_large_file_with_bounded_tail_seek() {
+        let dir = unique_temp_dir("tail");
+        let log_path = dir.join("gateway-stdout.log");
+        let mut content = "x".repeat(80 * 1024);
+        content.push_str("\nline-a\nline-b\n中文日志末尾\n");
+        fs::write(&log_path, content.as_bytes()).expect("write large log");
+
+        let tail = read_log_tail(&log_path, 2);
+        assert_eq!(tail, "line-b\n中文日志末尾");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_token_file_validates_minimum_length() {
+        let dir = unique_temp_dir("token");
+        fs::write(dir.join(".token"), "short").expect("write short token");
+        assert!(read_token_file(&dir).is_err());
+
+        fs::write(dir.join(".token"), "  valid-token-123456  \n").expect("write valid token");
+        assert_eq!(
+            read_token_file(&dir).expect("read valid token"),
+            "valid-token-123456"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rotate_log_if_needed_skips_small_and_rotates_oversized_file() {
+        let dir = unique_temp_dir("rotate");
+        let log_path = dir.join("gateway-stdout.log");
+        fs::write(&log_path, b"small").expect("write small log");
+        rotate_log_if_needed(&log_path);
+        assert!(log_path.is_file());
+        assert!(!log_path.with_extension("log.1").exists());
+
+        let file = fs::File::create(&log_path).expect("create oversized log");
+        file.set_len(LOG_MAX_BYTES).expect("set oversized length");
+        drop(file);
+        rotate_log_if_needed(&log_path);
+        assert!(!log_path.exists());
+        assert!(log_path.with_extension("log.1").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

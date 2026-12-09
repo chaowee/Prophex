@@ -28,6 +28,7 @@ def facts(
         structure_window_for(snapshot.timeframe),
         indicators=request.effective_indicators(),
         indicator_mode=request.indicator_mode,
+        output_language=request.output_language,
     )
 
 

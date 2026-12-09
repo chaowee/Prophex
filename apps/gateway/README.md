@@ -85,7 +85,7 @@ pnpm check
 
 `src/prophex_gateway/services/` 按域分包并维持单向无环依赖（DAG）：
 
-- `alerts/`：本机触价提醒持久化、画布图层联动同步、后台行情流订阅与停机越界核查（`alert_service`）
+- `alerts/`：本机触价提醒持久化仓储（`alert_repository`）、画布图层软删与撤销暂停恢复联动、后台行情流订阅与停机越界核查（`alert_service`）
 - `analysis/`：多角色波次编排、persona 执行与主线程提交（`orchestrator_persona_commit`）、三态方案裁决选型（`plan_selection`）、确定性识别结构注入（`recognition_context`）、确定性评估、客观事实
 - `market/`：行情服务、同出口限流预算与前后台节拍调度（`request_budget`）、流与双通道静默看门狗（`stream_health`）及客户端队列合并（`stream_client_queue`）、下载、情绪增量采集与自选预热、同窗公开现货订单流对照（`spot_perp_flow`）、品种目录
 - `market_store/`：按交易对分文件的行情库（K 线、覆盖台账、已核实空段、衍生品网格序列与快照；LRU 连接池、只读连接与按标的写锁）。`observed_coverage` 从实际 K 线派生缺口/理由，`window_coverage` 提供窗口完整性读数，`coverage_facts` 是台账/空段事实的读写，`reconcile` 是一次性对账 CLI
@@ -96,8 +96,8 @@ pnpm check
 - `technical/`：客观价格结构底座、统一 35 项参数化技术指标算子与结构化读数、常规背离与信号事件
 - `trading/`：仓位计算与自选管理
 - `system/`：系统就绪探针聚合（`readiness_service`）与诊断包导出（`diagnostics_export_service`）
-- `infra/`：SQLite 存储与报告摘要索引投影（`storage_reports`）、AES-GCM 加密（`encryption`）、结构化持久流日志、provider 目录与流式角色推理（`provider_persona_stream`）、量级自适应数值格式（`number_format`）、代理解析（`proxy`）、client 代际池（`http_client_pool`）、跨服务协议
-- `chat/`：会话、只读本地数据与复盘核验工具、联网工具、原生异步 SSE 流、有界 LRU 增量事件投影与上下文压缩
+- `infra/`：SQLite 存储与分域仓储辅助（`storage_reports`、`storage_chat`、`storage_tasks`）、AES-GCM 加密（`encryption`）、结构化持久流日志、provider 目录与流式角色推理（`provider_persona_stream`）、量级自适应数值格式（`number_format`）、代理解析（`proxy`）、client 代际池（`http_client_pool`）、跨服务协议
+- `chat/`：会话、只读本地数据/复盘核验与交易辅助工具（`tool_trading`）、联网工具、原生异步 SSE 流、有界 LRU 增量事件投影与上下文压缩
 - `deterministic/`：确定性分析内核、先验参考箱体（`prior_box`）与手绘画布关键位候选方案（`canvas_plans`）
 - `geometry_readout/`：几何读数（箱体 / 扇形 / 线与锚定 VWAP / 形态）
 - `prompt_builder/`：提示词构造与输出归一化

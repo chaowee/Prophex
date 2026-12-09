@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
@@ -145,19 +146,24 @@ async def market_stream(websocket: WebSocket) -> None:
                 event_task.cancel()
                 await asyncio.gather(event_task, return_exceptions=True)
             if receive_task in done:
-                incoming = receive_task.result()
-                receive_task = None
-                parsed = _subscribe_payload(incoming)
-                if parsed is None:
+                try:
+                    incoming = receive_task.result()
+                except (ValueError, json.JSONDecodeError, KeyError, TypeError):
+                    receive_task = None
                     await websocket.send_json(_invalid_subscription_event())
                 else:
-                    symbol, timeframe, watchlist = parsed
-                    runtime.market_stream_service.subscribe(
-                        client_id,
-                        symbol=symbol,
-                        timeframe=timeframe,
-                        watchlist_symbols=watchlist,
-                    )
+                    receive_task = None
+                    parsed = _subscribe_payload(incoming)
+                    if parsed is None:
+                        await websocket.send_json(_invalid_subscription_event())
+                    else:
+                        symbol, timeframe, watchlist = parsed
+                        runtime.market_stream_service.subscribe(
+                            client_id,
+                            symbol=symbol,
+                            timeframe=timeframe,
+                            watchlist_symbols=watchlist,
+                        )
             if event_task in done:
                 event = event_task.result()
                 if event is not None:

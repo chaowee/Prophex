@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { createLogger } from "@/ui/lib/logger";
-import type { PriceAlertItem } from "@/ui/lib/alerts-client";
+import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
 import type { MarketStreamEvent } from "@/ui/lib/market-contracts";
 import { openMarketStream } from "./market-stream-socket";
 import { streamStatusForConnection, type ChartSubscription, type StreamStatus } from "./market-stream-context";

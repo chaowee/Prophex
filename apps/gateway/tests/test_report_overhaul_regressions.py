@@ -226,6 +226,7 @@ def test_neutral_ruling_filters_chased_plans_and_recomputes_resting_tp1_rr() -> 
         AnalysisExecutionContext,
         SimpleNamespace(
             task=SimpleNamespace(objective_timeframe=None),
+            output_language="zh-CN",
             snapshot=snap,
             technical_facts=facts,
             deterministic_analysis=bundle,
@@ -467,3 +468,122 @@ def test_report_read_sanitizer_heals_replacement_chars_false_history_and_corrupt
     canvas_rung = next(item for item in healed.price_ladder if "canvas_level" in item.roles)
     assert canvas_rung.range_text is None
     assert float(canvas_rung.price) == 58321.40
+
+
+def test_resting_plan_for_report_prefers_recalculated_resting_plan_over_stale_candidate() -> None:
+    from prophex_gateway.services.report.reference_card import resting_plan_for_report
+
+    stale = ExecutionPlan(
+        direction="long",
+        plan_id="long_range",
+        entry_price_hint="100",
+        stop_loss="95",
+        targets=["107.5"],
+        rr="1.50",
+        grade="B",
+        status="actionable",
+    )
+    recalculated = stale.model_copy(
+        update={"selected_target": "115.85", "rr": "3.17", "grade": "A"}
+    )
+    report = AnalysisReport(
+        report_id="rpt_rest_1",
+        task_id="tsk_rest_1",
+        symbol="BTCUSDT",
+        status="completed",
+        execution_plans=ExecutionPlans(
+            selected_direction="neutral",
+            selected_plan=None,
+            ruling_state="resting_watch",
+            resting_plan_id="long_range",
+            resting_plan=recalculated,
+            candidates=[stale],
+        ),
+    )
+
+    plan, _ = resting_plan_for_report(report)
+    assert plan is not None
+    assert plan.rr == "3.17"
+    assert plan.grade == "A"
+
+
+def test_price_ladder_parses_commas_scientific_notation_and_keeps_all_fallback_targets() -> None:
+    from prophex_gateway.services.report.price_ladder import _parse_range, build_price_ladder
+
+    assert _parse_range("64,500") == (64500.0, None)
+    mid_comma, text_comma = _parse_range("64,000 - 65,000")
+    assert mid_comma == 64500.0 and text_comma == "64000.0000 - 65000.0000"
+    sci_val, sci_range = _parse_range("1.2e-5")
+    assert sci_val == 1.2e-5 and sci_range is None
+    sci_mid, sci_text = _parse_range("1.2e-5 - 1.5e-5")
+    assert sci_mid is not None and abs(sci_mid - 1.35e-5) < 1e-12 and sci_text is not None
+
+    plan = ExecutionPlan(
+        direction="long",
+        plan_id="long_range",
+        entry_price_hint="100",
+        stop_loss="95",
+        targets=["110", "120", "135"],
+        rr="2.00",
+        grade="A",
+        status="actionable",
+    )
+    ladder = build_price_ladder(
+        live_price="100",
+        execution_plans=ExecutionPlans(
+            selected_direction="long",
+            selected_plan="long_range",
+            ruling_state="actionable_selected",
+            long_plan=plan,
+            candidates=[plan],
+        ),
+        structured_levels=None,
+        segment_context=None,
+        provenance=None,
+    )
+    roles = {role for item in ladder for role in item.roles}
+    assert {"plan_tp1", "plan_tp2", "plan_runner"} <= roles
+
+
+def test_sanitizer_fixes_micro_coin_canvas_range_indicator_tokens_and_persona_views() -> None:
+    from prophex_gateway.models.reports import PersonaView, PersonaViewPoint
+
+    legacy = AnalysisReport(
+        report_id="rpt_micro_1",
+        task_id="tsk_micro_1",
+        symbol="PEPEUSDT",
+        status="completed",
+        live_price="0.00001200",
+        price_ladder=[
+            PriceLadderItem(
+                price="1.25",
+                range_text="2.50 - 0.00001180",
+                roles=["canvas_level"],
+                label_hint="macd_histogram 关键位",
+                distance_pct=0.0,
+                side="above",
+            )
+        ],
+        persona_views=[
+            PersonaView(
+                persona="Judge",
+                direction="neutral",
+                summary_short="短评\ufffd内容",
+                key_points=[PersonaViewPoint(point="要点\ufffd", evidence="证据\ufffd")],
+                risks=["风险\ufffd"],
+                reasoning="理由\ufffd",
+            )
+        ],
+    )
+
+    healed = sanitize_loaded_report(legacy)
+    rung = healed.price_ladder[0]
+    assert rung.range_text is None
+    assert abs(float(rung.price) - 0.0000118) < 1e-10
+    assert rung.label_hint is not None and "macd_histogram" not in rung.label_hint
+    view = healed.persona_views[0]
+    assert view.summary_short == "短评内容"
+    assert view.key_points[0].point == "要点"
+    assert view.key_points[0].evidence == "证据"
+    assert view.risks == ["风险"]
+    assert view.reasoning == "理由"

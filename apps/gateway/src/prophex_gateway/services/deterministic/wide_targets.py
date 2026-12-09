@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -30,7 +30,13 @@ from prophex_gateway.services.deterministic.constants import (
 from prophex_gateway.services.deterministic.pivots import local_extremes
 from prophex_gateway.services.deterministic.values import to_float
 
-TargetSource = Literal["wide_structure", "reference_timeframe", "measured_move", "round_number"]
+TargetSource = Literal[
+    "wide_structure",
+    "reference_timeframe",
+    "measured_move",
+    "recognized_structure",
+    "round_number",
+]
 TargetKind = Literal["high", "low", "level"]
 
 #: 同一价位被多个来源算出来时，谁的身份优先（数越小越优先）。
@@ -38,8 +44,26 @@ SOURCE_PRIORITY: dict[TargetSource, int] = {
     "wide_structure": 0,
     "reference_timeframe": 1,
     "measured_move": 2,
-    "round_number": 3,
+    "recognized_structure": 3,
+    "round_number": 4,
 }
+
+_RECOGNIZED_STRUCTURAL_FAMILIES = frozenset(
+    {
+        "support_zone",
+        "resistance_zone",
+        "range_box",
+        "volume_poc",
+        "volume_hvn",
+        "volume_value_area",
+        "double_bottom",
+        "double_top",
+        "head_and_shoulders",
+        "inverse_head_and_shoulders",
+        "fib_retracement",
+        "harmonic",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -160,21 +184,47 @@ def round_levels(anchors: Iterable[float]) -> list[TargetCandidate]:
     return items
 
 
+def recognized_levels(
+    recognized_structures: Sequence[Mapping[str, object]],
+    *,
+    default_timeframe: str,
+) -> list[TargetCandidate]:
+    """提取自动识别出的高分结构关键价位，仅馈入宽目标参考阶梯（不创建竞争执行方案）。"""
+    items: list[TargetCandidate] = []
+    for entry in recognized_structures:
+        family = str(entry.get("family") or "")
+        if family not in _RECOGNIZED_STRUCTURAL_FAMILIES:
+            continue
+        price = to_float(str(entry.get("reference_price") or ""))
+        if price is None or not math.isfinite(price) or price <= 0:
+            continue
+        direction = str(entry.get("direction") or "")
+        kind: TargetKind = (
+            "high" if direction == "bearish" else "low" if direction == "bullish" else "level"
+        )
+        tf = str(entry.get("timeframe") or default_timeframe)
+        title = str(entry.get("title") or family)
+        items.append(TargetCandidate(price, "recognized_structure", kind, tf, title[:80]))
+    return items
+
+
 def build_target_ladder(
     *,
     snapshot: MarketAnalysisSnapshot,
     windows: Sequence[MultiWindowStructure],
     references: Sequence[MarketAnalysisSnapshot] = (),
+    recognized_structures: Sequence[Mapping[str, object]] = (),
     atr: float | None = None,
 ) -> list[TargetCandidate]:
-    """主周期 + 参考周期的宽结构/量度/整数关，去重后按价格升序。"""
+    """主周期 + 参考周期的宽结构/量度/识别结构/整数关，去重后按价格升序。"""
     structural = major_swings(snapshot, source="wide_structure")
     reference = reference_levels(references)
     measured = measured_moves(snapshot, windows)
+    recognized = recognized_levels(recognized_structures, default_timeframe=snapshot.timeframe)
     anchors = [float(snapshot.candles[-1].close)] if snapshot.candles else []
-    anchors.extend(item.price for item in structural + reference + measured)
+    anchors.extend(item.price for item in structural + reference + measured + recognized)
     rounds = round_levels(anchors)
-    merged = _dedupe([*structural, *reference, *measured, *rounds], atr=atr)
+    merged = _dedupe([*structural, *reference, *measured, *recognized, *rounds], atr=atr)
     return sorted(merged, key=lambda item: item.price)
 
 

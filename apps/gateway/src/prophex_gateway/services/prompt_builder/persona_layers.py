@@ -88,7 +88,7 @@ _LAYERS: Final[tuple[PromptLayer, ...]] = (
     PromptLayer(
         "market_facts",
         _everyone(),
-        ("backgrounds", "recognized_structures"),
+        ("backgrounds", "recognized_structures", "forming_bar_context", "intrabar_regime_shock"),
     ),
     PromptLayer(
         "canvas_context",
@@ -147,6 +147,11 @@ _LAYERS: Final[tuple[PromptLayer, ...]] = (
             "final_report_structured_levels",
             "final_position_result",
         ),
+    ),
+    PromptLayer(
+        "post_judge_ruling",
+        FINAL_REPORT_PERSONAS,
+        ("final_structured_levels", "ruling_contradictions"),
     ),
     PromptLayer("position_parameters", frozenset({"FinalReporter"})),
     PromptLayer(

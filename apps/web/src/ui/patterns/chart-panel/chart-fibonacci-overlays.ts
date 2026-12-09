@@ -2,6 +2,7 @@ import { registerOverlay, type Chart } from "klinecharts";
 
 import { EXTENSION_LEVELS, RETRACEMENT_LEVELS } from "@/generated/gateway-contracts";
 
+import { readChartLayerView } from "./chart-layers-hidden";
 import { resolveSubBarCoordinates } from "./chart-line-overlays";
 import {
   figureStyles,
@@ -19,6 +20,23 @@ function chartPrecision(chart?: Chart): number {
   return dataPricePrecision(list);
 }
 
+function isLogScale(chart?: Chart): boolean {
+  if (typeof chart?.getYAxes === "function") {
+    const axes = chart.getYAxes({ paneId: "candle_pane" });
+    const axisName = axes[0]?.name;
+    if (axisName === "logarithm") return true;
+    if (axisName === "normal") return false;
+  }
+  return readChartLayerView().yAxisMode === "log";
+}
+
+function interpolateFibPrice(origin: number, start: number, end: number, level: number, logScale: boolean): number {
+  if (logScale && origin > 0 && start > 0 && end > 0) {
+    return origin * Math.pow(end / start, level);
+  }
+  return origin + (end - start) * level;
+}
+
 export function registerFibonacciOverlays(): void {
   registerOverlay({
     name: "prophexFibonacciRetracement",
@@ -33,6 +51,7 @@ export function registerFibonacciOverlays(): void {
           figureStyles(overlay),
           bounding,
           chartPrecision(chart),
+          isLogScale(chart),
         ),
         ...noteFigure(resolved, overlay, bounding),
       ];
@@ -46,7 +65,14 @@ export function registerFibonacciOverlays(): void {
     createPointFigures: ({ chart, bounding, coordinates, overlay }) => {
       const resolved = resolveSubBarCoordinates(coordinates, overlay.points ?? [], chart);
       return [
-        ...fibonacciExtensionFigures(resolved, overlay.points, figureStyles(overlay), bounding, chartPrecision(chart)),
+        ...fibonacciExtensionFigures(
+          resolved,
+          overlay.points,
+          figureStyles(overlay),
+          bounding,
+          chartPrecision(chart),
+          isLogScale(chart),
+        ),
         ...noteFigure(resolved, overlay, bounding),
       ];
     },
@@ -59,6 +85,7 @@ function fibonacciRetracementFigures(
   styles: FigureStyles,
   bounding?: Bounding,
   decimals: number = 2,
+  logScale: boolean = false,
 ) {
   const [first, second] = coordinates;
   if (!first || !second) return [];
@@ -68,7 +95,7 @@ function fibonacciRetracementFigures(
     const y = second.y + (first.y - second.y) * level;
     const text = `${(level * 100).toFixed(1)}%${
       Number.isFinite(firstValue) && Number.isFinite(secondValue)
-        ? ` ${formatGroupedPrice(secondValue! + (firstValue! - secondValue!) * level, decimals)}`
+        ? ` ${formatGroupedPrice(interpolateFibPrice(secondValue!, secondValue!, firstValue!, level, logScale), decimals)}`
         : ""
     }`;
     return [
@@ -101,6 +128,7 @@ function fibonacciExtensionFigures(
   styles: FigureStyles,
   bounding?: Bounding,
   decimals: number = 2,
+  logScale: boolean = false,
 ) {
   const [start, end, pivot] = coordinates;
   if (!start || !end || !pivot) return [];
@@ -111,7 +139,7 @@ function fibonacciExtensionFigures(
     const y = pivot.y + (end.y - start.y) * level;
     const text = `${(level * 100).toFixed(1)}%${
       Number.isFinite(startValue) && Number.isFinite(endValue) && Number.isFinite(pivotValue)
-        ? ` ${formatGroupedPrice(pivotValue! + (endValue! - startValue!) * level, decimals)}`
+        ? ` ${formatGroupedPrice(interpolateFibPrice(pivotValue!, startValue!, endValue!, level, logScale), decimals)}`
         : ""
     }`;
     return [

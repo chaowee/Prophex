@@ -63,11 +63,14 @@ def _make_report(
     stop: str = "95",
     tp1: str = "110",
     tp2: str | None = "120",
+    runner: str | None = None,
     created_at: datetime = _REPORT_TS,
 ) -> AnalysisReport:
     targets = [PlanMapTarget(role="tp1", price=tp1, source="range_structure")]
     if tp2 is not None:
         targets.append(PlanMapTarget(role="tp2", price=tp2, source="reference_timeframe"))
+    if runner is not None:
+        targets.append(PlanMapTarget(role="runner", price=runner, source="reference_timeframe"))
     plan = ExecutionPlan(
         direction=direction,
         plan_id=f"{direction}_1",
@@ -228,7 +231,7 @@ def test_reference_card_and_chat_tool_expose_prior_plan_outcome() -> None:
                 return report
             raise KeyError(report_id)
 
-        def get_inputs(self, report_id: str) -> ReportInputsResponse:  # pragma: no cover
+        def get_inputs(self, report_id: str) -> ReportInputsResponse:
             raise NotImplementedError
 
         def list(
@@ -237,7 +240,7 @@ def test_reference_card_and_chat_tool_expose_prior_plan_outcome() -> None:
             limit: int = 20,
             offset: int = 0,
             symbol: str | None = None,
-        ) -> tuple[list[ReportListItem], int]:  # pragma: no cover
+        ) -> tuple[list[ReportListItem], int]:
             return [], 0
 
     ok_tool = read_report_outcome_tool(
@@ -329,3 +332,79 @@ def test_session_taker_flow_covers_all_24_utc_hours_without_dropping_late_us() -
     )
     assert total_bucketed == reading["window_bars"] == 24
     assert session_taker_flow_reading(candles, "5m") is None
+
+
+def test_skipped_leading_candle_tracks_true_last_evaluated_bar() -> None:
+    # 报告落库时刻为 12:15（落在 12:00 K 线内），expected_open_ms 为 13:00。
+    # 若 12:15 存在一条早于 13:00 的异常偏移行（>= start_ms 但 < expected_open_ms），会被跳过；
+    # evaluated_through 与 latest_price 必须取实际评估到的末根（14:00），绝不取错位索引。
+    report = _make_report(created_at=_REPORT_TS + timedelta(minutes=15))
+    skewed_row: dict[str, object] = {
+        "ts": (_REPORT_TS + timedelta(minutes=20)).isoformat(),
+        "open": "102",
+        "high": "103",
+        "low": "101.5",
+        "close": "102.5",
+        "volume": "100",
+    }
+    bars: list[dict[str, object]] = [
+        skewed_row,
+        _bar(1, "102", "103", "100.5", "101"),
+        _bar(2, "101", "104", "100.8", "103.5"),
+    ]
+    outcome = _service(bars).evaluate(report)
+    assert outcome.bars_evaluated == 2
+    assert outcome.evaluated_through == _REPORT_TS + timedelta(hours=3)
+    assert outcome.latest_price == "103.5"
+
+
+def test_blended_realized_r_computes_partial_tp_weights_without_overwriting_primary_metrics() -> (
+    None
+):
+    # 1. 2 目标（entry=100, stop=95 => 1R=5; tp1=105=+1R, tp2=115=+3R）：50%/50%
+    # 到达 TP1 后回撤打损：主口径仍为 tp1_hit / realized_r=+1.00，并行分批参考为 0.5*1 + 0.5*(-1) = 0.00
+    rep_2 = _make_report(tp1="105", tp2="115")
+    stopped_after_tp1 = _service(
+        [
+            _bar(0, "102", "103", "100", "101"),
+            _bar(1, "101", "106", "101", "104"),
+            _bar(2, "104", "104.5", "94", "94.5"),
+        ]
+    ).evaluate(rep_2)
+    assert stopped_after_tp1.status == "tp1_hit"
+    assert stopped_after_tp1.realized_r == "1.00"
+    assert stopped_after_tp1.blended_split_weights == [50, 50]
+    assert stopped_after_tp1.blended_realized_r == "0.00"
+
+    # 全额达成 TP2：主口径 +3.00，并行分批参考 0.5*1 + 0.5*3 = +2.00
+    full_2 = _service(
+        [
+            _bar(0, "102", "103", "100", "101"),
+            _bar(1, "101", "116", "101", "115.5"),
+        ]
+    ).evaluate(rep_2)
+    assert full_2.status == "target_hit"
+    assert full_2.realized_r == "3.00"
+    assert full_2.blended_realized_r == "2.00"
+
+    # 2. 3 目标（tp1=+1R, tp2=+2R, runner=+4R）：40%/30%/30%
+    # 达 TP1+TP2 后回撤打损：0.4*1 + 0.3*2 + 0.3*(-1) = +0.70
+    rep_3 = _make_report(tp1="105", tp2="110", runner="120")
+    stopped_after_tp2 = _service(
+        [
+            _bar(0, "102", "103", "100", "101"),
+            _bar(1, "101", "111", "101", "110"),
+            _bar(2, "110", "111", "94", "95"),
+        ]
+    ).evaluate(rep_3)
+    assert stopped_after_tp2.status == "tp2_hit"
+    assert stopped_after_tp2.realized_r == "2.00"
+    assert stopped_after_tp2.blended_split_weights == [40, 30, 30]
+    assert stopped_after_tp2.blended_realized_r == "0.70"
+
+    # 3. 单目标方案不编造分批参考
+    single_tp = _service(
+        [_bar(0, "102", "103", "100", "101"), _bar(1, "101", "112", "101", "111")]
+    ).evaluate(_make_report(tp1="110", tp2=None))
+    assert single_tp.blended_realized_r is None
+    assert single_tp.blended_split_weights is None

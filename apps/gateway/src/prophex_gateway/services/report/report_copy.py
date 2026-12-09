@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from prophex_gateway.localization import normalize_output_language
+
 
 def unsourced_number(where: str, number: str) -> str:
     return (
@@ -72,6 +74,6 @@ def confidence_unassessed() -> str:
 
 
 def reference_missing(language: str = "zh-CN") -> str:
-    if language == "en-US":
+    if normalize_output_language(language) == "en-US":
         return "No historical comparison summary was generated."
     return "未生成历史对比摘要。"

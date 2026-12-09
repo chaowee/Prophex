@@ -72,6 +72,15 @@ def _token_usage(value: object) -> JSONObject | None:
         for key, item in value.items()
         if isinstance(key, str) and isinstance(item, int) and not isinstance(item, bool)
     }
+    prompt_details = value.get("prompt_tokens_details")
+    if isinstance(prompt_details, dict):
+        cached = prompt_details.get("cached_tokens")
+        if (
+            isinstance(cached, int)
+            and not isinstance(cached, bool)
+            and "prompt_cache_hit_tokens" not in usage
+        ):
+            usage["prompt_cache_hit_tokens"] = cached
     return usage or None
 
 

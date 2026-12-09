@@ -6,7 +6,7 @@ import "@/ui/lib/i18n/en-copy";
 import { setCurrentUiLanguage, UiLanguageProvider } from "@/ui/lib/i18n/ui-language";
 import type { OutputLanguage } from "@/generated/gateway-contracts";
 
-const CJK = /[\u3400-\u9fff]/;
+const CJK = /[\u3400-\u9fff（），。；：！？、「」『』【】《》]/;
 const CJK_ATTRIBUTES = ["title", "aria-label", "aria-description", "placeholder", "alt"] as const;
 
 type UiLanguageRenderOptions = Omit<RenderOptions, "wrapper"> & {

@@ -275,7 +275,7 @@ def test_the_default_risk_reaches_the_final_reporter_and_the_position_result(
         for prompt, persona in zip(harness.runner.prompts, harness.runner.calls, strict=True)
         if persona == "FinalReporter"
     )
-    assert '"risk_per_trade": "2"' in final_prompt
+    assert '"risk_per_trade":"2"' in final_prompt
     for prompt in harness.runner.prompts:
         assert "=== 交易偏好 ===" not in prompt
 
@@ -303,7 +303,7 @@ def test_a_per_run_risk_overrides_the_saved_default(
         for prompt, persona in zip(harness.runner.prompts, harness.runner.calls, strict=True)
         if persona == "FinalReporter"
     )
-    assert '"risk_per_trade": "1.5"' in final_prompt
+    assert '"risk_per_trade":"1.5"' in final_prompt
 
 
 def test_a_failed_evaluator_still_persists_a_partial_report(tmp_path: Path) -> None:

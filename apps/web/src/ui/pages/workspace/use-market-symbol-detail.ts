@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ErrorFact } from "@/ui/lib/gateway-client";
 import { isRequestAborted } from "./workspace-controller-utils";
@@ -6,25 +6,53 @@ import { loadMarketDetail, type MarketSymbolDetailResponse } from "./market-clie
 import type { PendingRequest } from "./workspace-controller-types";
 
 /**
- * 当前交易对的**详情载荷**（现价、徽标、关键位）与它自己那一格错误位。
+ * 当前交易对的**详情载荷**（徽标、24h 统计与元数据）与解耦的**高频现价外部订阅源**。
  *
- * 它从 `use-workspace-market-data` 里分出来，是因为那个文件顶到了 500 行预算、而这一支自成一体：
- * 只依赖 `selectedSymbolId`，与窗口/历史/实时那半区没有共享状态。
- *
- * **现价仍然只有一个写入口**：两条流（`@ticker` 帧与 `@kline` 帧的收盘价）谁后到谁算，
- * 由调用方经 `applyLivePrice` 写进来——那个入口住在这里，语义没有变。
+ * 实时价帧（`@ticker` 与 `@kline` 收盘价）仅写入轻量 `livePriceStore` 并直接推送至叶子级报价节点，
+ * 不再逐帧克隆 `detail` 对象，避免高频行情把整个工作台与研究坞子树反复重渲染。
  */
 const DETAIL_HYDRATE_COOLDOWN_MS = 5_000;
 
+export interface LivePriceStore {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => string | null;
+}
+
 export function useMarketSymbolDetail(selectedSymbolId: string) {
   const [detail, setDetail] = useState<MarketSymbolDetailResponse | null>(null);
-  const [livePriceFallback, setLivePriceFallback] = useState<{ symbol: string; price: string } | null>(null);
   const [marketError, setMarketError] = useState<ErrorFact | null>(null);
+  const selectedSymbolRef = useRef(selectedSymbolId);
+  selectedSymbolRef.current = selectedSymbolId;
   const detailRef = useRef<MarketSymbolDetailResponse | null>(null);
   detailRef.current = detail;
+  const marketErrorRef = useRef<ErrorFact | null>(null);
+  marketErrorRef.current = marketError;
   const detailRequestRef = useRef<PendingRequest | null>(null);
   const detailRequestSequenceRef = useRef(0);
   const lastAutoHydrateAtRef = useRef(0);
+
+  const livePriceStateRef = useRef<{ symbol: string; price: string } | null>(null);
+  const listenersRef = useRef<Set<() => void>>(new Set());
+
+  const notifyLivePrice = useCallback(() => {
+    for (const listener of listenersRef.current) listener();
+  }, []);
+
+  const livePriceStore = useMemo<LivePriceStore>(
+    () => ({
+      subscribe: (listener) => {
+        listenersRef.current.add(listener);
+        return () => {
+          listenersRef.current.delete(listener);
+        };
+      },
+      getSnapshot: () => {
+        const current = livePriceStateRef.current;
+        return current && current.symbol === selectedSymbolRef.current ? current.price : null;
+      },
+    }),
+    [],
+  );
 
   const refreshDetail = useCallback(
     (replaceInFlight = false) => {
@@ -41,7 +69,14 @@ export function useMarketSymbolDetail(selectedSymbolId: string) {
         .then((nextDetail) => {
           if (detailRequestRef.current?.sequence !== sequence || nextDetail.symbol !== selectedSymbolId) return;
           setDetail(nextDetail);
-          setLivePriceFallback((current) => (current?.symbol === selectedSymbolId ? null : current));
+          if (
+            livePriceStateRef.current?.symbol !== selectedSymbolId &&
+            typeof nextDetail.market.price === "string" &&
+            nextDetail.market.price.length > 0
+          ) {
+            livePriceStateRef.current = { symbol: selectedSymbolId, price: nextDetail.market.price };
+            notifyLivePrice();
+          }
           setMarketError(null);
         })
         .catch((cause) => {
@@ -52,24 +87,23 @@ export function useMarketSymbolDetail(selectedSymbolId: string) {
           if (detailRequestRef.current?.sequence === sequence) detailRequestRef.current = null;
         });
     },
-    [selectedSymbolId],
+    [notifyLivePrice, selectedSymbolId],
   );
 
   /**
-   * 收到当前交易对的实时价。若初始 detail 因冷启动受阻为 null，先把流里的现价落到兜底显示位，
-   * 并按 5s 节流触发一次单飞 `refreshDetail(false)` 把完整详情水合回来。
+   * 收到当前交易对的实时价。仅更新外部现价存储而不克隆 `detail`；
+   * 若初始 detail 因冷启动受阻为 null，按 5s 节流触发一次单飞 `refreshDetail(false)` 水合静态详情。
    */
   const applyLivePrice = useCallback(
     (symbol: string, price: string) => {
-      setDetail((current) =>
-        current?.symbol === symbol && current.market.price !== price
-          ? { ...current, market: { ...current.market, price } }
-          : current,
-      );
+      if (symbol === selectedSymbolRef.current) {
+        const prev = livePriceStateRef.current;
+        if (!prev || prev.symbol !== symbol || prev.price !== price) {
+          livePriceStateRef.current = { symbol, price };
+          notifyLivePrice();
+        }
+      }
       if (detailRef.current?.symbol !== symbol) {
-        setLivePriceFallback((current) =>
-          current?.symbol === symbol && current.price === price ? current : { symbol, price },
-        );
         const now = Date.now();
         if (
           symbol === selectedSymbolId &&
@@ -80,28 +114,24 @@ export function useMarketSymbolDetail(selectedSymbolId: string) {
           refreshDetail(false);
         }
       }
-      setMarketError(null);
+      if (marketErrorRef.current !== null) {
+        setMarketError(null);
+      }
     },
-    [refreshDetail, selectedSymbolId],
+    [notifyLivePrice, refreshDetail, selectedSymbolId],
   );
 
   useEffect(() => {
+    livePriceStateRef.current = null;
+    notifyLivePrice();
     setDetail(null);
-    setLivePriceFallback(null);
     setMarketError(null);
     lastAutoHydrateAtRef.current = 0;
     refreshDetail(true);
     return () => {
       detailRequestRef.current?.controller.abort();
     };
-  }, [refreshDetail, selectedSymbolId]);
+  }, [notifyLivePrice, refreshDetail, selectedSymbolId]);
 
-  const livePrice =
-    detail?.symbol === selectedSymbolId
-      ? detail.market.price
-      : livePriceFallback?.symbol === selectedSymbolId
-        ? livePriceFallback.price
-        : null;
-
-  return { applyLivePrice, detail, livePrice, marketError, refreshDetail };
+  return { applyLivePrice, detail, livePriceStore, marketError, refreshDetail };
 }

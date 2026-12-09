@@ -362,6 +362,17 @@ class PersonaRunnerService:
                 finish_reason=completion.finish_reason,
                 token_usage=completion.usage,
             )
+            if self._log_service is not None and isinstance(completion.usage, dict):
+                hit = completion.usage.get("prompt_cache_hit_tokens")
+                miss = completion.usage.get("prompt_cache_miss_tokens")
+                prompt_tokens = completion.usage.get("prompt_tokens")
+                if isinstance(hit, int):
+                    self._log_service.info(
+                        "gateway.persona",
+                        f"DeepSeek KV cache usage prompt_tokens={prompt_tokens} "
+                        f"prompt_cache_hit_tokens={hit} prompt_cache_miss_tokens={miss}",
+                        persona=prompt.persona,
+                    )
             if self._cache_ttl > 0:
                 self._cache.set(cache_key, payload)
             return payload

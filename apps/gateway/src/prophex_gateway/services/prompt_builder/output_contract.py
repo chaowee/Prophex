@@ -48,6 +48,9 @@ def judge_plan_rules(persona: str, is_english: bool) -> list[str]:
             "(current_rr / current_grade) when comparing candidates.",
             "A breakout-retest or failure-reversal candidate reports trigger_state: only triggered "
             "means the condition has been confirmed; waiting, failed and missed are not filled trades.",
+            "You must explicitly fill bull_fatal_flaw (the single most fatal flaw or falsification risk "
+            "of the long thesis) and bear_fatal_flaw (the single most fatal flaw or falsification risk "
+            "of the short thesis) in concise, natural English without empty filler.",
         ]
     return [
         "从 execution_plans.candidates 里最多选一套执行方案，把它的 plan_id 原样写进 "
@@ -60,6 +63,8 @@ def judge_plan_rules(persona: str, is_english: bool) -> list[str]:
         "（current_rr / current_grade）。",
         "突破回抽/失败反转候选带 trigger_state：只有 triggered 表示条件已确认，waiting、failed、"
         "missed 都不是已成交的单。",
+        "必须填写 bull_fatal_flaw（多头论证最致命的单一硬伤或证伪风险）与 bear_fatal_flaw"
+        "（空头论证最致命的单一硬伤或证伪风险），使用冷峻克制的自然中文直指要害，不得留空或敷衍。",
     ]
 
 
@@ -69,13 +74,17 @@ def report_writing_rules(persona: str, is_english: bool) -> list[str]:
         return []
     if is_english:
         return [
-            f"report_digest: {DIGEST_SECTION_SHAPE_EN} Keep the four chapters around 700-1300 "
-            "Chinese-equivalent characters in total; each item is a complete causal buy-side argument.",
+            f"report_digest: {DIGEST_SECTION_SHAPE_EN} Keep the four chapters around 450-850 "
+            "words in total — not an outline and not an indicator glossary; each item is a complete "
+            "causal buy-side argument.",
             "Zero-fluff buy-side prose: ban empty filler transitions ('It is worth noting', 'Overall', "
             "'In conclusion') and ban repeating the same conclusion across chapters. Each chapter "
-            "answers strictly its own question (01 market_structure -> 02 flow_and_positioning -> "
-            "03 ic_verdict -> 04 execution_and_risk), embedding exact figures inside causal chains.",
-            "Respect execution_plans.ruling_state: when ruling_state is resting_watch or standby "
+            "answers strictly its own question (01 market_structure: box coordinates & volume terrain -> "
+            "02 flow_and_positioning: derivatives positioning & spot-perp flow -> 03 ic_verdict: bull/bear "
+            "clash & IC ruling -> 04 execution_and_risk: playbook, sizing, invalidation & tail risk), "
+            "embedding exact figures inside causal chains.",
+            "Respect execution_plans.ruling_state (and post_judge_ruling when present, which supersedes "
+            "the pre-Judge candidate state in execution_plans): when ruling_state is resting_watch or standby "
             "(selected_plan is null), state plainly that immediate execution is vetoed and frame any "
             "resting candidate strictly as a right-side conditional watch order rather than an active fill.",
             "Every number in the user-facing prose must be findable in a supplied field. Rounding to "
@@ -95,7 +104,8 @@ def report_writing_rules(persona: str, is_english: bool) -> list[str]:
         "“综上所述”），严禁同一结论在跨章之间换词复读。四章严守职责边界（market_structure 盘面结构与筹码地形 → "
         "flow_and_positioning 衍生品仓位与期现资金流 → ic_verdict 多空交锋与终审取舍 → "
         "execution_and_risk 执行剧本、仓位风控与证伪边界），每条论断将关键数值嵌入因果链。",
-        "严格遵循 execution_plans.ruling_state：当 ruling_state 为 resting_watch 或 standby"
+        "严格遵循 execution_plans.ruling_state（若存在 post_judge_ruling，则以终审定型裁决覆盖"
+        "前文初始候选状态）：当 ruling_state 为 resting_watch 或 standby"
         "（selected_plan 为 null）时，必须如实写明终审置空立即执行单，右侧预案仅作挂单观察条件，不得冒充已激活建仓方案。",
         "正文里出现的每个数字都必须能在给定字段里找到——四舍五入到可读精度不算新数"
         "（价格与比率最多两位小数；资金费率、溢价指数这类小量保留有效数字，不要写成 0.00），"
@@ -200,9 +210,9 @@ def _common_rules(persona: str, is_english: bool) -> list[str]:
             rules.extend(
                 [
                     "Every evidence item must cite a supplied system field, known block, or upstream persona id: "
-                    "write the field path or the block name (e.g. structured_levels., execution_plans., "
-                    "market_facts., prior_persona_summaries); naming an indicator and a value alone does not "
-                    "count as a citation.",
+                    "write the exact field path or block name (e.g. structured_levels., execution_plans., "
+                    "market_facts., prior_persona_summaries) without paraphrasing or inventing block names; "
+                    "naming an indicator and a value alone does not count as a citation.",
                     "All user-facing text must be natural, concise buy-side English: conclusions, key points, risks "
                     "and summaries must never contain internal field names, enum values, raw asset_id UUIDs, or "
                     "candidate ids — those belong strictly in evidence and cited_asset_ids.",

@@ -21,6 +21,7 @@ from typing import TypeVar, get_args
 from uuid import uuid4
 
 from prophex_gateway._utils import utc_now_iso
+from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.chat import (
     CHAT_EVENT_FORMAT_VERSION,
     ChatAttachmentModel,
@@ -164,9 +165,9 @@ class ChatSessionStore:
         self._ui_cache: OrderedDict[str, tuple[int, str | None, ChatMessagesResponse]] = (
             OrderedDict()
         )
-        self._model_cache: OrderedDict[str, tuple[int, bool, bool, list[dict[str, object]]]] = (
-            OrderedDict()
-        )
+        self._model_cache: OrderedDict[
+            str, tuple[int, bool, bool, str, list[dict[str, object]]]
+        ] = OrderedDict()
 
     # --- 会话 CRUD ---
 
@@ -531,8 +532,10 @@ class ChatSessionStore:
         *,
         supports_vision: bool = False,
         thinking_enabled: bool = False,
+        language: str | None = None,
     ) -> list[dict[str, object]]:
-        """provider 消息投影；按 (最大 seq, 视觉能力, 思考开关) 有界 LRU 缓存，避免 Base64 无限常驻。"""
+        """provider 消息投影；按 (最大 seq, 视觉能力, 思考开关, 语言) 有界 LRU 缓存，避免 Base64 无限常驻。"""
+        lang_key = normalize_output_language(language)
         last_seq = self._storage.max_chat_event_seq(session_id)
         with self._projection_lock:
             cached = _lru_get(self._model_cache, session_id)
@@ -541,8 +544,9 @@ class ChatSessionStore:
                 and cached[0] == last_seq
                 and cached[1] == supports_vision
                 and cached[2] == thinking_enabled
+                and cached[3] == lang_key
             ):
-                return copy.deepcopy(cached[3])
+                return copy.deepcopy(cached[4])
         events = self.list_events(session_id)
         effective_seq = events[-1].seq if events else last_seq
         attachment_data_urls = self.attachment_data_urls_for_events(
@@ -556,12 +560,19 @@ class ChatSessionStore:
             supports_vision=supports_vision,
             attachment_data_urls=attachment_data_urls,
             thinking_enabled=thinking_enabled,
+            language=lang_key,
         )
         with self._projection_lock:
             _lru_put(
                 self._model_cache,
                 session_id,
-                (effective_seq, supports_vision, thinking_enabled, copy.deepcopy(messages)),
+                (
+                    effective_seq,
+                    supports_vision,
+                    thinking_enabled,
+                    lang_key,
+                    copy.deepcopy(messages),
+                ),
                 max_entries=self._max_cached_sessions,
             )
         return messages

@@ -19,7 +19,10 @@ from prophex_gateway.models.reports import (
 )
 from prophex_gateway.models.tasks import TaskCreateRequest
 from prophex_gateway.models.technical import DerivativeMarketContext, TechnicalFacts
-from prophex_gateway.services.analysis.orchestrator_types import StageDegradationRecord
+from prophex_gateway.services.analysis.orchestrator_types import (
+    StageDegradationRecord,
+    is_task_service_shutting_down,
+)
 from prophex_gateway.services.analysis.pop_validator_service import PopValidatorService
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import TaskServiceProtocol
@@ -269,6 +272,9 @@ class AnalysisReportFinalizer:
         degraded_stages: list[str] | None = None,
         stage_degradations: Mapping[str, StageDegradationRecord] | None = None,
     ) -> None:
+        if is_task_service_shutting_down(task_service):
+            timer.cancel()
+            return
         if task_service.should_cancel(task_id) is True:
             # 用户已取消：终稿不得再落成 completed，否则任务与报告会互相矛盾。
             self.finalize_cancelled(

@@ -23,7 +23,6 @@ from prophex_gateway.services.recognition.detectors_volume_profile import (
 from prophex_gateway.services.technical.indicator_names import (
     format_divergence_indicator_names,
 )
-from prophex_gateway.services.technical.indicator_semantics import evaluate_indicators
 from prophex_gateway.services.technical.indicators import _ema, _format_number
 
 
@@ -183,9 +182,17 @@ def _detect_bollinger_keltner_squeeze(
         else:
             continue
         up_str, lo_str = ctx.fmt_price(upper), ctx.fmt_price(lower)
+        prior_vols = [v for v in ctx.volumes[sq_start:rel_idx] if v > 0]
+        avg_sq_vol = sum(prior_vols) / len(prior_vols) if prior_vols else 0.0
+        rel_vol = ctx.volumes[rel_idx]
+        vol_confirmed = avg_sq_vol > 0 and rel_vol >= 1.2 * avg_sq_vol
         fresh_zh, fresh_en = freshness_labels("breakout", release_offset)
-        evidence_zh = f"蓄势 {prior_run} 根后张口释放 · 突破前挤压带 {lo_str}–{up_str}"
-        evidence_en = f"Released after {prior_run}-bar squeeze · prior box {lo_str}–{up_str}"
+        vol_note_zh = " · 放量确认" if vol_confirmed else " · 量能未显著放大"
+        vol_note_en = " · volume confirmed" if vol_confirmed else " · low-volume release"
+        evidence_zh = f"蓄势 {prior_run} 根后张口释放 · 突破前挤压带 {lo_str}–{up_str}{vol_note_zh}"
+        evidence_en = (
+            f"Released after {prior_run}-bar squeeze · prior box {lo_str}–{up_str}{vol_note_en}"
+        )
         anchors = [ctx.anchor(sq_start, upper), ctx.anchor(last_idx, lower)]
         id_anchors = [ctx.anchor(sq_start, upper), ctx.anchor(rel_idx, lower)]
         draft = ctx.draft(
@@ -194,6 +201,7 @@ def _detect_bollinger_keltner_squeeze(
             f"[{ctx.timeframe} 识别] {title_zh} {lo_str}–{up_str}",
             f"[{ctx.timeframe}] {title_en} {lo_str}–{up_str}",
         )
+        base_score = 72.0 if vol_confirmed else 62.0
         cand = CandidateItem(
             item_id=stable_item_id("volatility_squeeze_release", direction, id_anchors),
             category="classic_pattern",
@@ -207,7 +215,7 @@ def _detect_bollinger_keltner_squeeze(
             evidence_zh=evidence_zh,
             evidence_en=evidence_en,
             bars_ago=release_offset,
-            score=72.0 - release_offset * 3.0,
+            score=base_score - release_offset * 3.0,
             start_idx=sq_start,
             end_idx=last_idx,
             reference_price=ref_p,
@@ -235,7 +243,11 @@ def _trend_regime_flags(ctx: RecognitionContext) -> tuple[bool, bool]:
     )
     ema_up = ema20 is not None and ema60 is not None and ctx.last_close > ema60 and ema20 > ema60
     ema_down = ema20 is not None and ema60 is not None and ctx.last_close < ema60 and ema20 < ema60
-    return (ema_up or swing_up), (ema_down or swing_down)
+    up = ema_up or swing_up
+    down = ema_down or swing_down
+    if up and down:
+        return False, False
+    return up, down
 
 
 def _detect_hidden_divergences(
@@ -254,16 +266,7 @@ def _detect_hidden_divergences(
             seen_types.add(spec.type)
             specs.append(spec)
 
-    _, div_series = evaluate_indicators(
-        specs,
-        opens=list(ctx.opens),
-        highs=list(ctx.highs),
-        lows=list(ctx.lows),
-        closes=list(ctx.closes),
-        volumes=list(ctx.volumes),
-        taker_buy_volumes=list(ctx.taker_buys),
-        atr_series=list(ctx.atr_series),
-    )
+    div_series = ctx.divergence_series(specs)
 
     atr = ctx.latest_atr
     last_idx = ctx.last_idx

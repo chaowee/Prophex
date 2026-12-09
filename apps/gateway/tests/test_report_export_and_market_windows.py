@@ -48,7 +48,7 @@ def test_market_window_uses_latest_timestamped_values_and_real_premium() -> None
             ],
             "global_ratio": [
                 {"longShortRatio": "1.0", "timestamp": "1"},
-                {"longShortRatio": "1.2", "timestamp": "2"},
+                {"longShortRatio": "2.4", "timestamp": "2"},
             ],
             "top_account_ratio": [],
             "top_position_ratio": [],
@@ -112,7 +112,7 @@ def test_compute_sentiment_window_carries_only_deterministic_crowding_state() ->
         {
             "funding": [{"fundingRate": "0.0001", "fundingTime": "1"}],
             "oi_stats": [{"sumOpenInterestValue": "1000", "timestamp": "1"}],
-            "global_ratio": [{"longShortRatio": "1.2", "timestamp": "1"}],
+            "global_ratio": [{"longShortRatio": "2.4", "timestamp": "1"}],
             "top_account_ratio": [],
             "top_position_ratio": [],
             "taker_ratio": [{"buySellRatio": "1.1", "timestamp": "1"}],
@@ -120,6 +120,7 @@ def test_compute_sentiment_window_carries_only_deterministic_crowding_state() ->
         }
     )
     assert result["crowding_state"] == "crowded_longs"
+    assert result["crowding_basis"] == "fixed_threshold_fallback"
     assert result["crowding_high_pct"] == "95"
     assert result["crowding_low_pct"] == "5"
     assert result["realized_vol_percentile"] is None
@@ -276,7 +277,13 @@ def test_prompt_marks_derivatives_as_background_not_timeframe_evidence() -> None
     request = PromptBuildRequest.model_construct()
     prompt_text = PromptBuilderService()._render_full_prompt(result, request)
     assert "跨周期衍生品市场背景" in prompt_text
-    assert "never treat it as a candle-timeframe trend" in prompt_text
+    assert "不得当成 K 线周期趋势" in prompt_text
+    assert "never treat it as a candle-timeframe trend" not in prompt_text
+
+    en_prompt = PromptBuilderService()._render_full_prompt(
+        result.model_copy(update={"output_language": "en-US"}), request
+    )
+    assert "never treat it as a candle-timeframe trend" in en_prompt
 
 
 class _FakeBinance:
@@ -300,6 +307,11 @@ class _FakeBinance:
     def get_global_long_short_ratio(
         self, symbol: str, period: str = "5m", limit: int = 2
     ) -> list[dict[str, str]]:
+        if period == "1h":
+            return [
+                {"longShortRatio": f"{0.9 + idx * 0.01:.2f}", "timestamp": str(idx + 1)}
+                for idx in range(29)
+            ] + [{"longShortRatio": "1.2", "timestamp": "30"}]
         return [
             {"longShortRatio": "1.0", "timestamp": "1"},
             {"longShortRatio": "1.2", "timestamp": "2"},
@@ -313,11 +325,21 @@ class _FakeBinance:
     def get_top_trader_long_short_position_ratio(
         self, symbol: str, period: str = "5m", limit: int = 2
     ) -> list[dict[str, str]]:
+        if period == "1h":
+            return [
+                {"longShortRatio": f"{0.9 + idx * 0.01:.2f}", "timestamp": str(idx + 1)}
+                for idx in range(29)
+            ] + [{"longShortRatio": "1.2", "timestamp": "30"}]
         return [{"longShortRatio": "1.2", "timestamp": "2"}]
 
     def get_taker_buy_sell_ratio(
         self, symbol: str, period: str = "5m", limit: int = 2
     ) -> list[dict[str, str]]:
+        if period == "1h":
+            return [
+                {"buySellRatio": f"{0.8 + idx * 0.01:.2f}", "timestamp": str(idx + 1)}
+                for idx in range(29)
+            ] + [{"buySellRatio": "1.1", "timestamp": "30"}]
         return [
             {"buySellRatio": "1.0", "timestamp": "1"},
             {"buySellRatio": "1.1", "timestamp": "2"},

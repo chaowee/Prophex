@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { ReportDataRail } from "./report-rail-sections";
-import type { ReportPositionResult } from "./report-client";
+import type { ReportPositionResult } from "@/generated/gateway-response-contracts";
 
 const ACTIONABLE_POSITION: ReportPositionResult = {
   bias: "long",

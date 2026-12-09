@@ -7,30 +7,45 @@ branches through the signal builders.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
+
 from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.models.technical import IndicatorReading
+
+_CJK_RE = re.compile(r"[\u3400-\u9fff]")
 
 
 def _english(language: str) -> bool:
     return normalize_output_language(language) == "en-US"
 
 
-def ema_stack_basis(language: str, topology: str, fallback: str) -> str:
+def ema_stack_basis(
+    language: str,
+    topology: str,
+    fallback: str,
+    *,
+    label: str | None = None,
+    params: Sequence[int | float] | None = None,
+) -> str:
     if not _english(language):
         return fallback
+    name = label or "EMA"
+    ordered = sorted(int(val) for val in params) if params else []
     if topology == "bullish":
+        order_part = f" ({'>'.join(str(p) for p in ordered)})" if len(ordered) >= 2 else ""
         return (
-            "EMA bullish stack (12>144>169>200). Key: EMA144/169/200 are dynamic "
-            "support references; a pullback into them can be a potential entry area; "
-            "widening spacing = trend accelerating, narrowing = decelerating"
+            f"{name} bullish stack{order_part}. Key: longer averages serve as dynamic support "
+            "references on pullbacks; widening spacing signals trend acceleration, narrowing signals deceleration"
         )
     if topology == "bearish":
+        order_part = f" ({'<'.join(str(p) for p in ordered)})" if len(ordered) >= 2 else ""
         return (
-            "EMA bearish stack (12<144<169<200). Key: EMA144/169/200 are dynamic "
-            "resistance references; a rebound into them can be a potential entry area; "
-            "widening spacing = trend accelerating, narrowing = decelerating"
+            f"{name} bearish stack{order_part}. Key: longer averages serve as dynamic resistance "
+            "references on rebounds; widening spacing signals trend acceleration, narrowing signals deceleration"
         )
     return (
-        "EMA mixed stack; averages are crossing or tangled. Key: a mixed stack means "
+        f"{name} mixed stack; averages are crossing or tangled. Key: a mixed stack means "
         "the trend structure is unclear; watch for a clean stack to return"
     )
 
@@ -67,7 +82,7 @@ def deterministic_judgement(language: str) -> str:
 def price_vs_ema_basis(language: str, position: str, anchor_label: str = "EMA200") -> str:
     if not _english(language):
         return f"{anchor_label} { {'above': '上方', 'below': '下方', 'at': '贴合'}[position] }"
-    return f"{anchor_label} { {'above': 'above', 'below': 'below', 'at': 'at'}[position] }"
+    return f"Price { {'above': 'above', 'below': 'below', 'at': 'at'}[position] } {anchor_label}"
 
 
 def macd_cross_basis(language: str, cross: str, *, counter_zero_axis: bool = False) -> str:
@@ -127,6 +142,43 @@ def rsi_zone_basis(language: str, zone: str) -> str:
 
 def indicator_reading_basis(language: str, zh_summary: str, en_summary: str) -> str:
     return en_summary if _english(language) else zh_summary
+
+
+def trailing_trend_signal_basis(language: str, reading: IndicatorReading) -> str:
+    if not _english(language):
+        return reading.summary
+    if reading.summary and not _CJK_RE.search(reading.summary):
+        return reading.summary
+    state_labels = {
+        "bullish_trend": "bullish trailing support below price",
+        "bearish_trend": "bearish trailing resistance above price",
+        "above_cloud": "price above cloud",
+        "below_cloud": "price below cloud",
+        "inside_cloud": "price inside cloud",
+    }
+    desc = state_labels.get(reading.state, f"{reading.bias} trend")
+    if reading.bars_since_event is not None:
+        unit = "bar" if reading.bars_since_event == 1 else "bars"
+        return f"{reading.label}: {desc} ({reading.bars_since_event} {unit})"
+    return f"{reading.label}: {desc}"
+
+
+def cvd_signal_basis(language: str, reading: IndicatorReading, ratio_value: str | None) -> str:
+    if not _english(language):
+        return reading.summary
+    if reading.summary and not _CJK_RE.search(reading.summary):
+        return reading.summary
+    state_labels = {
+        "aggressive_buying": "aggressive buying",
+        "aggressive_selling": "aggressive selling",
+        "bullish_absorption": "bullish passive absorption",
+        "bearish_absorption": "bearish passive absorption",
+        "balanced": "balanced flow",
+    }
+    desc = state_labels.get(reading.state, reading.bias)
+    if ratio_value:
+        return f"CVD net flow ratio {ratio_value}: {desc}"
+    return f"CVD net flow: {desc}"
 
 
 def kdj_basis(language: str, relation: str) -> str:

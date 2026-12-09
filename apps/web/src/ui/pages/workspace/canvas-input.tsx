@@ -30,7 +30,13 @@ function readoutStatusText(entry: ReportCanvasEvidenceEntry, language: OutputLan
 }
 
 /** 数据明细「画布输入」的一行：kind、锚点、读数一句话、引用者、备注。 */
-export function CanvasInputRows({ entries }: { entries: ReportCanvasEvidenceEntry[] }) {
+export function CanvasInputRows({
+  entries,
+  contentLanguage,
+}: {
+  entries: ReportCanvasEvidenceEntry[];
+  contentLanguage?: OutputLanguage;
+}) {
   const t = useT();
   const language = useUiLanguage();
   return (
@@ -45,12 +51,20 @@ export function CanvasInputRows({ entries }: { entries: ReportCanvasEvidenceEntr
             <div className="canvas-input__head">
               <span className="canvas-input__kind">{kind}</span>
               {typeof entry.anchor_count === "number" && entry.anchor_count > 0 ? (
-                <span className="canvas-input__meta">{t("{count} 个锚点", { count: entry.anchor_count })}</span>
+                <span className="canvas-input__meta">
+                  {t(
+                    "{count} 个锚点",
+                    { count: entry.anchor_count },
+                    entry.anchor_count === 1 ? "report.anchors.one" : undefined,
+                  )}
+                </span>
               ) : null}
               {entry.projected ? <span className="canvas-input__tag">{t("投影")}</span> : null}
               {entry.time_span_collapsed ? <span className="canvas-input__tag">{t("同 bar 时间空间")}</span> : null}
             </div>
-            <p className="canvas-input__reading">{reading}</p>
+            <p className="canvas-input__reading" lang={entry.readout_summary ? contentLanguage : undefined}>
+              {reading}
+            </p>
             {entry.note ? <p className="canvas-input__note">{t("备注：{note}", { note: entry.note })}</p> : null}
             <p className="canvas-input__citations">{citationsText(entry, t, language)}</p>
           </li>

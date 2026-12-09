@@ -55,6 +55,80 @@ class _CandleRow:
     close: Decimal
 
 
+@dataclass(frozen=True)
+class _ReplayPlanContext:
+    report: AnalysisReport
+    timeframe: str
+    interval_ms: int
+    start_ms: int
+    plan: ExecutionPlan
+    entry_lo: Decimal
+    entry_hi: Decimal
+    entry_fill: Decimal
+    stop: Decimal
+    risk: Decimal
+    targets: _ParsedTargets
+    as_of_dt: datetime
+    candles: list[_CandleRow]
+
+
+def _compute_blended_realized_r(
+    *,
+    entered: bool,
+    status: ReportOutcomeStatus,
+    note_code: str | None,
+    targets: _ParsedTargets,
+    tp1_reached: bool,
+    tp2_reached: bool,
+    runner_reached: bool,
+    stopped_out: bool,
+    latest_dec: Decimal | None,
+    r_of: Callable[[Decimal], Decimal],
+) -> tuple[Decimal | None, list[int] | None]:
+    """按默认分批比例计算并行参考综合 R，不覆盖主口径 `status` / `realized_r`。
+
+    仅在已入场、含 ≥2 个有效止盈目标且无同根先后歧义/断档时估算：
+    - 2 目标：50% / 50%
+    - 3 目标：40% / 30% / 30%
+    剩余未兑现仓位在触发止损时按 -1.0R 计，持仓未平仓时按最新价浮动 R 计。
+    """
+    if (
+        not entered
+        or status in {"ambiguous_intrabar", "data_gap"}
+        or note_code == "intrabar_stop_after_partial_tp"
+    ):
+        return None, None
+    tranches: list[tuple[bool, Decimal]] = []
+    if targets.tp1 is not None:
+        tranches.append((tp1_reached, targets.tp1))
+    if targets.tp2 is not None:
+        tranches.append((tp2_reached, targets.tp2))
+    if targets.runner is not None:
+        tranches.append((runner_reached, targets.runner))
+    if len(tranches) == 2:
+        weights_pct = [50, 50]
+    elif len(tranches) == 3:
+        weights_pct = [40, 30, 30]
+    else:
+        return None, None
+
+    total = Decimal(0)
+    remaining_pct = 100
+    for pct, (reached, level) in zip(weights_pct, tranches, strict=True):
+        if reached:
+            total += (Decimal(pct) / Decimal(100)) * r_of(level)
+            remaining_pct -= pct
+    if remaining_pct > 0:
+        rem_weight = Decimal(remaining_pct) / Decimal(100)
+        if stopped_out:
+            total += rem_weight * Decimal(-1)
+        elif latest_dec is not None:
+            total += rem_weight * r_of(latest_dec)
+        else:
+            return None, None
+    return total, weights_pct
+
+
 def _format_r(value: Decimal) -> str:
     quantized = value.quantize(_R_QUANTUM, rounding=ROUND_HALF_UP)
     if quantized == 0:
@@ -317,38 +391,37 @@ class ReportOutcomeService:
             )
 
         return self._replay_candles(
-            report=report,
-            timeframe=timeframe,
-            interval_ms=interval_ms,
-            start_ms=start_ms,
-            plan=plan,
-            entry_lo=entry_lo,
-            entry_hi=entry_hi,
-            entry_fill=entry_fill,
-            stop=stop,
-            risk=risk,
-            targets=targets,
-            as_of_dt=as_of_dt,
-            candles=candles,
+            _ReplayPlanContext(
+                report=report,
+                timeframe=timeframe,
+                interval_ms=interval_ms,
+                start_ms=start_ms,
+                plan=plan,
+                entry_lo=entry_lo,
+                entry_hi=entry_hi,
+                entry_fill=entry_fill,
+                stop=stop,
+                risk=risk,
+                targets=targets,
+                as_of_dt=as_of_dt,
+                candles=candles,
+            )
         )
 
-    def _replay_candles(
-        self,
-        *,
-        report: AnalysisReport,
-        timeframe: str,
-        interval_ms: int,
-        start_ms: int,
-        plan: ExecutionPlan,
-        entry_lo: Decimal,
-        entry_hi: Decimal,
-        entry_fill: Decimal,
-        stop: Decimal,
-        risk: Decimal,
-        targets: _ParsedTargets,
-        as_of_dt: datetime,
-        candles: list[_CandleRow],
-    ) -> ReportPlanOutcome:
+    def _replay_candles(self, ctx: _ReplayPlanContext) -> ReportPlanOutcome:
+        report = ctx.report
+        timeframe = ctx.timeframe
+        interval_ms = ctx.interval_ms
+        start_ms = ctx.start_ms
+        plan = ctx.plan
+        entry_lo = ctx.entry_lo
+        entry_hi = ctx.entry_hi
+        entry_fill = ctx.entry_fill
+        stop = ctx.stop
+        risk = ctx.risk
+        targets = ctx.targets
+        as_of_dt = ctx.as_of_dt
+        candles = ctx.candles
         direction = plan.direction
         is_long = direction == "long"
 
@@ -370,12 +443,15 @@ class ReportOutcomeService:
         invalidation_before_entry = False
         tp1_reached = False
         tp2_reached = False
+        runner_reached = False
+        stopped_out = False
         tp1_at: datetime | None = None
         tp2_at: datetime | None = None
         max_favorable = Decimal(0)
         max_adverse = Decimal(0)
         realized_r: Decimal | None = None
         bars_evaluated = 0
+        last_evaluated_bar: _CandleRow | None = None
 
         final_target = targets.runner or targets.tp2 or targets.tp1
         floored_start = grid_floor(start_ms, timeframe)
@@ -392,6 +468,7 @@ class ReportOutcomeService:
                 break
             expected_open_ms = bar.open_ms + interval_ms
             bars_evaluated += 1
+            last_evaluated_bar = bar
             if not entered:
                 touched_entry = bar.low <= entry_hi and bar.high >= entry_lo
                 hit_stop = hit_level(bar, stop, favorable=False)
@@ -403,6 +480,7 @@ class ReportOutcomeService:
                     ) or (not is_long and bar.open <= entry_hi and not hit_tp1)
                     if unambiguous_stop_after_entry:
                         entered = True
+                        stopped_out = True
                         entry_at = bar.ts
                         resolved_at = bar.ts
                         status = "invalidated"
@@ -448,6 +526,8 @@ class ReportOutcomeService:
                     if hit_level(bar, targets.tp2, favorable=True):
                         tp2_reached = True
                         tp2_at = bar.ts
+                    if hit_level(bar, targets.runner, favorable=True):
+                        runner_reached = True
                     if final_target is not None and hit_level(bar, final_target, favorable=True):
                         status = "target_hit"
                         realized_r = r_of(final_target)
@@ -464,6 +544,7 @@ class ReportOutcomeService:
             hit_stop = hit_level(bar, stop, favorable=False)
             new_tp1 = not tp1_reached and hit_level(bar, targets.tp1, favorable=True)
             new_tp2 = not tp2_reached and hit_level(bar, targets.tp2, favorable=True)
+            new_runner = not runner_reached and hit_level(bar, targets.runner, favorable=True)
             new_final = final_target is not None and hit_level(bar, final_target, favorable=True)
 
             if hit_stop and (new_tp1 or new_tp2 or new_final):
@@ -484,6 +565,7 @@ class ReportOutcomeService:
                 break
 
             if hit_stop:
+                stopped_out = True
                 if tp2_reached and targets.tp2 is not None:
                     status = "tp2_hit"
                     realized_r = r_of(targets.tp2)
@@ -507,13 +589,15 @@ class ReportOutcomeService:
             if new_tp2:
                 tp2_reached = True
                 tp2_at = bar.ts
+            if new_runner:
+                runner_reached = True
             if new_final and final_target is not None:
                 status = "target_hit"
                 realized_r = r_of(final_target)
                 resolved_at = bar.ts
                 break
 
-        last_bar = candles[bars_evaluated - 1] if bars_evaluated > 0 else None
+        last_bar = last_evaluated_bar
         evaluated_through = (
             datetime.fromtimestamp((last_bar.open_ms + interval_ms) / 1000, tz=UTC)
             if last_bar is not None
@@ -548,6 +632,19 @@ class ReportOutcomeService:
             else:
                 status = "entered_open"
 
+        blended_r, blended_weights = _compute_blended_realized_r(
+            entered=entered,
+            status=status,
+            note_code=note_code,
+            targets=targets,
+            tp1_reached=tp1_reached,
+            tp2_reached=tp2_reached,
+            runner_reached=runner_reached,
+            stopped_out=stopped_out,
+            latest_dec=latest_dec,
+            r_of=r_of,
+        )
+
         return ReportPlanOutcome(
             report_id=report.report_id,
             symbol=report.symbol,
@@ -571,6 +668,8 @@ class ReportOutcomeService:
             resolved_at=resolved_at,
             latest_price=plain_decimal_str(latest_dec) if latest_dec is not None else None,
             realized_r=_format_r(realized_r) if realized_r is not None else None,
+            blended_realized_r=_format_r(blended_r) if blended_r is not None else None,
+            blended_split_weights=blended_weights,
             unrealized_r=_format_r(unrealized_r) if unrealized_r is not None else None,
             mfe_r=_format_r(max_favorable) if entered else None,
             mae_r=_format_r(max_adverse) if entered else None,

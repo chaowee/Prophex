@@ -47,6 +47,7 @@ export const DEGRADATION_REASON_LABELS: Record<string, string> = {
   missing_narrative: "缺少正文叙述",
   missing_reasoning: "缺少推理说明",
   insufficient_reasoning: "推理说明过短",
+  missing_judge_fatal_flaw: "未点明多空致命硬伤",
   missing_data_sources_used: "未声明引用的输入来源",
   missing_structured_levels: "未给出关键价位结构",
   is_passed_threshold_violation: "质量评分未达通过门槛",

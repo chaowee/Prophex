@@ -28,7 +28,7 @@ jobs:
       PYTHONIOENCODING: "utf-8"
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Verify release tag matches package version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -41,13 +41,13 @@ jobs:
           }
 
       - name: Restore Python runtime bundle
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: vendor
           key: runtime-vendor-${{ hashFiles('scripts/runtime/runtime-bundle.json') }}
 
       - name: Restore Cargo cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cargo/bin/
@@ -59,11 +59,11 @@ jobs:
           restore-keys: |
             cargo-win-x64-
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 10.11.0
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 20
           cache: pnpm
@@ -79,6 +79,7 @@ jobs:
         run: |
           pnpm check
           pnpm --filter web test:settings
+          node scripts/licenses/scan-npm-licenses.mjs --check
 
       - name: Build web frontend
         if: ${{ inputs.skip_quality_gates && !startsWith(github.ref, 'refs/tags/v') }}
@@ -91,12 +92,13 @@ jobs:
         run: node scripts/runtime/pack_portable.mjs
 
       - name: Upload portable archive artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: prophex-windows-x64-portable
           path: |
-            .runtime/dist/Prophex-*-windows-x64-portable.zip
-            .runtime/dist/SHA256SUMS.txt
+            release/Prophex-*-windows-x64-portable.zip
+            release/SHA256SUMS.txt
+          compression-level: 0
           if-no-files-found: error
 
       - name: Create Draft GitHub Release
@@ -106,21 +108,19 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $zip = (Get-ChildItem .runtime\dist\Prophex-*-windows-x64-portable.zip | Select-Object -First 1).FullName
-          $sums = (Get-Item .runtime\dist\SHA256SUMS.txt).FullName
+          $zip = (Get-ChildItem release\Prophex-*-windows-x64-portable.zip | Select-Object -First 1).FullName
+          $sums = (Get-Item release\SHA256SUMS.txt).FullName
+          $notesFile = Join-Path $env:RUNNER_TEMP "prophex-release-notes.md"
+          node scripts/runtime/release-notes.mjs $tag --out $notesFile
+          if ($LASTEXITCODE -ne 0) { throw "Failed to render release notes for $tag." }
           gh release view $tag *> $null
           $exists = $LASTEXITCODE -eq 0
           if ($exists) {
             gh release upload $tag $zip $sums --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Failed to upload portable archive to GitHub release $tag." }
+            gh release edit $tag --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "Failed to update release notes for GitHub release $tag." }
           } else {
-            $notes = @"
-          ## Prophex $tag — Windows x64 便携版
-
-          - **解压即用**：下载下方 ``Prophex-*-windows-x64-portable.zip`` 解压至任意可写目录（勿放 ``C:\Program Files``），双击 ``Prophex.exe`` 即可启动。
-          - **零前置依赖**：已内嵌独立 Python 运行时、网关服务与前端界面，无需安装 Node.js、pnpm 或 Python。
-          - **托盘与设防提醒**：关闭窗口默认最小化至系统托盘并持续监控已设防触价提醒，支持 Windows 原生通知与提示音；右键托盘图标可退出。
-          - **数据与升级**：所有数据保存在同级 ``data/`` 目录；升级时先右键托盘退出旧版，将旧 ``data/`` 完整备份并复制到新版目录即可。
-          - **SmartScreen 提示**：本开源版本未购置商业代码签名证书，首次运行如遇 Windows SmartScreen 提示，核对 ``SHA256SUMS.txt`` 一致后点「更多信息 → 仍要运行」。
-          "@
-            gh release create $tag $zip $sums --draft --verify-tag --title "Prophex $tag" --notes $notes
+            gh release create $tag $zip $sums --draft --verify-tag --title "Prophex $tag" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create draft GitHub release $tag." }
           }

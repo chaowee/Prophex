@@ -35,6 +35,7 @@ from prophex_gateway.services.deterministic.price_volume import (
     taker_flow_reading,
 )
 from prophex_gateway.services.infra.price_metrics import finite_price
+from prophex_gateway.services.market.forming_bar import build_forming_bar_context
 from prophex_gateway.services.market.helpers import price_is_usable
 
 
@@ -100,8 +101,11 @@ def market_facts(
     snapshot: MarketAnalysisSnapshot,
     backgrounds: Sequence[MarketBackgroundBlock],
     recognized_structures: Sequence[dict[str, object]] = (),
+    *,
+    technical_facts: TechnicalFacts | None = None,
+    output_language: str = "zh-CN",
 ) -> MarketFactsBlock:
-    """5. 市场事实那一块：行情快照、派生价量、按周期背景与主周期确定性识别结构。
+    """5. 市场事实那一块：行情快照、派生价量、按周期背景、盘中只读旁轨与主周期确定性识别结构。
 
     `live_price` 取快照冻结的实时价（按下分析那一刻）；末根收盘价不在这里重复——
     技术评估层的 `trend_context.price` 是它唯一的声明处。同一份定形既给提示词，
@@ -114,10 +118,15 @@ def market_facts(
         live_price_at=snapshot.live_price_at,
         quote_volume_24h=snapshot.quote_volume_24h,
         trade_count_24h=snapshot.trade_count_24h,
-        price_action=build_price_action(snapshot),
+        price_action=build_price_action(snapshot, output_language=output_language),
         volume_profile=build_volume_profile(snapshot),
         backgrounds=list(backgrounds),
         recognized_structures=[dict(item) for item in recognized_structures],
+        forming_bar_context=build_forming_bar_context(
+            snapshot,
+            technical_facts=technical_facts,
+            language=output_language,
+        ),
     )
 
 
@@ -319,7 +328,13 @@ def build_shared_inputs(
     context 上那一份，编排层用清缓存的方式让后续角色重新拿最新版。
     """
     return SharedPromptInputs(
-        market_facts=market_facts(snapshot, backgrounds, recognized_structures),
+        market_facts=market_facts(
+            snapshot,
+            backgrounds,
+            recognized_structures,
+            technical_facts=technical_facts,
+            output_language=output_language,
+        ),
         technical_facts=technical_appendix(technical_facts),
         reference_timeframe_summaries=reference_summaries(
             reference_snapshots, reference_technical_facts

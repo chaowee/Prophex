@@ -368,5 +368,76 @@ def test_model_summarizer_requires_credentials() -> None:
 
 
 class _NeverClient:
-    def stream_chat(self, **kwargs: object) -> ChatStreamResult:  # pragma: no cover - 不应被调到
+    def stream_chat(self, **kwargs: object) -> ChatStreamResult:  # 不应被调到
         raise AssertionError("没有凭据时不应发起模型请求")
+
+
+def test_two_turn_compaction_summarizes_turn_zero_whole_without_headless_tail(
+    store: ChatSessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 2 轮会话且第 0 轮回答很长、保留起点落在第 0 轮内部时：对齐到第 1 轮起点，整轮摘要第 0 轮。
+    _window(monkeypatch, 400)
+    summarizer = FakeSummarizer(summary="Turn 0 summary")
+    session_id = store.create_session().session_id
+    _seed_turn(store, session_id, question="首轮问题", answer="详" * 240, report_id="rpt_0")
+    store.append_event(session_id, "turn/start", {"turn_id": "t_cur", "model": _MODEL})
+    store.append_user_message(
+        session_id, content="第二轮追问", referenced_report_ids=[], language=None
+    )
+    service = ChatCompactionService(store=store, summarizer=summarizer)
+    events = store.list_events(session_id)
+    user_seqs = [ev.seq for ev in events if ev.type == "user/message"]
+    assert len(user_seqs) == 2
+
+    # 人工把 retain_start_seq 放在 turn 0 内部（user_seqs[0] < seq < user_seqs[1]）
+    aligned = service._align_retain_start(events, user_seqs[0] + 1)
+    assert aligned == user_seqs[1]
+
+    result_messages, sse = service.prepare_messages(
+        session_id, _messages(store, session_id), model=_MODEL, reserved_output_tokens=0
+    )
+    assert sse is not None
+    roles = [m["role"] for m in result_messages]
+    # system + summary(user) + current turn(user)，绝无第 0 轮无头 assistant 残留
+    assert roles == ["system", "user", "user"]
+    assert "第二轮追问" in str(result_messages[-1]["content"])
+    assert "详" not in str(result_messages[-1]["content"])
+
+
+def test_english_compaction_and_projection_emit_english_system_markers(
+    store: ChatSessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _window(monkeypatch, 3000)
+    summarizer = FakeSummarizer(summary="Discussed BTC support.")
+    session_id = store.create_session().session_id
+    _seed_turn(store, session_id, question="Check BTC", tool_chars=12000, answer="Checked.")
+    store.append_event(session_id, "turn/start", {"turn_id": "t_en", "model": _MODEL})
+    store.append_user_message(
+        session_id, content="Follow-up in English", referenced_report_ids=[], language="en-US"
+    )
+    store.append_event(
+        session_id, "step/start", {"turn_id": "t_en", "step": 2, "loop_notice": "Avoid repeating."}
+    )
+    service = ChatCompactionService(store=store, summarizer=summarizer)
+    msgs = [_SYSTEM, *store.project_model_history(session_id, language="en-US")]
+    result_messages, _sse = service.prepare_messages(
+        session_id,
+        msgs,
+        model=_MODEL,
+        reserved_output_tokens=0,
+        language="en-US",
+    )
+    pruned_events = [e for e in store.list_events(session_id) if e.type == "tool/result_pruned"]
+    assert pruned_events
+    assert "[Tool output pruned:" in str(pruned_events[0].payload["content"])
+    assert "工具结果已裁剪" not in str(pruned_events[0].payload["content"])
+
+    projected_text = "\n".join(str(m.get("content") or "") for m in result_messages)
+    assert "[System notice] Avoid repeating." in projected_text
+    assert "[系统提醒]" not in projected_text
+    assert (
+        "[Referenced report rpt_a" in projected_text
+        or "[Earlier conversation summary" in projected_text
+    )
+    assert "【引用报告" not in projected_text
+    assert "【早期对话压缩摘要" not in projected_text

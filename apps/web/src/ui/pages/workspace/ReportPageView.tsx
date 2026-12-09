@@ -18,6 +18,7 @@ import { ReportBackground } from "./report-background";
 import { ReportDetails } from "./ReportDetails";
 import { EmphasisText } from "./report-emphasis";
 import { loadReportDetail, loadReportOutcome, type ReportRecordResponse } from "./report-client";
+import { formatMissingSourceLabel, formatReportConfidence } from "./report-structure-labels";
 
 /**
  * 买方战术作战单整页视图（1260px 三层架构）：
@@ -211,7 +212,10 @@ function ReportBody({
     <p className="report-page__gap">
       {report.data_quality?.missing_sources.length
         ? t("缺少：{list}", {
-            list: joinList(language, report.data_quality.missing_sources),
+            list: joinList(
+              language,
+              report.data_quality.missing_sources.map((src) => formatMissingSourceLabel(src, language)),
+            ),
           })
         : formatDataQualityLabel(report.data_quality?.status, language)}
     </p>
@@ -263,7 +267,7 @@ function ReportBody({
   return (
     <div className="report-page__sheet" data-testid="report-sheet">
       <div className={hasTicket ? "report-page__hero" : "report-page__hero report-page__hero--single"}>
-        <section className="report-page__hero-verdict" aria-label={t("分析结论")} lang={report.output_language}>
+        <section className="report-page__hero-verdict" aria-label={t("分析结论")}>
           <div className="report-page__hero-head">
             <h3>{t("分析结论")}</h3>
             {rulingState ? (
@@ -285,7 +289,7 @@ function ReportBody({
                   </div>
                   <div>
                     <dt>{t("置信度")}</dt>
-                    <dd>{report.summary.confidence}</dd>
+                    <dd>{formatReportConfidence(report.summary.confidence, language)}</dd>
                   </div>
                 </>
               ) : null}
@@ -297,7 +301,11 @@ function ReportBody({
               ) : null}
             </dl>
           ) : null}
-          <p className="report-rail__thesis" data-testid="report-thesis">
+          <p
+            className="report-rail__thesis"
+            data-testid="report-thesis"
+            lang={report.summary?.thesis?.trim() ? report.output_language : undefined}
+          >
             <EmphasisText text={report.summary?.thesis?.trim() ? report.summary.thesis : t("报告尚未生成核心结论。")} />
           </p>
           <div className="report-page__hero-bottom">
@@ -345,10 +353,11 @@ function ReportBody({
       {hasBody ? (
         <div className={bodySingle ? "report-page__body report-page__body--single" : "report-page__body"}>
           {hasNarrative ? (
-            <div className="report-page__main" lang={report.output_language}>
+            <div className="report-page__main">
               <ReportNarrative
                 background={hasBackground ? <ReportBackground report={report} /> : null}
                 comparisonFallback={comparisonFallback}
+                contentLanguage={report.output_language}
                 dataGapExtra={dataGapNode}
                 digest={report.digest}
                 hasReference={hasReference}
@@ -359,6 +368,7 @@ function ReportBody({
           {hasDataRail ? (
             <aside className="report-page__data" aria-label={t("数据栏")}>
               <ReportDataRail
+                contentLanguage={report.output_language}
                 issues={issues}
                 priceLadder={report.price_ladder}
                 quality={quality}

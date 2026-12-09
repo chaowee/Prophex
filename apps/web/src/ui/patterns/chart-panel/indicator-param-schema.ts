@@ -1,4 +1,4 @@
-import { INDICATOR_CATALOG } from "@/generated/gateway-contracts";
+import { INDICATOR_CATALOG } from "@/generated/gateway-indicator-contracts";
 import { MAX_INDICATOR_PARAM, type ChartIndicatorKey } from "./chart-types";
 
 export interface IndicatorParamSpec {

@@ -17,7 +17,7 @@ runner 取宽阶梯上更远的一档。三档都是**盘面上已有的**结构
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from prophex_gateway.models.prompting import (
     SentimentAssessmentBlock,
@@ -64,8 +64,9 @@ def plan_map_ladder(
     technical_facts: TechnicalFacts,
     reference_snapshots: Sequence[MarketAnalysisSnapshot] = (),
     objective_snapshot: MarketAnalysisSnapshot | None = None,
+    recognized_structures: Sequence[Mapping[str, object]] = (),
 ) -> list[TargetCandidate]:
-    """目标地图读的宽阶梯：参考周期 + 目标周期，按周期去重。
+    """目标地图读的宽阶梯：参考周期 + 目标周期 + 自动识别结构关键位，按周期去重。
 
     目标周期若已在参考周期里就复用那一份：同一次分析里同一周期取两份快照，会让
     "参考周期看到的高点"与"目标周期看到的高点"在报告里对不上。它只进这张阶梯，
@@ -80,6 +81,7 @@ def plan_map_ladder(
         snapshot=snapshot,
         windows=technical_facts.multi_window_structure,
         references=references,
+        recognized_structures=recognized_structures,
         atr=plan_atr(technical_facts),
     )
 
@@ -193,6 +195,7 @@ def attach_default_plan_map(
     objective_snapshot: MarketAnalysisSnapshot | None = None,
     objective_technical_facts: TechnicalFacts | None = None,
     objective_timeframe: str | None = None,
+    recognized_structures: Sequence[Mapping[str, object]] = (),
 ) -> ExecutionPlans:
     """给默认（Judge 未选）方案挂上目标地图，并把执行目标落到 TP1。
 
@@ -211,6 +214,7 @@ def attach_default_plan_map(
         technical_facts=technical_facts,
         reference_snapshots=reference_snapshots,
         objective_snapshot=objective_snapshot,
+        recognized_structures=recognized_structures,
     )
     # 延迟导入：`plan_target` 复用本册所依赖的 `plans` 评级函数，模块级互相导入会成环。
     from prophex_gateway.services.deterministic.constants import GRADE_RANK
@@ -499,7 +503,13 @@ def _runner(
     beyond = [item for item in ladder if _beyond(plan.direction, item.price, anchor, gap)]
     if not beyond:
         return None
-    for source in ("wide_structure", "reference_timeframe", "measured_move", "round_number"):
+    for source in (
+        "wide_structure",
+        "reference_timeframe",
+        "measured_move",
+        "recognized_structure",
+        "round_number",
+    ):
         pool = [item for item in beyond if item.source == source]
         if not pool:
             continue

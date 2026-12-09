@@ -33,7 +33,7 @@ export function SettingsChatPane({
   return (
     <section className="model-card__split-pane" aria-label={t("会话模型")}>
       <span className="settings-field__label">{t("会话模型")}</span>
-      {!availableModels.includes(chat.model) ? (
+      {availableModels.length > 0 && !availableModels.includes(chat.model) ? (
         <p className="settings-field__field-error" role="alert">
           {t("当前会话模型 {model} 未在 /models 返回，请重选；保存不会阻止，但新建会话（使用此模型）或发送会被阻止。", {
             model: chat.model,

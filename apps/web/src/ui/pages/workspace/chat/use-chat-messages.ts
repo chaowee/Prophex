@@ -31,6 +31,7 @@ interface UseChatMessagesResult {
   streamNotice: string | null;
   projectionError: ErrorFact | null;
   clearStreamError: () => void;
+  clearStreamNotice: () => void;
   retryProjection: () => void;
   send: ChatSend;
   /** 草稿首条消息：显式指定新建会话 ID。 */
@@ -195,6 +196,7 @@ export function useChatMessages({
   }, [activeSessionId, enabled, loadProjection, stopStream]);
 
   const clearStreamError = useCallback(() => setStreamError(null), []);
+  const clearStreamNotice = useCallback(() => setStreamNotice(null), []);
 
   return {
     items,
@@ -209,6 +211,7 @@ export function useChatMessages({
     streamNotice,
     projectionError,
     clearStreamError,
+    clearStreamNotice,
     retryProjection,
     send,
     sendToSession,

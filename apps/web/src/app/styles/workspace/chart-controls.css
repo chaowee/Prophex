@@ -395,6 +395,10 @@ button[aria-expanded="true"] .chart-panel__gap-icon {
   cursor: pointer;
 }
 
+.chart-panel__layer-locate--static {
+  cursor: default;
+}
+
 .chart-panel__layer-meta {
   flex: 1 1 auto;
   min-width: 0;

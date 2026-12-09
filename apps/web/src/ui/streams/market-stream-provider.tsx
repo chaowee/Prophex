@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 
-import type { PriceAlertItem } from "@/ui/lib/alerts-client";
+import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
 import { MarketStreamContext } from "./market-stream-context";
 import { useMarketStreamTransport, type MarketQuoteUpdate } from "./use-market-stream-transport";
 

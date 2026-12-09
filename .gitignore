@@ -26,6 +26,7 @@ market-data/
 
 # --- 构建产物与前端缓存 ---
 dist/
+release/
 .vite/
 *.tsbuildinfo
 apps/desktop/src-tauri/target/

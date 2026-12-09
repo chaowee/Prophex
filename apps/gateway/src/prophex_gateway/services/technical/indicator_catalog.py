@@ -6,14 +6,20 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, cast
 
+from pydantic import ValidationError
+
 from prophex_gateway.contracts import SHARED_CONSTANTS
 from prophex_gateway.models.technical import (
+    MAX_ANALYSIS_CUSTOM_INDICATORS,
     PRESET_INDICATOR_SPECS,
     IndicatorGroup,
     IndicatorId,
+    IndicatorMode,
     IndicatorPane,
+    IndicatorPresetId,
     IndicatorSpec,
     format_indicator_spec,
+    resolve_preset_indicator_specs,
 )
 
 
@@ -70,6 +76,54 @@ def validate_indicator_spec(type_id: str, params: Sequence[int | float]) -> Indi
     return IndicatorSpec.model_validate({"type": type_id, "params": list(params)})
 
 
+_VALID_PRESET_IDS: Final = frozenset(
+    {"balanced", "trend_breakout", "range_reversion", "orderflow_pa"}
+)
+
+
+def resolve_indicator_preferences(
+    raw_mode: object,
+    raw_preset: object,
+    raw_custom: object,
+) -> tuple[IndicatorMode, list[IndicatorSpec], str | None]:
+    """将界面偏好快照归一化为 `(mode, specs, warning_message)`。"""
+    if raw_mode != "custom":
+        preset_id: IndicatorPresetId = (
+            cast(IndicatorPresetId, raw_preset) if raw_preset in _VALID_PRESET_IDS else "balanced"
+        )
+        return "preset", list(resolve_preset_indicator_specs(preset_id)), None
+    if raw_custom is None or not isinstance(raw_custom, list):
+        return (
+            "custom",
+            list(resolve_preset_indicator_specs("balanced")),
+            "analysis_custom_indicators is missing or unreadable; falling back to balanced",
+        )
+    if not raw_custom:
+        return "custom", [], None
+    specs: list[IndicatorSpec] = []
+    seen: set[str] = set()
+    for item in raw_custom:
+        if not isinstance(item, dict):
+            continue
+        raw_type = item.get("type")
+        raw_params = item.get("params")
+        if not isinstance(raw_type, str) or raw_type in seen or not isinstance(raw_params, list):
+            continue
+        try:
+            spec = IndicatorSpec.model_validate({"type": raw_type, "params": raw_params})
+        except ValidationError:
+            continue
+        seen.add(spec.type)
+        specs.append(spec)
+    if not specs:
+        return (
+            "custom",
+            list(resolve_preset_indicator_specs("balanced")),
+            "analysis_custom_indicators has no valid spec; falling back to balanced",
+        )
+    return "custom", specs[:MAX_ANALYSIS_CUSTOM_INDICATORS], None
+
+
 __all__ = [
     "INDICATOR_CATALOG",
     "INDICATOR_CATALOG_BY_ID",
@@ -77,5 +131,6 @@ __all__ = [
     "IndicatorCatalogMeta",
     "format_indicator_spec",
     "get_indicator_meta",
+    "resolve_indicator_preferences",
     "validate_indicator_spec",
 ]

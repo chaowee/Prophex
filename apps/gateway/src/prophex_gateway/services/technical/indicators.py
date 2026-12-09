@@ -16,6 +16,17 @@ from prophex_gateway.models.technical import (
     RsiZone,
 )
 from prophex_gateway.services.infra.number_format import format_adaptive_number
+from prophex_gateway.services.infra.price_metrics import (
+    true_ranges,
+    wilder_atr_series,
+    wilder_seeded,
+)
+from prophex_gateway.services.technical.indicator_summary_copy import (
+    adx_strength_copy,
+    bollinger_bandwidth_copy,
+    bollinger_position_copy,
+    rsi_zone_copy,
+)
 
 
 @overload
@@ -121,29 +132,11 @@ def _ewm_from_first_valid(values: Sequence[float | None], alpha: float) -> list[
     return result
 
 
-def _wilder_seeded(values: Sequence[float | None], period: int) -> list[float | None]:
-    """SMA 种子 + Wilder 递推（α = 1/period）——参照侧 ATR 那一支。
-
-    种子＝**窗口 `0..period-1` 里非空那几项的均值**，摆在 `period-1` 上：参照侧就是先算
-    `values[0:period].mean`（pandas 跳过 NaN）再写回 `period-1`，所以"第一项是空值"的那次调用
-    （ADX 内部那次）用的是 `period-1` 项、落在同一格。中段的空值跳过，递推继续。
-    """
-    result: list[float | None] = [None] * len(values)
-    if len(values) < period:
-        return result
-    window = [value for value in values[:period] if value is not None]
-    if not window:
-        return result
-    value = sum(window) / len(window)
-    result[period - 1] = value
-    alpha = 1 / period
-    for index in range(period, len(values)):
-        raw = values[index]
-        if raw is None:
-            continue
-        value = value * (1 - alpha) + alpha * raw
-        result[index] = value
-    return result
+def _atr(
+    highs: list[float], lows: list[float], closes: list[float], period: int = 14
+) -> list[float | None]:
+    """ATR：委托 `price_metrics.wilder_atr_series`，与确定性波动分位共用同一把 Wilder 尺。"""
+    return wilder_atr_series(highs, lows, closes, period)
 
 
 def _ewm_adjusted(
@@ -170,22 +163,6 @@ def _ewm_adjusted(
         if count >= min_periods:
             result[index] = numerator / denominator
     return result
-
-
-def _true_ranges(highs: list[float], lows: list[float], closes: list[float]) -> list[float]:
-    """真实波幅：首根取 `high-low`（没有前收盘），其后取三者的最大。"""
-    if not highs:
-        return []
-    true_ranges = [highs[0] - lows[0]]
-    for index in range(1, len(highs)):
-        true_ranges.append(
-            max(
-                highs[index] - lows[index],
-                abs(highs[index] - closes[index - 1]),
-                abs(lows[index] - closes[index - 1]),
-            )
-        )
-    return true_ranges
 
 
 def _stddev(values: list[float], ddof: int = 0) -> float:
@@ -241,19 +218,6 @@ def _rsi(values: list[float], period: int = RSI_PERIOD) -> list[float | None]:
     return result
 
 
-def _atr(
-    highs: list[float], lows: list[float], closes: list[float], period: int = 14
-) -> list[float | None]:
-    """ATR：前 `period` 根真实波幅的均值作种子（落在第 `period-1` 根），其后 Wilder 递推。
-
-    种子取的是 `true_ranges[0:period]`——**与 pandas-ta / TA-Lib 同一段窗口**。
-    用的是 `[1:period+1]`：两个窗口只差第一根，而那一根的偏移会在核对面板里留下一段
-    "预热越界"，且尾部带着一个永不归零的残差。这一支仍然避免那件被记过的事——"恰好 period
-    根时除以 period 而只有 period-1 个可用项"：窗口本就是 `0..period-1`（正好 period 项）。
-    """
-    return _wilder_seeded(_true_ranges(highs, lows, closes), period)
-
-
 def _macd(
     values: list[float],
     fast_period: int = 12,
@@ -301,9 +265,9 @@ def _adx(
     if len(highs) < 2:
         empty: list[float | None] = [None for _ in highs]
         return empty, empty, empty
-    true_ranges = _true_ranges(highs, lows, closes)
+    tr_values = true_ranges(highs, lows, closes)
     # 参照侧在 ADX 内部取 ATR 时用 `prenan=True`：第一根 TR 视为空值（那一根没有前收盘可谈）。
-    atr_series = _wilder_seeded([None, *true_ranges[1:]], period)
+    atr_series = wilder_seeded([None, *tr_values[1:]], period)
     k_values = [None if atr is None or atr == 0 else 100 / atr for atr in atr_series]
     plus_dm: list[float | None] = [None]
     minus_dm: list[float | None] = [None]
@@ -476,7 +440,12 @@ def _macd_histogram_state(
     return "contracting"
 
 
-def _rsi_zone(value: float | None, period: int = RSI_PERIOD) -> tuple[RsiZone, str]:
+def _rsi_zone(
+    value: float | None,
+    period: int = RSI_PERIOD,
+    *,
+    output_language: str = "zh-CN",
+) -> tuple[RsiZone, str]:
     """RSI 是动量指标，高=多头动能强劲，低=空头动能强劲，但表征动量非方向（极高/极低可维持不必然反转）。
 
     返回 `(口径, 文案)`。文案比口径细：`overbought` 含 ≥70 与 ≥80 两句、`oversold` 含 ≤30 与 ≤20 两句——
@@ -487,31 +456,18 @@ def _rsi_zone(value: float | None, period: int = RSI_PERIOD) -> tuple[RsiZone, s
     """
     if value is None or not math.isfinite(value):
         return "unknown", "unknown"
-    if value >= 80:
-        return (
-            "overbought",
-            f"RSI({period}) {value:.0f} 极高区(≥80)，多头动能极强。关键提醒：RSI表征动量非方向，极高可维持不必然反转；是否背离只看技术附录的 divergence_readings，那里没有条目就是没测到，不要自己从数值差里推",
-        )
-    if value >= 70:
-        return (
-            "overbought",
-            f"RSI({period}) {value:.0f} 高位区(70-80)，多头动能占优。关键提醒：强趋势中70上方运行属正常现象；RSI跌破70且价格同步走弱时关注动能衰减；动能衰竭与背离是两件事，后者只看 divergence_readings",
-        )
-    if value <= 20:
-        return (
-            "oversold",
-            f"RSI({period}) {value:.0f} 极低区(≤20)，空头动能极强。关键提醒：RSI表征动量非方向，极低可维持不必然反转；是否背离只看技术附录的 divergence_readings，那里没有条目就是没测到，不要自己从数值差里推",
-        )
-    if value <= 30:
-        return (
-            "oversold",
-            f"RSI({period}) {value:.0f} 低位区(20-30)，空头动能占优。关键提醒：弱趋势中30下方运行属正常现象；RSI升破30且价格同步走强时关注动能恢复；动能恢复与背离是两件事，后者只看 divergence_readings",
-        )
-    if value >= 60:
-        return "upper_neutral", f"RSI({period}) {value:.0f} 偏强区(60-70)，多头动能占优但未极端"
-    if value <= 40:
-        return "lower_neutral", f"RSI({period}) {value:.0f} 偏弱区(30-40)，空头动能占优但未极端"
-    return "mid_neutral", f"RSI({period}) {value:.0f} 中性区(40-60)，多空均衡"
+    zone: RsiZone = (
+        "overbought"
+        if value >= 70
+        else "oversold"
+        if value <= 30
+        else "upper_neutral"
+        if value >= 60
+        else "lower_neutral"
+        if value <= 40
+        else "mid_neutral"
+    )
+    return zone, rsi_zone_copy(value, period, output_language)
 
 
 def _rsi_regime(value: float | None) -> RsiRegime:
@@ -524,37 +480,25 @@ def _rsi_regime(value: float | None) -> RsiRegime:
     return "neutral_range"
 
 
-def _adx_strength(value: float | None) -> tuple[AdxStrength, str]:
+def _adx_strength(
+    value: float | None, *, output_language: str = "zh-CN"
+) -> tuple[AdxStrength, str]:
     """ADX 衡量趋势强度(非方向)：极低=盘整，高=强趋势。ADX拐头仅表示趋势减速，不等于反转。
 
     返回 `(口径, 文案)`；40-60 与 ≥60 两句都算 `very_strong`（分档只影响文案，判定口径是四档）。
     """
     if value is None or not math.isfinite(value):
         return "unknown", "unknown"
-    if value < 20:
-        return (
-            "range_like",
-            "ADX 低于 20，市场处于盘整/无趋势状态。关键提醒：ADX极低时趋势策略易失效；ADX从低位转升=新趋势可能启动，而非当前已有趋势",
-        )
-    if value < 25:
-        return (
-            "building",
-            f"ADX {value:.0f} 20-25 区间，趋势正在形成。关键提醒：关注DI+/DI-交叉方向确认趋势方向；ADX从低位持续上升=趋势确认中",
-        )
-    if value < 40:
-        return (
-            "strong",
-            f"ADX {value:.0f} 25-40 区间，趋势强度中等。关键提醒：ADX上升=强化，下降=减速；拐头≠反转——仅表示动能减弱，反转需DI+/-交叉配合确认",
-        )
-    if value < 60:
-        return (
-            "very_strong",
-            f"ADX {value:.0f} 40-60 区间，趋势强度高。关键提醒：ADX极高后拐头=减速预警非反转信号；若DI+和DI-距离缩小，趋势可能接近尾声",
-        )
-    return (
-        "very_strong",
-        f"ADX {value:.0f} 高于 60，趋势强度极高。关键提醒：极端值不可持续，ADX拐头=趋势减速(非反转)，确认反转需等待DI+/-交叉",
+    strength: AdxStrength = (
+        "range_like"
+        if value < 20
+        else "building"
+        if value < 25
+        else "strong"
+        if value < 40
+        else "very_strong"
     )
+    return strength, adx_strength_copy(value, output_language)
 
 
 def _adx_trend_bias(
@@ -583,15 +527,10 @@ def _bollinger_bandwidth_state(
     previous_upper: float | None,
     previous_lower: float | None,
     previous_mid: float | None,
+    *,
+    output_language: str = "zh-CN",
 ) -> tuple[BollingerBandwidthState, str, float | None]:
-    """布林带带宽反映波动率：收缩=积蓄能量(突破前兆)，扩张=趋势加速。
-
-    返回 `(口径, 文案, 带宽数值)`。带宽数值一并出去是因为调用点原先在 `AuxiliaryIndicator.value`
-    里用**另一条式子**把它重算了一遍——同一事实两处定义。口径补了 `contracting` 只是让"收缩"那句
-    文案有一个与之同源的枚举位；**`volatility_regime` 至今只认 `"expanding"`**（见
-    `deterministic/assessments.py` 那一处判据），所以 `squeeze` / `contracting` / `normal` 三档
-    目前只有文案读者、没有机器读者——要不要给它们判据是一个待决，不是已经修好的事。
-    """
+    """布林带带宽反映波动率：收缩=积蓄能量(突破前兆)，扩张=趋势加速。"""
     if (
         current_upper is None
         or current_lower is None
@@ -603,37 +542,38 @@ def _bollinger_bandwidth_state(
         return "unknown", "unknown", None
     current_width = (current_upper - current_lower) / max(abs(current_mid), 1e-9)
     previous_width = (previous_upper - previous_lower) / max(abs(previous_mid), 1e-9)
-    if current_width < 0.04:
-        return (
-            "squeeze",
-            "布林带带宽极窄(挤压状态)。关键提醒：挤压后通常出现方向性突破，不宜提前押注方向；结合ADX<20可双重确认低波动率环境",
-            current_width,
-        )
-    if current_width < previous_width * 0.9:
-        return (
-            "contracting",
-            "布林带带宽收缩，波动率下降。关键提醒：收缩=积蓄能量，方向性突破临近；关注收缩后首次方向运动",
-            current_width,
-        )
-    if current_width > previous_width * 1.1:
-        return (
-            "expanding",
-            "布林带带宽扩张，波动率上升。关键提醒：扩张伴随趋势发展，顺势有利；极端扩张后回归均值，关注衰竭信号",
-            current_width,
-        )
-    return "normal", "布林带带宽正常，波动率稳定", current_width
+    state: BollingerBandwidthState = (
+        "squeeze"
+        if current_width < 0.04
+        else "contracting"
+        if current_width < previous_width * 0.9
+        else "expanding"
+        if current_width > previous_width * 1.1
+        else "normal"
+    )
+    return state, bollinger_bandwidth_copy(state, output_language), current_width
 
 
-def _bollinger_price_position(price: Any, upper: Any, lower: Any, mid: Any) -> str:
+def _bollinger_price_position(
+    price: Any,
+    upper: Any,
+    lower: Any,
+    mid: Any,
+    *,
+    output_language: str = "zh-CN",
+) -> str:
     """布林带价格位置：突破轨≠反转(强趋势中可沿轨行走)，中轨为支撑/阻力分界。"""
     if None in {price, upper, lower, mid}:
         return "unknown"
-    if price > upper:
-        return "价格突破布林带上轨。关键提醒：强趋势中价格可沿上轨持续运行(布林带行走)，突破≠反转；回落至上轨内未破中轨=趋势中的回调"
-    if price < lower:
-        return "价格跌破布林带下轨。关键提醒：弱趋势中价格可沿下轨持续运行(布林带行走)，跌破≠反转；回升至下轨内未破中轨=趋势中的反弹"
-    if price > mid:
-        return "价格位于布林带上半区。关键提醒：中轨构成下方参考支撑"
-    if price < mid:
-        return "价格位于布林带下半区。关键提醒：中轨构成上方参考阻力"
-    return "价格位于布林带中轨附近，中性"
+    pos = (
+        "above_upper"
+        if price > upper
+        else "below_lower"
+        if price < lower
+        else "upper_half"
+        if price > mid
+        else "lower_half"
+        if price < mid
+        else "at_mid"
+    )
+    return bollinger_position_copy(pos, output_language)

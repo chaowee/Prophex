@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.services.chart.chart_kind_semantics import render_kind_semantics
 from prophex_gateway.services.prompt_builder.templates import (
     _ROLE_DECISION_BOUNDARIES,
@@ -22,7 +23,7 @@ def shape_history_reference_payload(reference_card: dict[str, Any]) -> dict[str,
 
 def format_reference_context_note(language: str, content_scope: str | None) -> str:
     """`reference_context` 的注记：卡片只作对比上下文，并标明被引用报告的内容边界。"""
-    if language == "en-US":
+    if normalize_output_language(language) == "en-US":
         scope = (
             "content_scope=current_only: this report's summary.thesis is "
             "contractually current-analysis-only."
@@ -55,6 +56,22 @@ def format_reference_context_note(language: str, content_scope: str | None) -> s
     )
 
 
+def format_post_judge_ruling_note(language: str) -> str:
+    """`post_judge_ruling` 的注记：终审定型结果优先于共享前缀里的初始执行方案与结构价位。"""
+    if normalize_output_language(language) == "en-US":
+        return (
+            "post_judge_ruling carries the finalized post-Judge ruling_state, selected_plan, "
+            "plan_map, resting_plan, structured_levels, and ruling_contradictions. Whenever it "
+            "differs from the pre-Judge snapshot in the shared prefix above, treat post_judge_ruling "
+            "as authoritative."
+        )
+    return (
+        "post_judge_ruling 承载 Judge 终审落槌后的最终 ruling_state、selected_plan、plan_map、"
+        "resting_plan、structured_levels 与追加结构扣分项；与前文共享前缀中的初算状态存在差异时，"
+        "一律以本块为准。"
+    )
+
+
 def shape_final_report_payload(final_report: dict[str, Any]) -> dict[str, Any]:
     """终稿报告成品那一段的形状：交付给评估器审计的四个核心槽位。"""
     return {
@@ -67,7 +84,7 @@ def shape_final_report_payload(final_report: dict[str, Any]) -> dict[str, Any]:
 
 def build_decision_chain_guide(persona_id: str, output_language: str) -> str:
     lean_persona = persona_id in {"FinalReporter", "Evaluator"}
-    if output_language != "en-US":
+    if normalize_output_language(output_language) != "en-US":
         role_boundary = _ROLE_DECISION_BOUNDARIES["zh-CN"].get(
             persona_id,
             "只使用当前角色被授权的输入块，不得越权补充事实。",
@@ -136,8 +153,9 @@ def format_candle_count_line(candle_count: int, lang: str) -> str:
     数不了它没被给到的事实，而"上游历史本身不够"（新上市交易对、上游根数有限的周期）这件事
     没有第二份注解——报告里由它说明结论建立在多少根上，前提就是它**不可能不知道**这个数。
     """
-    if lang == "en-US":
-        return f"This analysis is based on {candle_count} closed candles."
+    if normalize_output_language(lang) == "en-US":
+        unit = "candle" if candle_count == 1 else "candles"
+        return f"This analysis is based on {candle_count} closed {unit}."
     return f"本次分析基于 {candle_count} 根已收盘 K 线。"
 
 
@@ -155,8 +173,9 @@ def format_canvas_context_note(lang: str, kinds: Sequence[str] = ()) -> str:
     （"意图只走 note"）。`geometry_readouts` 还带 `as_of` 与 `unavailable_reason`：
     读不出时模型必须说原因，不得补数。
     """
-    semantics = render_kind_semantics(kinds, lang)
-    if lang == "en-US":
+    normalized = normalize_output_language(lang)
+    semantics = render_kind_semantics(kinds, normalized)
+    if normalized == "en-US":
         note = (
             "chart_content lists every asset currently on the user's chart, all hand-drawn by the "
             "user. Each asset's note is the user's own words/intent, not a system conclusion. "
@@ -328,7 +347,7 @@ APPENDIX_INDICATOR_NOTES: Final[tuple[AppendixIndicatorNote, ...]] = (
 
 def format_technical_appendix_note(lang: str) -> str:
     """技术附录层的逐块读法注解（与 `TECHNICAL_APPENDIX_KEYS` 对账）。"""
-    english = lang == "en-US"
+    english = normalize_output_language(lang) == "en-US"
     return " ".join(note.en if english else note.zh for note in APPENDIX_INDICATOR_NOTES)
 
 
@@ -360,4 +379,4 @@ _SENTIMENT_APPENDIX_NOTE: Final[dict[str, str]] = {
 
 def format_sentiment_appendix_note(lang: str) -> str:
     """情绪附录那一层的注解：拥挤组的口径与"缺失不是低波动"。"""
-    return _SENTIMENT_APPENDIX_NOTE[lang if lang == "en-US" else "zh-CN"]
+    return _SENTIMENT_APPENDIX_NOTE[normalize_output_language(lang)]

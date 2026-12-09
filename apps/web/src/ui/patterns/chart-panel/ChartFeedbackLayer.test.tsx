@@ -155,4 +155,26 @@ describe("ChartFeedbackLayer", () => {
 
     expect(screen.queryByTestId("chart-feedback-layer")).toBeNull();
   });
+
+  it("allows manually dismissing any non-drawing feedback banner", () => {
+    const onDismiss = vi.fn();
+    render(
+      <ChartFeedbackLayer
+        feedback={feedback({
+          primary: {
+            id: "notice-manual",
+            message: "Saved layer",
+            tone: "info",
+            priority: 10,
+            placement: "bottom",
+          },
+        })}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭通知" }));
+    expect(screen.queryByTestId("chart-feedback-layer")).toBeNull();
+    expect(onDismiss).toHaveBeenCalledWith("notice-manual");
+  });
 });

@@ -261,3 +261,28 @@ def test_elliott_correction_legs_ignore_times() -> None:
         {"from": "B", "to": "C", "delta": "-5.00"},
     ]
     assert "unavailable_reason" not in readout
+
+
+def test_pattern_outline_rising_wedge_past_apex_uses_same_x_reference() -> None:
+    """上升楔形两条边界终点不在同一时间戳时，必须在同 x 坐标判初始张口，避免假阳性与假阴性。"""
+    # 上轨: (0, 110) -> (4, 130) 斜率 +5；下轨: (2, 100) -> (10, 148) 斜率 +6；交点在 bar 22 (220)。
+    wedge = asset(
+        "pattern_outline",
+        [
+            (bar_time(0), "110.00"),
+            (bar_time(4), "130.00"),
+            (bar_time(2), "100.00"),
+            (bar_time(10), "148.00"),
+        ],
+    )
+    # bar 12 未越过 Apex（上轨 170 > 下轨 160）：不得误判 past_apex。
+    before_apex = one(wedge, snapshot(["165"] * 13))
+    assert before_apex["readout_status"] == "ok"
+    assert "unavailable_reason" not in before_apex
+    assert before_apex["values"]["position"] == "inside"
+
+    # bar 25 已越过 Apex 发生倒挂（上轨 235 < 下轨 238）：必须诚实判 past_apex。
+    after_apex = one(wedge, snapshot(["236"] * 26))
+    assert after_apex["readout_status"] == "partial"
+    assert after_apex["unavailable_reason"] == "past_apex"
+    assert after_apex["values"]["position"] is None

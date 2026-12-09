@@ -91,7 +91,7 @@ export const WorkspaceRecognitionPanel = memo(function WorkspaceRecognitionPanel
   const handleAskAssistant = useCallback(
     (item: RecognitionItemResponse) => {
       if (!onAskInChat) return;
-      const confluencePart = item.confluence_note ? `（${item.confluence_note}）` : "";
+      const confluencePart = item.confluence_note ? t("（{note}）", { note: item.confluence_note }) : "";
       const prompt = t(
         "请结合当前 {symbol} {timeframe} 已收盘盘面，评估这条识别结构：【{title}】（{evidence}）{confluence}。它的几何有效性、关键防守位与后续推演是什么？",
         {
@@ -109,7 +109,10 @@ export const WorkspaceRecognitionPanel = memo(function WorkspaceRecognitionPanel
 
   const asOfCloseMs = scan?.as_of ? Date.parse(scan.as_of) + timeframeMs(timeframe) : Number.NaN;
   const asOfLabel = Number.isFinite(asOfCloseMs) ? formatTimestampOrDash(new Date(asOfCloseMs).toISOString()) : null;
-  const isInitialLoading = loadState === "loading" && !scan;
+  // 切换品种/周期/尺度后，当前维度结果未返回前保持扫描态，绝不闪烁一帧“未测到结构”。
+  const isScanning =
+    !scan && !loadError && (loadState === "loading" || loadState === "idle" || loadState === "success");
+  const isFilteredEmpty = filteredItems.length === 0 && categoryFilter !== "all" && countsByCategory.all > 0;
 
   return (
     <section className="recognition-panel" aria-label={t("图表结构识别")}>
@@ -178,7 +181,7 @@ export const WorkspaceRecognitionPanel = memo(function WorkspaceRecognitionPanel
               {t("重试")}
             </Button>
           </div>
-        ) : isInitialLoading ? (
+        ) : isScanning ? (
           <div className="recognition-panel__empty">
             <ResearchEmptyState
               icon={<ScanSearch size={20} strokeWidth={1.8} />}
@@ -209,13 +212,13 @@ export const WorkspaceRecognitionPanel = memo(function WorkspaceRecognitionPanel
           <div className="recognition-panel__empty">
             <ResearchEmptyState
               icon={<ScanSearch size={20} strokeWidth={1.8} />}
-              title={categoryFilter === "all" ? t("当前窗口未测到严格达标结构") : t("该类别下暂无达标项")}
+              title={isFilteredEmpty ? t("该类别下暂无达标项") : t("当前窗口未测到严格达标结构")}
               detail={
-                categoryFilter === "all"
-                  ? t("当前已收盘窗口内暂无满足无贯穿与对称度门槛的结构，可切换「大结构」尺度或其他周期查看。")
-                  : t("当前窗口共识别到 {total} 项其他类别结构，可切回「全部」查看。", {
+                isFilteredEmpty
+                  ? t("当前窗口共识别到 {total} 项其他类别结构，可切回「全部」查看。", {
                       total: countsByCategory.all,
                     })
+                  : t("当前已收盘窗口内暂无满足无贯穿与对称度门槛的结构，可切换「大结构」尺度或其他周期查看。")
               }
             />
           </div>

@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Literal
 
+from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.report_provenance import ReportInputProvenance
 from prophex_gateway.models.reports import (
     ExecutionPlans,
@@ -26,9 +27,13 @@ from prophex_gateway.services.deterministic.helpers import (
 from prophex_gateway.services.deterministic.plans import plan_atr, plan_stop_level
 from prophex_gateway.services.deterministic.values import fmt_price, to_float
 
-_RANGE_SPLIT_RE = re.compile(r"\s*(?:–|—|-(?=\s*\d)|\.\.|~)\s*")
-_POS_NUMBERS_RE = re.compile(r"(\d+(?:\.\d+)?|\.\d+)")
-_STALE_PROJECTION_RE = re.compile(r"\s*·\s*投影\s*([+-]?\d+(?:\.\d+)?)\s*$")
+_RANGE_SPLIT_RE = re.compile(r"\s*(?:–|—|(?<![eE])-(?=\s*\d)|\.\.|~)\s*")
+_POS_NUMBERS_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])((?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)"
+)
+_STALE_PROJECTION_RE = re.compile(
+    r"\s*·\s*(?:投影|proj\.?)\s*([+-]?\d+(?:\.\d+)?)\s*$", re.IGNORECASE
+)
 _MAX_LADDER_ITEMS = 10
 
 _TARGET_ROLE_MAP: dict[PlanTargetRole, PriceLadderRole] = {
@@ -176,13 +181,16 @@ def _append_plan_and_map(
                 )
             )
     elif plan_targets:
-        first_target = to_float(plan_targets[0])
-        if first_target is not None and first_target > 0:
+        fallback_roles: tuple[PriceLadderRole, ...] = ("plan_tp1", "plan_tp2", "plan_runner")
+        for index, raw_target in enumerate(plan_targets[: len(fallback_roles)]):
+            target_val = to_float(raw_target)
+            if target_val is None or target_val <= 0:
+                continue
             raw.append(
                 _LadderCluster(
-                    price=first_target,
-                    price_text=fmt_price(first_target),
-                    roles=["plan_tp1"],
+                    price=target_val,
+                    price_text=fmt_price(target_val),
+                    roles=[fallback_roles[index]],
                     priority=priority,
                 )
             )
@@ -210,6 +218,7 @@ def _collect_structure_and_provenance(
     provenance: ReportInputProvenance | None,
     has_plan_levels: bool,
     is_actionable_plan: bool,
+    output_language: str = "zh-CN",
     raw: list[_LadderCluster],
 ) -> None:
     if structured_levels is not None:
@@ -234,13 +243,18 @@ def _collect_structure_and_provenance(
         ):
             inv_val = to_float(structured_levels.invalidation_level or "")
             if inv_val is not None and inv_val > 0:
+                english = normalize_output_language(output_language) == "en-US"
                 raw.append(
                     _LadderCluster(
                         price=inv_val,
                         price_text=fmt_price(inv_val),
                         roles=["invalidation"],
                         priority=3,
-                        label_hint="系统结构" if has_plan_levels else None,
+                        label_hint=(
+                            ("System structure" if english else "系统结构")
+                            if has_plan_levels
+                            else None
+                        ),
                     )
                 )
 
@@ -356,6 +370,7 @@ def build_price_ladder(
     structured_levels: StructuredLevels | None = None,
     segment_context: SegmentContext | None = None,
     provenance: ReportInputProvenance | None = None,
+    output_language: str = "zh-CN",
 ) -> list[PriceLadderItem]:
     """生成按价格严格降序排列的空间价位尺（最多 10 档，同价容差合并多重角色）。"""
     live_val = to_float(live_price or "")
@@ -390,6 +405,7 @@ def build_price_ladder(
         provenance=provenance,
         has_plan_levels=has_plan_levels,
         is_actionable_plan=is_actionable_plan,
+        output_language=output_language,
         raw=raw,
     )
 

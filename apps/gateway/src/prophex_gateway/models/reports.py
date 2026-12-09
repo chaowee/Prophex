@@ -96,6 +96,7 @@ PlanTargetSource = Literal[
     "wide_structure",
     "reference_timeframe",
     "measured_move",
+    "recognized_structure",
     "round_number",
     "range_structure",
     "canvas_asset",
@@ -560,10 +561,12 @@ class PersonaView(BaseModel):
     risks: list[str] = Field(default_factory=list)
     #: 模型声明的画布资产引用；旧报告没有 → 空列表。
     cited_asset_ids: list[str] = Field(default_factory=list)
-    #: Judge 角色的结构化裁决结论（胜出方、选中方案 id 与裁决理由）；非 Judge 或旧报告恒为 None。
+    #: Judge 角色的结构化裁决结论（胜出方、选中方案 id、裁决理由与多空致命硬伤）；非 Judge 或旧报告恒为 None。
     winner: TradeBias | None = None
     selected_plan: str | None = None
     reasoning: str | None = None
+    bull_fatal_flaw: str | None = None
+    bear_fatal_flaw: str | None = None
 
 
 class AnalysisReport(BaseModel):

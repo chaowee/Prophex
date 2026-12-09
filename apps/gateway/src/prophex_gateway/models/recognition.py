@@ -17,6 +17,7 @@ RecognitionScale = Literal["standard", "macro"]
 RecognitionDirection = Literal["bullish", "bearish", "neutral"]
 RecognitionState = Literal["testing", "active", "breakout", "retest", "forming_prz"]
 RecognitionScanStatus = Literal["ok", "insufficient_bars", "no_data"]
+RecognitionIntrabarStatus = Literal["intact", "breached", "unknown"]
 
 HarmonicRatioKey = Literal["ab_xa", "bc_ab", "cd_bc", "ad_xa", "cd_xc"]
 HarmonicFamily = Literal[
@@ -50,6 +51,8 @@ class RecognitionItem(BaseModel):
     focus_start_time: datetime
     focus_end_time: datetime
     reference_price: str | None = Field(default=None, max_length=64)
+    intrabar_status: RecognitionIntrabarStatus = "unknown"
+    intrabar_note: str | None = Field(default=None, max_length=240)
     preview_draft: ChartAssetPayload
     adopt_draft: ChartAssetPayload
 

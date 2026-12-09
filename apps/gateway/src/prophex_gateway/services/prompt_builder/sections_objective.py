@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from prophex_gateway.localization import normalize_output_language
+
 
 def format_backgrounds_line(background_count: int, lang: str) -> str:
     """按周期背景：主周期与参考周期各一条，不跨档冒充。"""
-    if lang == "en-US":
+    if normalize_output_language(lang) == "en-US":
         if background_count == 0:
             return (
                 "backgrounds is empty this run: the objective backgrounds could not be computed. "

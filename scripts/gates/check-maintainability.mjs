@@ -8,13 +8,20 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 // 这类关键脚本可以无限增长而无人发现。
 // apps/gateway/tests 同在预算内：Python 测试没有预算时，超长的测试文件会无人拦截。
 // 超行同样意味着测试职责不单一。
-const sourceRoots = ["apps/gateway/src", "apps/gateway/tests", "apps/web/src", "apps/web/scripts", "scripts"];
+const sourceRoots = [
+  "apps/desktop/src-tauri/src",
+  "apps/gateway/src",
+  "apps/gateway/tests",
+  "apps/web/src",
+  "apps/web/scripts",
+  "scripts",
+];
 // .py 预算 750 按 `ruff format` 实测校准：它的重排是**机械换行**，同样的逻辑内容
 // 按官方风格展开后整体长约 20%（实测 93/135 个文件、净 +2675 行，语义未变——
 // 由 196 项测试与 mypy strict 佐证）。预算衡量的是复杂度，不是格式化膨胀。
 // ⚠️ 改动本数值必须同步改
 // scripts/gates/gate-contract.node-test.mjs，否则门禁契约测试会失败。
-const defaultLimits = { ".py": 750, ".ts": 500, ".tsx": 500, ".css": 600, ".mjs": 500 };
+const defaultLimits = { ".py": 750, ".ts": 500, ".tsx": 500, ".css": 600, ".mjs": 500, ".rs": 650 };
 
 function walk(directory) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -68,6 +75,9 @@ for (const root of sourceRoots) {
       }
       if (/from typing import[^\n]*\bTYPE_CHECKING\b|from typing import \([^)]*\bTYPE_CHECKING\b/m.test(contents)) {
         violations.push(`${file}: service type dependencies must use services/infra/protocols.py, not TYPE_CHECKING`);
+      }
+      if (/^\s*(?:from|import)\s+prophex_gateway\.api\b/m.test(contents)) {
+        violations.push(`${file}: services must not depend on prophex_gateway.api`);
       }
       if (/\bHTTPException\b/.test(contents)) {
         violations.push(`${file}: services must not depend on HTTPException`);
@@ -162,7 +172,7 @@ for (const pkg of [...servicePackageEdges.keys()].sort()) {
   }
 }
 
-const uiRoot = path.join(repoRoot, "apps/web/src/ui");
+const uiRoots = [path.join(repoRoot, "apps/web/src/ui"), path.join(repoRoot, "apps/web/src/app")];
 const uiLayerRanks = {
   tokens: 0,
   utils: 0,
@@ -173,6 +183,7 @@ const uiLayerRanks = {
   patterns: 3,
   domains: 3,
   pages: 4,
+  app: 5,
 };
 const colocatedTestHelperPattern = /(?:^|\/)[^/]*-(?:test-helper|test-harness|test-utils|test-fixture)\.(?:ts|tsx)$/;
 
@@ -185,11 +196,12 @@ function isUiProductionFile(filePath) {
 }
 
 function uiLayerOf(relPath) {
+  if (relPath.startsWith("apps/web/src/app/")) return "app";
   const match = relPath.match(/^apps\/web\/src\/ui\/([^/]+)\//);
   return match ? match[1] : null;
 }
 
-const uiProductionFiles = walk(uiRoot).filter(isUiProductionFile);
+const uiProductionFiles = uiRoots.flatMap((root) => walk(root)).filter(isUiProductionFile);
 const uiFileSet = new Set(uiProductionFiles.map((filePath) => path.resolve(filePath)));
 
 function resolveUiModule(fromFile, specifier) {

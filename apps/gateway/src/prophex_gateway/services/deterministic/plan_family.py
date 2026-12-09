@@ -46,6 +46,8 @@ def execution_plans(
     reference_snapshots: Sequence[MarketAnalysisSnapshot] = (),
     chart_content: Sequence[Mapping[str, Any]] = (),
     geometry_readouts: Sequence[Mapping[str, Any]] = (),
+    recognized_structures: Sequence[Mapping[str, object]] = (),
+    output_language: str = "zh-CN",
 ) -> ExecutionPlans:
     """生成 8 个候选（区间/趋势/突破回抽/失败反转 × 多空），默认仍选区间。
 
@@ -63,6 +65,7 @@ def execution_plans(
             snapshot=snapshot,
             windows=technical_facts.multi_window_structure,
             references=reference_snapshots,
+            recognized_structures=recognized_structures,
             atr=atr,
         )
         if snapshot is not None
@@ -75,6 +78,7 @@ def execution_plans(
             technical_assessment=technical_assessment,
             sentiment_assessment=sentiment_assessment,
             current_price=current_price,
+            output_language=output_language,
         ),
         "long_range",
         "range_reversion",
@@ -86,6 +90,7 @@ def execution_plans(
             technical_assessment=technical_assessment,
             sentiment_assessment=sentiment_assessment,
             current_price=current_price,
+            output_language=output_language,
         ),
         "short_range",
         "range_reversion",
@@ -98,6 +103,7 @@ def execution_plans(
         ladder=ladder,
         atr=atr,
         current_price=current_price,
+        output_language=output_language,
     )
     short_trend = build_trend_plan(
         direction="short",
@@ -107,6 +113,7 @@ def execution_plans(
         ladder=ladder,
         atr=atr,
         current_price=current_price,
+        output_language=output_language,
     )
     long_breakout = build_breakout_retest_plan(
         direction="long",
@@ -117,6 +124,7 @@ def execution_plans(
         atr=atr,
         snapshot=snapshot,
         current_price=current_price,
+        output_language=output_language,
     )
     short_breakout = build_breakout_retest_plan(
         direction="short",
@@ -127,6 +135,7 @@ def execution_plans(
         atr=atr,
         snapshot=snapshot,
         current_price=current_price,
+        output_language=output_language,
     )
     long_failure = build_failure_reversal_plan(
         direction="long",
@@ -137,6 +146,7 @@ def execution_plans(
         ladder=ladder,
         snapshot=snapshot,
         current_price=current_price,
+        output_language=output_language,
     )
     short_failure = build_failure_reversal_plan(
         direction="short",
@@ -147,6 +157,7 @@ def execution_plans(
         ladder=ladder,
         snapshot=snapshot,
         current_price=current_price,
+        output_language=output_language,
     )
     canvas_candidates = build_canvas_plans(
         technical_facts=technical_facts,
@@ -157,6 +168,7 @@ def execution_plans(
         ladder=ladder,
         atr=atr,
         current_price=current_price,
+        output_language=output_language,
     )
     candidates = [
         long_range,
@@ -185,7 +197,9 @@ def execution_plans(
     )
     if selected_plan is not None:
         for reason in plan_structure_penalty_for(
-            plan=selected_plan, technical_facts=technical_facts
+            plan=selected_plan,
+            technical_facts=technical_facts,
+            output_language=output_language,
         ).reasons:
             if reason not in technical_assessment.contradictions:
                 technical_assessment.contradictions.append(reason)

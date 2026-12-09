@@ -25,7 +25,7 @@ const targets = [
   join(repoRoot, "apps", "web", ".runtime"),
   join(repoRoot, "apps", "gateway", ".runtime"),
   join(repoRoot, ".runtime", "logs"),
-  join(repoRoot, ".runtime", "dist"),
+  join(repoRoot, "release"),
   join(repoRoot, ".runtime", "local-state", "gateway.log"),
   join(repoRoot, ".runtime", "local-state", "gateway-stdout.log"),
   join(repoRoot, ".runtime", "tmp"),

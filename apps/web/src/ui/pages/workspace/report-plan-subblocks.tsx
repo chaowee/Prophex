@@ -14,6 +14,7 @@ import {
   formatPlanTargetSource,
   formatPlanTriggerState,
 } from "./report-quality-labels";
+import { formatRrTag } from "./report-structure-labels";
 
 function isOutsideZone(candidate: ReportExecutionPlan): boolean {
   if (!candidate.current_price || !candidate.entry_zone) return false;
@@ -71,7 +72,9 @@ export function PlanTargetLadderTable({
               <td className="report-plan-block__price">{formatReportNumber(target.price)}</td>
               <td className="report-plan-block__target-source">{sourceMeta}</td>
               {showRrColumn ? (
-                <td className={rr ? "report-plan-block__target-rr--active" : undefined}>{rr ? `RR ${rr}` : "--"}</td>
+                <td className={rr ? "report-plan-block__target-rr--active" : undefined}>
+                  {rr ? formatRrTag(rr, language) : "--"}
+                </td>
               ) : null}
             </tr>
           );
@@ -99,7 +102,7 @@ export function CandidateMenuDetails({ plans, language }: { plans: ReportExecuti
           const statusLabel =
             triggerLabel ??
             (candidate.status === "actionable" && isOutsideZone(candidate)
-              ? `${t("待回踩观察")}（${gradeLabel}）`
+              ? t("{status}（{reason}）", { status: t("待回踩观察"), reason: gradeLabel })
               : gradeLabel);
           const stop = planStopLevel(candidate);
           const detailParts = [

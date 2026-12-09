@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 
+import type { OutputLanguage } from "@/generated/gateway-contracts";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { formatSignalIndicator, formatSignalStrength } from "@/ui/lib/presentation";
 
@@ -9,12 +10,8 @@ import { ReportOutcomeSection, type OutcomeLoadState } from "./ReportOutcomeSect
 import { SelectedPlanBlock } from "./report-plan-block";
 import { ReportPositionSection } from "./report-position-section";
 import { ReportPriceLadder } from "./ReportPriceLadder";
-import type {
-  PriceLadderItemResponse,
-  ReportExecutionPlans,
-  ReportPositionResult,
-  ReportRecordResponse,
-} from "./report-client";
+import type { PriceLadderItemResponse, ReportPositionResult } from "@/generated/gateway-response-contracts";
+import type { ReportExecutionPlans, ReportRecordResponse } from "./report-client";
 import { formatReportNumber, formatReportRange } from "./report-numbers";
 import { formatIssueLocation } from "./report-quality-labels";
 import {
@@ -161,15 +158,24 @@ function ReadingsBlock({
   );
 }
 
+function qualitySummaryKey(total: number, warning: number): string | undefined {
+  if (total === 1 && warning === 1) return "report.quality_issues_summary.one_one";
+  if (total === 1) return "report.quality_issues_summary.one_other";
+  if (warning === 1) return "report.quality_issues_summary.other_one";
+  return undefined;
+}
+
 /** 质量分段展示总分、审计条数，并将严重/警告级审计项直接在右栏亮出；完整列表与三个维度仍在底部明细。 */
 function QualityBlock({
   quality,
   counts,
   issues,
+  contentLanguage,
 }: {
   quality: ReportRecordResponse["quality_score"] | undefined;
   counts: { total: number; warning: number };
   issues: ReportRecordResponse["quality_issues"];
+  contentLanguage?: OutputLanguage;
 }) {
   const t = useT();
   const language = useUiLanguage();
@@ -185,10 +191,14 @@ function QualityBlock({
       ) : null}
       {counts.total > 0 ? (
         <p className="report-page__note">
-          {t("审计问题 {total} 条 · 警告 {warning} 条（明细里逐条看）", {
-            total: counts.total,
-            warning: counts.warning,
-          })}
+          {t(
+            "审计问题 {total} 条 · 警告 {warning} 条（明细里逐条看）",
+            {
+              total: counts.total,
+              warning: counts.warning,
+            },
+            qualitySummaryKey(counts.total, counts.warning),
+          )}
         </p>
       ) : null}
       {prominentIssues.length > 0 ? (
@@ -211,7 +221,9 @@ function QualityBlock({
                     <span className="report-rail__quality-severity">{severityLabel}</span>
                     {location ? <span className="report-rail__quality-location">{location}</span> : null}
                   </div>
-                  <span className="report-rail__quality-detail">{issue.detail}</span>
+                  <span className="report-rail__quality-detail" lang={contentLanguage}>
+                    {issue.detail}
+                  </span>
                 </li>
               );
             })}
@@ -242,6 +254,7 @@ export function ReportDataRail({
   symbol,
   reportId,
   timeframe,
+  contentLanguage,
   showExecutionPlan = true,
 }: {
   plans?: ReportExecutionPlans | null | undefined;
@@ -259,6 +272,7 @@ export function ReportDataRail({
   symbol?: string;
   reportId?: string;
   timeframe?: string | null;
+  contentLanguage?: OutputLanguage;
   showExecutionPlan?: boolean;
 }) {
   const t = useT();
@@ -315,7 +329,7 @@ export function ReportDataRail({
   if (quality || counts.total > 0) {
     blocks.push({
       title: t("质量与边界"),
-      node: <QualityBlock counts={counts} issues={issues} quality={quality} />,
+      node: <QualityBlock contentLanguage={contentLanguage} counts={counts} issues={issues} quality={quality} />,
     });
   }
   if (blocks.length === 0) return null;

@@ -153,8 +153,8 @@ def test_the_section_is_always_present_and_says_when_the_chart_is_empty() -> Non
     prompt = _render([], "zh-CN")
 
     assert _ZH_HEADING in prompt
-    assert '"chart_content": []' in prompt
-    assert '"geometry_readouts": []' in prompt
+    assert '"chart_content":[]' in prompt
+    assert '"geometry_readouts":[]' in prompt
     assert "chart_content 为空表示图上没有资产" in prompt
     assert "空数组表示没有可读几何，不表示图上没有这个资产" in prompt
     assert "manual_objects" not in prompt
@@ -178,7 +178,7 @@ def test_geometry_readouts_render_in_the_same_section() -> None:
 
     assert _ZH_HEADING in prompt
     assert "line_orphan" in prompt
-    assert '"geometry_readouts": [' in prompt
+    assert '"geometry_readouts":[' in prompt
     assert "空数组表示没有可读几何" in prompt
     assert "谐波只给实测比例" in prompt
     assert "vertical_line、text、marker、arrow 没有几何读数" in prompt
@@ -213,9 +213,9 @@ def test_a_hand_drawn_fib_s_readout_shares_the_section(tmp_path: Path) -> None:
         fibonacci_readouts=fibonacci_readouts_for(content, basis_price="11000"),
     )
 
-    assert '"fibonacci_readouts": [' in prompt
-    assert '"price": "11000"' in prompt
-    assert '"direction": "at"' in prompt
+    assert '"fibonacci_readouts":[' in prompt
+    assert '"price":"11000"' in prompt
+    assert '"direction":"at"' in prompt
     assert layer.asset_id in prompt
     assert "它是对那一段的算术解释，不是用户写下的判断" in prompt
     assert "带 unavailable_reason 的条目表示资产在图上但读不出" in prompt

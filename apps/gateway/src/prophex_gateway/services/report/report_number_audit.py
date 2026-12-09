@@ -24,11 +24,17 @@ from typing import Any, Literal
 from prophex_gateway.localization import normalize_output_language
 
 _NUMBER = re.compile(
-    r"(?<![A-Za-z0-9_.])(?:(?<!-)-(?!-)|(?<!\+)\+(?!\+))?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+)?(?![A-Za-z0-9_.])"
+    r"(?<![A-Za-z0-9_.])(?:(?<!-)-(?!-)|(?<!\+)\+(?!\+))?"
+    r"\d+(?:,\d{3})*(?:\.\d+)?(?:[eE][-+]?\d+)?"
+    r"(?=(?:USDT|USDC|USD|BTC|ETH|bps|bp|[KMBkmbxXrR])(?![A-Za-z0-9_])|(?![A-Za-z0-9_]))"
+    r"(?!\.\d)"
 )
-"""一个数字 token：只避开紧贴它的 ASCII 字母/数字/点号，并支持科学计数法。
+"""一个数字 token：只避开紧贴它的 ASCII 字母/数字与小数延续点，允许英文句末句号并支持科学计数法。
 
 不用 `\\w`：中文报告里"价格100.00"的前一个字符是汉字，`\\w` 会把整个价格挡掉。
+千分位组按 `(?:,\\d{3})*` 匹配，避免 `"64,500."` 回溯成 `"64"` 或吞掉行尾逗号。
+尾部使用 `(?!\\.\\d)` 而非禁用裸 `.`，使英文句末 `"999999."` / `"120.00."` 正常入账，
+同时仍阻止拆分 `"12.34"` 或版本号 `"v1.2.3"`。
 前导正负号只认单独的 `+` 或 `-`：未闭合的 `--64500` 或 `++64500` 按正数读取，区间 `64000-65000`
 两侧各自读为正数，独立负数 `-64500` 正常保留负号。
 `1h` / `RSI(14)` 按预期处理：前者尾部贴字母不取，后者括号内的 14 取。
@@ -75,8 +81,11 @@ def _is_price_like(raw: str, value: Decimal, unit: str | None = None) -> bool:
     return abs(value) >= 100 or len(digits) >= 4
 
 
-_INLINE_EMPHASIS = re.compile(r"(\+\+|--|!!)(?!\s*\1)([^\n]+?)\1")
-_UNIT_PREFIX_RE = re.compile(r"^\s*(%|bps\b|bp\b)", re.IGNORECASE)
+_INLINE_EMPHASIS = re.compile(r"(\+\+|--|!!)(?!\s)(?!\1)([^\n]*?\S|\S)\1")
+_UNIT_PREFIX_RE = re.compile(
+    r"^(?:\s*(%|percent\b|bps\b|bp\b|basis points?\b)|([KMB])(?![A-Za-z0-9_])|([xXrR])(?![A-Za-z0-9_]))",
+    re.IGNORECASE,
+)
 
 
 def _numbers_with_unit(text: str) -> list[tuple[str, Decimal, str | None]]:
@@ -92,10 +101,22 @@ def _numbers_with_unit(text: str) -> list[tuple[str, Decimal, str | None]]:
         value = _decimal(raw)
         if value is None:
             continue
-        tail = normalized[match.end() : match.end() + 8]
+        tail = normalized[match.end() : match.end() + 18]
         unit_match = _UNIT_PREFIX_RE.match(tail)
-        raw_unit = unit_match.group(1).lower() if unit_match else None
-        unit: str | None = "%" if raw_unit == "%" else "bps" if raw_unit in {"bps", "bp"} else None
+        raw_unit = (
+            (unit_match.group(1) or unit_match.group(2) or unit_match.group(3)).lower()
+            if unit_match
+            else None
+        )
+        unit: str | None = (
+            "%"
+            if raw_unit in {"%", "percent"}
+            else "bps"
+            if raw_unit is not None and raw_unit.startswith(("bp", "basis point"))
+            else raw_unit
+            if raw_unit in {"k", "m", "b", "x", "r"}
+            else None
+        )
         found.append((raw, value, unit))
     return found
 
@@ -137,9 +158,19 @@ class _AllowedLedger:
         self._items = tuple(dict.fromkeys(allowed))
         self._scaled_pct = tuple(item * Decimal(100) for item in self._items if abs(item) <= 10)
         self._scaled_bps = tuple(item * Decimal(10000) for item in self._items if abs(item) <= 1)
+        self._scaled_k = tuple(item / Decimal(1000) for item in self._items if abs(item) >= 100)
+        self._scaled_m = tuple(
+            item / Decimal(1_000_000) for item in self._items if abs(item) >= 100_000
+        )
+        self._scaled_b = tuple(
+            item / Decimal(1_000_000_000) for item in self._items if abs(item) >= 100_000_000
+        )
         self._exact = frozenset(self._items)
         self._exact_pct = frozenset(self._scaled_pct)
         self._exact_bps = frozenset(self._scaled_bps)
+        self._exact_k = frozenset(self._scaled_k)
+        self._exact_m = frozenset(self._scaled_m)
+        self._exact_b = frozenset(self._scaled_b)
         self._by_places: dict[tuple[str, int], frozenset[Decimal]] = {}
 
     def _matches_pool(self, mode: str, pool: tuple[Decimal, ...], raw: str, value: Decimal) -> bool:
@@ -167,6 +198,15 @@ class _AllowedLedger:
                 return True
         elif unit == "bps":
             if value in self._exact_bps or self._matches_pool("bps", self._scaled_bps, raw, value):
+                return True
+        elif unit == "k":
+            if value in self._exact_k or self._matches_pool("k", self._scaled_k, raw, value):
+                return True
+        elif unit == "m":
+            if value in self._exact_m or self._matches_pool("m", self._scaled_m, raw, value):
+                return True
+        elif unit == "b":
+            if value in self._exact_b or self._matches_pool("b", self._scaled_b, raw, value):
                 return True
         return False
 

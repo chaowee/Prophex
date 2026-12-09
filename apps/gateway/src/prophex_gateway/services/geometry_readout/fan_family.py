@@ -61,7 +61,7 @@ def _gann_fan(
     flags = ReaderFlags(time_span_collapsed=collapsed)
     if origin.time is None or scale.time is None:
         return {}, "unreadable_anchor", flags
-    if bars.times[-1] < origin.time or scale.time < origin.time:
+    if origin.time >= bars.as_of_close_time or scale.time < origin.time:
         return (
             {
                 "domain": "fan",
@@ -107,7 +107,7 @@ def _fibonacci_fan(
     flags = ReaderFlags(time_span_collapsed=collapsed)
     if origin.time is None or trend.time is None:
         return {}, "unreadable_anchor", flags
-    if bars.times[-1] < origin.time or trend.time < origin.time:
+    if origin.time >= bars.as_of_close_time or trend.time < origin.time:
         return (
             {
                 "domain": "fan",
@@ -151,14 +151,20 @@ def _fan_slope(
     scale: Anchor,
     bars: Bars,
 ) -> tuple[Decimal | None, bool, str | None]:
-    if origin.index == scale.index:
-        slope = slope_per_bar_from_times(origin, scale, bars.interval_ms)
+    price_scale = bars.price_scale
+    if price_scale == "log" and (origin.price <= 0 or scale.price <= 0):
+        return None, False, "non_positive_log_anchor"
+    if origin.index == scale.index and origin.exact_index == scale.exact_index:
+        slope = slope_per_bar_from_times(origin, scale, bars.interval_ms, scale=price_scale)
         if slope is None:
             return None, False, "zero_time_span"
         if not bars.is_contiguous:
             return None, False, "non_contiguous_snapshot"
         return slope, True, None
-    return slope_between(origin, scale), False, None
+    slope = slope_between(origin, scale, scale=price_scale)
+    if slope is None:
+        return None, False, "zero_time_span"
+    return slope, False, None
 
 
 def _fan_price_at_as_of(
@@ -169,8 +175,10 @@ def _fan_price_at_as_of(
     collapsed: bool,
 ) -> Decimal:
     if collapsed:
-        return line_at_time(origin, slope, bars.times[-1], bars.interval_ms, quantum)
-    return line_at(origin, slope, bars.last_index, quantum)
+        return line_at_time(
+            origin, slope, bars.times[-1], bars.interval_ms, quantum, scale=bars.price_scale
+        )
+    return line_at(origin, slope, bars.last_index, quantum, scale=bars.price_scale)
 
 
 def _gann_line(

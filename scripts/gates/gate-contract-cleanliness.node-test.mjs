@@ -109,8 +109,11 @@ function sourceFiles() {
 const PENDING_MARKERS = new RegExp(`\\b(?:${["TO" + "DO", "FIX" + "ME", "H" + "ACK", "X" + "XX"].join("|")})\\b`);
 const DEBUG_RESIDUE = /\bdebugger\b|\bbreakpoint\(/;
 const EMPTY_EXCEPT_MULTILINE = /except[^\n:]*:\s*(?:#[^\n]*)?(?:\r?\n[ \t]*)?pass\b/g;
+const EMPTY_JS_CATCH = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g;
 const BROAD_SUPPRESS = /suppress\(\s*(?:Exception|BaseException)\s*\)/;
 const SILENT_CATCH = /\.catch\(\s*\(\s*\)\s*=>\s*(?:undefined|null|\{\s*\})\s*\)/;
+const TS_AS_ANY = /\bas\s+any\b/;
+const TS_NOCHECK = /@ts-nocheck\b/;
 
 test("no pending-work markers, debugger residue, empty except, or silent catch in shipped code", () => {
   const offenders = [];
@@ -119,12 +122,14 @@ test("no pending-work markers, debugger residue, empty except, or silent catch i
     const content = fs.readFileSync(file, "utf8");
     const lines = content.split(/\r?\n/);
     const isTestOrMock = /\.test\.|node-test\.|\/testing\//.test(relative);
+    const isTsSource = /\.(?:ts|tsx)$/.test(relative);
     lines.forEach((line, index) => {
       if (
         PENDING_MARKERS.test(line) ||
         DEBUG_RESIDUE.test(line) ||
         BROAD_SUPPRESS.test(line) ||
-        (!isTestOrMock && /\.(?:ts|tsx|mjs)$/.test(relative) && SILENT_CATCH.test(line))
+        (!isTestOrMock && /\.(?:ts|tsx|mjs)$/.test(relative) && SILENT_CATCH.test(line)) ||
+        (!isTestOrMock && isTsSource && (TS_AS_ANY.test(line) || TS_NOCHECK.test(line)))
       ) {
         offenders.push(`${relative}:${index + 1}: ${line.trim()}`);
       }
@@ -135,11 +140,17 @@ test("no pending-work markers, debugger residue, empty except, or silent catch i
         offenders.push(`${relative}:${lineNumber}: ${match[0].replace(/\s+/g, " ")}`);
       }
     }
+    if (!isTestOrMock && /\.(?:ts|tsx|mjs)$/.test(relative)) {
+      for (const match of content.matchAll(EMPTY_JS_CATCH)) {
+        const lineNumber = content.slice(0, match.index).split(/\r?\n/).length;
+        offenders.push(`${relative}:${lineNumber}: ${match[0].replace(/\s+/g, " ")}`);
+      }
+    }
   }
   assert.deepEqual(
     offenders,
     [],
-    "待办标记、debugger/breakpoint、空 except pass、泛化 suppress(Exception) 与静默 .catch 不允许进入产品。",
+    "待办标记、debugger/breakpoint、空 except/catch、泛化 suppress(Exception)、静默 .catch、as any 与 @ts-nocheck 不允许进入产品。",
   );
 });
 
@@ -148,6 +159,7 @@ const ESCAPE_BUDGETS = [
   { name: "type-ignore", pattern: /# type: ignore|@ts-ignore|@ts-expect-error/g, budget: 0 },
   { name: "eslint-disable", pattern: /eslint-disable/g, budget: 2 },
   { name: "noqa", pattern: /# noqa/g, budget: 0 },
+  { name: "pragma-no-cover", pattern: /# pragma: no cover/g, budget: 0 },
 ];
 
 test("escape hatches only shrink", () => {

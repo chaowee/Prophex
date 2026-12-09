@@ -69,6 +69,7 @@ LeverageRegime = Literal[
 CrowdingState = Literal["crowded_longs", "crowded_shorts", "balanced", "unknown"]
 # 按波动率分位调阈值时的档位（`_crowding_thresholds` 的第三项）。
 CrowdingVolatilityRegime = Literal["low", "normal", "high"]
+PercentileBasis = Literal["rolling_percentile", "fixed_threshold_fallback"]
 PositioningState = Literal[
     "public_long",
     "public_short",
@@ -145,12 +146,39 @@ class MarketSnapshotCandle(BaseModel):
     taker_buy_quote_volume: str | None = None
 
 
+FormingBarStructureBreach = Literal["above_resistance", "below_support", "none"]
+FormingBarShockDirection = Literal["bullish", "bearish", "none"]
+
+
+class FormingBarContext(BaseModel):
+    """当前主周期未收盘形成中 K 线的只读盘中上下文（与已收盘主轨严格隔离）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    open_time: datetime
+    open: str
+    high: str
+    low: str
+    live_price: str
+    volume: str
+    elapsed_pct: float | None = None
+    intrabar_change_pct: str
+    deviation_from_last_close_atr: str | None = None
+    intrabar_range_atr: str | None = None
+    breached_structure_edge: FormingBarStructureBreach = "none"
+    shock_alert: bool = False
+    shock_direction: FormingBarShockDirection = "none"
+    shock_summary: str | None = None
+
+
 class MarketAnalysisSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     symbol: str
     timeframe: str
     candles: list[MarketSnapshotCandle]
+    #: 主周期当前未收盘的形成中尾根（只读旁轨，绝不混入 `candles` 参与指标/结构计算）。
+    forming_bar_candle: MarketSnapshotCandle | None = None
     #: 按下分析那一刻冻结的实时价（最新成交价）。取不到时是 None——不拿末根收盘价补位；
     #: 现价观察（方案现价复核、距现价读数）全部以它为基准，K 线计算保持已收盘基准。
     live_price: str | None = None
@@ -267,6 +295,9 @@ class DerivativeMarketContext(BaseModel):
     crowding_volatility_regime: CrowdingVolatilityRegime | None = None
     #: 确定性拥挤状态；报告装配时用它替换 LLM 的 `sentiment_states.crowding_state`。
     crowding_state: CrowdingState | None = None
+    #: 拥挤与波动阈值判定口径（样本 ≥30 根走滚动自分位，短历史新币回退固定阈值）与样本量。
+    crowding_basis: PercentileBasis | None = None
+    crowding_sample_size: int | None = None
     sentiment_data_completeness: float | None = None
     sentiment_collection_status: SentimentCollectionStatus = "complete"
     sentiment_missing_sources: list[str] = Field(default_factory=list)

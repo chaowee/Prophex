@@ -22,10 +22,13 @@ from .primitives import (
     Bars,
     Reader,
     ReaderFlags,
+    coord_of,
+    coord_to_price,
     distance_and_side_from_basis,
     index_of,
     line_at,
     line_at_time,
+    price_coord,
     quantize,
     quantum_for,
     require_indexed,
@@ -152,8 +155,8 @@ def _ray_readout(
     flags = ReaderFlags(time_span_collapsed=collapsed)
     if origin.time is None or direction.time is None:
         return {}, "unreadable_anchor", flags
-    # as_of 在原点之前，或方向点在原点左边：射线在 as_of 的域外，不能拿无限直线的值冒充。
-    if bars.times[-1] < origin.time or direction.time < origin.time:
+    # as_of 收盘边界在原点之前，或方向点在原点左边：射线在 as_of 的域外，不能拿无限直线的值冒充。
+    if origin.time >= bars.as_of_close_time or direction.time < origin.time:
         values.update(line_price=None, distance_pct=None, side=None)
         return values, "outside_ray_domain", flags
     line_price = _price_at_as_of(origin, slope, bars, quantum, collapsed)
@@ -189,11 +192,11 @@ def _trend_readout(
         return {}, "unreadable_anchor", flags
     low_time = min(start.time, end.time)
     high_time = max(start.time, end.time)
-    # 线段域由两端时间决定：as_of 在起点前、终点后都不给当前线价；只有中间才给。
-    if bars.times[-1] < low_time:
+    # 线段域由两端时间决定：起点在末根收盘之后未开始、终点在末根开盘之前已结束；落在末根 K 线区间内视为有效。
+    if low_time >= bars.as_of_close_time:
         values.update(line_price=None, distance_pct=None, side=None)
         return values, "segment_not_started", flags
-    if bars.times[-1] > high_time:
+    if high_time < bars.times[-1]:
         values.update(line_price=None, distance_pct=None, side=None)
         return values, "segment_ended", flags
     line_price = _price_at_as_of(start, slope, bars, quantum, collapsed)
@@ -222,20 +225,34 @@ def _channel_readout(
     flags = ReaderFlags(time_span_collapsed=collapsed)
     if start.time is None or boundary.time is None:
         return {}, "unreadable_anchor", flags
+    scale = bars.price_scale
+    start_coord = price_coord(start.price, scale)
+    boundary_coord = price_coord(boundary.price, scale)
+    if start_coord is None or boundary_coord is None:
+        return {}, "non_positive_log_anchor", flags
     if collapsed:
-        baseline_at_boundary = line_at_time(start, slope, boundary.time, bars.interval_ms, quantum)
+        baseline_at_boundary = line_at_time(
+            start, slope, boundary.time, bars.interval_ms, quantum, scale=scale
+        )
+        baseline_coord_at_boundary = price_coord(baseline_at_boundary, scale)
+        assert baseline_coord_at_boundary is not None
+        base_at_as_of = _price_at_as_of(start, slope, bars, quantum, collapsed)
+        base_coord_at_as_of = price_coord(base_at_as_of, scale)
+        assert base_coord_at_as_of is not None
     else:
-        baseline_at_boundary = start.price + slope * (index_of(boundary) - index_of(start))
-    width = boundary.price - baseline_at_boundary
-    if width == 0:
+        baseline_coord_at_boundary = start_coord + slope * (coord_of(boundary) - coord_of(start))
+        base_coord_at_as_of = start_coord + slope * (Decimal(bars.last_index) - coord_of(start))
+        base_at_as_of = quantize(coord_to_price(base_coord_at_as_of, scale), quantum)
+    offset_coord = boundary_coord - baseline_coord_at_boundary
+    if offset_coord == 0:
         return (
             {"domain": "channel", "slope_per_bar": slope_text(slope)},
             "zero_channel_width",
             flags,
         )
-    # 通道线横贯整幅；as_of 处两条线的值由基线与垂直偏移算出。
-    base_at_as_of = _price_at_as_of(start, slope, bars, quantum, collapsed)
-    parallel_at_as_of = base_at_as_of + width
+    # 通道线横贯整幅；在线性/对数坐标空间中保持恒定垂直偏移。
+    parallel_at_as_of = quantize(coord_to_price(base_coord_at_as_of + offset_coord, scale), quantum)
+    width = abs(parallel_at_as_of - base_at_as_of)
     low, high = sorted((base_at_as_of, parallel_at_as_of))
     position = (
         None
@@ -251,7 +268,7 @@ def _channel_readout(
             "domain": "channel",
             "base_line_price": plain_decimal_str(quantize(base_at_as_of, quantum)),
             "parallel_line_price": plain_decimal_str(quantize(parallel_at_as_of, quantum)),
-            "width": plain_decimal_str(abs(quantize(width, quantum))),
+            "width": plain_decimal_str(quantize(width, quantum)),
             "slope_per_bar": slope_text(slope),
             "position": position,
         },
@@ -265,19 +282,21 @@ def _slope_for_pair(
     second: Anchor,
     bars: Bars,
 ) -> tuple[Decimal | None, bool, str | None]:
-    """同一根分析 bar 用时间空间；不同 bar 用 bar index。
-
-    时间完全相同的同一根 bar 才是真正无定义（`zero_time_span`）；时间不同只是
-    分析周期太粗，不是没有斜率；快照断档时不能按墙钟跨缺口外推。
-    """
-    if first.index == second.index:
-        slope = slope_per_bar_from_times(first, second, bars.interval_ms)
+    """同一根分析 bar 用时间空间；不同 bar 用 bar index。"""
+    scale = bars.price_scale
+    if scale == "log" and (first.price <= 0 or second.price <= 0):
+        return None, False, "non_positive_log_anchor"
+    if first.index == second.index and first.exact_index == second.exact_index:
+        slope = slope_per_bar_from_times(first, second, bars.interval_ms, scale=scale)
         if slope is None:
             return None, False, "zero_time_span"
         if not bars.is_contiguous:
             return None, False, "non_contiguous_snapshot"
         return slope, True, None
-    return slope_between(first, second), False, None
+    slope = slope_between(first, second, scale=scale)
+    if slope is None:
+        return None, False, "zero_time_span"
+    return slope, False, None
 
 
 def _price_at_as_of(
@@ -288,8 +307,10 @@ def _price_at_as_of(
     collapsed: bool,
 ) -> Decimal:
     if collapsed:
-        return line_at_time(anchor, slope, bars.times[-1], bars.interval_ms, quantum)
-    return line_at(anchor, slope, bars.last_index, quantum)
+        return line_at_time(
+            anchor, slope, bars.times[-1], bars.interval_ms, quantum, scale=bars.price_scale
+        )
+    return line_at(anchor, slope, bars.last_index, quantum, scale=bars.price_scale)
 
 
 READERS: Final[dict[str, Reader]] = {

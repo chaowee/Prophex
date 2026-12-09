@@ -82,4 +82,17 @@ describe("报告正文内联强调解析", () => {
     );
     expect(stripEmphasis("++偏多确认++ 且 !!警惕回撤!!")).toBe("偏多确认 且 警惕回撤");
   });
+
+  it("leaves English prose double-hyphen dashes untouched while still parsing tight bearish markers", () => {
+    expect(parseEmphasis("Price -- neither bull nor bear -- holds above 64,500.")).toEqual([
+      { text: "Price -- neither bull nor bear -- holds above 64,500.", kind: "plain" },
+    ]);
+    expect(parseEmphasis("Watch --97123.50-- and ---2.5%-- closely.")).toEqual([
+      { text: "Watch ", kind: "plain" },
+      { text: "97123.50", kind: "bear" },
+      { text: " and ", kind: "plain" },
+      { text: "-2.5%", kind: "bear" },
+      { text: " closely.", kind: "plain" },
+    ]);
+  });
 });

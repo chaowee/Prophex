@@ -1,4 +1,5 @@
-import { INDICATOR_PRESETS, type IndicatorMode, type IndicatorPresetId } from "@/generated/gateway-contracts";
+import type { IndicatorMode, IndicatorPresetId } from "@/generated/gateway-contracts";
+import { INDICATOR_PRESETS } from "@/generated/gateway-indicator-contracts";
 import { writeUiPreference } from "@/ui/lib/ui-preferences";
 import { readUiPreferenceRaw, useUiPreference } from "@/ui/lib/ui-preferences-store";
 

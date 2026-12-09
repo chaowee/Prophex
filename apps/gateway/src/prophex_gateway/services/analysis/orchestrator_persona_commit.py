@@ -161,6 +161,8 @@ def persist_and_record_persona_success(
             winner=validation.pop.winner,
             selected_plan=validation.pop.selected_plan,
             reasoning=validation.pop.reasoning,
+            bull_fatal_flaw=validation.pop.bull_fatal_flaw,
+            bear_fatal_flaw=validation.pop.bear_fatal_flaw,
             generated_at=validation.pop.generated_at,
             round=round_index,
             is_rebuttal=is_rebuttal,

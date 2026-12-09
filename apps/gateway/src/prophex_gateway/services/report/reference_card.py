@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Final
 
+from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.prompting import (
     HistoricalReferenceCard,
     ReferenceCardDataQuality,
@@ -30,13 +31,16 @@ from prophex_gateway.models.report_outcome import ReportPlanOutcome
 from prophex_gateway.models.reports import AnalysisReport, ExecutionPlan, PlanMap
 
 MAX_THESIS_CHARS: Final = 600
+MAX_THESIS_CHARS_EN: Final = 1200
 MAX_QUALITY_ISSUES: Final = 8
 MAX_ISSUE_DETAIL_CHARS: Final = 240
+MAX_ISSUE_DETAIL_CHARS_EN: Final = 480
 MAX_MISSING_SOURCES: Final = 8
 MAX_DEGRADED_STAGES: Final = 8
 MAX_PLAN_NOTES: Final = 6
 MAX_PLAN_TARGETS: Final = 3
 MAX_WATCH_ONLY_REASON_CHARS: Final = 240
+MAX_WATCH_ONLY_REASON_CHARS_EN: Final = 480
 
 _SEVERITY_RANK: Final[dict[str, int]] = {"error": 0, "warning": 1, "info": 2}
 _ROLE_RANK: Final[dict[str, int]] = {"tp1": 0, "tp2": 1, "runner": 2}
@@ -49,18 +53,21 @@ def build_reference_card(
 ) -> HistoricalReferenceCard:
     """把 B 自己的字段压成一张有界卡片；不读 B.reference / B.digest。"""
     truncated = ReferenceCardTruncation()
+    language = normalize_output_language(report.output_language)
+    is_english = language == "en-US"
     plan, plan_map = selected_plan_for_report(report)
-    selected_plan = _plan_card(plan, plan_map, truncated)
+    selected_plan = _plan_card(plan, plan_map, truncated, is_english=is_english)
     plan_card = _plan_map_card(plan_map, truncated)
     resting_raw, resting_map_raw = (
         resting_plan_for_report(report) if selected_plan is None else (None, None)
     )
-    resting_plan = _plan_card(resting_raw, resting_map_raw, truncated)
+    resting_plan = _plan_card(resting_raw, resting_map_raw, truncated, is_english=is_english)
     resting_map = _plan_map_card(resting_map_raw, truncated)
     ruling_state = report.execution_plans.ruling_state if report.execution_plans else None
     return HistoricalReferenceCard(
         report_id=report.report_id,
         symbol=report.symbol,
+        output_language=language,
         generated_at=report.updated_at,
         status=report.status,
         content_scope=report.content_scope,
@@ -69,7 +76,7 @@ def build_reference_card(
         degraded_stages=_cap_strings(
             report.degraded_stages, MAX_DEGRADED_STAGES, truncated, "degraded_stages"
         ),
-        summary=_summary_card(report, truncated),
+        summary=_summary_card(report, truncated, is_english=is_english),
         structured_levels=_levels_card(report),
         ruling_state=ruling_state,
         selected_plan=selected_plan,
@@ -77,7 +84,7 @@ def build_reference_card(
         resting_plan=resting_plan,
         resting_plan_map=resting_map,
         prior_plan_outcome=_outcome_card(plan_outcome),
-        quality=_quality_card(report, truncated),
+        quality=_quality_card(report, truncated, is_english=is_english),
         truncated=truncated,
     )
 
@@ -130,6 +137,8 @@ def resting_plan_for_report(report: AnalysisReport) -> tuple[ExecutionPlan | Non
     if plans is None:
         return None, None
     resting_map = plans.resting_plan_map
+    if plans.resting_plan is not None:
+        return plans.resting_plan, resting_map
     resting_id = plans.resting_plan_id or (resting_map.plan_id if resting_map else None)
     if not resting_id:
         return None, None
@@ -153,11 +162,14 @@ def _find_plan_by_direction(plans: list[ExecutionPlan], direction: str) -> Execu
 def _summary_card(
     report: AnalysisReport,
     truncated: ReferenceCardTruncation,
+    *,
+    is_english: bool = False,
 ) -> ReferenceCardSummary | None:
     summary = report.summary
     if summary is None:
         return None
-    thesis, cut = _truncate(summary.thesis, MAX_THESIS_CHARS)
+    limit = MAX_THESIS_CHARS_EN if is_english else MAX_THESIS_CHARS
+    thesis, cut = _truncate(summary.thesis, limit, word_boundary=is_english)
     truncated.thesis = cut
     return ReferenceCardSummary(
         direction=summary.direction,
@@ -190,12 +202,15 @@ def _plan_card(
     plan: ExecutionPlan | None,
     plan_map: PlanMap | None,
     truncated: ReferenceCardTruncation,
+    *,
+    is_english: bool = False,
 ) -> ReferenceCardPlan | None:
     if plan is None:
         return None
     watch_only_reason = plan.watch_only_reason
     if watch_only_reason is not None:
-        watch_only_reason, cut = _truncate(watch_only_reason, MAX_WATCH_ONLY_REASON_CHARS)
+        limit = MAX_WATCH_ONLY_REASON_CHARS_EN if is_english else MAX_WATCH_ONLY_REASON_CHARS
+        watch_only_reason, cut = _truncate(watch_only_reason, limit, word_boundary=is_english)
         truncated.watch_only_reason = cut
     # 有 plan_map 时目标住 map；这里只保留旧报告的平铺目标梯。
     targets = (
@@ -256,6 +271,8 @@ def _plan_map_card(
 def _quality_card(
     report: AnalysisReport,
     truncated: ReferenceCardTruncation,
+    *,
+    is_english: bool = False,
 ) -> ReferenceCardQuality | None:
     score = report.quality_score
     issues = sorted(
@@ -266,8 +283,9 @@ def _quality_card(
     truncated.quality_issues = max(len(issues) - len(kept), 0)
     card_issues: list[ReferenceCardIssue] = []
     detail_cut = False
+    detail_limit = MAX_ISSUE_DETAIL_CHARS_EN if is_english else MAX_ISSUE_DETAIL_CHARS
     for _index, issue in kept:
-        detail, cut = _truncate(issue.detail, MAX_ISSUE_DETAIL_CHARS)
+        detail, cut = _truncate(issue.detail, detail_limit, word_boundary=is_english)
         detail_cut = detail_cut or cut
         card_issues.append(
             ReferenceCardIssue(
@@ -309,7 +327,12 @@ def _cap_strings(
     return kept
 
 
-def _truncate(value: str, limit: int) -> tuple[str, bool]:
+def _truncate(value: str, limit: int, *, word_boundary: bool = False) -> tuple[str, bool]:
     if len(value) <= limit:
         return value, False
-    return value[:limit].rstrip() + "…", True
+    window = value[:limit]
+    if word_boundary and not value[limit].isspace():
+        space_idx = window.rfind(" ")
+        if space_idx >= limit // 2:
+            window = window[:space_idx]
+    return window.rstrip(" ,;:.，、；：") + "…", True

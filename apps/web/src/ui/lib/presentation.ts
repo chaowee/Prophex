@@ -330,6 +330,7 @@ const SIGNAL_INDICATOR_LABELS: Record<string, string> = {
   cci: "CCI",
   structure_state: "结构状态",
   range_position: "区间位置",
+  intrabar_regime_shock: "盘中异动警示",
   cvd: "CVD",
   obv: "OBV",
   volume_confirmation: "量能确认",

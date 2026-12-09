@@ -17,7 +17,7 @@ const wheelhouseDir = path.join(repoRoot, "vendor", "wheels", "windows-x64");
 const wheelhouseManifestPath = path.join(wheelhouseDir, "manifest.json");
 const managedPython = path.join(repoRoot, ".runtime", "python", "windows-x64", "venv", "Scripts", "python.exe");
 const defaultExePath = path.join(repoRoot, "apps", "desktop", "src-tauri", "target", "release", "Prophex.exe");
-const outputDir = path.join(repoRoot, ".runtime", "dist");
+const outputDir = path.join(repoRoot, "release");
 
 const SKIP_PYTHON_TOP_DIRS = new Set(["include", "libs", "Scripts"]);
 const SKIP_STDLIB_DIRS = new Set(["test", "idlelib", "turtledemo"]);
@@ -249,93 +249,99 @@ async function main() {
   }
 
   const bundleName = `Prophex-${version}-windows-x64-portable`;
-  const stagingParent = path.join(outputDir, "staging");
+  const stagingParent = opts.runtimeOnlySmoke
+    ? fs.mkdtempSync(path.join(os.tmpdir(), "prophex-portable-stage-"))
+    : path.join(outputDir, "staging");
   const bundleRoot = path.join(stagingParent, bundleName);
-  fs.rmSync(stagingParent, { recursive: true, force: true });
+  if (!opts.runtimeOnlySmoke) {
+    fs.rmSync(stagingParent, { recursive: true, force: true });
+  }
   fs.mkdirSync(bundleRoot, { recursive: true });
 
   const appPythonDir = path.join(bundleRoot, "app", "python");
   const appWebDir = path.join(bundleRoot, "app", "web");
   const sitePackagesDir = path.join(appPythonDir, "Lib", "site-packages");
 
-  console.log("[portable-pack] 正在复制独立 CPython 运行时…");
-  copyTreeFiltered(vendorPythonTools, appPythonDir, (entry, _rel, fullPath) => {
-    if (entry.name === "__pycache__" || entry.name.endsWith(".pyc") || entry.name.endsWith(".pyo")) {
-      return true;
+  try {
+    console.log("[portable-pack] 正在复制独立 CPython 运行时…");
+    copyTreeFiltered(vendorPythonTools, appPythonDir, (entry, _rel, fullPath) => {
+      if (entry.name === "__pycache__" || entry.name.endsWith(".pyc") || entry.name.endsWith(".pyo")) {
+        return true;
+      }
+      const relFromTools = path.relative(vendorPythonTools, fullPath).replaceAll("\\", "/");
+      const segments = relFromTools.split("/");
+      if (segments.length === 1 && entry.isDirectory() && SKIP_PYTHON_TOP_DIRS.has(entry.name)) {
+        return true;
+      }
+      if (segments.length === 2 && segments[0] === "Lib" && entry.isDirectory() && SKIP_STDLIB_DIRS.has(entry.name)) {
+        return true;
+      }
+      return false;
+    });
+
+    console.log("[portable-pack] 正在安装纯运行期 Python 依赖与 prophex-gateway…");
+    fs.mkdirSync(sitePackagesDir, { recursive: true });
+    runSync(managedPython, [
+      "-m",
+      "pip",
+      "install",
+      "--no-index",
+      "--find-links",
+      wheelhouseDir,
+      "--only-binary=:all:",
+      "--no-compile",
+      "--target",
+      sitePackagesDir,
+      ...wheelhouseManifest.runtimeDependencies,
+    ]);
+    runSync(managedPython, [
+      "-m",
+      "pip",
+      "install",
+      "--no-index",
+      "--find-links",
+      wheelhouseDir,
+      "--no-build-isolation",
+      "--no-deps",
+      "--no-compile",
+      "--target",
+      sitePackagesDir,
+      gatewayRoot,
+    ]);
+    removePycacheAndBin(sitePackagesDir);
+
+    console.log("[portable-pack] 正在复制预构建前端产物与许可文件…");
+    copyTreeFiltered(webDistDir, appWebDir, (entry) => entry.name === ".prophex-build.json");
+    fs.copyFileSync(path.join(repoRoot, "LICENSE"), path.join(bundleRoot, "LICENSE"));
+    fs.copyFileSync(path.join(repoRoot, "THIRD_PARTY_NOTICES.md"), path.join(bundleRoot, "THIRD_PARTY_NOTICES.md"));
+    copyTreeFiltered(path.join(repoRoot, "notices"), path.join(bundleRoot, "notices"), () => false);
+
+    await smokeTestPortableRuntime(bundleRoot);
+
+    if (opts.runtimeOnlySmoke) {
+      console.log("[portable-pack] 仅运行时冒烟模式完成。");
+      return;
     }
-    const relFromTools = path.relative(vendorPythonTools, fullPath).replaceAll("\\", "/");
-    const segments = relFromTools.split("/");
-    if (segments.length === 1 && entry.isDirectory() && SKIP_PYTHON_TOP_DIRS.has(entry.name)) {
-      return true;
-    }
-    if (segments.length === 2 && segments[0] === "Lib" && entry.isDirectory() && SKIP_STDLIB_DIRS.has(entry.name)) {
-      return true;
-    }
-    return false;
-  });
 
-  console.log("[portable-pack] 正在安装纯运行期 Python 依赖与 prophex-gateway…");
-  fs.mkdirSync(sitePackagesDir, { recursive: true });
-  runSync(managedPython, [
-    "-m",
-    "pip",
-    "install",
-    "--no-index",
-    "--find-links",
-    wheelhouseDir,
-    "--only-binary=:all:",
-    "--no-compile",
-    "--target",
-    sitePackagesDir,
-    ...wheelhouseManifest.runtimeDependencies,
-  ]);
-  runSync(managedPython, [
-    "-m",
-    "pip",
-    "install",
-    "--no-index",
-    "--find-links",
-    wheelhouseDir,
-    "--no-build-isolation",
-    "--no-deps",
-    "--no-compile",
-    "--target",
-    sitePackagesDir,
-    gatewayRoot,
-  ]);
-  removePycacheAndBin(sitePackagesDir);
+    fs.copyFileSync(opts.exe, path.join(bundleRoot, "Prophex.exe"));
 
-  console.log("[portable-pack] 正在复制预构建前端产物与许可文件…");
-  copyTreeFiltered(webDistDir, appWebDir, (entry) => entry.name === ".prophex-build.json");
-  fs.copyFileSync(path.join(repoRoot, "LICENSE"), path.join(bundleRoot, "LICENSE"));
-  fs.copyFileSync(path.join(repoRoot, "THIRD_PARTY_NOTICES.md"), path.join(bundleRoot, "THIRD_PARTY_NOTICES.md"));
-  copyTreeFiltered(path.join(repoRoot, "notices"), path.join(bundleRoot, "notices"), () => false);
+    const zipName = `${bundleName}.zip`;
+    const zipPath = path.join(outputDir, zipName);
+    const checksumPath = path.join(outputDir, "SHA256SUMS.txt");
+    fs.rmSync(zipPath, { force: true });
 
-  await smokeTestPortableRuntime(bundleRoot);
+    console.log(`[portable-pack] 正在压缩生成 ${zipName}…`);
+    runSync(tarBinary(), ["-a", "-cf", zipPath, bundleName], { cwd: stagingParent });
 
-  if (opts.runtimeOnlySmoke) {
+    const sizeMb = (fs.statSync(zipPath).size / 1024 / 1024).toFixed(1);
+    const hash = sha256File(zipPath);
+    fs.writeFileSync(checksumPath, `${hash}  ${zipName}\n`, "utf8");
+
+    console.log(`[portable-pack] 完成：${path.relative(repoRoot, zipPath)}（${sizeMb} MB）`);
+    console.log(`[portable-pack] SHA256：${hash}`);
+  } finally {
     fs.rmSync(stagingParent, { recursive: true, force: true });
-    console.log("[portable-pack] 仅运行时冒烟模式完成。");
-    return;
   }
-
-  fs.copyFileSync(opts.exe, path.join(bundleRoot, "Prophex.exe"));
-
-  const zipName = `${bundleName}.zip`;
-  const zipPath = path.join(outputDir, zipName);
-  const checksumPath = path.join(outputDir, "SHA256SUMS.txt");
-  fs.rmSync(zipPath, { force: true });
-
-  console.log(`[portable-pack] 正在压缩生成 ${zipName}…`);
-  runSync(tarBinary(), ["-a", "-cf", zipPath, bundleName], { cwd: stagingParent });
-
-  const sizeMb = (fs.statSync(zipPath).size / 1024 / 1024).toFixed(1);
-  const hash = sha256File(zipPath);
-  fs.writeFileSync(checksumPath, `${hash}  ${zipName}\n`, "utf8");
-  fs.rmSync(stagingParent, { recursive: true, force: true });
-
-  console.log(`[portable-pack] 完成：${path.relative(repoRoot, zipPath)}（${sizeMb} MB）`);
-  console.log(`[portable-pack] SHA256：${hash}`);
 }
 
 main().catch((error) => fail(error instanceof Error ? error.message : String(error)));

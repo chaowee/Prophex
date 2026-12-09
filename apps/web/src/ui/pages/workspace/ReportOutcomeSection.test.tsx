@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
 import * as alertsClient from "@/ui/lib/alerts-client";
 import { UiLanguageProvider } from "@/ui/lib/i18n/ui-language";
 
@@ -8,8 +9,8 @@ import { ReportOutcomeSection } from "./ReportOutcomeSection";
 import { SelectedPlanBlock } from "./report-plan-block";
 
 afterEach(() => {
-  alertsClient.resetPriceAlertsStoreForTests();
   cleanup();
+  alertsClient.resetPriceAlertsStoreForTests();
   vi.restoreAllMocks();
 });
 
@@ -69,7 +70,7 @@ describe("ReportOutcomeSection & SelectedPlanBlock alerts", () => {
 
   it("可执行方案支持一键设防入场区与失效位本机触价提醒", async () => {
     const createSpy = vi.spyOn(alertsClient, "createPriceAlert").mockImplementation(async (payload) => {
-      const created: alertsClient.PriceAlertItem = {
+      const created: PriceAlertItem = {
         alert_id: `alt_${payload.target_role}`,
         symbol: payload.symbol,
         timeframe: payload.timeframe ?? "1h",
@@ -124,6 +125,8 @@ describe("ReportOutcomeSection & SelectedPlanBlock alerts", () => {
 
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("已设防入场与失效提醒")).toBeTruthy();
+      expect((btn as HTMLButtonElement).disabled).toBe(true);
     });
     expect(createSpy).toHaveBeenNthCalledWith(
       1,
@@ -185,5 +188,102 @@ describe("ReportOutcomeSection & SelectedPlanBlock alerts", () => {
     expect(screen.getByTestId("report-outcome-card").getAttribute("data-outcome-status")).toBe("data_gap");
     expect(screen.getByText("本地 K 线断档")).toBeTruthy();
     expect(screen.getByText(/存在时间断档/)).toBeTruthy();
+  });
+
+  it("并行展示分批止盈估算参考（blended_realized_r）且保留主口径达成赔率", () => {
+    render(
+      <UiLanguageProvider initialLanguage="zh-CN">
+        <ReportOutcomeSection
+          state={{
+            kind: "ready",
+            outcome: {
+              report_id: "rpt_blend",
+              symbol: "BTCUSDT",
+              timeframe: "1h",
+              status: "tp1_hit",
+              invalidation_before_entry: false,
+              tp1_reached: true,
+              bars_evaluated: 4,
+              realized_r: "1.00",
+              blended_realized_r: "0.00",
+              blended_split_weights: [50, 50],
+              note_code: "stopped_after_tp1",
+            },
+          }}
+        />
+      </UiLanguageProvider>,
+    );
+    expect(screen.getByText("+1.00R")).toBeTruthy();
+    expect(screen.getByTestId("report-outcome-blended-r").textContent).toContain("0.00R");
+    expect(screen.getByTestId("report-outcome-blended-r").textContent).toContain("50/50");
+  });
+
+  it("右侧观察预案设防后诚实显示观察区提醒文案而非入场提醒文案", () => {
+    alertsClient.setPriceAlertsInStore([
+      {
+        alert_id: "alt_rest_entry",
+        symbol: "BTCUSDT",
+        timeframe: "1h",
+        source_kind: "report_plan",
+        report_id: "rpt_rest_1",
+        target_role: "entry",
+        label: "右侧观察区",
+        trigger_mode: "touch",
+        condition: "enter_zone",
+        price_low: "61000",
+        price_high: "61500",
+        status: "armed",
+        acknowledged: false,
+        created_at: "2026-08-10T00:00:00Z",
+        updated_at: "2026-08-10T00:00:00Z",
+      },
+      {
+        alert_id: "alt_rest_stop",
+        symbol: "BTCUSDT",
+        timeframe: "1h",
+        source_kind: "report_plan",
+        report_id: "rpt_rest_1",
+        target_role: "invalidation",
+        label: "方案失效位",
+        trigger_mode: "touch",
+        condition: "cross_down",
+        price_low: "59500",
+        price_high: "59500",
+        status: "armed",
+        acknowledged: false,
+        created_at: "2026-08-10T00:00:00Z",
+        updated_at: "2026-08-10T00:00:00Z",
+      },
+    ]);
+    render(
+      <UiLanguageProvider initialLanguage="zh-CN">
+        <SelectedPlanBlock
+          levels={null}
+          plans={{
+            selected_direction: "neutral",
+            selected_plan: null,
+            ruling_state: "resting_watch",
+            resting_plan: {
+              plan_id: "rest_1",
+              direction: "long",
+              setup: "range_reversion",
+              entry_zone: "61000 - 61500",
+              entry_price_hint: "61250",
+              invalidation_level: "59500",
+              stop_loss: "59500",
+              targets: ["65000"],
+              rr: "2.1",
+              grade: "B",
+              status: "watch_only",
+            },
+          }}
+          reportId="rpt_rest_1"
+          symbol="BTCUSDT"
+          timeframe="1h"
+        />
+      </UiLanguageProvider>,
+    );
+    expect(screen.getByText("已设防观察区与失效提醒")).toBeTruthy();
+    expect(screen.queryByText("已设防入场与失效提醒")).toBeNull();
   });
 });

@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Protocol
 
 from prophex_gateway.json_types import JSONObject
+from prophex_gateway.models.alerts import PriceAlertResponse, PriceAlertStatus
 from prophex_gateway.models.chart_objects import ChartAssetResponse
 from prophex_gateway.models.chat import (
     ChatCompactionSse,
@@ -23,7 +24,7 @@ from prophex_gateway.models.chat import (
 from prophex_gateway.models.recognition import RecognitionScale, RecognitionScanResponse
 from prophex_gateway.models.report_inputs import ReportInputsResponse
 from prophex_gateway.models.report_outcome import ReportPlanOutcome
-from prophex_gateway.models.reports import AnalysisReport, ReportListItem
+from prophex_gateway.models.reports import AnalysisReport, PositionResult, ReportListItem
 from prophex_gateway.models.technical import (
     IndicatorMode,
     IndicatorSpec,
@@ -274,6 +275,39 @@ class ChatObjectiveFactsReader(Protocol):
     def read_many(
         self, symbol: str, timeframes: Sequence[str]
     ) -> tuple[list[ObjectiveFacts], list[str]]: ...
+
+
+class ChatAlertReader(Protocol):
+    """本机触价提醒的只读面。"""
+
+    def list_alerts(
+        self, *, symbol: str | None = None, status: PriceAlertStatus | None = None
+    ) -> list[PriceAlertResponse]: ...
+
+
+class ChatWatchlistReader(Protocol):
+    """自选交易对列表的纯本地只读面（不发上游请求）。"""
+
+    def list_symbols(self) -> list[str]: ...
+
+
+class ChatPositionEstimator(Protocol):
+    """确定性仓位测算接口（与报告/执行票据同源 `Decimal` 算法）。"""
+
+    def estimate(
+        self,
+        *,
+        symbol: str,
+        price: str,
+        direction: str,
+        account_capital: str | None,
+        risk_per_trade: str | None,
+        entry_price_hint: str | None,
+        stop_loss_hint: str | None,
+        target_price_hint: str | None = None,
+        min_rr: str = ...,
+        output_language: str = "zh-CN",
+    ) -> PositionResult | None: ...
 
 
 class ChatWebClient(Protocol):

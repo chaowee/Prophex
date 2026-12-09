@@ -20,6 +20,7 @@ from prophex_gateway.services.analysis.orchestrator_personas import AnalysisPers
 from prophex_gateway.services.analysis.orchestrator_types import (
     ExecutionRunContext,
     PersonaStageRequest,
+    is_task_service_shutting_down,
 )
 from prophex_gateway.services.analysis.plan_selection import (
     selected_plan_waits_for_trigger,
@@ -86,6 +87,10 @@ class AnalysisWorkflowStages:
         request: TaskCreateRequest,
         run: ExecutionRunContext,
     ) -> bool:
+        if is_task_service_shutting_down(task_service):
+            if run.timer is not None:
+                run.timer.cancel()
+            return True
         cancel_fn = getattr(task_service, "should_cancel", None)
         if callable(cancel_fn) and bool(cancel_fn(task_id)):
             if run.timer is not None:
@@ -108,6 +113,9 @@ class AnalysisWorkflowStages:
         )
 
     def _abort_stage(self, req: PersonaStageRequest) -> bool:
+        if is_task_service_shutting_down(req.task_service):
+            req.run.timer.cancel()
+            return True
         if req.task_service.should_cancel(req.task_id):
             req.run.timer.cancel()
             self._finalizer.finalize_cancelled(
@@ -147,7 +155,11 @@ class AnalysisWorkflowStages:
         )
 
         def stop_gather() -> bool:
-            return task_service.should_cancel(task_id) or timeout_event.is_set()
+            return (
+                task_service.should_cancel(task_id)
+                or is_task_service_shutting_down(task_service)
+                or timeout_event.is_set()
+            )
 
         snapshot = self._market_service.build_snapshot(
             request.symbol,
@@ -259,8 +271,10 @@ class AnalysisWorkflowStages:
 
         def should_stop() -> bool:
             return (
-                bool(cancel_fn(task_id)) if callable(cancel_fn) else False
-            ) or run.timeout_event.is_set()
+                (bool(cancel_fn(task_id)) if callable(cancel_fn) else False)
+                or is_task_service_shutting_down(task_service)
+                or run.timeout_event.is_set()
+            )
 
         reference_snapshots: list[MarketAnalysisSnapshot] = []
         for timeframe in request.reference_timeframes:
@@ -348,13 +362,18 @@ class AnalysisWorkflowStages:
             self._recognition_service,
             snapshot=snapshot,
             request=request,
+            reference_snapshots=reference_snapshots,
         )
         fibonacci_readouts = fibonacci_readouts_for(
             chart_content,
             basis_price=snapshot.live_price,
+            price_scale=request.price_scale,
         )
         geometry_readouts = geometry_readouts_for(
-            chart_content, snapshot=snapshot, current_price=snapshot.live_price
+            chart_content,
+            snapshot=snapshot,
+            current_price=snapshot.live_price,
+            price_scale=request.price_scale,
         )
         deterministic_analysis = self._deterministic_analysis_service.compute(
             snapshot=snapshot,
@@ -367,6 +386,8 @@ class AnalysisWorkflowStages:
             objective_timeframe=request.objective_timeframe,
             chart_content=chart_content,
             geometry_readouts=geometry_readouts,
+            recognized_structures=recognized_structures,
+            output_language=request.output_language,
         )
         market_regime_summary = self._deterministic_analysis_service.build_market_regime_summary(
             deterministic_analysis
@@ -445,7 +466,11 @@ class AnalysisWorkflowStages:
             completed_stages = self._personas.run_persona_wave(stage_req, wave)
 
             remaining_delay = per_step_delay
-            while remaining_delay > 0 and not req.task_service.should_cancel(req.task_id):
+            while (
+                remaining_delay > 0
+                and not req.task_service.should_cancel(req.task_id)
+                and not is_task_service_shutting_down(req.task_service)
+            ):
                 step_sleep = min(0.02, remaining_delay)
                 sleep(step_sleep)
                 remaining_delay -= step_sleep
@@ -523,13 +548,14 @@ class AnalysisWorkflowStages:
         if "position" in req.run.degraded_stages:
             req.run.degraded_stages.remove("position")
         req.run.stage_degradations.pop("position", None)
+        fallback_price = req.context.snapshot.live_price or req.context.snapshot.candles[-1].close
         req.context.final_position_result = self._position_service.estimate(
             symbol=req.request.symbol,
-            price=req.context.snapshot.candles[-1].close,
+            price=fallback_price,
             direction=position_direction,
             account_capital=account_capital,
             risk_per_trade=risk_per_trade,
-            entry_price_hint=levels.entry_hint or req.context.snapshot.candles[-1].close,
+            entry_price_hint=levels.entry_hint or fallback_price,
             stop_loss_hint=levels.invalidation_level,
             target_price_hint=levels.target_level,
             output_language=req.request.output_language,
@@ -614,6 +640,7 @@ class AnalysisWorkflowStages:
             return
 
         completed_stages = req.completed_stages
+        active_stage = "evaluator"
         try:
             evaluator_req = replace(req, completed_stages=completed_stages)
             completed_stages = self._personas.run_persona_stage(
@@ -640,15 +667,23 @@ class AnalysisWorkflowStages:
             retry_attempted = False
             if retry_persona is not None and retry_stage_id is not None:
                 retry_attempted = True
+                active_stage = retry_stage_id
                 retry_req = replace(req, completed_stages=completed_stages)
+
+                def _mark_stage(stage_name: str) -> None:
+                    nonlocal active_stage
+                    active_stage = stage_name
+
                 completed_stages, evaluator_result, cancelled = (
                     self._personas.execute_evaluator_retry(
                         retry_req,
                         retry_persona=retry_persona,
                         retry_stage_id=retry_stage_id,
                         fatal_defects=fatal_defects,
+                        on_stage_change=_mark_stage,
                     )
                 )
+                active_stage = "evaluator"
                 if cancelled:
                     return
                 if retry_persona == "FinalReporter":
@@ -694,6 +729,6 @@ class AnalysisWorkflowStages:
             self._personas.save_partial_report_on_failure(
                 failure_req,
                 exc=exc,
-                failed_stage="evaluator",
+                failed_stage=active_stage,
             )
             raise

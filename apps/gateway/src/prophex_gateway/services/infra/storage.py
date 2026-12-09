@@ -11,6 +11,19 @@ from threading import Lock, RLock, local
 from prophex_gateway._utils import utc_now_iso
 from prophex_gateway.models.system import MigrationState
 from prophex_gateway.services.infra.log_service import LogService
+from prophex_gateway.services.infra.storage_chat import (
+    append_chat_event_in_conn,
+    count_chat_sessions_in_conn,
+    delete_chat_session_in_conn,
+    get_chat_event_in_conn,
+    get_chat_session_in_conn,
+    list_chat_event_types_in_conn,
+    list_chat_events_in_conn,
+    list_chat_sessions_in_conn,
+    max_chat_event_format_version_in_conn,
+    max_chat_event_seq_in_conn,
+    upsert_chat_session_in_conn,
+)
 from prophex_gateway.services.infra.storage_reports import (
     delete_report_in_transaction,
     get_report_with_neighbors_in_conn,
@@ -29,6 +42,19 @@ from prophex_gateway.services.infra.storage_schema import (
     rotate_pre_migration_backup,
     run_migrations,
     verify_integrity,
+)
+from prophex_gateway.services.infra.storage_tasks import (
+    append_runtime_task_event_in_conn,
+    delete_runtime_task_in_conn,
+    delete_watchlist_symbol_in_conn,
+    list_runtime_task_events_in_conn,
+    list_runtime_tasks_in_conn,
+    list_watchlist_rows_in_conn,
+    max_runtime_task_event_seq_in_conn,
+    reorder_watchlist_symbols_in_conn,
+    seed_watchlist_defaults_in_conn,
+    upsert_runtime_task_in_conn,
+    upsert_watchlist_symbol_in_conn,
 )
 
 __all__ = ["SQLiteStorage"]
@@ -335,24 +361,19 @@ class SQLiteStorage:
         queue_order: int,
     ) -> None:
         with self.write_connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO runtime_tasks(task_id, request_json, task_json, session_json, queue_order, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(task_id) DO UPDATE SET
-                    request_json=excluded.request_json, task_json=excluded.task_json,
-                    session_json=excluded.session_json, queue_order=excluded.queue_order,
-                    updated_at=excluded.updated_at
-                """,
-                (task_id, request_json, task_json, session_json, queue_order, utc_now_iso()),
+            upsert_runtime_task_in_conn(
+                conn,
+                task_id=task_id,
+                request_json=request_json,
+                task_json=task_json,
+                session_json=session_json,
+                queue_order=queue_order,
             )
             conn.commit()
 
     def list_runtime_tasks(self) -> list[sqlite3.Row]:
         with self.read_connection() as conn:
-            return conn.execute(
-                "SELECT * FROM runtime_tasks ORDER BY queue_order ASC, updated_at ASC"
-            ).fetchall()
+            return list_runtime_tasks_in_conn(conn)
 
     def list_recent_runtime_tasks(self, *, limit: int) -> list[sqlite3.Row]:
         with self.read_connection() as conn:
@@ -372,32 +393,20 @@ class SQLiteStorage:
         self, task_id: str, seq: int, payload_json: str, created_at: str
     ) -> None:
         with self.write_connection() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO runtime_task_events(task_id, seq, payload_json, created_at) VALUES (?, ?, ?, ?)",
-                (task_id, seq, payload_json, created_at),
-            )
+            append_runtime_task_event_in_conn(conn, task_id, seq, payload_json, created_at)
             conn.commit()
 
     def list_runtime_task_events(self, task_id: str, after_seq: int = 0) -> list[str]:
         with self.read_connection() as conn:
-            rows = conn.execute(
-                "SELECT payload_json FROM runtime_task_events WHERE task_id = ? AND seq > ? ORDER BY seq ASC",
-                (task_id, after_seq),
-            ).fetchall()
-            return [str(row["payload_json"]) for row in rows]
+            return list_runtime_task_events_in_conn(conn, task_id, after_seq)
 
     def max_runtime_task_event_seq(self, task_id: str) -> int:
         with self.read_connection() as conn:
-            row = conn.execute(
-                "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM runtime_task_events WHERE task_id = ?",
-                (task_id,),
-            ).fetchone()
-            return int(row["max_seq"])
+            return max_runtime_task_event_seq_in_conn(conn, task_id)
 
     def delete_runtime_task(self, task_id: str) -> None:
         with self.write_connection() as conn:
-            conn.execute("DELETE FROM runtime_task_events WHERE task_id = ?", (task_id,))
-            conn.execute("DELETE FROM runtime_tasks WHERE task_id = ?", (task_id,))
+            delete_runtime_task_in_conn(conn, task_id)
             conn.commit()
 
     def delete_report_and_history(self, report_id: str, *, strict: bool = False) -> bool:
@@ -418,13 +427,7 @@ class SQLiteStorage:
 
     def list_watchlist_rows(self) -> list[sqlite3.Row]:
         with self.read_connection() as conn:
-            return conn.execute(
-                """
-                SELECT symbol, sort_order, created_at, updated_at
-                FROM watchlist_symbols
-                ORDER BY sort_order ASC, created_at ASC, symbol ASC
-                """
-            ).fetchall()
+            return list_watchlist_rows_in_conn(conn)
 
     def seed_watchlist_defaults(
         self,
@@ -433,74 +436,25 @@ class SQLiteStorage:
         marker_key: str,
         marker_payload: str,
     ) -> None:
-        """首次运行播种默认自选，并把 marker 与行放在同一事务里。
-
-        空列表是用户可选的稳定状态，不能靠"表为空"推断首次运行；marker 才是那次
-        一次性播种的账。已有行时只补 marker，不追加默认值。
-        """
-        now = utc_now_iso()
         with self.write_connection() as conn:
-            count = int(conn.execute("SELECT COUNT(*) FROM watchlist_symbols").fetchone()[0])
-            if count == 0:
-                conn.executemany(
-                    """
-                    INSERT OR IGNORE INTO watchlist_symbols
-                      (symbol, sort_order, created_at, updated_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    [(symbol, index, now, now) for index, symbol in enumerate(symbols, start=1)],
-                )
-            conn.execute(
-                """
-                INSERT INTO settings (settings_key, payload_json, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(settings_key) DO UPDATE SET
-                  payload_json = excluded.payload_json,
-                  updated_at = excluded.updated_at
-                """,
-                (marker_key, marker_payload, now),
+            seeded = seed_watchlist_defaults_in_conn(
+                conn,
+                symbols,
+                marker_key=marker_key,
+                marker_payload=marker_payload,
             )
             conn.commit()
         if self._log_service:
             self._log_service.info(
                 "gateway.storage",
-                f"Watchlist defaults initialized seeded={count == 0} marker={marker_key}",
+                f"Watchlist defaults initialized seeded={seeded} marker={marker_key}",
             )
 
     def upsert_watchlist_symbol(self, symbol: str, *, max_entries: int | None = None) -> bool:
-        now = utc_now_iso()
         with self.write_connection() as conn:
-            row = conn.execute(
-                "SELECT symbol FROM watchlist_symbols WHERE symbol = ?",
-                (symbol,),
-            ).fetchone()
-            if row is None:
-                if max_entries is not None:
-                    count = int(
-                        conn.execute("SELECT COUNT(*) FROM watchlist_symbols").fetchone()[0]
-                    )
-                    if count >= max_entries:
-                        return False
-                max_sort_order_row = conn.execute(
-                    "SELECT MAX(sort_order) AS max_sort_order FROM watchlist_symbols"
-                ).fetchone()
-                next_sort_order = int(max_sort_order_row["max_sort_order"] or 0) + 1
-                conn.execute(
-                    """
-                    INSERT INTO watchlist_symbols (symbol, sort_order, created_at, updated_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (symbol, next_sort_order, now, now),
-                )
-            else:
-                conn.execute(
-                    """
-                    UPDATE watchlist_symbols
-                    SET updated_at = ?
-                    WHERE symbol = ?
-                    """,
-                    (now, symbol),
-                )
+            persisted = upsert_watchlist_symbol_in_conn(conn, symbol, max_entries=max_entries)
+            if not persisted:
+                return False
             conn.commit()
         if self._log_service:
             self._log_service.info("gateway.storage", f"Watchlist symbol persisted symbol={symbol}")
@@ -508,35 +462,15 @@ class SQLiteStorage:
 
     def delete_watchlist_symbol(self, symbol: str) -> None:
         with self.write_connection() as conn:
-            conn.execute("DELETE FROM watchlist_symbols WHERE symbol = ?", (symbol,))
+            delete_watchlist_symbol_in_conn(conn, symbol)
             conn.commit()
         if self._log_service:
             self._log_service.info("gateway.storage", f"Watchlist symbol deleted symbol={symbol}")
 
     def reorder_watchlist_symbols(self, symbols: Sequence[str]) -> bool:
-        """按给定顺序重写 `sort_order`；顺序与当前列表不是同一组交易对时返回 False。
-
-        集合校验放在**写锁里**：先读后写若分成两个事务，中间插进来的一次增删会让
-        校验与写入看到两张不同的列表。`sort_order` 还有 UNIQUE 约束，直接逐行写成
-        目标值会在交换两行时中途撞唯一键；先全部写成互不相同的负数、再写成目标值，
-        两步在同一个事务里完成。
-        """
-        now = utc_now_iso()
         with self.write_connection() as conn:
-            current = {
-                str(row["symbol"])
-                for row in conn.execute("SELECT symbol FROM watchlist_symbols").fetchall()
-            }
-            if len(symbols) != len(set(symbols)) or set(symbols) != current:
+            if not reorder_watchlist_symbols_in_conn(conn, symbols):
                 return False
-            conn.executemany(
-                "UPDATE watchlist_symbols SET sort_order = ? WHERE symbol = ?",
-                [(-index, symbol) for index, symbol in enumerate(symbols, start=1)],
-            )
-            conn.executemany(
-                "UPDATE watchlist_symbols SET sort_order = ?, updated_at = ? WHERE symbol = ?",
-                [(index, now, symbol) for index, symbol in enumerate(symbols, start=1)],
-            )
             conn.commit()
         if self._log_service:
             self._log_service.info(
@@ -548,7 +482,7 @@ class SQLiteStorage:
     def database_file(self) -> Path:
         return self._database_file
 
-    # --- Chat 会话与事件---
+    # --- Chat 会话与事件 ---
 
     def upsert_chat_session(
         self,
@@ -560,56 +494,33 @@ class SQLiteStorage:
         created_at: str,
         updated_at: str,
     ) -> None:
-        """整行 upsert：改名/换模型/切联网由调用方读改写后整体写入，存储层不做部分更新。"""
         with self.write_connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO chat_sessions
-                    (session_id, title, model, web_enabled, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(session_id) DO UPDATE SET
-                  title = excluded.title,
-                  model = excluded.model,
-                  web_enabled = excluded.web_enabled,
-                  updated_at = excluded.updated_at
-                """,
-                (session_id, title, model, int(web_enabled), created_at, updated_at),
+            upsert_chat_session_in_conn(
+                conn,
+                session_id=session_id,
+                title=title,
+                model=model,
+                web_enabled=web_enabled,
+                created_at=created_at,
+                updated_at=updated_at,
             )
             conn.commit()
 
     def get_chat_session(self, session_id: str) -> sqlite3.Row | None:
         with self.read_connection() as conn:
-            row: sqlite3.Row | None = conn.execute(
-                """
-                SELECT session_id, title, model, web_enabled, created_at, updated_at
-                FROM chat_sessions WHERE session_id = ?
-                """,
-                (session_id,),
-            ).fetchone()
-            return row
+            return get_chat_session_in_conn(conn, session_id)
 
     def list_chat_sessions(self, *, limit: int, offset: int) -> list[sqlite3.Row]:
         with self.read_connection() as conn:
-            return conn.execute(
-                """
-                SELECT session_id, title, model, web_enabled, created_at, updated_at
-                FROM chat_sessions
-                ORDER BY updated_at DESC, session_id DESC
-                LIMIT ? OFFSET ?
-                """,
-                (limit, offset),
-            ).fetchall()
+            return list_chat_sessions_in_conn(conn, limit=limit, offset=offset)
 
     def count_chat_sessions(self) -> int:
         with self.read_connection() as conn:
-            row = conn.execute("SELECT COUNT(*) AS total FROM chat_sessions").fetchone()
-            return int(row["total"])
+            return count_chat_sessions_in_conn(conn)
 
     def delete_chat_session(self, session_id: str) -> None:
-        """硬删：先删事件再删会话，没有软删除/回收站。"""
         with self.write_connection() as conn:
-            conn.execute("DELETE FROM chat_events WHERE session_id = ?", (session_id,))
-            conn.execute("DELETE FROM chat_sessions WHERE session_id = ?", (session_id,))
+            delete_chat_session_in_conn(conn, session_id)
             conn.commit()
         if self._log_service:
             self._log_service.info(
@@ -628,90 +539,36 @@ class SQLiteStorage:
         format_version: int = 1,
         ignorable: int = 0,
     ) -> None:
-        """追加一条事件。**普通 INSERT**：`(session_id, seq)` 主键冲突当场抛
-        `IntegrityError`——事件日志"只追加、seq 单调"由主键守着，不用 OR REPLACE 把它抹平。
-
-        同一事务里把会话行的 `updated_at` 一起盖掉：会话列表按它排序，"来过事件"就该浮上去，
-        而这两件事分开写就会有中间态。会话行不存在时 UPDATE 影响 0 行、INSERT 被外键挡下。"""
         with self.write_connection() as conn:
-            conn.execute(
-                "UPDATE chat_sessions SET updated_at = ? WHERE session_id = ?",
-                (created_at, session_id),
-            )
-            conn.execute(
-                """
-                INSERT INTO chat_events
-                    (session_id, seq, event_id, type, payload_json, created_at, format_version,
-                     ignorable)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    session_id,
-                    seq,
-                    event_id,
-                    event_type,
-                    payload_json,
-                    created_at,
-                    format_version,
-                    ignorable,
-                ),
+            append_chat_event_in_conn(
+                conn,
+                session_id=session_id,
+                seq=seq,
+                event_id=event_id,
+                event_type=event_type,
+                payload_json=payload_json,
+                created_at=created_at,
+                format_version=format_version,
+                ignorable=ignorable,
             )
             conn.commit()
 
     def list_chat_events(self, session_id: str, after_seq: int = 0) -> list[sqlite3.Row]:
         with self.read_connection() as conn:
-            return conn.execute(
-                """
-                SELECT seq, event_id, type, payload_json, created_at, format_version, ignorable
-                FROM chat_events
-                WHERE session_id = ? AND seq > ?
-                ORDER BY seq ASC
-                """,
-                (session_id, after_seq),
-            ).fetchall()
+            return list_chat_events_in_conn(conn, session_id, after_seq)
 
     def max_chat_event_seq(self, session_id: str) -> int:
         with self.read_connection() as conn:
-            row = conn.execute(
-                "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM chat_events WHERE session_id = ?",
-                (session_id,),
-            ).fetchone()
-            return int(row["max_seq"])
+            return max_chat_event_seq_in_conn(conn, session_id)
 
     def list_chat_event_types(self, session_id: str) -> list[sqlite3.Row]:
-        """只取 `(seq, type, format_version, ignorable)` 的轻量读：启动收口/格式门用。"""
         with self.read_connection() as conn:
-            return conn.execute(
-                """
-                SELECT seq, type, format_version, ignorable
-                FROM chat_events WHERE session_id = ? ORDER BY seq ASC
-                """,
-                (session_id,),
-            ).fetchall()
+            return list_chat_event_types_in_conn(conn, session_id)
 
     def get_chat_event(self, session_id: str, seq: int) -> sqlite3.Row | None:
         with self.read_connection() as conn:
-            row: sqlite3.Row | None = conn.execute(
-                """
-                SELECT seq, event_id, type, payload_json, created_at, format_version
-                FROM chat_events WHERE session_id = ? AND seq = ?
-                """,
-                (session_id, seq),
-            ).fetchone()
-            return row
+            return get_chat_event_in_conn(conn, session_id, seq)
 
     def max_chat_event_format_version(self, session_id: str | None = None) -> int:
         with self.read_connection() as conn:
-            if session_id is None:
-                row = conn.execute(
-                    "SELECT COALESCE(MAX(format_version), 0) AS version FROM chat_events"
-                ).fetchone()
-            else:
-                row = conn.execute(
-                    """
-                    SELECT COALESCE(MAX(format_version), 0) AS version
-                    FROM chat_events WHERE session_id = ?
-                    """,
-                    (session_id,),
-                ).fetchone()
-            return int(row["version"])
+            return max_chat_event_format_version_in_conn(conn, session_id)

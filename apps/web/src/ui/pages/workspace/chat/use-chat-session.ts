@@ -309,6 +309,7 @@ export function useChatSession(options: boolean | UseChatSessionOptions = true):
     streamNotice: messages.streamNotice,
     projectionError: messages.projectionError,
     clearStreamError: messages.clearStreamError,
+    clearStreamNotice: messages.clearStreamNotice,
     retryProjection: messages.retryProjection,
     actionError,
     clearActionError,

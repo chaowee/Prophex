@@ -35,6 +35,7 @@ def with_execution_target(
     technical_assessment: TechnicalAssessmentBlock,
     sentiment_assessment: SentimentAssessmentBlock,
     current_price: float | None = None,
+    output_language: str = "zh-CN",
 ) -> ExecutionPlan:
     """把系统执行目标（TP1）写到方案上，并按它重算 rr/评级。
 
@@ -109,7 +110,12 @@ def with_execution_target(
     if status != "actionable":
         return updated
     updated = apply_structure_penalty(
-        updated, plan_structure_penalty_for(plan=updated, technical_facts=technical_facts)
+        updated,
+        plan_structure_penalty_for(
+            plan=updated,
+            technical_facts=technical_facts,
+            output_language=output_language,
+        ),
     )
     return _with_current_pricing(
         updated,

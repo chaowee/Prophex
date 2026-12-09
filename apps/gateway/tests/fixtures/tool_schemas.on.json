@@ -27,6 +27,14 @@
               "1w"
             ],
             "description": "可选周期过滤；省略时返回该交易对全部周期图层，几何读数默认按 1h 行情计算"
+          },
+          "price_scale": {
+            "type": "string",
+            "enum": [
+              "linear",
+              "log"
+            ],
+            "description": "可选价格坐标刻度（linear/log）；省略时自动跟随用户画布当前坐标设置"
           }
         },
         "required": [
@@ -346,6 +354,100 @@
         "required": [
           "symbol",
           "timeframe"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "list_alerts",
+      "description": "只读查询本机已保存的触价与关键位提醒（不修改任何提醒状态，不联网）。可按交易对或状态（armed / paused / triggered / triggered_offline）过滤；同时附带本地缓存报价 cached_price 与距离目标价百分比 distance_pct（缓存无报价时为 null）。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "可选交易对过滤，如 BTCUSDT"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "armed",
+              "paused",
+              "triggered",
+              "triggered_offline"
+            ],
+            "description": "可选状态过滤"
+          }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_watchlist",
+      "description": "只读读取用户本地自选交易对清单与各标的最近本地缓存行情摘要（价格、24h 涨跌幅、24h 成交量与数据时刻）。纯本地缓存读取，不触发上游网络请求。",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "estimate_position",
+      "description": "调用本机确定性仓位引擎按固定风险模型测算建议仓位、名义价值、单笔最大亏损额与盈亏比（只读测算，不落单不保存）。涉及仓位大小或风险回报计算时必须调用本工具，不要手算。省略 entry_price 时自动使用本地缓存现价。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "交易对，如 BTCUSDT"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "long",
+              "short"
+            ],
+            "description": "方向：long 或 short"
+          },
+          "account_capital": {
+            "type": "number",
+            "description": "账户本金（正数，例如 20000）"
+          },
+          "risk_per_trade": {
+            "type": "number",
+            "description": "单笔风险百分比（0–100，例如 1 表示 1%）"
+          },
+          "stop_loss_price": {
+            "type": "number",
+            "description": "止损价（正数）"
+          },
+          "entry_price": {
+            "type": "number",
+            "description": "可选入场价；省略时自动取本地缓存现价"
+          },
+          "target_price": {
+            "type": "number",
+            "description": "可选目标止盈价，用于计算盈亏比与最小 RR 门槛校验"
+          },
+          "min_rr": {
+            "type": "number",
+            "description": "可选最低盈亏比门槛（默认跟随系统标准门槛）"
+          }
+        },
+        "required": [
+          "symbol",
+          "direction",
+          "account_capital",
+          "risk_per_trade",
+          "stop_loss_price"
         ]
       }
     }

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { memo, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
@@ -10,6 +10,24 @@ import type { StreamStatus } from "@/ui/streams/market-stream-context";
 import { PRIMARY_TIMEFRAME_OPTIONS, timeframeOptionLabel, type MarketTimeframe } from "./constants";
 import type { MarketFreshnessPopoverContent } from "./market-freshness";
 import { MarketFreshnessPopover } from "./MarketFreshnessPopover";
+import type { LivePriceStore } from "./use-market-symbol-detail";
+
+const EMPTY_LIVE_PRICE_STORE: LivePriceStore = {
+  subscribe: () => () => undefined,
+  getSnapshot: () => null,
+};
+
+const MarketToolbarQuoteValue = memo(function MarketToolbarQuoteValue({
+  livePriceStore,
+  fallbackPrice,
+}: {
+  livePriceStore?: LivePriceStore;
+  fallbackPrice: string | null;
+}) {
+  const store = livePriceStore ?? EMPTY_LIVE_PRICE_STORE;
+  const streamedPrice = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  return <strong>{streamedPrice ?? fallbackPrice ?? "--"}</strong>;
+});
 
 interface WorkspaceMarketToolbarProps {
   symbol: string;
@@ -22,6 +40,7 @@ interface WorkspaceMarketToolbarProps {
   /** 有明确连接/代理成因时提供点击排障浮层。 */
   freshnessPopover?: MarketFreshnessPopoverContent | null;
   price: string | null;
+  livePriceStore?: LivePriceStore;
   timeframe: MarketTimeframe;
   hasNewerBars: boolean;
   isLoading: boolean;
@@ -44,6 +63,7 @@ export function WorkspaceMarketToolbar({
   freshnessAttention = false,
   freshnessPopover = null,
   price,
+  livePriceStore,
   timeframe,
   hasNewerBars,
   isLoading,
@@ -137,7 +157,7 @@ export function WorkspaceMarketToolbar({
         </div>
         <div className="market-toolbar__quote" aria-label={t("当前价格")}>
           <span>{t("现价", undefined, "chart.last_price")}</span>
-          <strong>{price ?? "--"}</strong>
+          <MarketToolbarQuoteValue fallbackPrice={price} livePriceStore={livePriceStore} />
         </div>
         <div className="market-timeframe" aria-label={t("图表周期")}>
           <div className="market-timeframe__row">

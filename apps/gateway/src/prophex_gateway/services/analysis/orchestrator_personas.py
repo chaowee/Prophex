@@ -20,7 +20,10 @@ from prophex_gateway.services.analysis.orchestrator_persona_commit import (
     handle_persona_stage_failure,
     persist_and_record_persona_success,
 )
-from prophex_gateway.services.analysis.orchestrator_types import PersonaStageRequest
+from prophex_gateway.services.analysis.orchestrator_types import (
+    PersonaStageRequest,
+    is_task_service_shutting_down,
+)
 from prophex_gateway.services.analysis.persona_runner_service import (
     PersonaResult,
     PersonaRunnerService,
@@ -151,6 +154,9 @@ class AnalysisPersonaExecutor:
         )
 
     def _abort_if_stopped(self, req: PersonaStageRequest) -> bool:
+        if is_task_service_shutting_down(req.task_service):
+            req.run.timer.cancel()
+            return True
         if req.task_service.should_cancel(req.task_id):
             req.run.timer.cancel()
             self._finalizer.finalize_cancelled(
@@ -184,12 +190,15 @@ class AnalysisPersonaExecutor:
         retry_persona: PersonaType,
         retry_stage_id: str,
         fatal_defects: list[str],
+        on_stage_change: Callable[[str], None] | None = None,
     ) -> tuple[int, PersonaExecutionResult, bool]:
         """重试目标 persona（如 FinalReporter）+ 刷新终稿槽位 + 重跑二轮 Evaluator。"""
         run = req.run
         report_id = run.report_id
         original_completed_stages = req.completed_stages
         is_final_reporter = retry_persona == "FinalReporter"
+        if on_stage_change is not None:
+            on_stage_change(retry_stage_id)
         retry_req = PersonaStageRequest(
             task_service=req.task_service,
             task_id=req.task_id,
@@ -226,6 +235,8 @@ class AnalysisPersonaExecutor:
         )
         fill_final_report_slots(req.context, refreshed)
 
+        if on_stage_change is not None:
+            on_stage_change("evaluator")
         evaluator_req = PersonaStageRequest(
             task_service=req.task_service,
             task_id=req.task_id,
@@ -422,7 +433,11 @@ class AnalysisPersonaExecutor:
         note_prompt_size(self._log_service, stage_id=stage_id, persona=persona, prompt=prompt)
 
         def should_abort() -> bool:
-            return req.task_service.should_cancel(req.task_id) or run.timeout_event.is_set()
+            return (
+                req.task_service.should_cancel(req.task_id)
+                or is_task_service_shutting_down(req.task_service)
+                or run.timeout_event.is_set()
+            )
 
         remaining = max(
             float(self._global_timeout_seconds) - (time.monotonic() - execution_started_at),
@@ -491,6 +506,8 @@ class AnalysisPersonaExecutor:
         persona_result: PersonaResult,
         parse_retried: bool,
     ) -> int:
+        if is_task_service_shutting_down(req.task_service):
+            return req.completed_stages
         current_stage_index = stage_index(req.run.stage_specs, stage_id)
         if not persona_result.success or persona_result.data is None:
             return handle_persona_stage_failure(
@@ -578,6 +595,7 @@ class AnalysisPersonaExecutor:
                 backgrounds=context.backgrounds,
                 recognized_structures=context.recognized_structures,
                 shared_inputs=shared_inputs,
+                post_judge_ruling=context.post_judge_ruling,
                 prior_persona_summaries=filtered_summaries,
                 reference_card=context.reference_card,
                 final_report_summary=context.final_report_summary,

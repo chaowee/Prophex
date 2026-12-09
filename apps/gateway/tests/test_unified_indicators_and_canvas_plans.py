@@ -291,3 +291,5 @@ def test_canvas_assets_produce_ranked_long_and_short_canvas_candidates_and_rejec
     assert by_id["long_canvas"].target_refs[0].source == "canvas_asset"
     assert by_id["short_canvas"].setup == "canvas_level"
     assert by_id["short_canvas"].stop_loss != "140.0000"
+    assert "rr-long" not in (by_id["long_canvas"].rationale or "")
+    assert "做多画布锚定方案" in (by_id["long_canvas"].rationale or "")

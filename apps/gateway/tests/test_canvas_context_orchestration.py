@@ -97,7 +97,7 @@ def _stages_for(
         technical_analysis_service=cast(
             Any,
             SimpleNamespace(
-                compute=lambda _snap, _window=None, *, indicators=None, indicator_mode="preset": (
+                compute=lambda _snap, _window=None, *, indicators=None, indicator_mode="preset", output_language="zh-CN": (
                     _technical_facts()
                 )
             ),

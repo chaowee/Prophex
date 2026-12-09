@@ -38,10 +38,10 @@ pnpm --filter web dev       # 终端 2：5174；/api 与 /health 代理到 VITE_
 
 ## 边界
 
-- 不直接访问数据库和本地文件，只经 `*-client.ts` 访问 Gateway；跨端闭集词表与业务常量引自 `src/generated/gateway-contracts.ts`，核心写请求载荷契约引自 `src/generated/gateway-request-contracts.ts`（均由 `pnpm run contracts:generate` 自动生成并由 `gate:contract` 校验零漂移），行情窗口/缺口等响应形状在 `*-client.ts` 手写镜像并由 `gate:contract` 对账词表。
+- 不直接访问数据库和本地文件，只经 `*-client.ts` 访问 Gateway；跨端闭集词表与业务常量引自 `src/generated/gateway-contracts.ts`，35 项指标目录与流派预设引自 `src/generated/gateway-indicator-contracts.ts`，核心写请求与响应契约分别引自 `src/generated/gateway-request-contracts.ts` 与 `src/generated/gateway-response-contracts.ts`（均由 `pnpm run contracts:generate` 自动生成并由 `gate:contract` 校验零漂移），其余复合响应形状在 `*-client.ts` 声明并由 `gate:contract` 对账字段与词表。
 - 图表缺口按**游程**显示（首根开盘 + 根数 + 理由），`end` 由周期派生：单根只显示一个时刻，多根显示首根→末根；时刻用图表时区。网关声明是"缺在哪、为什么缺"的来源，前端用实际点交叉核对：`declared` = 有声明覆盖，`undeclared` = 有声明但没覆盖这段，`unverified` = 连声明都没有。自动补数只打 `declared` 的 `pending_fill`；行情源不可用时暂停补数，与弹层文案同源。
 - 图表指标（含暂隐与副图高度）、触价提醒静音开关、画布视口与绘制辅助偏好（图层显隐、蜡烛宽度、对数坐标、OHLC 磁吸、连续绘制锁、抽屉最近工具）、右侧留白、聊天页签、工作台交易对/周期统一经 `/api/v1/ui-preferences` 持久化，前端通过 `useSyncExternalStore` 与 `BroadcastChannel` 保持同窗口及多标签页一致，本地用户改动在落库确认前不被服务端拉取覆盖；画布图层与报告执行方案的触价提醒状态经 `/api/v1/alerts` 读写并由行情 WebSocket 推送实时触发事件。
-- 35 项画布技术指标目录、流派预设词表与参数边界全部派生自 `src/generated/gateway-contracts.ts`（含通道色带填充的 `BOLL` / `KC` / `VWAP` / `DC`、双态插值云带 `Ichimoku`、维加斯隧道填充 `EMA`、跟踪色带 `SuperTrend`、超买超卖极值着色 `RSI` / `MFI` / `StochRSI` / `KDJ` / `CCI`、四态柱体 `MACD`、双色动量柱 `AO` 及同源接管的 `DMI` / `SMA` / `BRAR` / `OBV` / `PVT` / `CR` / `EMV` / `SAR` / `CVD`），与后端量化引擎逐根同源。工作台支持「流派预设」（均衡全景 / 趋势突破 / 区间回归 / 量价裸K 四套正交组合）与同画布副图上限解耦的「自定义方案」（支持一键导入当前图表可见指标及 0 指标纯裸 K 模式）两种技术输入方式。
+- 35 项画布技术指标目录、流派预设词表与参数边界全部派生自 `src/generated/gateway-indicator-contracts.ts`（含通道色带填充的 `BOLL` / `KC` / `VWAP` / `DC`、双态插值云带 `Ichimoku`、维加斯隧道填充 `EMA`、跟踪色带 `SuperTrend`、超买超卖极值着色 `RSI` / `MFI` / `StochRSI` / `KDJ` / `CCI`、四态柱体 `MACD`、双色动量柱 `AO` 及同源接管的 `DMI` / `SMA` / `BRAR` / `OBV` / `PVT` / `CR` / `EMV` / `SAR` / `CVD`），与后端量化引擎逐根同源。工作台支持「流派预设」（均衡全景 / 趋势突破 / 区间回归 / 量价裸K 四套正交组合）与同画布副图上限解耦的「自定义方案」（支持一键导入当前图表可见指标及 0 指标纯裸 K 模式）两种技术输入方式。
 - 不持有 provider secret 的真实值（API 密钥仅存于 Gateway，设置页不回显，测试连接与刷新模型仅传递候选参数而不提前落库）；本地 token 由 Gateway 在返回 `index.html` 时注入（`window.__PROPHEX_CONFIG__`，仅用于 Gateway 鉴权），不进入构建产物。
 - 如实展示运行时与行情可用性状态：本机已有缓存 K 线时离线仍直接渲染画布并标注缓存状态；无可用 K 线时中栏使用统一故障形态，原因交给文案。
 

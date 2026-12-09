@@ -373,73 +373,87 @@ export const ChartPanel = memo(function ChartPanel({
   return (
     <>
       <ChartPanelView
-        feedback={feedback}
-        onOpenAssetEditor={openAssetEditor}
-        activeTool={session.activeTool}
-        containerRef={containerRef}
-        stageRef={stageRef}
-        emptyState={emptyState}
-        indicatorInstances={indicatorInstances}
-        windowGaps={windowGaps}
-        gapSourceUnavailable={gapSourceUnavailable}
-        streamConnected={streamConnected}
-        timezone={timezone}
-        layersHidden={layersHidden}
-        layerCount={assets.length}
-        assets={assets}
-        timeframe={timeframe}
-        onToggleLayersHidden={session.toggleLayersHidden}
-        onLocateAsset={locateAsset}
-        onToggleAssetHidden={toggleAssetHidden}
-        onToggleAssetLock={toggleAssetLockByItem}
-        onDeleteAssetItem={deleteAssetByItem}
-        magnetMode={layerView.magnetMode}
-        onToggleMagnetMode={session.toggleMagnetMode}
-        lockDrawing={layerView.lockDrawing}
-        onToggleLockDrawing={session.toggleLockDrawing}
-        rememberedDrawerTools={layerView.drawerTools}
-        onToggleSelectedAssetTimeframeScope={toggleSelectedAssetTimeframeScope}
-        selectionBox={selectionBox}
-        selectionMode={selectionMode}
-        hasSelection={selectedAssetIds.size > 0}
-        hasAssets={assets.length > 0}
-        onCreateAsset={session.createAsset}
-        onIndicatorsChange={onIndicatorsChange}
-        onToggleSelection={session.toggleSelection}
-        onSelectionPointerDown={onSelectionPointerDown}
-        onSelectionPointerMove={onSelectionPointerMove}
-        onSelectionPointerUp={onSelectionPointerUp}
-        onSelectionPointerCancel={onSelectionPointerCancel}
-        onDeleteSelected={deleteSelectedAssets}
-        onClearCanvas={clearCanvas}
-        onUndo={onUndo}
-        onRedo={onRedo}
-        canUndo={canUndo}
-        canRedo={canRedo}
-        resolvedTimeframeLabel={resolvedTimeframeLabel}
-        selectedAsset={selectedAsset}
-        selectedAssetSaveState={selectedAsset ? (assetSaveStates[selectedAsset.asset_id] ?? null) : null}
-        selectedAssetAlertArmed={selectedAssetAlertArmed}
-        onToggleSelectedAssetAlert={toggleSelectedAssetAlert}
-        onDuplicateSelectedAsset={duplicateSelectedAsset}
-        onToggleSelectedAssetLock={toggleSelectedAssetLock}
-        onDeleteSelectedAsset={deleteSelectedAsset}
-        assetToolbarAnchor={assetToolbarAnchor}
-        assetMenuAnchor={assetMenuAnchor}
-        onCloseAssetMenu={closeAssetMenu}
-        onClearAssetContext={clearAssetContext}
-        onFeedbackDismiss={handleFeedbackDismiss}
-        pendingAnnotation={session.pendingAnnotation}
-        annotationDiscardRequest={session.annotationDiscardRequest}
-        onConfirmDiscardAnnotation={session.confirmDiscardAnnotation}
-        onCancelDiscardAnnotation={session.continueAnnotation}
-        onSubmitAnnotation={session.submitAnnotation}
-        onCancelAnnotation={session.discardPendingAnnotation}
-        onDiscardAnnotation={session.discardEmptyAnnotation}
-        yAxisMode={layerView.yAxisMode}
-        onToggleYAxisMode={session.toggleYAxisMode}
-        onResetYAxisAutoScale={session.resetYAxisAutoScale}
-        symbol={symbol}
+        market={{
+          symbol,
+          timeframe,
+          resolvedTimeframeLabel,
+          timezone,
+          indicatorInstances,
+          onIndicatorsChange,
+          windowGaps,
+          gapSourceUnavailable,
+          streamConnected,
+        }}
+        canvas={{
+          activeTool: session.activeTool,
+          containerRef,
+          stageRef,
+          emptyState,
+          magnetMode: layerView.magnetMode,
+          onToggleMagnetMode: session.toggleMagnetMode,
+          lockDrawing: layerView.lockDrawing,
+          onToggleLockDrawing: session.toggleLockDrawing,
+          rememberedDrawerTools: layerView.drawerTools,
+          onCreateAsset: session.createAsset,
+          onClearCanvas: clearCanvas,
+          onUndo,
+          onRedo,
+          canUndo,
+          canRedo,
+          yAxisMode: layerView.yAxisMode,
+          onToggleYAxisMode: session.toggleYAxisMode,
+          onResetYAxisAutoScale: session.resetYAxisAutoScale,
+        }}
+        layers={{
+          layersHidden,
+          layerCount: assets.length,
+          assets,
+          hasAssets: assets.length > 0,
+          onToggleLayersHidden: session.toggleLayersHidden,
+          onLocateAsset: locateAsset,
+          onToggleAssetHidden: toggleAssetHidden,
+          onToggleAssetLock: toggleAssetLockByItem,
+          onDeleteAssetItem: deleteAssetByItem,
+        }}
+        selection={{
+          selectionMode,
+          selectionBox,
+          hasSelection: selectedAssetIds.size > 0,
+          onToggleSelection: session.toggleSelection,
+          onPointerDown: onSelectionPointerDown,
+          onPointerMove: onSelectionPointerMove,
+          onPointerUp: onSelectionPointerUp,
+          onPointerCancel: onSelectionPointerCancel,
+          onDeleteSelected: deleteSelectedAssets,
+        }}
+        selectedAsset={{
+          asset: selectedAsset,
+          saveState: selectedAsset ? (assetSaveStates[selectedAsset.asset_id] ?? null) : null,
+          alertArmed: selectedAssetAlertArmed,
+          onToggleAlert: toggleSelectedAssetAlert,
+          toolbarAnchor: assetToolbarAnchor,
+          menuAnchor: assetMenuAnchor,
+          onCloseMenu: closeAssetMenu,
+          onClearContext: clearAssetContext,
+          onOpenEditor: openAssetEditor,
+          onDuplicate: duplicateSelectedAsset,
+          onToggleLock: toggleSelectedAssetLock,
+          onToggleTimeframeScope: toggleSelectedAssetTimeframeScope,
+          onDelete: deleteSelectedAsset,
+        }}
+        annotation={{
+          pending: session.pendingAnnotation,
+          discardRequest: session.annotationDiscardRequest,
+          onConfirmDiscard: session.confirmDiscardAnnotation,
+          onCancelDiscard: session.continueAnnotation,
+          onSubmit: session.submitAnnotation,
+          onCancel: session.discardPendingAnnotation,
+          onDiscard: session.discardEmptyAnnotation,
+        }}
+        feedback={{
+          model: feedback,
+          onDismiss: handleFeedbackDismiss,
+        }}
       />
       {everEditorOpened ? (
         <Suspense fallback={null}>

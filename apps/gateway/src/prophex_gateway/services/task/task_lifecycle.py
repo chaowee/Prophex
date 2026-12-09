@@ -26,6 +26,7 @@ class TaskLifecycleState:
     log_service: LogService | None
     now: Callable[[], datetime] = field(default=_utc_now)
     running_task_id: str | None = None
+    on_terminal_duration: Callable[[float], None] | None = None
 
 
 class TaskLifecycle:
@@ -92,6 +93,14 @@ class TaskLifecycle:
         )
         if self._running_task_id == task_id:
             self._running_task_id = None
+        if (
+            self._state.on_terminal_duration is not None
+            and task.started_at is not None
+            and task.finished_at is not None
+        ):
+            self._state.on_terminal_duration(
+                max((task.finished_at - task.started_at).total_seconds(), 0.0)
+            )
         self._persist_task_locked(task_id)
 
     def record_workflow_started(self, task_id: str, *, total_stages: int) -> None:
@@ -314,7 +323,7 @@ class TaskLifecycle:
             task.updated_at = now
             session.finished_at = now
             self._finish_terminal_locked(
-                task_id, task, session, "workflow_cancelled", "report_id", None
+                task_id, task, session, "workflow_cancelled", "report_id", task.report_id
             )
 
     def fail_execution(self, task_id: str, error: str) -> None:
@@ -338,7 +347,7 @@ class TaskLifecycle:
                 session.status = TaskStatus.cancelled
                 session.finished_at = now
                 self._finish_terminal_locked(
-                    task_id, task, session, "workflow_cancelled", "report_id", None
+                    task_id, task, session, "workflow_cancelled", "report_id", task.report_id
                 )
                 return
             task.status = TaskStatus.failed

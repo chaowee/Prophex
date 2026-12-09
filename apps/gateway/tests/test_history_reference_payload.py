@@ -80,6 +80,7 @@ def test_the_payload_carries_exactly_the_card_slots() -> None:
     assert set(reference) == {
         "report_id",
         "symbol",
+        "output_language",
         "generated_at",
         "status",
         "content_scope",

@@ -58,6 +58,7 @@ export interface UseChatSessionResult {
   clearListError: () => void;
   clearLoadMoreError: () => void;
   clearStreamError: () => void;
+  clearStreamNotice: () => void;
   retryProjection: () => void;
   clearActionError: () => void;
   renameSession: (sessionId: string, title: string) => Promise<void>;

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Final
 
@@ -21,6 +22,7 @@ from .primitives import (
     Bars,
     Reader,
     ReaderFlags,
+    coord_of,
     line_at,
     line_at_time,
     price_position,
@@ -105,8 +107,26 @@ def _pattern_outline(
     quantum = quantum_for([upper_start.price, upper_end.price, lower_start.price, lower_end.price])
     upper_price = _pair_price_at_as_of(upper_start, upper_slope, bars, quantum, upper_collapsed)
     lower_price = _pair_price_at_as_of(lower_start, lower_slope, bars, quantum, lower_collapsed)
-    # 收敛形态越过交点（Apex）后上下轨发生倒挂，不再作为有效收敛区间判定位置。
-    initial_gap = upper_end.price - lower_end.price
+    # 收敛形态越过交点（Apex）后上下轨发生倒挂，不再作为有效收敛区间判定位置；
+    # 必须在同一参考 x 坐标处比较初始张口，避免跨时间戳相减在斜楔形上造成假阳性与假阴性。
+    if upper_collapsed or lower_collapsed:
+        assert (
+            upper_start.time is not None
+            and upper_end.time is not None
+            and lower_start.time is not None
+            and lower_end.time is not None
+        )
+        ref_time = max(min(upper_start.time, upper_end.time), min(lower_start.time, lower_end.time))
+        upper_ref = _pair_price_at_time(upper_start, upper_slope, ref_time, bars, quantum)
+        lower_ref = _pair_price_at_time(lower_start, lower_slope, ref_time, bars, quantum)
+    else:
+        ref_coord = max(
+            min(coord_of(upper_start), coord_of(upper_end)),
+            min(coord_of(lower_start), coord_of(lower_end)),
+        )
+        upper_ref = line_at(upper_start, upper_slope, ref_coord, quantum, scale=bars.price_scale)
+        lower_ref = line_at(lower_start, lower_slope, ref_coord, quantum, scale=bars.price_scale)
+    initial_gap = upper_ref - lower_ref
     current_gap = upper_price - lower_price
     past_apex = (initial_gap > 0 and current_gap < 0) or (initial_gap < 0 and current_gap > 0)
     if past_apex:
@@ -148,14 +168,20 @@ def _pair_slope(
     second: Anchor,
     bars: Bars,
 ) -> tuple[Decimal | None, bool, str | None]:
-    if first.index == second.index:
-        slope = slope_per_bar_from_times(first, second, bars.interval_ms)
+    scale = bars.price_scale
+    if scale == "log" and (first.price <= 0 or second.price <= 0):
+        return None, False, "non_positive_log_anchor"
+    if first.index == second.index and first.exact_index == second.exact_index:
+        slope = slope_per_bar_from_times(first, second, bars.interval_ms, scale=scale)
         if slope is None:
             return None, False, "zero_time_span"
         if not bars.is_contiguous:
             return None, False, "non_contiguous_snapshot"
         return slope, True, None
-    return slope_between(first, second), False, None
+    slope = slope_between(first, second, scale=scale)
+    if slope is None:
+        return None, False, "zero_time_span"
+    return slope, False, None
 
 
 def _pair_price_at_as_of(
@@ -166,8 +192,20 @@ def _pair_price_at_as_of(
     collapsed: bool,
 ) -> Decimal:
     if collapsed:
-        return line_at_time(anchor, slope, bars.times[-1], bars.interval_ms, quantum)
-    return line_at(anchor, slope, bars.last_index, quantum)
+        return line_at_time(
+            anchor, slope, bars.times[-1], bars.interval_ms, quantum, scale=bars.price_scale
+        )
+    return line_at(anchor, slope, bars.last_index, quantum, scale=bars.price_scale)
+
+
+def _pair_price_at_time(
+    anchor: Anchor,
+    slope: Decimal,
+    time: datetime,
+    bars: Bars,
+    quantum: Decimal,
+) -> Decimal:
+    return line_at_time(anchor, slope, time, bars.interval_ms, quantum, scale=bars.price_scale)
 
 
 def _elliott(

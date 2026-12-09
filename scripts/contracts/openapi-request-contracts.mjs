@@ -13,22 +13,25 @@ const SCHEMA_EXPORT_BY_NAME = Object.fromEntries(
   REQUEST_SCHEMA_SPECS.map((entry) => [entry.schemaName, entry.exportName]),
 );
 
-function buildUnionLookup(unionSources) {
+export function buildUnionLookup(unionSources) {
   const lookup = new Map();
   for (const [typeName, values] of Object.entries(unionSources)) {
-    lookup.set(JSON.stringify(values), typeName);
+    const key = JSON.stringify(values);
+    if (!lookup.has(key)) {
+      lookup.set(key, typeName);
+    }
   }
   return lookup;
 }
 
-function resolveSchemaToTs(schema, context) {
+export function resolveSchemaToTs(schema, context) {
   if (!schema || typeof schema !== "object") {
     throw new Error(`Unsupported empty OpenAPI schema fragment: ${JSON.stringify(schema)}`);
   }
   if (typeof schema.$ref === "string") {
     const refName = schema.$ref.replace(/^#\/components\/schemas\//, "");
-    if (refName in SCHEMA_EXPORT_BY_NAME) {
-      return SCHEMA_EXPORT_BY_NAME[refName];
+    if (refName in context.schemaExportByName) {
+      return context.schemaExportByName[refName];
     }
     if (context.knownUnions.has(refName)) {
       context.usedImports.add(refName);
@@ -86,6 +89,7 @@ export function renderRequestContractsModule(requestSchemas, unionSources) {
     knownUnions,
     usedImports,
     unionByValues: buildUnionLookup(unionSources),
+    schemaExportByName: SCHEMA_EXPORT_BY_NAME,
   };
 
   const blocks = [];

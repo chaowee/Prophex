@@ -113,7 +113,7 @@ export function SettingsModelPanel(props: Props) {
           <div className="model-card__split-layout">
             <section className="model-card__split-pane model-card__split-pane--basic">
               <span className="settings-field__label">{t("分析模型")}</span>
-              {!availableModels.includes(model.model) ? (
+              {availableModels.length > 0 && !availableModels.includes(model.model) ? (
                 <p className="settings-field__field-error" role="alert">
                   {t("当前分析模型 {model} 未在 /models 返回，请重选；保存不会阻止，但分析启动会被阻止。", {
                     model: model.model,
@@ -128,7 +128,10 @@ export function SettingsModelPanel(props: Props) {
                     disabled={busyAction !== null}
                     value={model.model}
                     onValueChange={(value) => patchModel({ model: value })}
-                    options={availableModels.map((value) => ({
+                    options={(availableModels.includes(model.model)
+                      ? availableModels
+                      : [model.model, ...availableModels]
+                    ).map((value) => ({
                       value,
                       label: value,
                     }))}

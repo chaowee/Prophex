@@ -1,5 +1,5 @@
 import type { MarketStreamConnectionReason } from "@/generated/gateway-contracts";
-import type { PriceAlertItem } from "@/ui/lib/alerts-client";
+import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
 
 /**
  * 行情 WebSocket 的事件形状（网关 `/market/stream` 的契约镜像）。

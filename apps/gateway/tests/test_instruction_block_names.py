@@ -47,6 +47,10 @@ _INSTRUCTION_SUBFIELDS: frozenset[str] = frozenset(
         # `cited_asset_ids` 是 persona 自己的输出字段（`analysis.cited_asset_ids`），
         # 不是输入块；模型引用画布资产时带的是 `chart_content` 父块名。
         "cited_asset_ids",
+        # `bull_fatal_flaw` / `bear_fatal_flaw` 是 Judge 角色自身的输出字段（`PersonaPop` 键），
+        # 用于强制裁决双向硬伤并随 `prior_summaries` / `post_judge_ruling` 透传，不是独立输入块名。
+        "bull_fatal_flaw",
+        "bear_fatal_flaw",
     }
 )
 

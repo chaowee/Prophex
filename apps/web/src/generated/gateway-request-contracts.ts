@@ -40,6 +40,7 @@ export interface CreateTaskPayload {
   indicator_mode?: IndicatorMode;
   indicator_preset?: IndicatorPresetId | null;
   custom_indicators?: IndicatorSpecInput[] | null;
+  price_scale?: "linear" | "log";
   reference_report_id?: string | null;
   position_inputs?: PositionInputsPayload | null;
   risk_per_trade?: number | string | null;

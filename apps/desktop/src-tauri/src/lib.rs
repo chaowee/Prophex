@@ -15,7 +15,7 @@ use tauri::window::Color;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::Notify;
 
-use crate::gateway::GatewayManager;
+use crate::gateway::{GatewayManager, WatchdogExhaustedCallback};
 use crate::notify::{bring_main_window_to_front, register_toast_identity, show_alert_toast};
 use crate::paths::DesktopPaths;
 use crate::tray::{init_tray, TraySnapshot};
@@ -47,6 +47,16 @@ struct AppState {
     in_workspace: AtomicBool,
     first_hide_notified: AtomicBool,
     exiting: AtomicBool,
+    booting: AtomicBool,
+    watcher_started: AtomicBool,
+}
+
+struct BootingGuard<'a>(&'a AtomicBool);
+
+impl Drop for BootingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 #[tauri::command]
@@ -183,20 +193,50 @@ fn emit_boot_state(app: &AppHandle, state: &Arc<AppState>, stage: &str, detail: 
 }
 
 fn launch_gateway_boot(app: AppHandle, state: Arc<AppState>) {
+    if state.booting.swap(true, Ordering::SeqCst) {
+        return;
+    }
     emit_boot_state(&app, &state, "starting_gateway", None);
     std::thread::spawn(move || {
+        let _boot_guard = BootingGuard(&state.booting);
         let stage_app = app.clone();
         let stage_state = Arc::clone(&state);
-        match state.gateway.start_and_wait(move |stage| {
-            emit_boot_state(&stage_app, &stage_state, stage, None);
-        }) {
-            Ok(conn) => {
-                alerts_watch::spawn_alert_watcher(
-                    app.clone(),
-                    conn,
-                    Arc::clone(&state.tray_state),
-                    Arc::clone(&state.refresh_notify),
-                );
+        let exhaust_app = app.clone();
+        let exhaust_state = Arc::clone(&state);
+        let on_watchdog_exhausted: WatchdogExhaustedCallback = Arc::new(move |reason: String| {
+            emit_boot_state(&exhaust_app, &exhaust_state, "error", Some(reason.clone()));
+            let en = exhaust_state
+                .tray_state
+                .lock()
+                .map(|g| g.is_english())
+                .unwrap_or(false);
+            let title = if en {
+                "Prophex · Local gateway stopped"
+            } else {
+                "Prophex · 本地网关多次崩溃已停止重启"
+            };
+            let body = if en {
+                format!("Restart limit reached: {reason}")
+            } else {
+                format!("已达到最大自动重启次数：{reason}")
+            };
+            show_alert_toast(&exhaust_app, title, &body, None, None, true);
+        });
+        match state.gateway.start_and_wait(
+            move |stage| {
+                emit_boot_state(&stage_app, &stage_state, stage, None);
+            },
+            Some(on_watchdog_exhausted),
+        ) {
+            Ok(_conn) => {
+                if !state.watcher_started.swap(true, Ordering::SeqCst) {
+                    alerts_watch::spawn_alert_watcher(
+                        app.clone(),
+                        Arc::clone(&state.gateway),
+                        Arc::clone(&state.tray_state),
+                        Arc::clone(&state.refresh_notify),
+                    );
+                }
                 emit_boot_state(&app, &state, "ready", None);
             }
             Err(message) => {
@@ -309,6 +349,8 @@ pub fn run() {
                 in_workspace: AtomicBool::new(false),
                 first_hide_notified: AtomicBool::new(false),
                 exiting: AtomicBool::new(false),
+                booting: AtomicBool::new(false),
+                watcher_started: AtomicBool::new(false),
             });
 
             app.manage(Arc::clone(&state));

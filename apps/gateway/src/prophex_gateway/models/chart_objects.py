@@ -190,6 +190,10 @@ class ChartAssetResponse(ChartAssetPayload):
     version: int = 1
 
 
+class ChartAssetRestoreResponse(ChartAssetResponse):
+    restored_paused_alerts: int = 0
+
+
 class ChartToolPreferenceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

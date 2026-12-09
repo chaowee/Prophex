@@ -41,3 +41,17 @@ def _apply_price_alerts_schema(connection: sqlite3.Connection) -> None:
             WHERE asset_id IS NOT NULL;
         """,
     )
+
+
+def _apply_price_alerts_soft_delete(connection: sqlite3.Connection) -> None:
+    """v39：为 `price_alerts` 追加 `deleted_at` 软删列与按图层恢复索引，支撑撤销画布对象联动恢复为暂停态。"""
+    columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(price_alerts)")}
+    if "deleted_at" not in columns:
+        connection.execute("ALTER TABLE price_alerts ADD COLUMN deleted_at TEXT")
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_price_alerts_asset_deleted
+            ON price_alerts(asset_id, deleted_at)
+            WHERE asset_id IS NOT NULL
+        """
+    )

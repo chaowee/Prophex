@@ -19,6 +19,7 @@ from prophex_gateway.models.system import CheckStatus, DiagnosticCheck
 from prophex_gateway.models.technical import (
     DerivativeMarketContext,
     MarketAnalysisSnapshot,
+    MarketSnapshotCandle,
 )
 from prophex_gateway.services.infra.cache_utils import TTLLRUCache
 from prophex_gateway.services.infra.event_bus import EventBus
@@ -53,6 +54,7 @@ from prophex_gateway.services.market.fact_window import (
     FactSnapshot,
     read_fact_snapshot,
 )
+from prophex_gateway.services.market.forming_bar import extract_forming_candle_from_store_rows
 from prophex_gateway.services.market.helpers import (
     derive_chart_window_metrics,
     ohlc_is_usable,
@@ -346,10 +348,12 @@ class MarketService:
         live_price = usable_live_price(latest_ticker.get("price"))
         price_at, _snapshot_at = self._symbol_service.live_symbol_ticker_times(symbol)
         window_metrics = derive_chart_window_metrics(chart)
+        forming_candle = self._read_local_forming_candle(symbol, chart.timeframe)
         return MarketAnalysisSnapshot(
             symbol=symbol,
             timeframe=chart.timeframe,
             candles=snapshot_candles(chart.points),
+            forming_bar_candle=forming_candle,
             live_price=live_price,
             live_price_at=price_at if live_price is not None else None,
             quote_volume_24h=latest_ticker.get("quote_volume"),
@@ -358,6 +362,22 @@ class MarketService:
             volume_change_pct_window=window_metrics.get("volume_change_pct_window"),
             trade_count_change_pct_window=window_metrics.get("trade_count_change_pct_window"),
         )
+
+    def _read_local_forming_candle(
+        self, symbol: str, timeframe: str
+    ) -> MarketSnapshotCandle | None:
+        store = self._market_data_store
+        if store is None:
+            return None
+        try:
+            rows = store.get_window(
+                symbol, timeframe=timeframe, limit=2, include_forming=True, fill=False
+            )
+            now_fn = getattr(store, "now", None)
+            now_ms = int(now_fn()) if callable(now_fn) else int(time.time() * 1000)
+        except (OSError, ValueError):
+            return None
+        return extract_forming_candle_from_store_rows(rows, timeframe=timeframe, now_ms=now_ms)
 
     def build_fact_snapshot(
         self,

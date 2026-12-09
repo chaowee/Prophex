@@ -16,6 +16,7 @@ from prophex_gateway.services.analysis.orchestrator_personas import AnalysisPers
 from prophex_gateway.services.analysis.orchestrator_types import (
     ExecutionRunContext,
     PersonaStageRequest,
+    is_task_service_shutting_down,
 )
 from prophex_gateway.services.analysis.orchestrator_workflow import AnalysisWorkflowStages
 from prophex_gateway.services.analysis.persona_runner_service import PersonaRunnerService
@@ -107,8 +108,22 @@ class AnalysisOrchestratorService:
         """Inject SettingsService after startup (settings created in startup, not __init__)."""
         self._personas.set_settings_service(settings_service)
 
+    @staticmethod
+    def _resolve_report_id(task_service: TaskServiceProtocol, task_id: str) -> str:
+        """崩溃恢复重跑时优先复用既有 report_id，覆盖同份检查点报告而非留下孤儿报告。"""
+        get_task = getattr(task_service, "get_task", None)
+        if callable(get_task):
+            try:
+                task = get_task(task_id)
+                existing = getattr(task, "report_id", None)
+                if isinstance(existing, str) and existing.strip():
+                    return existing
+            except KeyError:
+                return f"rpt_{uuid4().hex[:12]}"
+        return f"rpt_{uuid4().hex[:12]}"
+
     def execute(self, task_service: TaskServiceProtocol, task_id: str) -> None:
-        report_id = f"rpt_{uuid4().hex[:12]}"
+        report_id = self._resolve_report_id(task_service, task_id)
         request = task_service.get_task_request(task_id)
         stage_specs = build_stage_specs(request, build_persona_plan(request.workflow))
         total_stages = len(stage_specs)
@@ -163,6 +178,9 @@ class AnalysisOrchestratorService:
         if technical_stage is None:
             return
         context, completed_stages = technical_stage
+        if is_task_service_shutting_down(task_service):
+            run.timer.cancel()
+            return
         if task_service.should_cancel(task_id):
             run.timer.cancel()
             self._finalizer.finalize_cancelled(

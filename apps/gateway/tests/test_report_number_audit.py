@@ -176,3 +176,31 @@ def test_round_half_up_integer_rounding_and_stray_replacement_char_sanitization(
     assert "\ufffd" not in report.summary.thesis
     assert report.digest is not None and report.digest.market_structure is not None
     assert "\ufffd" not in report.digest.market_structure[0]
+
+
+def test_english_sentence_final_prices_units_and_prose_dashes_are_audited_cleanly() -> None:
+    extracted = numbers_in("Target is 999999. Secondary 120.00. Hold above 64,500.")
+    assert [value for _, value in extracted] == [
+        Decimal("999999"),
+        Decimal("120.00"),
+        Decimal("64500"),
+    ]
+
+    findings = audit_report_numbers(
+        payload=_payload(
+            report_summary_thesis=(
+                "Price -- holding 64,500 -- eyes 999999. Pullback target 120.00. "
+                "Moves 3 percent or 15 basis points remain noise."
+            ),
+            report_digest={},
+        ),
+        source_text="Price 64500.00; volatility 100.00.",
+        language="en-US",
+    )
+    by_num = {item.number: item.severity for item in findings}
+    assert by_num["999999"] == "warning"
+    assert by_num["120.00"] == "warning"
+    assert by_num["3"] == "info"
+    assert by_num["15"] == "info"
+    assert "64,500" not in by_num
+    assert "64500" not in by_num

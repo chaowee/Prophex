@@ -1,96 +1,42 @@
 """绿色便携版本机触价与关键位提醒服务。
 
-所有提醒状态 100% 存储在 `.runtime/local-state/prophex.db` 的 `price_alerts` 表中，
-零注册表、零系统目录写入、零绝对路径依赖：
+所有提醒状态 100% 存储在 `.runtime/local-state/prophex.db` 的 `price_alerts` 表中：
 - 后台订阅：通过 `internal_streams` 维持已设防（`armed`）标的的实时 `ticker`（`touch` 模式）
   与对应周期 `kline`（`close` 模式 / `anchored_vwap` 曲线刷新）订阅，即使浏览器切换到其他交易对也能后台监控。
 - 离线诚实性（`AGENTS.md §2`）：网关停机期间价格已越界的已设防提醒，在重启或重连首次观测到最新价时
   标记为 `triggered_offline`（离线期间已越界），绝不伪装成刚刚实时穿过。
 - 画布图层联动：绑定的 `horizontal_line`、`rectangle` 或 `anchored_vwap` 图层拖动修改锚点时自动同步提醒价位，
-  图层删除时自动清理关联提醒。
+  图层删除时连带软删关联提醒；撤销删除恢复图层时，将关联提醒恢复为 `paused`（暂停态），防止陈旧画线误触发。
 """
 
 from __future__ import annotations
 
-import sqlite3
 import threading
+import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
-from typing import cast
 
 from prophex_gateway._utils import utc_now_iso
 from prophex_gateway.models.alerts import (
-    MAX_ALERTS_TOTAL,
-    PriceAlertCondition,
     PriceAlertCreateRequest,
     PriceAlertResponse,
-    PriceAlertSourceKind,
     PriceAlertStatus,
-    PriceAlertTriggerMode,
 )
 from prophex_gateway.models.chart_objects import ChartAssetResponse
-from prophex_gateway.models.tasks import AnalysisTimeframe
+from prophex_gateway.services.alerts.alert_repository import AlertRepository
+from prophex_gateway.services.alerts.crossing import (
+    ClosedCandleSample,
+    evaluate_crossing,
+    extract_asset_bounds,
+)
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.price_decimal import finite_decimal, plain_decimal_str
 from prophex_gateway.services.infra.protocols import StorageBackend
 
-
-def _evaluate_crossing(
-    *,
-    condition: PriceAlertCondition,
-    low: Decimal,
-    high: Decimal,
-    prev: Decimal | None,
-    bar_low: Decimal,
-    bar_high: Decimal,
-    close: Decimal,
-    close_only: bool,
-) -> tuple[bool, Decimal]:
-    """判定本次观测是否满足触发条件，返回 `(triggered, matched_price)`。"""
-    probe_low = close if close_only else bar_low
-    probe_high = close if close_only else bar_high
-
-    if condition == "enter_zone":
-        overlaps = probe_low <= high and probe_high >= low
-        if not overlaps:
-            return False, close
-        if prev is not None and low <= prev <= high:
-            return False, close
-        matched = close if low <= close <= high else (low if close < low else high)
-        return True, matched
-
-    if condition == "cross_up":
-        if prev is None:
-            if probe_high >= high:
-                return True, max(close, high) if not close_only else close
-            return False, close
-        if prev < high and probe_high >= high:
-            return True, max(close, high) if not close_only else close
-        return False, close
-
-    if condition == "cross_down":
-        if prev is None:
-            if probe_low <= low:
-                return True, min(close, low) if not close_only else close
-            return False, close
-        if prev > low and probe_low <= low:
-            return True, min(close, low) if not close_only else close
-        return False, close
-
-    # cross_any
-    if prev is None:
-        if probe_low <= high and probe_high >= low:
-            return True, close
-        return False, close
-    if prev < low and probe_high >= low:
-        return True, low if not close_only and close < low else close
-    if prev > high and probe_low <= high:
-        return True, high if not close_only and close > high else close
-    if not (low <= prev <= high) and probe_low <= high and probe_high >= low:
-        return True, close
-    return False, close
+#: 实时行情跳动更新 `last_seen_price` 时的批量落盘最小间隔（秒）；停机时通过 `shutdown()` 强制刷盘。
+SEEN_PRICE_FLUSH_INTERVAL_SECONDS = 20.0
 
 
 class AlertService:
@@ -102,18 +48,27 @@ class AlertService:
         *,
         live_price_reader: Callable[[str], str | None] | None = None,
         anchored_vwap_reader: Callable[[str, str], str | None] | None = None,
+        closed_candles_reader: Callable[[str, str, datetime], Sequence[ClosedCandleSample]]
+        | None = None,
         on_streams_changed: Callable[[], None] | None = None,
         on_alert_triggered: Callable[[PriceAlertResponse], None] | None = None,
         log_service: LogService | None = None,
+        seen_price_flush_interval_seconds: float = SEEN_PRICE_FLUSH_INTERVAL_SECONDS,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._storage = storage
+        self._repo = AlertRepository(storage)
         self._live_price_reader = live_price_reader
         self._anchored_vwap_reader = anchored_vwap_reader
+        self._closed_candles_reader = closed_candles_reader
         self._on_streams_changed = on_streams_changed
         self._on_alert_triggered = on_alert_triggered
         self._log_service = log_service
+        self._seen_flush_interval_seconds = max(0.0, seen_price_flush_interval_seconds)
+        self._monotonic = monotonic
         self._cache_lock = threading.RLock()
         self._armed_cache: dict[str, PriceAlertResponse] | None = None
+        self._dirty_seen_prices: dict[str, str] = {}
+        self._last_seen_flush_mono = self._monotonic()
 
     def set_stream_callbacks(
         self,
@@ -138,283 +93,147 @@ class AlertService:
                 klines.add((alert.symbol, alert.timeframe))
         return frozenset(tickers), frozenset(klines)
 
-    def list_alerts(self, *, symbol: str | None = None) -> list[PriceAlertResponse]:
-        with self._storage.read_connection() as conn:
-            if symbol:
-                rows = conn.execute(
-                    "SELECT * FROM price_alerts WHERE symbol = ? ORDER BY created_at DESC, alert_id DESC",
-                    (symbol.upper(),),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    "SELECT * FROM price_alerts ORDER BY created_at DESC, alert_id DESC"
-                ).fetchall()
-        return [self._row_to_model(row) for row in rows]
+    def list_alerts(
+        self, *, symbol: str | None = None, status: PriceAlertStatus | None = None
+    ) -> list[PriceAlertResponse]:
+        models = self._repo.list_rows(symbol=symbol, status=status)
+        with self._cache_lock:
+            if not self._dirty_seen_prices:
+                return models
+            dirty = dict(self._dirty_seen_prices)
+        return [
+            item.model_copy(update={"last_seen_price": dirty[item.alert_id]})
+            if item.status == "armed" and item.alert_id in dirty
+            else item
+            for item in models
+        ]
 
     def create_alert(self, payload: PriceAlertCreateRequest) -> PriceAlertResponse:
         now = utc_now_iso()
         initial_price = self._current_price_str(payload.symbol)
         alert_id = f"alt_{uuid.uuid4().hex[:12]}"
-        with self._storage.write_connection() as conn:
-            existing: sqlite3.Row | None = None
-            if payload.source_kind == "canvas_asset" and payload.asset_id:
-                existing = conn.execute(
-                    """
-                    SELECT * FROM price_alerts
-                    WHERE source_kind = 'canvas_asset' AND asset_id = ? AND trigger_mode = ?
-                    LIMIT 1
-                    """,
-                    (payload.asset_id, payload.trigger_mode),
-                ).fetchone()
-            elif payload.source_kind == "report_plan" and payload.report_id and payload.target_role:
-                existing = conn.execute(
-                    """
-                    SELECT * FROM price_alerts
-                    WHERE source_kind = 'report_plan' AND report_id = ? AND target_role = ? AND trigger_mode = ?
-                    LIMIT 1
-                    """,
-                    (payload.report_id, payload.target_role, payload.trigger_mode),
-                ).fetchone()
-            if existing is not None:
-                conn.execute(
-                    """
-                    UPDATE price_alerts
-                    SET timeframe = ?, plan_id = ?, label = ?, condition = ?, price_low = ?, price_high = ?,
-                        status = 'armed', acknowledged = 0, last_seen_price = ?,
-                        triggered_price = NULL, triggered_at = NULL, updated_at = ?
-                    WHERE alert_id = ?
-                    """,
-                    (
-                        payload.timeframe,
-                        payload.plan_id,
-                        payload.label,
-                        payload.condition,
-                        payload.price_low,
-                        payload.price_high or payload.price_low,
-                        initial_price,
-                        now,
-                        str(existing["alert_id"]),
-                    ),
-                )
-                conn.commit()
-                updated_row = conn.execute(
-                    "SELECT * FROM price_alerts WHERE alert_id = ?",
-                    (str(existing["alert_id"]),),
-                ).fetchone()
-                assert updated_row is not None
-                model = self._row_to_model(updated_row)
-                self._invalidate_cache_and_notify()
-                return model
-
-            total = int(conn.execute("SELECT COUNT(*) FROM price_alerts").fetchone()[0])
-            if total >= MAX_ALERTS_TOTAL:
-                raise ValueError("alert_limit_exceeded")
-
-            conn.execute(
-                """
-                INSERT INTO price_alerts (
-                    alert_id, symbol, timeframe, source_kind, asset_id, report_id, plan_id,
-                    target_role, label, trigger_mode, condition, price_low, price_high,
-                    status, acknowledged, last_seen_price, triggered_price, triggered_at,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'armed', 0, ?, NULL, NULL, ?, ?)
-                """,
-                (
-                    alert_id,
-                    payload.symbol,
-                    payload.timeframe,
-                    payload.source_kind,
-                    payload.asset_id,
-                    payload.report_id,
-                    payload.plan_id,
-                    payload.target_role,
-                    payload.label,
-                    payload.trigger_mode,
-                    payload.condition,
-                    payload.price_low,
-                    payload.price_high or payload.price_low,
-                    initial_price,
-                    now,
-                    now,
-                ),
-            )
-            conn.commit()
-            row = conn.execute(
-                "SELECT * FROM price_alerts WHERE alert_id = ?", (alert_id,)
-            ).fetchone()
-            assert row is not None
-            model = self._row_to_model(row)
+        model = self._repo.create_or_upsert(
+            alert_id=alert_id,
+            payload=payload,
+            initial_price=initial_price,
+            now=now,
+        )
+        self._discard_dirty_seen(model.alert_id)
         self._invalidate_cache_and_notify()
         return model
 
     def rearm_alert(self, alert_id: str) -> PriceAlertResponse:
-        now = utc_now_iso()
-        with self._storage.write_connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM price_alerts WHERE alert_id = ?", (alert_id,)
-            ).fetchone()
-            if row is None:
-                raise KeyError(alert_id)
-            symbol = str(row["symbol"])
-            initial_price = self._current_price_str(symbol)
-            conn.execute(
-                """
-                UPDATE price_alerts
-                SET status = 'armed', acknowledged = 0, last_seen_price = ?,
-                    triggered_price = NULL, triggered_at = NULL, updated_at = ?
-                WHERE alert_id = ?
-                """,
-                (initial_price, now, alert_id),
-            )
-            conn.commit()
-            refreshed = conn.execute(
-                "SELECT * FROM price_alerts WHERE alert_id = ?", (alert_id,)
-            ).fetchone()
-            assert refreshed is not None
-            model = self._row_to_model(refreshed)
+        symbol = self._repo.get_symbol(alert_id)
+        if symbol is None:
+            raise KeyError(alert_id)
+        initial_price = self._current_price_str(symbol)
+        model = self._repo.rearm(alert_id, initial_price=initial_price, now=utc_now_iso())
+        self._discard_dirty_seen(alert_id)
         self._invalidate_cache_and_notify()
         return model
 
     def acknowledge_alert(self, alert_id: str) -> PriceAlertResponse:
-        now = utc_now_iso()
-        with self._storage.write_connection() as conn:
-            row = conn.execute(
-                "SELECT * FROM price_alerts WHERE alert_id = ?", (alert_id,)
-            ).fetchone()
-            if row is None:
-                raise KeyError(alert_id)
-            conn.execute(
-                "UPDATE price_alerts SET acknowledged = 1, updated_at = ? WHERE alert_id = ?",
-                (now, alert_id),
-            )
-            conn.commit()
-            refreshed = conn.execute(
-                "SELECT * FROM price_alerts WHERE alert_id = ?", (alert_id,)
-            ).fetchone()
-            assert refreshed is not None
-            return self._row_to_model(refreshed)
+        return self._repo.acknowledge(alert_id, now=utc_now_iso())
 
     def acknowledge_all(self, *, symbol: str | None = None) -> int:
-        now = utc_now_iso()
-        with self._storage.write_connection() as conn:
-            if symbol:
-                cur = conn.execute(
-                    """
-                    UPDATE price_alerts
-                    SET acknowledged = 1, updated_at = ?
-                    WHERE symbol = ? AND status IN ('triggered', 'triggered_offline') AND acknowledged = 0
-                    """,
-                    (now, symbol.upper()),
-                )
-            else:
-                cur = conn.execute(
-                    """
-                    UPDATE price_alerts
-                    SET acknowledged = 1, updated_at = ?
-                    WHERE status IN ('triggered', 'triggered_offline') AND acknowledged = 0
-                    """,
-                    (now,),
-                )
-            conn.commit()
-            return int(cur.rowcount)
+        return self._repo.acknowledge_all(symbol=symbol, now=utc_now_iso())
 
     def delete_alert(self, alert_id: str) -> bool:
-        with self._storage.write_connection() as conn:
-            cur = conn.execute("DELETE FROM price_alerts WHERE alert_id = ?", (alert_id,))
-            conn.commit()
-            deleted = cur.rowcount > 0
+        deleted = self._repo.delete(alert_id)
         if deleted:
+            self._discard_dirty_seen(alert_id)
             self._invalidate_cache_and_notify()
         return deleted
 
-    def delete_by_asset(self, asset_id: str) -> int:
-        with self._storage.write_connection() as conn:
-            cur = conn.execute("DELETE FROM price_alerts WHERE asset_id = ?", (asset_id,))
-            conn.commit()
-            count = int(cur.rowcount)
-        if count > 0:
+    def soft_delete_by_asset(self, asset_id: str) -> int:
+        affected_ids = self._repo.soft_delete_by_asset(asset_id, now=utc_now_iso())
+        if affected_ids:
+            self._discard_dirty_seen(*affected_ids)
             self._invalidate_cache_and_notify()
-        return count
+        return len(affected_ids)
+
+    def restore_by_asset_paused(self, asset_id: str) -> int:
+        paused_count = self._repo.restore_by_asset_paused(asset_id, now=utc_now_iso())
+        if paused_count > 0:
+            self._invalidate_cache()
+        return paused_count
 
     def on_report_deleted(self, _report_id: str) -> None:
         """报告删除事务已清理关联 `price_alerts` 行后，同步清空内存缓存并刷新后台流订阅。"""
         self._invalidate_cache_and_notify()
 
     def sync_asset_updated(self, asset: ChartAssetResponse) -> None:
-        """画布图层编辑/拖动后自动同步其绑定的已设防提醒阈值。"""
+        """画布图层编辑/拖动后自动同步其绑定的已设防或已暂停提醒阈值。"""
         now = utc_now_iso()
         initial_price = self._current_price_str(asset.symbol)
         if asset.kind == "anchored_vwap" and self._anchored_vwap_reader is not None:
-            with self._storage.read_connection() as conn:
-                armed_rows = conn.execute(
-                    """
-                    SELECT alert_id, timeframe FROM price_alerts
-                    WHERE source_kind = 'canvas_asset' AND asset_id = ? AND status = 'armed'
-                    """,
-                    (asset.asset_id,),
-                ).fetchall()
-            if not armed_rows:
+            vwap_rows = self._repo.list_asset_vwap_alerts(asset.asset_id)
+            if not vwap_rows:
                 return
             updates: list[tuple[str, str, str | None, str, str]] = []
-            for row in armed_rows:
+            for alert_id, timeframe in vwap_rows:
                 row_tf = (
                     asset.visibility_timeframes[0]
                     if len(asset.visibility_timeframes) == 1
-                    else str(row["timeframe"])
+                    else timeframe
                 )
                 vwap_dec = finite_decimal(self._anchored_vwap_reader(asset.asset_id, row_tf))
                 if vwap_dec is None or vwap_dec <= 0:
                     continue
                 vwap_plain = plain_decimal_str(vwap_dec)
-                updates.append((vwap_plain, vwap_plain, initial_price, now, str(row["alert_id"])))
+                updates.append((vwap_plain, vwap_plain, initial_price, now, alert_id))
             if not updates:
                 return
-            with self._storage.write_connection() as conn:
-                conn.executemany(
-                    """
-                    UPDATE price_alerts
-                    SET price_low = ?, price_high = ?, last_seen_price = COALESCE(?, last_seen_price), updated_at = ?
-                    WHERE alert_id = ? AND status = 'armed'
-                    """,
-                    updates,
-                )
-                conn.commit()
+            self._repo.update_vwap_bounds(updates)
+            self._discard_dirty_seen(*(item[4] for item in updates))
             self._invalidate_cache()
             return
 
-        bounds = self._extract_asset_bounds(asset)
+        bounds = extract_asset_bounds(asset)
         if bounds is None:
             return
         low_str, high_str = bounds
-        with self._storage.write_connection() as conn:
-            cur = conn.execute(
-                """
-                UPDATE price_alerts
-                SET price_low = ?, price_high = ?, last_seen_price = COALESCE(?, last_seen_price), updated_at = ?
-                WHERE source_kind = 'canvas_asset' AND asset_id = ? AND status = 'armed'
-                """,
-                (low_str, high_str, initial_price, now, asset.asset_id),
-            )
-            conn.commit()
-            changed = cur.rowcount > 0
-        if changed:
+        affected_ids = self._repo.update_asset_bounds(
+            asset_id=asset.asset_id,
+            low_str=low_str,
+            high_str=high_str,
+            initial_price=initial_price,
+            now=now,
+        )
+        if affected_ids:
+            self._discard_dirty_seen(*affected_ids)
             self._invalidate_cache()
 
-    def evaluate_startup_gaps(self) -> list[PriceAlertResponse]:
-        """启动或重连时核查断流期间是否已越界；若上次已知价在一侧而当前价已越过，诚实标记 `triggered_offline`。"""
-        armed = list(self._armed_snapshot().values())
+    def evaluate_startup_gaps(self, *, symbol: str | None = None) -> list[PriceAlertResponse]:
+        """启动或重连时核查断流期间是否已越界，并诚实标记 `triggered_offline`。
+
+        - `touch` 模式：基于最新实时价核查上次已知价至今是否越界；
+        - `close` 模式：仅基于本地已收盘 K 线核查，绝不用盘中未收盘现价误判收盘提醒。
+        """
+        target_symbol = symbol.upper() if symbol else None
+        armed = [
+            item
+            for item in self._armed_snapshot().values()
+            if target_symbol is None or item.symbol == target_symbol
+        ]
         triggered_list: list[PriceAlertResponse] = []
         for alert in armed:
-            if alert.last_seen_price is None:
-                continue
-            curr_str = self._current_price_str(alert.symbol)
-            curr_dec = finite_decimal(curr_str)
-            prev_dec = finite_decimal(alert.last_seen_price)
             low_dec = finite_decimal(alert.price_low)
             high_dec = finite_decimal(alert.price_high)
-            if curr_dec is None or prev_dec is None or low_dec is None or high_dec is None:
+            if low_dec is None or high_dec is None:
                 continue
-            crossed, matched = _evaluate_crossing(
+            prev_dec = finite_decimal(alert.last_seen_price)
+            if alert.trigger_mode == "close":
+                hit = self._evaluate_offline_close_gap(alert, low_dec, high_dec, prev_dec)
+                if hit is not None:
+                    triggered_list.append(hit)
+                continue
+            if prev_dec is None:
+                continue
+            curr_dec = finite_decimal(self._current_price_str(alert.symbol))
+            if curr_dec is None:
+                continue
+            crossed, matched = evaluate_crossing(
                 condition=alert.condition,
                 low=low_dec,
                 high=high_dec,
@@ -434,7 +253,50 @@ class AlertService:
                     triggered_list.append(updated)
                     if self._on_alert_triggered is not None:
                         self._on_alert_triggered(updated)
+            else:
+                self._update_seen_price(alert.alert_id, plain_decimal_str(curr_dec))
         return triggered_list
+
+    def _evaluate_offline_close_gap(
+        self,
+        alert: PriceAlertResponse,
+        low_dec: Decimal,
+        high_dec: Decimal,
+        prev_dec: Decimal | None,
+    ) -> PriceAlertResponse | None:
+        if self._closed_candles_reader is None:
+            return None
+        bars = self._closed_candles_reader(alert.symbol, alert.timeframe, alert.updated_at)
+        if not bars:
+            return None
+        cursor = prev_dec
+        for bar in bars:
+            if cursor is None and not (low_dec <= bar.close <= high_dec):
+                cursor = bar.close
+                continue
+            crossed, matched = evaluate_crossing(
+                condition=alert.condition,
+                low=low_dec,
+                high=high_dec,
+                prev=cursor,
+                bar_low=bar.low,
+                bar_high=bar.high,
+                close=bar.close,
+                close_only=True,
+            )
+            if crossed:
+                updated = self._mark_triggered(
+                    alert.alert_id,
+                    status="triggered_offline",
+                    triggered_price=plain_decimal_str(matched),
+                )
+                if updated is not None and self._on_alert_triggered is not None:
+                    self._on_alert_triggered(updated)
+                return updated
+            cursor = bar.close
+        if cursor is not None:
+            self._update_seen_price(alert.alert_id, plain_decimal_str(cursor))
+        return None
 
     def handle_stream_event(self, event: Mapping[str, object]) -> None:
         """处理来自 `MarketStreamService` 的实时 `ticker` 或 `kline` 帧。"""
@@ -462,7 +324,8 @@ class AlertService:
             if closed:
                 self._refresh_anchored_vwap_alerts(symbol, timeframe)
                 self._evaluate_closed_kline(symbol, timeframe, low_dec, high_dec, close_dec)
-            self._evaluate_symbol_tick(symbol, close_dec, bar_low=low_dec, bar_high=high_dec)
+            # 未收盘 K 线的累计影线可能早于提醒设防时刻，绝不传入 `touch` 判定；只传递最新成交价。
+            self._evaluate_symbol_tick(symbol, close_dec)
 
     def _evaluate_symbol_tick(
         self,
@@ -490,7 +353,7 @@ class AlertService:
             if prev_dec is None and not (probe_low <= high_dec and probe_high >= low_dec):
                 self._update_seen_price(alert.alert_id, plain_decimal_str(price))
                 continue
-            crossed, matched = _evaluate_crossing(
+            crossed, matched = evaluate_crossing(
                 condition=alert.condition,
                 low=low_dec,
                 high=high_dec,
@@ -537,7 +400,7 @@ class AlertService:
             if prev_dec is None and not (low_dec <= close <= high_dec):
                 self._update_seen_price(alert.alert_id, plain_decimal_str(close))
                 continue
-            crossed, matched = _evaluate_crossing(
+            crossed, matched = evaluate_crossing(
                 condition=alert.condition,
                 low=low_dec,
                 high=high_dec,
@@ -572,65 +435,56 @@ class AlertService:
         ]
         for alert in candidates:
             assert alert.asset_id is not None
-            next_price = self._anchored_vwap_reader(alert.asset_id, timeframe)
-            dec = finite_decimal(next_price)
+            dec = finite_decimal(self._anchored_vwap_reader(alert.asset_id, timeframe))
             if dec is None or dec <= 0:
                 continue
             price_str = plain_decimal_str(dec)
             if price_str == alert.price_low and price_str == alert.price_high:
                 continue
-            now = utc_now_iso()
-            with self._storage.write_connection() as conn:
-                conn.execute(
-                    "UPDATE price_alerts SET price_low = ?, price_high = ?, updated_at = ? WHERE alert_id = ?",
-                    (price_str, price_str, now, alert.alert_id),
-                )
-                conn.commit()
+            self._repo.update_single_price(alert.alert_id, price_str, now=utc_now_iso())
             self._invalidate_cache()
-
-    def _extract_asset_bounds(self, asset: ChartAssetResponse) -> tuple[str, str] | None:
-        if asset.kind == "horizontal_line" and asset.anchors:
-            dec = finite_decimal(asset.anchors[0].price)
-            if dec is not None and dec > 0:
-                s = plain_decimal_str(dec)
-                return s, s
-        if asset.kind == "rectangle" and len(asset.anchors) >= 2:
-            d0 = finite_decimal(asset.anchors[0].price)
-            d1 = finite_decimal(asset.anchors[1].price)
-            if d0 is not None and d1 is not None and d0 > 0 and d1 > 0:
-                return plain_decimal_str(min(d0, d1)), plain_decimal_str(max(d0, d1))
-        return None
 
     def _mark_triggered(
         self, alert_id: str, *, status: PriceAlertStatus, triggered_price: str
     ) -> PriceAlertResponse | None:
-        now = utc_now_iso()
-        with self._storage.write_connection() as conn:
-            cur = conn.execute(
-                """
-                UPDATE price_alerts
-                SET status = ?, acknowledged = 0, triggered_price = ?, last_seen_price = ?,
-                    triggered_at = ?, updated_at = ?
-                WHERE alert_id = ? AND status = 'armed'
-                """,
-                (status, triggered_price, triggered_price, now, now, alert_id),
-            )
-            conn.commit()
-            if cur.rowcount == 0:
-                return None
-            row = conn.execute(
-                "SELECT * FROM price_alerts WHERE alert_id = ?", (alert_id,)
-            ).fetchone()
-            model = self._row_to_model(row) if row is not None else None
+        model = self._repo.mark_triggered(
+            alert_id, status=status, triggered_price=triggered_price, now=utc_now_iso()
+        )
+        if model is None:
+            return None
+        self._discard_dirty_seen(alert_id)
         self._invalidate_cache_and_notify()
-        if self._log_service is not None and model is not None:
+        if self._log_service is not None:
             self._log_service.info(
                 "gateway.alerts",
                 f"Price alert {status}: id={model.alert_id} symbol={model.symbol} price={triggered_price}",
             )
         return model
 
+    def flush_seen_prices(self) -> int:
+        """将内存中节流暂存的 `last_seen_price` 一次性批量落盘。"""
+        with self._cache_lock:
+            if not self._dirty_seen_prices:
+                self._last_seen_flush_mono = self._monotonic()
+                return 0
+            pending = list(self._dirty_seen_prices.items())
+            self._dirty_seen_prices.clear()
+            self._last_seen_flush_mono = self._monotonic()
+        try:
+            self._repo.flush_seen_prices(pending)
+        except Exception:
+            with self._cache_lock:
+                for alert_id, price_str in pending:
+                    self._dirty_seen_prices.setdefault(alert_id, price_str)
+            raise
+        return len(pending)
+
+    def shutdown(self) -> None:
+        """网关停机前强制刷出暂存的 `last_seen_price`，保持重启离线补核基线完整。"""
+        self.flush_seen_prices()
+
     def _update_seen_price(self, alert_id: str, price_str: str) -> None:
+        should_flush = False
         with self._cache_lock:
             if self._armed_cache is not None and alert_id in self._armed_cache:
                 existing = self._armed_cache[alert_id]
@@ -639,21 +493,32 @@ class AlertService:
                 self._armed_cache[alert_id] = existing.model_copy(
                     update={"last_seen_price": price_str}
                 )
-        with self._storage.write_connection() as conn:
-            conn.execute(
-                "UPDATE price_alerts SET last_seen_price = ? WHERE alert_id = ? AND status = 'armed'",
-                (price_str, alert_id),
-            )
-            conn.commit()
+            self._dirty_seen_prices[alert_id] = price_str
+            if (
+                self._monotonic() - self._last_seen_flush_mono
+            ) >= self._seen_flush_interval_seconds:
+                should_flush = True
+        if should_flush:
+            self.flush_seen_prices()
+
+    def _discard_dirty_seen(self, *alert_ids: str) -> None:
+        if not alert_ids:
+            return
+        with self._cache_lock:
+            for alert_id in alert_ids:
+                self._dirty_seen_prices.pop(alert_id, None)
 
     def _armed_snapshot(self) -> dict[str, PriceAlertResponse]:
         with self._cache_lock:
             if self._armed_cache is not None:
                 return dict(self._armed_cache)
-        with self._storage.read_connection() as conn:
-            rows = conn.execute("SELECT * FROM price_alerts WHERE status = 'armed'").fetchall()
-        loaded = {str(row["alert_id"]): self._row_to_model(row) for row in rows}
+        loaded = {item.alert_id: item for item in self._repo.list_armed_rows()}
         with self._cache_lock:
+            for aid, seen_price in list(self._dirty_seen_prices.items()):
+                if aid in loaded:
+                    loaded[aid] = loaded[aid].model_copy(update={"last_seen_price": seen_price})
+                else:
+                    self._dirty_seen_prices.pop(aid, None)
             self._armed_cache = loaded
             return dict(self._armed_cache)
 
@@ -672,36 +537,3 @@ class AlertService:
         raw = self._live_price_reader(symbol)
         dec = finite_decimal(raw)
         return plain_decimal_str(dec) if dec is not None and dec > 0 else None
-
-    @staticmethod
-    def _row_to_model(row: sqlite3.Row) -> PriceAlertResponse:
-        return PriceAlertResponse(
-            alert_id=str(row["alert_id"]),
-            symbol=str(row["symbol"]),
-            timeframe=cast(AnalysisTimeframe, str(row["timeframe"])),
-            source_kind=cast(PriceAlertSourceKind, str(row["source_kind"])),
-            asset_id=str(row["asset_id"]) if row["asset_id"] is not None else None,
-            report_id=str(row["report_id"]) if row["report_id"] is not None else None,
-            plan_id=str(row["plan_id"]) if row["plan_id"] is not None else None,
-            target_role=str(row["target_role"]) if row["target_role"] is not None else None,
-            label=str(row["label"]),
-            trigger_mode=cast(PriceAlertTriggerMode, str(row["trigger_mode"])),
-            condition=cast(PriceAlertCondition, str(row["condition"])),
-            price_low=str(row["price_low"]),
-            price_high=str(row["price_high"]),
-            status=cast(PriceAlertStatus, str(row["status"])),
-            acknowledged=bool(int(row["acknowledged"])),
-            last_seen_price=(
-                str(row["last_seen_price"]) if row["last_seen_price"] is not None else None
-            ),
-            triggered_price=(
-                str(row["triggered_price"]) if row["triggered_price"] is not None else None
-            ),
-            triggered_at=(
-                datetime.fromisoformat(str(row["triggered_at"]))
-                if row["triggered_at"] is not None
-                else None
-            ),
-            created_at=datetime.fromisoformat(str(row["created_at"])),
-            updated_at=datetime.fromisoformat(str(row["updated_at"])),
-        )

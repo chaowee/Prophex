@@ -293,6 +293,41 @@ describe("custom chart overlays", () => {
     expect(text[0].styles).toEqual(styles.text);
     expect(marker[0]).toMatchObject({ type: "circle", styles: styles.circle });
     expect(fibonacci).toHaveLength(8);
+    const logChart = {
+      getDataList: () => [{ open: 100, high: 400, low: 100, close: 200 }],
+      getYAxes: () => [{ name: "logarithm" }],
+    };
+    const logFibRetr = definitions.get("prophexFibonacciRetracement").createPointFigures({
+      chart: logChart,
+      coordinates: [
+        { x: 1, y: 100 },
+        { x: 3, y: 0 },
+      ],
+      overlay: {
+        styles,
+        points: [{ value: 100 }, { value: 400 }],
+      },
+    });
+    const logFibTexts = logFibRetr
+      .filter((f: { type: string }) => f.type === "text")
+      .map((f: { attrs: { text: string } }) => f.attrs.text);
+    expect(logFibTexts).toContain("50.0% 200.00");
+    const logFibExt = definitions.get("prophexFibonacciExtension").createPointFigures({
+      chart: logChart,
+      coordinates: [
+        { x: 1, y: 100 },
+        { x: 3, y: 0 },
+        { x: 5, y: 50 },
+      ],
+      overlay: {
+        styles,
+        points: [{ value: 100 }, { value: 400 }, { value: 200 }],
+      },
+    });
+    const logExtTexts = logFibExt
+      .filter((f: { type: string }) => f.type === "text")
+      .map((f: { attrs: { text: string } }) => f.attrs.text);
+    expect(logExtTexts).toContain("100.0% 800.00");
     expect(riskReward[0].styles).toMatchObject({ borderColor: "#16a34a" });
     expect(riskReward[1].styles).toMatchObject({ borderColor: "#dc2626" });
     expect(definitions.get("prophexRectangle").totalStep).toBe(3);

@@ -2,11 +2,11 @@
  * 界面双语完整性门禁：生产源码里**没有双语出口的中文字符串**不许存在。
  *
  * 规则（与 `ui/lib/i18n/ui-language.tsx` 的纪律一致）：
- * - 渲染面：JSX 文本、JSX 属性、模板字面量的静态片段不许直接出现 CJK；
+ * - 渲染面：JSX 文本、JSX 属性、非键表模板字面量的静态片段不许直接出现 CJK 或全角中文标点；
  * - 调用面：普通字面量若含 CJK，必须位于 `t/tWarn/tStatic/translate/zhKey` 的实参、
  *   `defineZhLabels(...)` 的实参，或一张明确命名的 zh 键表（`*_LABELS` / `*_OPTIONS` / ...）里；
- * - 登记面：所有作为界面键使用的 CJK 字面量必须登记在 `ui/lib/i18n/en-copy/`；
- * - 词典面：合并后不得有重复键、空值、残留 CJK 值（语言自称「中文」除外），
+ * - 登记面：所有作为界面键使用的 CJK / 全角标点字面量必须登记在 `ui/lib/i18n/en-copy/`；
+ * - 词典面：合并后不得有重复键、空值、残留 CJK 或全角中文标点值（语言自称「中文」除外），
  *   键与值的 `{placeholder}` 集合必须一致；
  * - 日志不是界面：`logger.*` 的实参允许中文，不要求登记；
  * - 注释不参与（TypeScript AST 天然跳过）。
@@ -24,19 +24,19 @@ const requireFromWeb = createRequire(path.join(repoRoot, "apps/web/package.json"
 const ts = requireFromWeb("typescript");
 
 const CJK = /[\u3400-\u9fff]/;
+const CJK_PUNCT = /[（），。；：！？、「」『』【】《》]/;
+const CJK_OR_PUNCT = /[\u3400-\u9fff（），。；：！？、「」『』【】《》]/;
 const PLACEHOLDER = /\{(\w+)\}/g;
 const EN_COPY_DIR = path.join(repoRoot, "apps/web/src/ui/lib/i18n/en-copy");
 const SRC_ROOT = path.join(repoRoot, "apps/web/src");
 
-/** 整文件豁免：成对双语表、设置页成对文案/许可帮助正文、法律原文。 */
+/** 整文件豁免：成对双语表、设置页成对文案（languageCopy 的 zh/en 分支）；不是组件渲染面。 */
 const FILE_ALLOWLIST = new Set([
   // zh/en 两张键集相同的成对表：值本身就是另一种语言的出口。
   "apps/web/src/ui/lib/timeframe-labels.ts",
   "apps/web/src/ui/lib/report-state-labels.ts",
-  // 设置页成对文案（languageCopy 的 zh/en 分支）、许可与帮助正文；不是组件渲染面。
+  // 设置页成对文案（languageCopy 的 zh/en 分支）；不是组件渲染面。
   "apps/web/src/ui/pages/settings/settings-page-utils.ts",
-  // 许可全文与第三方声明：法律原文逐字分发，不翻译。
-  "apps/web/src/ui/pages/settings/about-content.ts",
 ]);
 
 /** 这些调用是界面文案的翻译出口（或把实参当 zh 键继续翻译）；实参里的中文是键。 */
@@ -60,7 +60,7 @@ const TRANSLATION_CALLS = new Set([
 
 /** 顶层变量名命中这些词，视为 zh 键表；表项仍要登记在词典里。 */
 const KEY_TABLE_NAME =
-  /(LABEL|WORD|COPY|GROUP|OPTION|ITEM|SECTION|META|NOTICE|ADVICE|REASON|STATE|PILL|TEMPLATE|MESSAGE|DETAIL|CONTENT|FALLBACK|HEAD|ORDER|CONSTANT|TITLE|SUBTITLE|HINT|NOTE|TEXT|SUFFIX|PREFIX|DESCRIPTION|SUMMARY|PLACEHOLDER|LIMIT|SPONSOR|INSPECTOR|PAYMENT|INSTRUCTION|RAIL|TAB|ROW|CATALOG|OUTCOME|SEGMENT|EMPTY|READINESS|PLAN)/;
+  /(LABEL|WORD|COPY|GROUP|OPTION|ITEM|SECTION|META|NOTICE|ADVICE|REASON|STATE|PILL|TEMPLATE|MESSAGE|DETAIL|CONTENT|FALLBACK|HEAD|ORDER|CONSTANT|TITLE|SUBTITLE|HINT|NOTE|TEXT|SUFFIX|PREFIX|DESCRIPTION|SUMMARY|PLACEHOLDER|LIMIT|SPONSOR|INSPECTOR|PAYMENT|INSTRUCTION|RAIL|TAB|ROW|CATALOG|OUTCOME|SEGMENT|EMPTY|READINESS|PLAN|INTRO|CHAPTER)/;
 
 function* walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -117,17 +117,17 @@ function collectDictionary() {
           if (!keyText) continue;
           const value = property.initializer;
           if (!ts.isStringLiteral(value) && !ts.isNoSubstitutionTemplateLiteral(value)) continue;
-          if (!CJK.test(keyText) && !/^[a-z][a-z0-9_.]+$/.test(keyText)) continue;
+          if (!CJK_OR_PUNCT.test(keyText) && !/^[a-z][a-z0-9_.]+$/.test(keyText)) continue;
           if (entries.has(keyText)) {
             duplicates.push(`${keyText} (${entries.get(keyText).file} / ${rel})`);
             continue;
           }
           entries.set(keyText, { value: value.text, file: rel });
           if (!value.text.trim()) badValues.push(`${rel}: ${keyText}`);
-          if (CJK.test(value.text) && value.text.trim() !== "中文") {
+          if (CJK_OR_PUNCT.test(value.text) && value.text.trim() !== "中文") {
             badValues.push(`${rel}: ${keyText} → ${value.text}`);
           }
-          if (CJK.test(keyText) && !samePlaceholders(keyText, value.text)) {
+          if (CJK_OR_PUNCT.test(keyText) && !samePlaceholders(keyText, value.text)) {
             badPlaceholders.push(`${rel}: ${keyText} → ${value.text}`);
           }
         }
@@ -139,14 +139,10 @@ function collectDictionary() {
 
 function enclosingTableName(node) {
   let current = node.parent;
-  let inContainer = false;
   while (current) {
-    if (ts.isObjectLiteralExpression(current) || ts.isArrayLiteralExpression(current)) {
-      inContainer = true;
-    }
     if (ts.isVariableDeclaration(current) && ts.isIdentifier(current.name)) {
       const topLevel = ts.isVariableStatement(current.parent.parent);
-      if (topLevel && (inContainer || KEY_TABLE_NAME.test(current.name.text))) {
+      if (topLevel && KEY_TABLE_NAME.test(current.name.text)) {
         return current.name.text;
       }
       return null;
@@ -158,7 +154,7 @@ function enclosingTableName(node) {
 }
 
 const KEY_FUNCTION_NAME =
-  /(Copy|Label|Text|Key|Message|Notice|Advice|Hint|Reason|Title|Subtitle|Description|Summary|Fallback|Placeholder|Status|Operation)/i;
+  /^[a-z][A-Za-z0-9]*(Copy|Label|Text|Key|Message|Notice|Advice|Hint|Reason|Title|Subtitle|Description|Summary|Fallback|Placeholder)$/;
 
 function insideKeyFunction(node) {
   let current = node.parent;
@@ -251,21 +247,30 @@ for (const file of walk(SRC_ROOT)) {
   if (FILE_ALLOWLIST.has(rel)) continue;
   const source = parse(file);
   const visit = (node) => {
-    if (ts.isJsxText(node) && CJK.test(node.getText()) && node.getText().trim()) {
+    if (ts.isJsxText(node) && CJK_OR_PUNCT.test(node.getText()) && node.getText().trim()) {
       add(rel, node, "jsx-text", node.getText());
     } else if (
       ts.isJsxAttribute(node) &&
       node.initializer &&
       ts.isStringLiteral(node.initializer) &&
-      CJK.test(node.initializer.text)
+      CJK_OR_PUNCT.test(node.initializer.text)
     ) {
       add(rel, node, "jsx-attr", `${node.name.getText()}=${node.initializer.text}`);
     } else if (ts.isTemplateExpression(node)) {
-      if (CJK.test(node.head.text)) add(rel, node, "template", node.head.text);
-      for (const span of node.templateSpans) {
-        if (CJK.test(span.literal.text)) add(rel, span.literal, "template", span.literal.text);
+      const checkPunct = !enclosingTableName(node);
+      if (CJK.test(node.head.text) || (checkPunct && CJK_PUNCT.test(node.head.text))) {
+        add(rel, node, "template", node.head.text);
       }
-    } else if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && CJK.test(node.text)) {
+      for (const span of node.templateSpans) {
+        if (CJK.test(span.literal.text) || (checkPunct && CJK_PUNCT.test(span.literal.text))) {
+          add(rel, span.literal, "template", span.literal.text);
+        }
+      }
+    } else if (
+      (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
+      (CJK.test(node.text) || (CJK_PUNCT.test(node.text) && insideTranslationCall(node)))
+    ) {
+      if (ts.isLiteralTypeNode(node.parent)) return;
       const rawText = node.text;
       const text = rawText.trim();
       if (!text) return;

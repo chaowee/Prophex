@@ -188,7 +188,7 @@ export const EN_COPY_WORKSPACE: Record<string, string> = {
   参考周期: "Reference timeframes",
   注入块: "Injected blocks",
   "无（已是最高档）": "None (already the highest)",
-  无: "none",
+  无: "None",
   "{count} 块": "{count} blocks",
   指标检查: "Indicator checks",
   "检查对象 {target} · 分析主周期": "Checking {target} · analysis primary timeframe",

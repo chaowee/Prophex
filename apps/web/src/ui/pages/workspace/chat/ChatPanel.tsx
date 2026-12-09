@@ -255,6 +255,9 @@ export function ChatPanel({
       {chat.streamNotice !== null ? (
         <div className="chat-panel__notice" role="status">
           <span>{chat.streamNotice}</span>
+          <Button variant="quiet" size="dense" onClick={chat.clearStreamNotice}>
+            {t("知道了")}
+          </Button>
         </div>
       ) : null}
       {chat.actionError !== null ? (
@@ -395,8 +398,9 @@ export function ChatPanel({
               }
             }}
             onSend={async (content, referencedReportIds) => {
-              // 发送期间用户可能切走：附件快照与清空目标都锁定在发起发送的那张页签上。
+              // 发送期间用户可能继续输入或切走：锁定发送页签、正文版本号及附件快照，避免误清等待期间新打的字。
               const sendTabId = chat.activeTabId;
+              const sendDraftVersion = sendTabId !== null ? drafts.getDraftVersion(sendTabId) : 0;
               const sendEntries = [...drafts.attachments];
               const prepare =
                 sendEntries.length > 0
@@ -407,7 +411,14 @@ export function ChatPanel({
                       })
                   : undefined;
               await chat.send(content, referencedReportIds, prepare, { workspaceSymbol, workspaceTimeframe });
-              if (sendTabId !== null) clearEntry(sendTabId);
+              if (sendTabId !== null) {
+                drafts.clearSentEntry(
+                  sendTabId,
+                  sendDraftVersion,
+                  referencedReportIds,
+                  sendEntries.map((entry) => entry.localId),
+                );
+              }
               setScrollToBottomToken((token) => token + 1);
             }}
             onStop={() => {

@@ -243,3 +243,73 @@ def test_chart_asset_patch_optimistic_version_control(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="chart_asset_version_conflict"):
         service.update_asset(created.asset_id, patch("103", 2))
+
+
+def test_chart_asset_restore_enforces_per_symbol_limit_and_returns_paused_alert_count(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import prophex_gateway.services.chart.chart_object_service as svc_mod
+
+    monkeypatch.setattr(svc_mod, "MAX_ASSETS_PER_SYMBOL", 2)
+    first = client.post(
+        "/api/v1/chart/assets",
+        headers=auth_headers,
+        json={
+            "symbol": "BTCUSDT",
+            "kind": "horizontal_line",
+            "anchors": [{"time": "2026-08-05T00:00:00Z", "price": "100"}],
+        },
+    ).json()["data"]
+    client.post(
+        "/api/v1/alerts",
+        headers=auth_headers,
+        json={
+            "symbol": "BTCUSDT",
+            "timeframe": "1h",
+            "source_kind": "canvas_asset",
+            "asset_id": first["asset_id"],
+            "label": "水平线",
+            "price_low": "100",
+        },
+    )
+    second = client.post(
+        "/api/v1/chart/assets",
+        headers=auth_headers,
+        json={
+            "symbol": "BTCUSDT",
+            "kind": "horizontal_line",
+            "anchors": [{"time": "2026-08-05T00:00:00Z", "price": "110"}],
+        },
+    ).json()["data"]
+
+    assert (
+        client.delete(f"/api/v1/chart/assets/{first['asset_id']}", headers=auth_headers).json()[
+            "data"
+        ]
+        is True
+    )
+    # 补建一条使当前活跃数达到上限 2
+    third = client.post(
+        "/api/v1/chart/assets",
+        headers=auth_headers,
+        json={
+            "symbol": "BTCUSDT",
+            "kind": "horizontal_line",
+            "anchors": [{"time": "2026-08-05T00:00:00Z", "price": "120"}],
+        },
+    ).json()["data"]
+    blocked = client.post(f"/api/v1/chart/assets/{first['asset_id']}/restore", headers=auth_headers)
+    assert blocked.status_code == 409
+    assert blocked.json()["error"] == "chart_asset_limit_exceeded"
+
+    # 删掉一条腾出配额后，恢复成功并附带 restored_paused_alerts=1
+    client.delete(f"/api/v1/chart/assets/{second['asset_id']}", headers=auth_headers)
+    restored = client.post(
+        f"/api/v1/chart/assets/{first['asset_id']}/restore", headers=auth_headers
+    )
+    assert restored.status_code == 200
+    assert restored.json()["data"]["restored_paused_alerts"] == 1
+    assert third["asset_id"] != first["asset_id"]
+    alerts = client.get("/api/v1/alerts?symbol=BTCUSDT", headers=auth_headers).json()["items"]
+    assert len(alerts) == 1
+    assert alerts[0]["status"] == "paused"

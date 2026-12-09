@@ -335,9 +335,50 @@ def test_rsi_overbought_flips_to_bearish_mean_reversion_in_range_or_with_bearish
 
 
 def test_english_signal_events_carry_english_basis_only() -> None:
+    facts = _bullish_facts()
+    facts.indicator_readings.extend(
+        [
+            IndicatorReading(
+                type="superTrend",
+                params=[10, 3],
+                label="SUPERTREND(10,3)",
+                group="trend",
+                pane="main",
+                available=True,
+                lines=[_line("supertrend", "97", price_vs_line="above")],
+                state="uptrend",
+                bias="bullish",
+                summary="SuperTrend uptrend",
+            ),
+            IndicatorReading(
+                type="ichimoku",
+                params=[9, 26, 52],
+                label="ICHIMOKU(9,26,52)",
+                group="trend",
+                pane="main",
+                available=True,
+                lines=[_line("kijun", "98", price_vs_line="above")],
+                state="above_bullish_cloud",
+                bias="bullish",
+                summary="Price above bullish cloud",
+            ),
+            IndicatorReading(
+                type="cvd",
+                params=[],
+                label="CVD",
+                group="volume",
+                pane="sub",
+                available=True,
+                lines=[_line("cvd", "1200", previous="900")],
+                state="bullish_divergence",
+                bias="bullish",
+                summary="CVD bullish divergence",
+            ),
+        ]
+    )
     events = build_signal_events(
         snapshot=_snapshot(),
-        technical_facts=_bullish_facts(),
+        technical_facts=facts,
         derivatives_context=_derivatives_context(),
         deterministic_analysis=_deterministic(),
         language="en-US",
@@ -346,6 +387,13 @@ def test_english_signal_events_carry_english_basis_only() -> None:
     leaked = [event.basis for event in events if re.search(r"[\u4e00-\u9fff]", event.basis)]
     assert leaked == []
     assert all(event.basis.strip() for event in events)
+    by_indicator = {event.indicator: event.basis for event in events}
+    assert by_indicator["price_vs_ema200"] == "Price above EMA200"
+    assert "20>50>144>169>200" in by_indicator["ema_stack"]
+    assert "12>144>169>200" not in by_indicator["ema_stack"]
+    assert "_" not in by_indicator["supertrend"]
+    assert "_" not in by_indicator["ichimoku"]
+    assert "_" not in by_indicator["cvd"]
 
 
 def _ema_stack_events(state: str) -> list[str]:

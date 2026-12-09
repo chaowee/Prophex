@@ -14,7 +14,11 @@ from typing import Any, Literal, cast
 
 from pydantic import ValidationError
 
-from prophex_gateway.localization import resolve_error_message, tool_outcome_message
+from prophex_gateway.localization import (
+    normalize_output_language,
+    resolve_error_message,
+    tool_outcome_message,
+)
 from prophex_gateway.models.chat import (
     ChatAttachmentModel,
     ChatMessagesResponse,
@@ -39,7 +43,9 @@ from prophex_gateway.services.chat.formatting import (
     TOOL_OUTCOME_UNKNOWN_CONTENT,
     as_int,
     as_str_list,
+    format_reference_context_block,
     format_reference_report_title,
+    format_summary_block,
     optional_str,
     summarize_arguments,
     truncate,
@@ -400,6 +406,7 @@ def _user_model_content(
     *,
     supports_vision: bool,
     attachment_data_urls: Mapping[str, str],
+    language: str | None = None,
 ) -> str | list[dict[str, object]]:
     """`user/message` → provider content。
 
@@ -408,8 +415,14 @@ def _user_model_content(
     """
     if not attachments:
         return content
+    english = normalize_output_language(language) == "en-US"
     if not supports_vision:
-        note = f"[用户发送了 {len(attachments)} 张图片；当前模型不支持读图，图片未随本轮发送。]"
+        note = (
+            f"[The user attached {len(attachments)} image(s); the current model does not support "
+            "vision, so the image(s) were not sent in this turn.]"
+            if english
+            else f"[用户发送了 {len(attachments)} 张图片；当前模型不支持读图，图片未随本轮发送。]"
+        )
         return f"{content}\n\n{note}" if content else note
     parts: list[dict[str, object]] = []
     if content:
@@ -422,7 +435,11 @@ def _user_model_content(
         else:
             missing += 1
     if missing:
-        note = f"[有 {missing} 张图片文件缺失，未能随本轮发送。]"
+        note = (
+            f"[{missing} image file(s) are missing and could not be sent in this turn.]"
+            if english
+            else f"[有 {missing} 张图片文件缺失，未能随本轮发送。]"
+        )
         if parts and parts[0].get("type") == "text":
             parts[0]["text"] = f"{parts[0]['text']}\n\n{note}"
         else:
@@ -436,6 +453,7 @@ def build_model_projection(
     supports_vision: bool = False,
     attachment_data_urls: Mapping[str, str] | None = None,
     thinking_enabled: bool = False,
+    language: str | None = None,
 ) -> list[dict[str, object]]:
     """provider 消息：有效摘要块 + 未被摘要/重试遮挡的事件 → OpenAI 消息。
 
@@ -489,7 +507,8 @@ def build_model_projection(
         if original_seq not in shadowed:
             pruned_content[original_seq] = str(event.payload.get("content") or "")
     messages: list[dict[str, object]] = [
-        {"role": "user", "content": _summary_block(summary.payload)} for summary in summaries
+        {"role": "user", "content": format_summary_block(summary.payload, language=language)}
+        for summary in summaries
     ]
     pending_calls: list[_PendingCall] = []
     # 已合成进 assistant 消息的调用（按序）与已发出结果消息的调用：两者的差集
@@ -512,9 +531,23 @@ def build_model_projection(
             )
         )
 
+    def flush_emitted_unanswered() -> None:
+        """已发出 `assistant(tool_calls)` 但结果缺失的调用，在下一条非兄弟消息前补齐 UNKNOWN。"""
+        for call in emitted_order:
+            if call.call_id not in answered_calls:
+                answered_calls.add(call.call_id)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.call_id,
+                        "content": TOOL_OUTCOME_UNKNOWN_CONTENT,
+                    }
+                )
+
     def flush_boundary() -> None:
         """边界（消息切换 / 投影结束）：
         此刻之后不再有这些调用的结果事件，未答复的全部补 UNKNOWN。"""
+        flush_emitted_unanswered()
         if not pending_calls:
             return
         batch = pending_calls[:]
@@ -556,11 +589,18 @@ def build_model_projection(
                         _attachment_models(payload),
                         supports_vision=supports_vision,
                         attachment_data_urls=urls,
+                        language=language,
                     ),
                 }
             )
         elif event.type == "reference/report":
-            messages.append({"role": "user", "content": _reference_context_block(payload)})
+            flush_boundary()
+            messages.append(
+                {
+                    "role": "user",
+                    "content": format_reference_context_block(payload, language=language),
+                }
+            )
         elif event.type == "step/start":
             # 重复工具提醒是模型可见的，但不是一个用户消息；只进模型历史。
             # 只保留最后一轮的提醒：旧轮次的提醒在它那一轮里已经生效过，
@@ -569,7 +609,13 @@ def build_model_projection(
                 continue
             notice = payload.get("loop_notice")
             if isinstance(notice, str) and notice:
-                messages.append({"role": "user", "content": f"[系统提醒] {notice}"})
+                flush_boundary()
+                prefix = (
+                    "[System notice]"
+                    if normalize_output_language(language) == "en-US"
+                    else "[系统提醒]"
+                )
+                messages.append({"role": "user", "content": f"{prefix} {notice}"})
         elif event.type == "assistant/step":
             step = as_int(payload.get("step"))
             text = str(payload.get("text") or "")
@@ -601,6 +647,7 @@ def build_model_projection(
             # 正常流：本步的全部调用此刻都已可见（结果按序到达），成批合成
             # 一条 assistant 消息（provider 真实发出时的形状），本结果随批补上；
             # 兄弟结果到达时走上面的"后续结果"分支。
+            flush_emitted_unanswered()
             batch = pending_calls[:]
             pending_calls.clear()
             emitted_order.extend(batch)
@@ -614,15 +661,6 @@ def build_model_projection(
         # assistant/step（只提供 tool_calls 消息的 content/reasoning_content）、
         # session/error、tool/result_pruned：不单独成消息。
     flush_boundary()
-    for call in emitted_order:
-        if call.call_id not in answered_calls:
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": call.call_id,
-                    "content": TOOL_OUTCOME_UNKNOWN_CONTENT,
-                }
-            )
     return messages
 
 
@@ -667,41 +705,3 @@ def _assistant_tool_calls_message(
     if in_active_turn and (thinking_enabled or bool(recorded_thinking)):
         message["reasoning_content"] = recorded_thinking
     return message
-
-
-def _summary_block(payload: dict[str, object]) -> str:
-    """摘要块：正文 + 权威报告 ID 清单（模型可据此显式重读，不靠摘要转述）。"""
-    block = f"【早期对话压缩摘要（其后对话从本摘要继续）】\n{payload.get('summary') or ''}"
-    report_ids = as_str_list(payload.get("reference_report_ids"))
-    if report_ids:
-        block += f"\n【涉及的报告 ID：{', '.join(report_ids)}】"
-    return block
-
-
-def _reference_context_block(payload: dict[str, object]) -> str:
-    """`reference/report` → user 上下文块。
-
-    报告成品与输入快照是两件事：旧报告没有快照（`not_captured`）时仍要给出成品，
-    不能把整份引用判死；缺的只是输入快照那一块，如实标注。
-    """
-    report_id = str(payload.get("report_id") or "")
-    report = payload.get("report")
-    reason = payload.get("unavailable_reason")
-    if report is None:
-        return f"【引用报告 {report_id}：不可用（{reason or 'missing'}）】"
-    inputs = payload.get("inputs")
-    if reason or inputs is None:
-        block = {
-            "report": report,
-            "inputs": inputs,
-            "inputs_unavailable_reason": reason or "missing",
-        }
-        return (
-            f"【引用报告 {report_id}（引用时刻的成品；输入快照不可用：{reason or 'missing'}）】\n"
-            f"{json.dumps(block, ensure_ascii=False)}"
-        )
-    block = {"report": report, "inputs": inputs}
-    return (
-        f"【引用报告 {report_id}（引用时刻的成品与输入快照）】\n"
-        f"{json.dumps(block, ensure_ascii=False)}"
-    )

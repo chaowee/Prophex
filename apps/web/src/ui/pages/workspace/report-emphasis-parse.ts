@@ -19,7 +19,7 @@ type EmphasisSegment = { text: string; kind: EmphasisKind };
 // 不要把它们合成一条交替表达式：`\1` 反向引用在交替分支里会指到**分支一的组**，
 // 未参与时的匹配行为不可靠（实测内文会吞进闭合符）。
 const EMPHASIS_BOLD_PATTERN = /\*\*([^*\n]+)\*\*/g;
-const EMPHASIS_TINT_SCAN_PATTERN = /(\+\+|--|!!)(?!\s*\1)([^\n]+?)\1/g;
+const EMPHASIS_TINT_SCAN_PATTERN = /(\+\+|--|!!)(?!\s)(?!\1)([^\n]*?\S|\S)\1/g;
 const TINT_KIND_BY_DELIMITER: Record<string, "bull" | "bear" | "warn"> = {
   "++": "bull",
   "--": "bear",

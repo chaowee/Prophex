@@ -643,3 +643,51 @@ def test_market_stream_reports_when_no_subscription_is_left() -> None:
     assert service.build_streams() == []
     assert service._apply_subscription_changes(connection) is False
     assert len(connection.sent) == 1, "收工那条路不该再发消息"
+
+
+def test_market_stream_reconnect_gap_listener_runs_independently_per_symbol() -> None:
+    """断流重连后必须按标的逐个在各自首帧到达时触发离线补核，不得被首个标的提前销账。"""
+    connections: list[_FakeStreamConnection] = []
+
+    def factory(url: str) -> _FakeStreamConnection:
+        connection = _FakeStreamConnection()
+        connections.append(connection)
+        return connection
+
+    recovered: list[str] = []
+    service = MarketStreamService(
+        cast(MarketService, _NoOpMarketCache()),
+        stream_url="wss://example.invalid",
+        connection_factory=factory,
+    )
+    service.set_reconnect_gap_listener(recovered.append)
+    client_id, _ = service.open_client()
+    service.subscribe(
+        client_id, symbol="BTCUSDT", timeframe="1h", watchlist_symbols=["BTCUSDT", "ETHUSDT"]
+    )
+    service.start()
+    try:
+        assert _wait_until(lambda: len(connections) >= 1)
+        # 触发一次真实断线重连。
+        connections[0].recv_queue.put(None)
+        assert _wait_until(lambda: len(connections) >= 2)
+        assert _wait_until(lambda: "ETHUSDT" in service._pending_recovery_symbols)
+
+        # ETHUSDT 首帧先到：仅补核 ETHUSDT，BTCUSDT 仍在待补核集合中。
+        connections[1].recv_queue.put(
+            '{"data":{"e":"24hrTicker","s":"ETHUSDT","c":"2100","P":"1.0"}}'
+        )
+        assert _wait_until(lambda: recovered == ["ETHUSDT"])
+        assert "BTCUSDT" in service._pending_recovery_symbols
+
+        # BTCUSDT 首帧稍后到达：独立触发 BTCUSDT 离线补核；后续帧不重复触发。
+        connections[1].recv_queue.put(
+            '{"data":{"e":"24hrTicker","s":"BTCUSDT","c":"70000","P":"2.0"}}'
+        )
+        connections[1].recv_queue.put(
+            '{"data":{"e":"24hrTicker","s":"BTCUSDT","c":"70100","P":"2.1"}}'
+        )
+        assert _wait_until(lambda: recovered == ["ETHUSDT", "BTCUSDT"])
+        assert service._pending_recovery_symbols == set()
+    finally:
+        service.stop()

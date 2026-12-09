@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { INDICATOR_CATALOG, INDICATOR_PRESETS, PRESET_INDICATORS } from "@/generated/gateway-contracts";
+import { INDICATOR_CATALOG, INDICATOR_PRESETS, PRESET_INDICATORS } from "@/generated/gateway-indicator-contracts";
 import { applyUiPreferencesSnapshot, resetUiPreferencesStore } from "@/ui/lib/ui-preferences-store";
 import type { ChartIndicatorInstance, ProphexKLineData } from "./chart-types";
 import {

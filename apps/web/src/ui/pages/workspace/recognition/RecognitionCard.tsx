@@ -38,9 +38,20 @@ export const RecognitionCard = memo(function RecognitionCard({
         <div className="recognition-card__head">
           <span className={`recognition-card__badge recognition-card__badge--${item.direction}`}>{dirLabel}</span>
           <strong className="recognition-card__title">{item.title}</strong>
+          {item.intrabar_status === "breached" ? (
+            <span
+              className="recognition-card__badge recognition-card__badge--breached"
+              title={item.intrabar_note ?? undefined}
+            >
+              {t("盘中已击穿")}
+            </span>
+          ) : null}
           <span className="recognition-card__freshness">{item.freshness_label}</span>
         </div>
         <p className="recognition-card__evidence">{item.evidence}</p>
+        {item.intrabar_status === "breached" && item.intrabar_note ? (
+          <p className="recognition-card__confluence">{item.intrabar_note}</p>
+        ) : null}
         {item.confluence_note ? <p className="recognition-card__confluence">{item.confluence_note}</p> : null}
       </button>
       <div className="recognition-card__actions">

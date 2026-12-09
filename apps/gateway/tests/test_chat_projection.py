@@ -424,3 +424,48 @@ def test_ui_projection_derives_readable_reference_title_from_report_payload(
     assert zh_proj.referenced_reports == {"rpt_v2": "BTCUSDT · 1天 · 观察 · 50%"}
     en_proj = store.project_ui_messages(session, language="en-US")
     assert en_proj.referenced_reports == {"rpt_v2": "BTCUSDT · 1d · Watch · 50%"}
+
+
+def test_model_projection_closes_partial_parallel_tool_calls_before_next_user_turn(
+    store: ChatSessionStore,
+) -> None:
+    """并行工具调用只落盘部分结果就被中断时，缺失的 tool 消息必须补在下一轮 user 消息之前。"""
+    session = _session(store)
+    store.append_event(session, "turn/start", {"turn_id": "t1", "model": "deepseek-flash"})
+    store.append_user_message(session, content="先查两项", referenced_report_ids=[], language=None)
+    store.append_event(
+        session,
+        "tool/call",
+        {
+            "call_id": "c1",
+            "name": "get_market_snapshot",
+            "arguments": '{"symbol":"BTCUSDT"}',
+            "step": 1,
+        },
+    )
+    store.append_event(
+        session,
+        "tool/call",
+        {
+            "call_id": "c2",
+            "name": "get_market_snapshot",
+            "arguments": '{"symbol":"ETHUSDT"}',
+            "step": 1,
+        },
+    )
+    store.append_event(
+        session,
+        "tool/result",
+        {"call_id": "c1", "content": '{"price":"70000"}', "is_error": False},
+    )
+    # c2 结果落盘前轮次被中断；用户发起下一轮提问。
+    store.append_event(session, "turn/end", {"turn_id": "t1", "status": "cancelled"})
+    store.append_event(session, "turn/start", {"turn_id": "t2", "model": "deepseek-flash"})
+    store.append_user_message(session, content="继续分析", referenced_report_ids=[], language=None)
+
+    history = store.project_model_history(session)
+    roles = [msg["role"] for msg in history]
+    assert roles == ["user", "assistant", "tool", "tool", "user"]
+    assert history[2]["tool_call_id"] == "c1"
+    assert history[3]["tool_call_id"] == "c2"
+    assert history[4]["content"] == "继续分析"

@@ -6,7 +6,7 @@
 
 React 19 + KLineCharts 画布（`apps/web`）+ 本地 FastAPI/SQLite 网关（`apps/gateway`）+ Tauri v2 Windows 便携桌面壳（`apps/desktop`）。单人使用、本机运行、Windows x64。
 
-- 最终用户运行形态：免安装便携版 `Prophex.exe`（由 GitHub Actions `.github/workflows/release-portable.yml` 云端编译打包），点击关闭默认隐藏到托盘维持触价提醒，数据目录在同级 `data/`
+- 最终用户运行形态：免安装便携版 `Prophex.exe`（由 GitHub Actions `.github/workflows/release-portable.yml` 云端编译打包，产物输出到仓根 `release/` 且 `.gitignore` 忽略），点击关闭默认隐藏到托盘维持触价提醒，数据目录在同级 `data/`
 - 源码开发启动：`pnpm gateway:dev`（18432）+ `pnpm dev`（5174，独立 HMR 入口）
 - 便携运行时校验：`pnpm desktop:smoke`（无源码隔离验证便携 Python 运行时与前端产物）；桌面图标生成：`pnpm desktop:icons`
 - 开发态状态目录：`.runtime/local-state/`（业务库、行情库、令牌、密钥、日志）
@@ -25,6 +25,7 @@ React 19 + KLineCharts 画布（`apps/web`）+ 本地 FastAPI/SQLite 网关（`a
 | 不擅删死代码 | 发现死代码照实报告；只有用户要求时才动 |
 | 不写决策编号 | 代码注释与文档中不得出现“字母-数字”式内部编号；只写理由本身 |
 | 不写修改痕迹 | 文档与注释只描述当前版本，不写“此前/曾/已改为/修订记录/更新日志” |
+| 版本页同步 | 凡用户可见的新增功能、体验优化或问题修复，收尾前必须检查并同步当前版本在 `apps/web/src/ui/pages/settings/about-content.ts` 与 `apps/web/src/ui/lib/i18n/en-copy/settings.ts` 的迭代说明；版本号与双语完整度由门禁强校验，GitHub Release 正文由 `scripts/runtime/release-notes.mjs` 单源渲染 |
 | 代码洁癖、长期主义 | 所有行为都按终极方案执行，不做过程补丁、修根因、不留死代码/兼容垫片/待办标记；绕门禁指令只减不增。细则见 §5.5 |
 
 ## 2. 状态诚实性（核心设计原则）
@@ -43,7 +44,7 @@ React 19 + KLineCharts 画布（`apps/web`）+ 本地 FastAPI/SQLite 网关（`a
 |---|---|---|
 | 1 | `security:exceptions` | 无输出即通过（校验例外台账，不是 CVE 扫描） |
 | 2 | `maintainability` | `Maintainability check passed.` |
-| 3 | `dependencies:consistency` | 无输出即通过（依赖声明 + 七处版本一致） |
+| 3 | `dependencies:consistency` | 无输出即通过（依赖声明 + 八处版本一致，含关于页版本说明） |
 | 4 | `gate:contract` | `fail 0`（`pass N` 会随断言增加，别把 N 当契约） |
 | 5 | `gateway:lint` | `All checks passed!` |
 | 6 | `gateway:typecheck` | `Success: no issues found in N source files` |
@@ -103,8 +104,8 @@ notices/                 第三方许可全文
 - `api/routers/` 只做 HTTP：解析请求、调用服务、翻译错误；不得访问 `runtime.storage`，不得 import 服务私有符号。
 - `services/` 不依赖 `HTTPException`，不用 `TYPE_CHECKING` 绕过依赖方向，不用 mixin、文件级 `noqa`、动态 `__getattr__`。
 - `services/*` 包级依赖保持严格单向无环（DAG），由 `scripts/gates/check-maintainability.mjs` 静态校验；跨服务类型走 `services/infra/protocols.py`。
-- 跨端契约与业务常量统一由后端 OpenAPI 与 `contracts/shared_constants.json` 经 `pnpm run contracts:generate` 生成至 `apps/web/src/generated/gateway-contracts.ts`，由 `gate:contract` 强校验零漂移。
-- 行数预算：Python 750、TS/TSX 500、CSS 600、MJS 500；超预算先拆职责，不调预算。
+- 跨端契约与业务常量统一由后端 OpenAPI 与 `contracts/shared_constants.json` 经 `pnpm run contracts:generate` 生成至 `apps/web/src/generated/`，由 `gate:contract` 强校验零漂移。
+- 行数预算：Python 750、TS/TSX 500、CSS 600、MJS 500、Rust 650；超预算先拆职责，不调预算。
 - 日志：结构化字段进 `LogService`；例行重试/探针用 DEBUG，可行动失败用 WARNING/ERROR；不吞异常。
 - 时间：需要可注入时钟的地方用显式接缝（如 `store.now`），不直接在业务逻辑里散落 `datetime.now()`。
 - 数据库：业务库与行情库分离；写入先落数据再记账；迁移只追加。

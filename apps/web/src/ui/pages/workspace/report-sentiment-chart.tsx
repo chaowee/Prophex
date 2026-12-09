@@ -3,7 +3,7 @@ import { formatTrendLabel } from "@/ui/lib/presentation";
 import type { OutputLanguage } from "@/generated/gateway-contracts";
 
 import type { ReportRecordResponse } from "./report-client";
-import { formatReportNumber } from "./report-numbers";
+import { clampPercentile, formatReportNumber } from "./report-numbers";
 
 type DerivativesContext = NonNullable<ReportRecordResponse["derivatives_context"]>;
 
@@ -42,15 +42,9 @@ function parseNumber(raw: string | null | undefined): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-function parsePercentile(raw: string | null | undefined): number | null {
-  const value = parseNumber(raw);
-  if (value === null) return null;
-  return Math.min(100, Math.max(0, value));
-}
-
 function parseBand(context: DerivativesContext): Band | null {
-  const low = parsePercentile(context.crowding_low_pct);
-  const high = parsePercentile(context.crowding_high_pct);
+  const low = clampPercentile(context.crowding_low_pct);
+  const high = clampPercentile(context.crowding_high_pct);
   return low === null || high === null || low >= high ? null : { low, high };
 }
 
@@ -74,7 +68,7 @@ function percentileRow(
   band: Band | null,
   language: OutputLanguage,
 ): SentimentRow {
-  const parsed = parsePercentile(percentile);
+  const parsed = clampPercentile(percentile);
   return {
     kind: "percentile",
     key,

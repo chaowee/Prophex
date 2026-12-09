@@ -107,6 +107,10 @@ def fill_gaps(
                     if before_prev < 0 or expected_start <= 0:
                         report_upstream_end(last_fetched_oldest)
                         break
+                    if max_pages is not None and pages >= max_pages:
+                        return fetched_any
+                    if should_stop is not None and should_stop():
+                        return fetched_any
                     prior = fetch_and_store(before_prev, 1, None)
                     pages += 1
                     if not prior:
@@ -139,6 +143,10 @@ def fill_gaps(
                 if before_oldest < 0:
                     report_upstream_end(oldest)
                     break
+                if max_pages is not None and pages >= max_pages:
+                    return fetched_any
+                if should_stop is not None and should_stop():
+                    return fetched_any
                 prior = fetch_and_store(before_oldest, 1, None)
                 pages += 1
                 if not prior:

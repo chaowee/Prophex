@@ -104,7 +104,9 @@ def _box_summary(kind: str, values: Mapping[str, Any]) -> str | None:
             if _text(values.get("price_delta"))
             else None,
             _pct(values.get("change_pct")),
-            f"{values.get('bar_span')} bars" if isinstance(values.get("bar_span"), int) else None,
+            f"{values.get('bar_span')} {'bar' if values.get('bar_span') == 1 else 'bars'}"
+            if isinstance(values.get("bar_span"), int)
+            else None,
         )
     if kind == "risk_reward":
         entry = _text(values.get("entry_price"))
@@ -156,7 +158,7 @@ def _pattern_summary(kind: str, values: Mapping[str, Any]) -> str | None:
         legs = values.get("legs")
         if not isinstance(legs, list) or not legs:
             return None
-        return f"Elliott {len(legs)} legs"
+        return f"Elliott {len(legs)} {'leg' if len(legs) == 1 else 'legs'}"
     return None
 
 
@@ -166,7 +168,10 @@ def _fan_summary(kind: str, values: Mapping[str, Any]) -> str | None:
         return None
     origin = _text(values.get("origin_price"))
     name = "Gann fan" if kind == "gann_fan" else "Fibonacci fan"
-    return _join(f"{name} {len(lines)} lines", f"origin {origin}" if origin else None)
+    return _join(
+        f"{name} {len(lines)} {'line' if len(lines) == 1 else 'lines'}",
+        f"origin {origin}" if origin else None,
+    )
 
 
 def _fibonacci_summary(readout: Mapping[str, Any]) -> str | None:

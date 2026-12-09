@@ -20,6 +20,7 @@ import {
 } from "./report-plan-box";
 import { planStopLevel } from "./report-plan-levels";
 import { formatPlanRulingState, formatPlanSetup } from "./report-quality-labels";
+import { formatRrTag } from "./report-structure-labels";
 
 /**
  * 右栏单源方案投影卡：直接读取当前选中报告的确定性执行/观察预案，
@@ -210,7 +211,7 @@ export function ReportPlanProjectionCard({
                   <dt>TP1</dt>
                   <dd>
                     {formatReportNumber(tp1.price)}
-                    {!awaiting && tp1.rr ? ` · RR ${tp1.rr}` : ""}
+                    {!awaiting && tp1.rr ? ` · ${formatRrTag(tp1.rr, language)}` : ""}
                   </dd>
                 </div>
               ) : fallbackTarget ? (

@@ -34,7 +34,8 @@ _SYSTEM_PROMPT_ZH = """你是 Prophex 工作站里的交易研究助手：全局
 - **先查再答**：行情、K 线、技术事实、画布资产、衍生品、历史报告都先用工具读，\
 不要凭记忆答本机数据。问价用 `get_market_snapshot`，区间 K 线用 `get_kline_range`，\
 结构/指标用 `get_technical_facts`，多周期背景用 `get_objective_backgrounds`，\
-衍生品用 `get_derivatives`，画布用 `get_chart_assets`，报告用 `list_reports` / \
+衍生品用 `get_derivatives`，画布用 `get_chart_assets`，触价提醒用 `list_alerts`，\
+自选清单用 `get_watchlist`，仓位测算必须用 `estimate_position`（不要手算），报告用 `list_reports` / \
 `get_report` / `get_report_inputs`。
 - **时间统一用 UTC**：写成 `2026-11-08 01:00 UTC`。不写 `as_of`、`captured_at`、\
 `retrieved_at`、`truncated` 这类字段名或 `no_data` 这类错误码，也不写原始 ISO 或毫秒时间戳。
@@ -89,7 +90,9 @@ derivatives and historical reports are all read with tools first; never answer l
 from memory. Price via `get_market_snapshot`, ranged candles via `get_kline_range`, \
 structure/indicators via `get_technical_facts`, multi-timeframe context via \
 `get_objective_backgrounds`, derivatives via `get_derivatives`, chart assets via \
-`get_chart_assets`, reports via `list_reports` / `get_report` / `get_report_inputs`.
+`get_chart_assets`, price alerts via `list_alerts`, watchlist via `get_watchlist`, position \
+sizing via `estimate_position` (never hand-calculate), reports via `list_reports` / \
+`get_report` / `get_report_inputs`.
 - **Times are UTC**: write `2026-11-08 01:00 UTC`. Do not output field names such as \
 `as_of`, `captured_at`, `retrieved_at`, `truncated`, error codes such as `no_data`, nor raw \
 ISO or millisecond timestamps.

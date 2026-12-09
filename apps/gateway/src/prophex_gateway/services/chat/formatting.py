@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 from prophex_gateway.localization import normalize_output_language
@@ -83,3 +84,63 @@ def as_str_list(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(item) for item in value]
+
+
+def format_summary_block(payload: dict[str, object], *, language: str | None = None) -> str:
+    """摘要块：正文 + 权威报告 ID 清单（模型可据此显式重读，不靠摘要转述）。"""
+    english = normalize_output_language(language) == "en-US"
+    header = (
+        "[Earlier conversation summary (the conversation continues from this summary)]"
+        if english
+        else "【早期对话压缩摘要（其后对话从本摘要继续）】"
+    )
+    block = f"{header}\n{payload.get('summary') or ''}"
+    report_ids = as_str_list(payload.get("reference_report_ids"))
+    if report_ids:
+        joined = ", ".join(report_ids)
+        block += (
+            f"\n[Referenced report IDs: {joined}]" if english else f"\n【涉及的报告 ID：{joined}】"
+        )
+    return block
+
+
+def format_reference_context_block(
+    payload: dict[str, object], *, language: str | None = None
+) -> str:
+    """`reference/report` → user 上下文块。
+
+    报告成品与输入快照是两件事：旧报告没有快照（`not_captured`）时仍要给出成品，
+    不能把整份引用判死；缺的只是输入快照那一块，如实标注。
+    """
+    english = normalize_output_language(language) == "en-US"
+    report_id = str(payload.get("report_id") or "")
+    report = payload.get("report")
+    reason = payload.get("unavailable_reason")
+    if report is None:
+        reason_str = reason or "missing"
+        return (
+            f"[Referenced report {report_id}: unavailable ({reason_str})]"
+            if english
+            else f"【引用报告 {report_id}：不可用（{reason_str}）】"
+        )
+    inputs = payload.get("inputs")
+    if reason or inputs is None:
+        reason_str = reason or "missing"
+        block = {
+            "report": report,
+            "inputs": inputs,
+            "inputs_unavailable_reason": reason_str,
+        }
+        title = (
+            f"[Referenced report {report_id} (report output at reference time; input snapshot unavailable: {reason_str})]"
+            if english
+            else f"【引用报告 {report_id}（引用时刻的成品；输入快照不可用：{reason_str}）】"
+        )
+        return f"{title}\n{json.dumps(block, ensure_ascii=False)}"
+    block = {"report": report, "inputs": inputs}
+    title = (
+        f"[Referenced report {report_id} (report output and input snapshot at reference time)]"
+        if english
+        else f"【引用报告 {report_id}（引用时刻的成品与输入快照）】"
+    )
+    return f"{title}\n{json.dumps(block, ensure_ascii=False)}"

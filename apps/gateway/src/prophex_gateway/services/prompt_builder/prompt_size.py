@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from prophex_gateway.services.prompt_builder.zh_role_contracts import ZH_SECTION_HEADINGS
+from prophex_gateway.services.prompt_builder.templates import _SECTION_HEADINGS
 
 PROMPT_SIZE_BUDGET_CHARS: Final = 200_000
 """一份提示词的字符预算。
@@ -23,12 +23,10 @@ PROMPT_SIZE_BUDGET_CHARS: Final = 200_000
 
 _MAX_REPORTED_LAYERS: Final = 4
 
-#: 渲染层写出的标题全集。逐层量体积时按它们切段。
-#:
-#: 只收中文标题：英文那一侧由 `section_heading(key, "en-US")` 取，键集相同、文本不同。
-#: 漏掉英文标题的后果只是"英文 prompt 逐层量不到"（总量仍然量得到），而把它也列进来
-#: 等于在这里多养一份要跟着改的表。
-_HEADINGS: Final[frozenset[str]] = frozenset(ZH_SECTION_HEADINGS.values())
+#: 渲染层写出的中英文标题全集（单源取自 `_SECTION_HEADINGS`），逐层量体积时按它们切段。
+_HEADINGS: Final[frozenset[str]] = frozenset(
+    heading for headings in _SECTION_HEADINGS.values() for heading in headings.values()
+)
 
 
 def layer_sizes(full_prompt: str) -> dict[str, int]:

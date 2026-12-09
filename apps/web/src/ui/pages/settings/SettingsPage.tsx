@@ -1,6 +1,6 @@
 import { memo, useEffect } from "react";
 
-import { SETTINGS_SECTIONS, type SettingsSectionId } from "@/app/app-mode";
+import { SETTINGS_SECTIONS, type SettingsSectionId } from "@/ui/lib/settings-sections";
 import { formatErrorFact } from "@/ui/lib/gateway-client";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button/Button";

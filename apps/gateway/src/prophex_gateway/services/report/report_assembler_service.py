@@ -36,6 +36,7 @@ from prophex_gateway.models.technical import (
     SentimentStates,
     TechnicalFacts,
 )
+from prophex_gateway.services.prompt_builder.payloads import sentiment_evidence_lines
 from prophex_gateway.services.prompt_builder.pop_normalizer import enforce_final_report_emphasis
 from prophex_gateway.services.report import report_copy
 from prophex_gateway.services.report.price_ladder import build_price_ladder
@@ -57,24 +58,33 @@ def first_validation_message(exc: ValidationError) -> str:
     return str(errors[0].get("msg") or str(exc)).removeprefix("Value error, ")
 
 
-def _sanitize_prose_uuids(text: str, note_by_asset_id: Mapping[str, str]) -> str:
+def _sanitize_prose_uuids(
+    text: str,
+    note_by_asset_id: Mapping[str, str],
+    language: str = "zh-CN",
+) -> str:
     """剥离模型误写入正文的裸 UUID 与流式残余替换符；已知图层带备注且句中未出现时补成括号备注。"""
     if not text:
         return text
     cleaned = _REPLACEMENT_CHAR_PATTERN.sub("", text) if "\ufffd" in text else text
     if "-" not in cleaned:
         return cleaned.strip()
+    english = normalize_output_language(language) == "en-US"
 
     def _replace(match: re.Match[str]) -> str:
         raw_uuid = match.group(0)
         note = note_by_asset_id.get(raw_uuid) or note_by_asset_id.get(raw_uuid.lower())
         if note and note not in cleaned:
-            return f"（{note}）"
+            return f"({note})" if english else f"（{note}）"
         return ""
 
     cleaned = _UUID_PATTERN.sub(_replace, cleaned)
     cleaned = _MULTI_SPACE_PATTERN.sub(" ", cleaned)
-    cleaned = re.sub(r" (?=[，。；：！？、）)])", "", cleaned)
+    cleaned = re.sub(
+        r" (?=[,.;:!?)）\]])" if english else r" (?=[，。；：！？、）)])",
+        "",
+        cleaned,
+    )
     return cleaned.strip()
 
 
@@ -152,6 +162,7 @@ class ReportAssemblerService:
             final=final,
             evaluator=evaluator,
             summary=summary,
+            digest=digest,
             deterministic=deterministic_analysis,
             levels=levels,
             levels_drop=levels_drop,
@@ -160,7 +171,7 @@ class ReportAssemblerService:
             digest_drops=digest_drops,
             language=output_language,
         )
-        persona_views = self._persona_views(persona_results, asset_notes)
+        persona_views = self._persona_views(persona_results, asset_notes, output_language)
         sentiment_states = self._sentiment_states(persona_results, derivatives_context)
         reference = self._reference(reference_report_id, digest, output_language)
         data_quality = self._data_quality(deterministic_analysis, derivatives_context)
@@ -177,13 +188,26 @@ class ReportAssemblerService:
             structured_levels=levels,
             segment_context=segment_context,
             provenance=provenance,
+            output_language=output_language,
+        )
+        normalized_lang = normalize_output_language(output_language)
+        localized_derivatives = (
+            derivatives_context.model_copy(
+                update={
+                    "sentiment_evidence": sentiment_evidence_lines(
+                        derivatives_context, normalized_lang
+                    )
+                }
+            )
+            if derivatives_context is not None and normalized_lang == "en-US"
+            else derivatives_context
         )
         return AnalysisReport(
             report_id=report_id or f"rpt_{uuid4().hex[:12]}",
             task_id=task_id,
             symbol=symbol,
             status=cast(ReportStatus, status),
-            output_language=normalize_output_language(output_language),
+            output_language=normalized_lang,
             content_scope=CURRENT_ONLY_CONTENT_SCOPE if final is not None else None,
             created_at=now,
             updated_at=now,
@@ -203,7 +227,7 @@ class ReportAssemblerService:
             quality_score=quality_score,
             quality_issues=quality_issues,
             data_quality=data_quality,
-            derivatives_context=derivatives_context,
+            derivatives_context=localized_derivatives,
             reference=reference,
             partial_reason=cast(PartialReason | None, partial_reason),
             failed_stage=failed_stage,
@@ -226,7 +250,7 @@ class ReportAssemblerService:
         thesis = payload.get("report_summary_thesis")
         if not isinstance(thesis, str):
             thesis = ""
-        thesis = _sanitize_prose_uuids(thesis, asset_notes or {})
+        thesis = _sanitize_prose_uuids(thesis, asset_notes or {}, language)
         final_analysis = final.validation.pop.analysis if final is not None else None
         if final_analysis is None and deterministic is None:
             return None
@@ -270,13 +294,13 @@ class ReportAssemblerService:
         for key in REPORT_DIGEST_CHAPTER_KEYS:
             items = getattr(digest, key, None)
             if isinstance(items, list):
-                updates[key] = [_sanitize_prose_uuids(item, notes) for item in items]
+                updates[key] = [_sanitize_prose_uuids(item, notes, language) for item in items]
         if not has_reference:
             if digest.historical_comparison_summary is not None:
                 updates["historical_comparison_summary"] = None
         elif isinstance(digest.historical_comparison_summary, str):
             updates["historical_comparison_summary"] = _sanitize_prose_uuids(
-                digest.historical_comparison_summary, notes
+                digest.historical_comparison_summary, notes, language
             )
         return (digest.model_copy(update=updates) if updates else digest), drops
 
@@ -307,6 +331,7 @@ class ReportAssemblerService:
     def _persona_views(
         persona_results: list[PersonaExecutionResult],
         asset_notes: Mapping[str, str] | None = None,
+        language: str = "zh-CN",
     ) -> list[PersonaView]:
         notes = asset_notes or {}
         order = PERSONA_VIEW_ORDER
@@ -329,22 +354,32 @@ class ReportAssemblerService:
                     persona=persona,
                     direction=analysis.direction,
                     confidence=analysis.confidence,
-                    summary_short=_sanitize_prose_uuids(pop.summary_short, notes)
+                    summary_short=_sanitize_prose_uuids(pop.summary_short, notes, language)
                     if pop.summary_short
                     else None,
                     key_points=[
                         PersonaViewPoint(
-                            point=_sanitize_prose_uuids(key.point, notes),
-                            evidence=key.evidence,
+                            point=_sanitize_prose_uuids(key.point, notes, language),
+                            evidence=_REPLACEMENT_CHAR_PATTERN.sub("", key.evidence).strip()
+                            if "\ufffd" in key.evidence
+                            else key.evidence,
                         )
                         for key in analysis.key_points[:3]
                     ],
-                    risks=[_sanitize_prose_uuids(risk, notes) for risk in analysis.risks[:3]],
+                    risks=[
+                        _sanitize_prose_uuids(risk, notes, language) for risk in analysis.risks[:3]
+                    ],
                     cited_asset_ids=list(analysis.cited_asset_ids),
                     winner=pop.winner if persona == "Judge" else None,
                     selected_plan=pop.selected_plan if persona == "Judge" else None,
-                    reasoning=_sanitize_prose_uuids(pop.reasoning, notes)
+                    reasoning=_sanitize_prose_uuids(pop.reasoning, notes, language)
                     if (persona == "Judge" and pop.reasoning)
+                    else None,
+                    bull_fatal_flaw=_sanitize_prose_uuids(pop.bull_fatal_flaw, notes, language)
+                    if (persona == "Judge" and pop.bull_fatal_flaw)
+                    else None,
+                    bear_fatal_flaw=_sanitize_prose_uuids(pop.bear_fatal_flaw, notes, language)
+                    if (persona == "Judge" and pop.bear_fatal_flaw)
                     else None,
                 )
             )

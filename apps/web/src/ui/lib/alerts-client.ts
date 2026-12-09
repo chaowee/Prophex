@@ -1,39 +1,10 @@
 import { useSyncExternalStore } from "react";
 
-import type {
-  AnalysisTimeframe,
-  PriceAlertCondition,
-  PriceAlertSourceKind,
-  PriceAlertStatus,
-  PriceAlertTriggerMode,
-} from "@/generated/gateway-contracts";
 import type { PriceAlertCreatePayload } from "@/generated/gateway-request-contracts";
+import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
 import { notifyDesktopStateChanged } from "@/ui/lib/desktop-bridge";
 import { fetchGatewayJson } from "@/ui/lib/gateway-client";
 import { buildQuery } from "@/ui/lib/query-utils";
-
-export interface PriceAlertItem {
-  alert_id: string;
-  symbol: string;
-  timeframe: AnalysisTimeframe;
-  source_kind: PriceAlertSourceKind;
-  asset_id?: string | null;
-  report_id?: string | null;
-  plan_id?: string | null;
-  target_role?: string | null;
-  label: string;
-  trigger_mode: PriceAlertTriggerMode;
-  condition: PriceAlertCondition;
-  price_low: string;
-  price_high: string;
-  status: PriceAlertStatus;
-  acknowledged: boolean;
-  last_seen_price?: string | null;
-  triggered_price?: string | null;
-  triggered_at?: string | null;
-  created_at: string;
-  updated_at: string;
-}
 
 type Listener = () => void;
 type TriggerListener = (item: PriceAlertItem) => void;

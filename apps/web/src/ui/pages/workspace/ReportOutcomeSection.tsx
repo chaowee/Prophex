@@ -2,16 +2,9 @@ import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { formatTimeframeLabel, formatTimestampOrDash } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button/Button";
 
-import type { ReportPlanOutcomeResponse } from "./report-client";
-import { formatReportNumber } from "./report-numbers";
+import type { ReportPlanOutcomeResponse } from "@/generated/gateway-response-contracts";
+import { formatReportNumber, formatSignedR } from "./report-numbers";
 import { formatReportOutcomeNote, formatReportOutcomeStatus } from "./report-outcome-labels";
-
-function formatSignedR(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const num = Number(value);
-  if (!Number.isFinite(num)) return `${value}R`;
-  return `${num > 0 ? "+" : ""}${value}R`;
-}
 
 export type OutcomeLoadState =
   | { kind: "idle" }
@@ -60,6 +53,8 @@ export function ReportOutcomeSection({
   const statusLabel = formatReportOutcomeStatus(outcome.status, language);
   const noteText = formatReportOutcomeNote(outcome.note_code, language);
   const realizedR = formatSignedR(outcome.realized_r);
+  const blendedR = formatSignedR(outcome.blended_realized_r);
+  const splitWeights = outcome.blended_split_weights?.length ? outcome.blended_split_weights.join("/") : null;
   const unrealizedR = formatSignedR(outcome.unrealized_r);
   const mfeR = formatSignedR(outcome.mfe_r);
   const maeR = formatSignedR(outcome.mae_r);
@@ -67,12 +62,17 @@ export function ReportOutcomeSection({
   if (variant === "inline") {
     const inlineParts = [
       outcome.timeframe && outcome.bars_evaluated > 0
-        ? t("{timeframe} · {count} 根已收盘 K 线", {
-            timeframe: formatTimeframeLabel(outcome.timeframe, language),
-            count: outcome.bars_evaluated,
-          })
+        ? t(
+            "{timeframe} · {count} 根已收盘 K 线",
+            {
+              timeframe: formatTimeframeLabel(outcome.timeframe, language),
+              count: outcome.bars_evaluated,
+            },
+            outcome.bars_evaluated === 1 ? "report.closed_candles.one" : undefined,
+          )
         : null,
       realizedR ? `${t("达成赔率")} ${realizedR}` : null,
+      blendedR ? t("分批参考 {r}", { r: blendedR }) : null,
       unrealizedR ? `${t("浮动赔率")} ${unrealizedR}` : null,
       mfeR || maeR ? `MFE/MAE ${mfeR ?? "--"}/${maeR ?? "--"}` : null,
       (outcome.bars_evaluated === 0 || outcome.status === "data_gap") && noteText ? noteText : null,
@@ -100,10 +100,14 @@ export function ReportOutcomeSection({
           <div>
             <dt>{t("已核验根数")}</dt>
             <dd>
-              {t("{timeframe} · {count} 根已收盘 K 线", {
-                timeframe: formatTimeframeLabel(outcome.timeframe, language),
-                count: outcome.bars_evaluated,
-              })}
+              {t(
+                "{timeframe} · {count} 根已收盘 K 线",
+                {
+                  timeframe: formatTimeframeLabel(outcome.timeframe, language),
+                  count: outcome.bars_evaluated,
+                },
+                outcome.bars_evaluated === 1 ? "report.closed_candles.one" : undefined,
+              )}
             </dd>
           </div>
         ) : null}
@@ -123,6 +127,16 @@ export function ReportOutcomeSection({
           <div>
             <dt>{t("达成赔率")}</dt>
             <dd>{realizedR}</dd>
+          </div>
+        ) : null}
+        {blendedR ? (
+          <div>
+            <dt>{t("分批止盈参考（估算）")}</dt>
+            <dd data-testid="report-outcome-blended-r">
+              {splitWeights
+                ? t("{r} · 按默认分批比例 {weights} 估算", { r: blendedR, weights: splitWeights })
+                : t("{r} · 按默认分批比例估算", { r: blendedR })}
+            </dd>
           </div>
         ) : null}
         {unrealizedR ? (

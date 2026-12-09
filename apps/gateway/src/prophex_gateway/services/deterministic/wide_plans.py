@@ -83,6 +83,7 @@ def build_trend_plan(
     ladder: Sequence[TargetCandidate],
     atr: float | None,
     current_price: float | None = None,
+    output_language: str = "zh-CN",
 ) -> ExecutionPlan:
     """区间边缘承接、宽目标；`current_price` 仅用于冻结现价复核。"""
     plan_id = f"{direction}_trend"
@@ -205,7 +206,12 @@ def build_trend_plan(
     )
     if status == "actionable":
         plan = apply_structure_penalty(
-            plan, plan_structure_penalty_for(plan=plan, technical_facts=technical_facts)
+            plan,
+            plan_structure_penalty_for(
+                plan=plan,
+                technical_facts=technical_facts,
+                output_language=output_language,
+            ),
         )
         return _with_current_pricing(
             plan,
@@ -228,6 +234,7 @@ def build_breakout_retest_plan(
     atr: float | None,
     snapshot: MarketAnalysisSnapshot | None = None,
     current_price: float | None = None,
+    output_language: str = "zh-CN",
 ) -> ExecutionPlan:
     """收盘越过边界后回抽不收回；`current_price` 仅用于冻结现价复核。"""
     plan_id = f"{direction}_breakout_retest"
@@ -352,7 +359,12 @@ def build_breakout_retest_plan(
         )
         if status == "actionable":
             plan = apply_structure_penalty(
-                plan, plan_structure_penalty_for(plan=plan, technical_facts=technical_facts)
+                plan,
+                plan_structure_penalty_for(
+                    plan=plan,
+                    technical_facts=technical_facts,
+                    output_language=output_language,
+                ),
             )
             return _with_current_pricing(
                 plan,
@@ -445,6 +457,7 @@ def build_failure_reversal_plan(
     ladder: Sequence[TargetCandidate] = (),
     snapshot: MarketAnalysisSnapshot | None = None,
     current_price: float | None = None,
+    output_language: str = "zh-CN",
 ) -> ExecutionPlan:
     """离开失败、收回区间后的反转；`current_price` 仅用于冻结现价复核。"""
     plan_id = f"{direction}_failure_reversal"
@@ -598,7 +611,12 @@ def build_failure_reversal_plan(
         )
         if status == "actionable":
             plan = apply_structure_penalty(
-                plan, plan_structure_penalty_for(plan=plan, technical_facts=technical_facts)
+                plan,
+                plan_structure_penalty_for(
+                    plan=plan,
+                    technical_facts=technical_facts,
+                    output_language=output_language,
+                ),
             )
             return _with_current_pricing(
                 plan,

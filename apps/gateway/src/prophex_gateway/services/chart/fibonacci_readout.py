@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from prophex_gateway.contracts import SHARED_CONSTANTS, decimal_tuple
 from prophex_gateway.models.chart_objects import (
@@ -38,6 +38,9 @@ from prophex_gateway.services.infra.price_decimal import (
     pct_value,
     plain_decimal_str,
 )
+
+PriceScale = Literal["linear", "log"]
+_MIN_FIB_QUANTUM: Final = Decimal("1e-12")
 
 RETRACEMENT_LEVELS: Final[tuple[Decimal, ...]] = decimal_tuple(
     SHARED_CONSTANTS["fibonacci"]["retracement_levels"]
@@ -66,6 +69,7 @@ def fibonacci_readouts_for(
     chart_assets: Sequence[Mapping[str, Any]],
     *,
     basis_price: str | None,
+    price_scale: PriceScale = "linear",
 ) -> list[dict[str, Any]]:
     """图上的斐波那契资产 → 读数列表（顺序跟着输入不变）。
 
@@ -88,6 +92,7 @@ def fibonacci_readouts_for(
             kind=str(kind),
             anchors=anchors,
             basis=basis,
+            price_scale=price_scale,
         )
         if readout is None:
             readouts.append(_unavailable(asset_id, str(kind), reason or "unreadable_anchor", basis))
@@ -114,12 +119,24 @@ def _unavailable(
     }
 
 
+def _fib_quantum(prices: Sequence[Decimal], span: Decimal) -> Decimal:
+    """防止小跨度整数锚点（如 100→102）因 `quantum=1` 将相邻斐波档位（最小间距 0.118）坍塌到同一值。"""
+    quantum = decimal_quantum(prices)
+    abs_span = abs(span)
+    if abs_span > 0:
+        min_step = abs_span * Decimal("0.1")
+        while quantum > _MIN_FIB_QUANTUM and min_step < quantum:
+            quantum /= Decimal(10)
+    return quantum
+
+
 def _readout(
     *,
     asset_id: str,
     kind: str,
     anchors: Sequence[Any],
     basis: Decimal | None,
+    price_scale: PriceScale = "linear",
 ) -> tuple[dict[str, Any] | None, str | None]:
     """一条图层 → 一份读数；形状不对就是**没有读数**，不是"算出一个看着像的数"。
 
@@ -156,11 +173,28 @@ def _readout(
     )
     if origin is None or span is None:
         return None, "unreadable_anchor"
-    quantum = decimal_quantum(prices)
-    computed = [
-        (level, (origin + span * level).quantize(quantum, ROUND_HALF_UP))
-        for level in _LEVELS_BY_KIND[kind]
-    ]
+    quantum = _fib_quantum(prices, span)
+    if price_scale == "log":
+        if any(price <= 0 for price in prices):
+            return None, "non_positive_log_anchor"
+        ln_origin = origin.ln()
+        ln_span = (
+            (first.ln() - second.ln())
+            if kind == "fibonacci_retracement"
+            else (second.ln() - first.ln())
+        )
+        computed = [
+            (level, (ln_origin + ln_span * level).exp().quantize(quantum, ROUND_HALF_UP))
+            for level in _LEVELS_BY_KIND[kind]
+        ]
+    else:
+        computed = [
+            (level, (origin + span * level).quantize(quantum, ROUND_HALF_UP))
+            for level in _LEVELS_BY_KIND[kind]
+        ]
+    basis_block: dict[str, Any] = {"price": plain_decimal_str(basis), "source": BASIS_SOURCE}
+    if price_scale == "log":
+        basis_block["price_scale"] = "log"
     return {
         "asset_id": asset_id,
         "kind": kind,
@@ -179,7 +213,7 @@ def _readout(
             {"ratio": float(level), "price": plain_decimal_str(price)} for level, price in computed
         ],
         "nearest": _nearest(computed, basis, quantum),
-        "basis": {"price": plain_decimal_str(basis), "source": BASIS_SOURCE},
+        "basis": basis_block,
     }, None
 
 
@@ -198,20 +232,20 @@ def _nearest(
         ),
         key=lambda item: (item[0], item[1]),
     )
+    price_text = plain_decimal_str(price)
     difference = basis - price
-    # `at` 的定义是"在图层自己的精度上相等"，不是浮点相等：1e-17 的差不该被说成"正好在档上"，
-    # 而小于半个最小刻度的差也不该被报成一个非零的百分比距离。
     if abs(difference) < quantum / 2:
-        return {"ratio": float(ratio), "distance_pct": 0.0, "direction": "at"}
+        return {"ratio": float(ratio), "price": price_text, "distance_pct": 0.0, "direction": "at"}
     if price == 0:
-        # 百分比距离在 0 档上没有定义。报 `null` 而不是 0 或 inf：那两者都是一个结论，而它没有。
         return {
             "ratio": float(ratio),
+            "price": price_text,
             "distance_pct": None,
             "direction": "above" if difference > 0 else "below",
         }
     return {
         "ratio": float(ratio),
+        "price": price_text,
         "distance_pct": pct_value(distance / abs(price) * 100),
         "direction": "above" if difference > 0 else "below",
     }

@@ -2,9 +2,12 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -132,12 +135,128 @@ function downloadWithCurl(url, destination, proxy) {
   return spawnSync(curl, args, { stdio: "inherit" }).status === 0;
 }
 
-async function downloadWithNode(url, destination) {
+function openProxyTunnel(proxyUrl, targetHost, targetPort) {
+  return new Promise((resolve, reject) => {
+    const parsedProxy = new URL(proxyUrl);
+    const proxyPort = Number(parsedProxy.port) || (parsedProxy.protocol === "https:" ? 443 : 80);
+    const headers = { Host: `${targetHost}:${targetPort}` };
+    if (parsedProxy.username || parsedProxy.password) {
+      const credentials = `${decodeURIComponent(parsedProxy.username)}:${decodeURIComponent(parsedProxy.password)}`;
+      headers["Proxy-Authorization"] = `Basic ${Buffer.from(credentials).toString("base64")}`;
+    }
+    const requester = parsedProxy.protocol === "https:" ? https : http;
+    const req = requester.request({
+      host: parsedProxy.hostname,
+      port: proxyPort,
+      method: "CONNECT",
+      path: `${targetHost}:${targetPort}`,
+      headers,
+      timeout: 30_000,
+    });
+    req.once("connect", (res, socket) => {
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        reject(new Error(`Proxy CONNECT failed with HTTP ${res.statusCode}`));
+        return;
+      }
+      resolve(socket);
+    });
+    req.once("timeout", () => req.destroy(new Error("Proxy CONNECT timed out")));
+    req.once("error", reject);
+    req.end();
+  });
+}
+
+async function downloadViaProxy(url, destination, proxyUrl, redirectsLeft = 5) {
+  const target = new URL(url);
+  if (target.protocol === "https:") {
+    const port = Number(target.port) || 443;
+    const tunnel = await openProxyTunnel(proxyUrl, target.hostname, port);
+    const tlsSocket = tls.connect({ socket: tunnel, servername: target.hostname });
+    const response = await new Promise((resolve, reject) => {
+      const req = https.request(
+        {
+          hostname: target.hostname,
+          port,
+          path: `${target.pathname}${target.search}`,
+          method: "GET",
+          createConnection: () => tlsSocket,
+          timeout: 60_000,
+        },
+        resolve,
+      );
+      req.once("timeout", () => req.destroy(new Error("Proxy download timed out")));
+      req.once("error", reject);
+      req.end();
+    });
+    const status = response.statusCode ?? 0;
+    if (status >= 300 && status < 400 && response.headers.location && redirectsLeft > 0) {
+      response.resume();
+      const nextUrl = new URL(response.headers.location, target).toString();
+      await downloadViaProxy(nextUrl, destination, proxyUrl, redirectsLeft - 1);
+      return;
+    }
+    if (status < 200 || status >= 300) {
+      response.resume();
+      throw new Error(`HTTP ${status} ${response.statusMessage ?? ""}`.trim());
+    }
+    await pipeline(response, fs.createWriteStream(destination));
+    return;
+  }
+  const parsedProxy = new URL(proxyUrl);
+  const response = await new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: parsedProxy.hostname,
+        port: Number(parsedProxy.port) || 80,
+        path: url,
+        method: "GET",
+        headers: { Host: target.host },
+        timeout: 60_000,
+      },
+      resolve,
+    );
+    req.once("timeout", () => req.destroy(new Error("Proxy download timed out")));
+    req.once("error", reject);
+    req.end();
+  });
+  const status = response.statusCode ?? 0;
+  if (status >= 300 && status < 400 && response.headers.location && redirectsLeft > 0) {
+    response.resume();
+    const nextUrl = new URL(response.headers.location, target).toString();
+    await downloadViaProxy(nextUrl, destination, proxyUrl, redirectsLeft - 1);
+    return;
+  }
+  if (status < 200 || status >= 300) {
+    response.resume();
+    throw new Error(`HTTP ${status} ${response.statusMessage ?? ""}`.trim());
+  }
+  await pipeline(response, fs.createWriteStream(destination));
+}
+
+async function downloadWithNode(url, destination, proxy) {
+  if (proxy) {
+    await downloadViaProxy(url, destination, proxy);
+    return;
+  }
   const response = await fetch(url, { redirect: "follow" });
   if (!response.ok || !response.body) {
     throw new Error(`HTTP ${response.status} ${response.statusText}`);
   }
   await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(destination));
+}
+
+function cleanupStaleVendorDirs(logger) {
+  if (!fs.existsSync(downloadDir)) return;
+  for (const entry of fs.readdirSync(downloadDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith("stale-")) continue;
+    const stalePath = path.join(downloadDir, entry.name);
+    try {
+      fs.rmSync(stalePath, { recursive: true, force: true });
+    } catch (error) {
+      logger.warn?.(`[runtime-bundle] 清理过期临时目录失败 ${stalePath}：${error.message}`);
+    }
+  }
 }
 
 function extractZip(zipPath, destination) {
@@ -183,7 +302,7 @@ export async function ensureRuntimeBundle(logger = console) {
   if (!downloadWithCurl(bundle.url, zipPath, proxy)) {
     logger.log("[runtime-bundle] curl 不可用或下载失败，改用 Node 内置下载。");
     try {
-      await downloadWithNode(bundle.url, zipPath);
+      await downloadWithNode(bundle.url, zipPath, proxy);
     } catch (error) {
       fail(`下载失败：${error.message}。可设置 HTTPS_PROXY 后重试，或手动下载后放到 ${zipPath}。`);
     }
@@ -218,6 +337,7 @@ export async function ensureRuntimeBundle(logger = console) {
   }
   fs.rmSync(staging, { recursive: true, force: true });
   fs.rmSync(zipPath, { force: true });
+  cleanupStaleVendorDirs(logger);
   logger.log(`[runtime-bundle] 已就绪（Python ${bundle.pythonVersion}）。`);
   return true;
 }

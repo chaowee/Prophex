@@ -247,6 +247,7 @@ def _detect_range_box(
     if atr <= 0 or len(ctx.candles) < 22:
         return None, []
 
+    best: tuple[CandidateItem, list[KeyLevelZone]] | None = None
     for window in (24, 36, 52):
         if len(ctx.candles) < window + 4:
             continue
@@ -376,8 +377,11 @@ def _detect_range_box(
                     direction="bullish",
                 ),
             ]
-            return cand, zones
+            if best is None or cand.score > best[0].score:
+                best = (cand, zones)
 
+    if best is not None:
+        return best
     return None, []
 
 
@@ -474,11 +478,17 @@ def _detect_major_fibonacci(
     evidence_zh = f"波段 {orig_str} → {ext_str} · 当前回撤 {retracement * 100:.1f}% · 邻近 {ratio_txt} 档 {lvl_str}"
     evidence_en = f"Swing {orig_str} → {ext_str} · {retracement * 100:.1f}% retraced · near {ratio_txt} ({lvl_str})"
 
-    anchors = [ctx.anchor(origin_idx, origin_price), ctx.anchor(last_idx, extreme_price)]
+    preview_anchors = [ctx.anchor(origin_idx, origin_price), ctx.anchor(last_idx, extreme_price)]
     id_anchors = [ctx.anchor(origin_idx, origin_price), ctx.anchor(end_impulse_idx, extreme_price)]
-    draft = ctx.draft(
+    preview_draft = ctx.draft(
         "fibonacci_retracement",
-        anchors,
+        preview_anchors,
+        f"[{ctx.timeframe} 识别] {title_zh} {lvl_str}",
+        f"[{ctx.timeframe}] {title_en} {lvl_str}",
+    )
+    adopt_draft = ctx.draft(
+        "fibonacci_retracement",
+        id_anchors,
         f"[{ctx.timeframe} 识别] {title_zh} {lvl_str}",
         f"[{ctx.timeframe}] {title_en} {lvl_str}",
     )
@@ -501,8 +511,8 @@ def _detect_major_fibonacci(
         start_idx=origin_idx,
         end_idx=last_idx,
         reference_price=nearest_price,
-        preview_draft=draft,
-        adopt_draft=draft,
+        preview_draft=preview_draft,
+        adopt_draft=adopt_draft,
     )
     fib_zones = [
         KeyLevelZone(

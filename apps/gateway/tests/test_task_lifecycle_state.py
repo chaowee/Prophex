@@ -31,7 +31,11 @@ def _initialize_before_legacy_payload_migration(
     storage: SQLiteStorage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """先把库停在 v37，模拟"升级前写入的老行"，随后由完整初始化跑 v38 迁移。"""
-    monkeypatch.setattr(SQLiteStorage, "_MIGRATIONS", GATEWAY_MIGRATIONS[:-1])
+    monkeypatch.setattr(
+        SQLiteStorage,
+        "_MIGRATIONS",
+        tuple(m for m in GATEWAY_MIGRATIONS if m.version <= 37),
+    )
     storage.initialize()
     monkeypatch.setattr(SQLiteStorage, "_MIGRATIONS", GATEWAY_MIGRATIONS)
 
@@ -39,7 +43,6 @@ def _initialize_before_legacy_payload_migration(
 def test_terminal_transition_uses_lifecycle_state() -> None:
     event_bus = EventBus()
     service = TaskService(event_bus, monitor_interval_seconds=60)
-    service.set_orchestrator(Mock())
     try:
         response = service.create_task(
             TaskCreateRequest(symbol="BTCUSDT", workflow=WorkflowConfig(core_steps=[]))

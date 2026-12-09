@@ -27,6 +27,7 @@ from prophex_gateway.services.recognition.detectors_market_regime import (
 from prophex_gateway.services.recognition.detectors_patterns import detect_classic_patterns
 from prophex_gateway.services.recognition.detectors_sr_fib import detect_sr_and_fibonacci
 from prophex_gateway.services.recognition.detectors_trend_channel import detect_trend_and_channels
+from prophex_gateway.services.recognition.intrabar_overlay import annotate_intrabar_status
 
 
 class RecognitionService:
@@ -45,6 +46,7 @@ class RecognitionService:
         language: str = "zh-CN",
         extra_indicators: Sequence[IndicatorSpec] = (),
         now_ms: int | None = None,
+        live_price: float | None = None,
     ) -> RecognitionScanResponse:
         resolved_lang: OutputLanguage = normalize_output_language(language)
         min_bars = MIN_STANDARD_BARS if scale == "standard" else MIN_MACRO_BARS
@@ -107,6 +109,14 @@ class RecognitionService:
             [*trend_items, *sr_items, *pat_items, *regime_items, *sig_items],
             structural_zones,
         )
+        items = [cand.to_model(ctx) for cand in merged]
+        annotated = annotate_intrabar_status(
+            items,
+            live_price=live_price,
+            latest_atr=ctx.latest_atr,
+            price_digits=ctx.price_digits,
+            language=resolved_lang,
+        )
         return RecognitionScanResponse(
             symbol=symbol,
             timeframe=timeframe,
@@ -115,5 +125,5 @@ class RecognitionService:
             as_of=as_of,
             bars_scanned=len(closed),
             min_bars_required=min_bars,
-            items=[cand.to_model(ctx) for cand in merged],
+            items=annotated,
         )

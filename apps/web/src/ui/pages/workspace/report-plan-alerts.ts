@@ -1,5 +1,6 @@
 import type { AnalysisTimeframe } from "@/generated/gateway-contracts";
-import { createPriceAlert, type PriceAlertItem } from "@/ui/lib/alerts-client";
+import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
+import { createPriceAlert } from "@/ui/lib/alerts-client";
 
 export type PlanAlertRole = "entry" | "invalidation";
 

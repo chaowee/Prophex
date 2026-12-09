@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Sequence
 
 from prophex_gateway.models.chart_objects import ChartAnchor
 from prophex_gateway.models.recognition import RecognitionDirection, RecognitionState
-from prophex_gateway.services.infra.price_metrics import reference_range
-from prophex_gateway.services.market.market_levels import (
-    volume_profile_levels,
-    volume_profile_zones,
-)
+from prophex_gateway.services.market.market_levels import LevelReadout
 from prophex_gateway.services.recognition.context import (
     CandidateItem,
     KeyLevelZone,
@@ -69,8 +66,7 @@ def _detect_volume_profile_nodes(
     if atr <= 0 or len(ctx.candles) < 24:
         return [], []
 
-    ref_rng = reference_range(ctx.candles)
-    vp = volume_profile_zones(ctx.candles, ref_rng)
+    _, vp, vp_levels = ctx.volume_profile_snapshot()
     items: list[CandidateItem] = []
     zones: list[KeyLevelZone] = []
 
@@ -138,7 +134,7 @@ def _detect_volume_profile_nodes(
                 )
             )
 
-    va_item, va_zones = _detect_value_area_band(ctx, ref_rng)
+    va_item, va_zones = _detect_value_area_band(ctx, vp_levels)
     if va_item is not None:
         items.append(va_item)
         zones.extend(va_zones)
@@ -228,9 +224,8 @@ def _detect_volume_profile_nodes(
 
 def _detect_value_area_band(
     ctx: RecognitionContext,
-    ref_rng: float,
+    levels: Sequence[LevelReadout],
 ) -> tuple[CandidateItem | None, list[KeyLevelZone]]:
-    levels = volume_profile_levels(ctx.candles, ref_rng)
     vah_entry = next((item for item in levels if item.kind == "vah"), None)
     val_entry = next((item for item in levels if item.kind == "val"), None)
     if vah_entry is None or val_entry is None:

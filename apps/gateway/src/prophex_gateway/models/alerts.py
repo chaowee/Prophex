@@ -12,7 +12,7 @@ from prophex_gateway.models.tasks import AnalysisTimeframe
 PriceAlertSourceKind = Literal["canvas_asset", "report_plan", "manual"]
 PriceAlertTriggerMode = Literal["touch", "close"]
 PriceAlertCondition = Literal["cross_any", "cross_up", "cross_down", "enter_zone"]
-PriceAlertStatus = Literal["armed", "triggered", "triggered_offline"]
+PriceAlertStatus = Literal["armed", "paused", "triggered", "triggered_offline"]
 
 MAX_ALERTS_TOTAL = 200
 

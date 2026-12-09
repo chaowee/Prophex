@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 from test_plan_candidates import _assessments, _facts, _plans, _snapshot, _window
 
@@ -23,6 +23,7 @@ from prophex_gateway.services.analysis.plan_selection import (
     apply_plan_selection,
     judge_plan_selection,
     selected_plan_waits_for_trigger,
+    sync_judge_plan_selection,
 )
 from prophex_gateway.services.deterministic.helpers import structured_levels
 from prophex_gateway.services.prompt_builder.pop_normalizer import normalize_selected_plan
@@ -69,6 +70,7 @@ def _context(objective: TechnicalFacts | None = None) -> AnalysisExecutionContex
         AnalysisExecutionContext,
         SimpleNamespace(
             task=SimpleNamespace(objective_timeframe="1w"),
+            output_language="zh-CN",
             snapshot=_snapshot(),
             technical_facts=facts,
             deterministic_analysis=bundle,
@@ -263,15 +265,33 @@ def test_the_judge_selection_is_read_from_the_last_judge_result() -> None:
 
 
 def _candidate(plan_id: str, direction: TradeSide) -> ExecutionPlan:
-    return ExecutionPlan(direction=direction, plan_id=plan_id)
+    return ExecutionPlan(
+        direction=direction,
+        plan_id=plan_id,
+        entry_zone="100 - 102",
+        entry_price_hint="101",
+        stop_loss="95" if direction == "long" else "107",
+        invalidation_level="95" if direction == "long" else "107",
+        targets=["115" if direction == "long" else "88"],
+    )
 
 
 def test_selected_plan_must_exist_and_match_the_ruling_direction() -> None:
-    candidates = [_candidate("long_trend", "long"), _candidate("short_trend", "short")]
+    failed_candidate = _candidate("long_failed", "long").model_copy(
+        update={"trigger_state": "failed"}
+    )
+    incomplete_candidate = ExecutionPlan(direction="long", plan_id="long_empty")
+    candidates = [
+        _candidate("long_trend", "long"),
+        _candidate("short_trend", "short"),
+        failed_candidate,
+        incomplete_candidate,
+    ]
     degraded: list[str] = []
 
     assert (
-        normalize_selected_plan("long_trend", "Judge", candidates, "long", degraded) == "long_trend"
+        normalize_selected_plan("long_trend", "Judge", candidates, "long", degraded, winner="long")
+        == "long_trend"
     )
     assert degraded == []
 
@@ -281,6 +301,27 @@ def test_selected_plan_must_exist_and_match_the_ruling_direction() -> None:
     degraded.clear()
     assert normalize_selected_plan("short_trend", "Judge", candidates, "long", degraded) is None
     assert "selected_plan_direction_mismatch" in degraded
+
+    degraded.clear()
+    assert (
+        normalize_selected_plan("long_trend", "Judge", candidates, "long", degraded, winner="short")
+        is None
+    )
+    assert "selected_plan_winner_mismatch" in degraded
+
+    degraded.clear()
+    assert (
+        normalize_selected_plan("long_failed", "Judge", candidates, "long", degraded, winner="long")
+        is None
+    )
+    assert "selected_plan_unusable" in degraded
+
+    degraded.clear()
+    assert (
+        normalize_selected_plan("long_empty", "Judge", candidates, "long", degraded, winner="long")
+        is None
+    )
+    assert "selected_plan_unusable" in degraded
 
     degraded.clear()
     assert (
@@ -343,3 +384,27 @@ def test_neutral_ruling_resting_watch_prefers_trend_bias_over_inflated_counter_t
     plans = context.deterministic_analysis.execution_plans
     assert plans.ruling_state == "resting_watch"
     assert plans.resting_plan_id == "short_range"
+
+
+def test_sync_judge_plan_selection_falls_back_to_neutral_when_apply_fails() -> None:
+    """若 Judge 传入无法应用的 plan_id，必须回退中性裁决并通过 post_judge_ruling 下发而不破坏共享前缀缓存。"""
+    context = _context(objective=_objective_facts())
+    frozen_bundle = cast(Any, object())
+    context.prompt_input_bundle = frozen_bundle
+    results = [
+        SimpleNamespace(
+            validation=SimpleNamespace(
+                pop=SimpleNamespace(persona="Judge", selected_plan="non_existent_plan_id")
+            )
+        )
+    ]
+
+    sync_judge_plan_selection(context, cast(list[PersonaExecutionResult], results))
+
+    plans = context.deterministic_analysis.execution_plans
+    assert plans.selected_direction == "neutral"
+    assert plans.selected_plan is None
+    assert context.prompt_input_bundle is frozen_bundle
+    assert context.post_judge_ruling is not None
+    assert context.post_judge_ruling.selected_direction == "neutral"
+    assert context.post_judge_ruling.selected_plan is None

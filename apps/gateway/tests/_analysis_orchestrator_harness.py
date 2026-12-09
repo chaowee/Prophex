@@ -250,6 +250,8 @@ class StubPersonaRunner:
                 persona,
                 winner="long",
                 selected_plan="long_range",
+                bull_fatal_flaw="多方假定上方阻力带能一次消化，尚未得到放量突破确认。",
+                bear_fatal_flaw="空方缺少收破前低与失效位的收盘证据，逆主趋势做空依据不足。",
                 reasoning=(
                     "双方都承认回抽没有跌破前低，空方也没能拿出收在失效位下方的证据，"
                     "而多方的入场条件更贴近当下的价格结构，所以这一轮判多方。"

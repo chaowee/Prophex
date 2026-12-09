@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import cast
 
@@ -17,9 +18,14 @@ from prophex_gateway.models.prompting import (
 from prophex_gateway.models.reports import TRADE_SIDES
 
 EVALUATOR_PASS_THRESHOLD = 0.6
+DEGRADED_ANCHOR_CONFIDENCE_CAP = 0.55
 _JUDGE_REASONING_MIN_CHARS = 30
 #: bias（"bullish"/"bearish"）与 direction（"long"/"short"）是同义空间，比较前先映射。
 _BIAS_TO_DIRECTION = {"bullish": "long", "bearish": "short"}
+_NEGATED_FATAL_RE = re.compile(
+    r"\b(?:no|not|without|zero)\s+(?:\w+\s+){0,2}"
+    r"(?:unauthorized[_\s]reference|untraceable|evidence[_\s]untraceable)\b"
+)
 
 
 def _validate_judge_fields(pop: PersonaPop, degraded_reasons: list[str]) -> None:
@@ -29,6 +35,10 @@ def _validate_judge_fields(pop: PersonaPop, degraded_reasons: list[str]) -> None
         degraded_reasons.append("missing_reasoning")
     elif len(pop.reasoning.strip()) < _JUDGE_REASONING_MIN_CHARS:
         degraded_reasons.append("insufficient_reasoning")
+    if not (pop.bull_fatal_flaw and pop.bull_fatal_flaw.strip()) or not (
+        pop.bear_fatal_flaw and pop.bear_fatal_flaw.strip()
+    ):
+        degraded_reasons.append("missing_judge_fatal_flaw")
 
 
 def _validate_evaluator_fields(pop: PersonaPop, degraded_reasons: list[str]) -> None:
@@ -45,22 +55,31 @@ def _validate_evaluator_fields(pop: PersonaPop, degraded_reasons: list[str]) -> 
     for field_name, field_value in required.items():
         if field_value is None:
             degraded_reasons.append(f"missing_{field_name}")
-    # 解析 Evaluator issues，检测未授权引用 / 证据不可追溯
+    # 解析 Evaluator issues，检测未授权引用 / 证据不可追溯。
+    # 优先信任结构化 issue_type；无 issue_type 时仅在 severity=error 且非否定句时匹配文本，
+    # 防止英文 info/warning 说明（如 "no untraceable claims"）被误判为致命缺陷。
     for issue in pop.issues:
-        text = f"{issue.issue_type or ''} {issue.detail}".lower()
-        if "unauthorized_reference" in text or "unauthorized reference" in text:
+        issue_type = (issue.issue_type or "").strip().lower()
+        detail = issue.detail.lower()
+        is_negated = bool(_NEGATED_FATAL_RE.search(detail))
+        if issue_type == "unauthorized_reference" or (
+            issue.severity == "error"
+            and not is_negated
+            and ("unauthorized_reference" in detail or "unauthorized reference" in detail)
+        ):
             degraded_reasons.append(f"unauthorized_reference:{issue.location}")
-        if "evidence_untraceable" in text or "untraceable" in text:
+        if issue_type == "evidence_untraceable" or (
+            issue.severity == "error"
+            and not is_negated
+            and ("evidence_untraceable" in detail or "untraceable" in detail)
+        ):
             degraded_reasons.append(f"evidence_untraceable:{issue.location}")
-    # 运行时强制 is_passed 与 overall_score 阈值一致性。
-    # 只做**否决**：分数低于阈值却自报通过时改成不通过；自报不通过不会因分数高被改成通过
-    # （评估器可能因分数之外的判断否决）。这样"completed + 低于阈值的质量分"不再共存。
-    if pop.overall_score is not None and pop.is_passed is not None:
-        expected_pass = pop.overall_score >= EVALUATOR_PASS_THRESHOLD
-        if pop.is_passed != expected_pass:
+    # 运行时强制 is_passed 与 overall_score 阈值一致性：
+    # 只拦截"低分却自报通过"；高分但评估器显式否决（is_passed=False）属合法合规否决，不记阈值违规降级。
+    if pop.overall_score is not None and pop.is_passed is True:
+        if pop.overall_score < EVALUATOR_PASS_THRESHOLD:
             degraded_reasons.append("is_passed_threshold_violation")
-            if pop.is_passed is True and not expected_pass:
-                pop.is_passed = False
+            pop.is_passed = False
 
 
 def _validate_sentiment_anchor(
@@ -136,10 +155,14 @@ def _validate_direction_anchor(
         momentum_dir = _BIAS_TO_DIRECTION.get(technical_assessment.momentum_bias)
         if trend_dir and momentum_dir and trend_dir != direction and momentum_dir != direction:
             degraded_reasons.append("direction_anchor_conflict")
+            pop.analysis.confidence = min(pop.analysis.confidence, DEGRADED_ANCHOR_CONFIDENCE_CAP)
     elif pop.persona == "Sentiment":
+        before = len(degraded_reasons)
         _validate_sentiment_anchor(
             pop, degraded_reasons, deterministic_analysis.sentiment_assessment
         )
+        if "direction_anchor_conflict" in degraded_reasons[before:]:
+            pop.analysis.confidence = min(pop.analysis.confidence, DEGRADED_ANCHOR_CONFIDENCE_CAP)
 
 
 def validate_persona_specific_fields(

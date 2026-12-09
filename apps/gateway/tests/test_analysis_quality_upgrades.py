@@ -594,8 +594,8 @@ def test_prompt_diet_isolates_sentiment_strips_debug_and_preserves_judge_verdict
     assert "rec_1" in technical_prompt
 
     fr_prompt = builder.build(base_req.model_copy(update={"persona": "FinalReporter"})).full_prompt
-    assert '"winner": "long"' in fr_prompt
-    assert '"selected_plan": "long"' in fr_prompt
+    assert '"winner":"long"' in fr_prompt
+    assert '"selected_plan":"long"' in fr_prompt
     assert "多头盈亏比与现货主动承接显著占优。" in fr_prompt
 
 

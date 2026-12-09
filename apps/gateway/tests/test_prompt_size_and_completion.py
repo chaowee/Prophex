@@ -53,6 +53,24 @@ def test_largest_layers_are_ordered_and_capped() -> None:
     ]
 
 
+def test_layer_sizes_splits_english_section_headings() -> None:
+    from prophex_gateway.services.prompt_builder.templates import _SECTION_HEADINGS
+
+    en_headings = _SECTION_HEADINGS["en-US"]
+    keys = ["market_facts", "execution_plans", "technical_appendix"]
+    prompt = "Intro line\n" + "\n".join(
+        f"{en_headings[key]}\n" + "y" * (index * 15) for index, key in enumerate(keys, start=1)
+    )
+
+    sizes = layer_sizes(prompt)
+    assert set(sizes) == {en_headings[key] for key in keys}
+    biggest = largest_layers(prompt, limit=2)
+    assert [name for name, _ in biggest] == [
+        en_headings["technical_appendix"],
+        en_headings["execution_plans"],
+    ]
+
+
 def test_the_budget_is_a_ceiling_that_only_goes_down() -> None:
     """预算的**唯一落点**。单份结构化 JSON 渲染下上限收紧为 200,000 字符。
 

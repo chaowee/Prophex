@@ -42,3 +42,9 @@ class PersonaStageRequest:
     results: list[PersonaExecutionResult]
     run: ExecutionRunContext
     completed_stages: int
+
+
+def is_task_service_shutting_down(task_service: object) -> bool:
+    """区分优雅关机与用户主动取消：关机期间不把运行中任务写死为 cancelled。"""
+    fn = getattr(task_service, "is_shutting_down", None)
+    return callable(fn) and fn() is True

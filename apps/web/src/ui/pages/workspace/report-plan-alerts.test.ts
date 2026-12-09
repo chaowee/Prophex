@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createPriceAlert, type PriceAlertItem } from "@/ui/lib/alerts-client";
+import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
+import { createPriceAlert } from "@/ui/lib/alerts-client";
 
 import { armedPlanAlertRoles, armPlanAlerts, planAlertsArmed, requiredPlanAlertRoles } from "./report-plan-alerts";
 

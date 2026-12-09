@@ -171,7 +171,7 @@ describe("useWorkspaceMarketData realtime self-heal", () => {
     await act(async () => {
       streamMock.captured?.(liveEvent("2026-07-19T00:00:00Z", "101.5"));
     });
-    expect(result.current.detail?.market.price).toBe("101.5");
+    expect(result.current.livePriceStore.getSnapshot()).toBe("101.5");
 
     // 窗口只有一根 ⇒ 判不出间隔，那一根按"跳跃"丢弃并触发一次自愈；**价照落**——
     // 被丢掉的那一根本身的收盘价依然是当下现价。
@@ -179,7 +179,7 @@ describe("useWorkspaceMarketData realtime self-heal", () => {
       streamMock.captured?.(liveEvent("2026-07-19T09:00:00Z", "103.25"));
     });
     expect(result.current.chart?.points).toHaveLength(1);
-    expect(result.current.detail?.market.price).toBe("103.25");
+    expect(result.current.livePriceStore.getSnapshot()).toBe("103.25");
   });
 
   it("merges a frame whose ts uses the stream serialization into the REST-keyed window", async () => {

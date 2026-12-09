@@ -124,7 +124,7 @@ function AnnotationInput({
   onCancel,
   onDiscard,
 }: {
-  annotation: NonNullable<ChartPanelViewProps["pendingAnnotation"]>;
+  annotation: NonNullable<ChartPanelViewProps["annotation"]["pending"]>;
   onSubmit: (note: string) => void;
   onCancel: () => void;
   onDiscard: () => void;
@@ -207,20 +207,20 @@ function AnnotationInput({
   );
 }
 
-export function ChartStage(props: ChartPanelViewProps) {
+export function ChartStage({ market, canvas, selection, annotation }: ChartPanelViewProps) {
   const t = useT();
-  const discardRequest = props.annotationDiscardRequest;
+  const discardRequest = annotation.discardRequest;
   return (
-    <div ref={props.stageRef} className="chart-panel__stage">
+    <div ref={canvas.stageRef} className="chart-panel__stage">
       <div
-        ref={props.containerRef}
+        ref={canvas.containerRef}
         className="chart-panel__canvas"
         role="application"
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
         aria-label={t(
           "{symbol} {timeframe} K线价格走势图（指针交互：点击图层可选中；工具在左侧工具轨与顶部命令条；聚焦后 Delete 删除选中、Ctrl+Z 撤销、H/T/R/F/M/X 选工具）",
-          { symbol: props.symbol, timeframe: props.resolvedTimeframeLabel },
+          { symbol: market.symbol, timeframe: market.resolvedTimeframeLabel },
         )}
         onPointerDownCapture={(event) => event.currentTarget.focus()}
       />
@@ -228,64 +228,60 @@ export function ChartStage(props: ChartPanelViewProps) {
         <div className="chart-panel__discard-confirm" role="alert">
           <span>{t("文本或标记尚未保存，确定放弃这次标注吗？")}</span>
           <div className="chart-panel__discard-confirm-actions">
-            <Button
-              variant="solid"
-              size="compact"
-              onClick={() => props.onConfirmDiscardAnnotation(discardRequest.tool)}
-            >
+            <Button variant="solid" size="compact" onClick={() => annotation.onConfirmDiscard(discardRequest.tool)}>
               {discardRequest.tool ? t("放弃并切换") : t("放弃")}
             </Button>
-            <Button variant="ghost" size="compact" onClick={props.onCancelDiscardAnnotation}>
+            <Button variant="ghost" size="compact" onClick={annotation.onCancelDiscard}>
               {t("继续")}
             </Button>
           </div>
         </div>
       ) : null}
-      {props.selectionMode ? (
+      {selection.selectionMode ? (
         <div
           className="chart-panel__selection-layer"
-          onPointerDown={props.onSelectionPointerDown}
-          onPointerMove={props.onSelectionPointerMove}
-          onPointerUp={props.onSelectionPointerUp}
-          onPointerCancel={props.onSelectionPointerCancel}
+          onPointerDown={selection.onPointerDown}
+          onPointerMove={selection.onPointerMove}
+          onPointerUp={selection.onPointerUp}
+          onPointerCancel={selection.onPointerCancel}
         >
-          {props.selectionBox ? (
+          {selection.selectionBox ? (
             <div
               className="chart-panel__selection-box"
               style={{
-                left: Math.min(props.selectionBox.startX, props.selectionBox.endX),
-                top: Math.min(props.selectionBox.startY, props.selectionBox.endY),
-                width: Math.abs(props.selectionBox.endX - props.selectionBox.startX),
-                height: Math.abs(props.selectionBox.endY - props.selectionBox.startY),
+                left: Math.min(selection.selectionBox.startX, selection.selectionBox.endX),
+                top: Math.min(selection.selectionBox.startY, selection.selectionBox.endY),
+                width: Math.abs(selection.selectionBox.endX - selection.selectionBox.startX),
+                height: Math.abs(selection.selectionBox.endY - selection.selectionBox.startY),
               }}
             />
           ) : null}
         </div>
       ) : null}
-      {props.pendingAnnotation ? (
+      {annotation.pending ? (
         <AnnotationInput
-          annotation={props.pendingAnnotation}
-          onSubmit={props.onSubmitAnnotation}
-          onCancel={props.onCancelAnnotation}
-          onDiscard={props.onDiscardAnnotation}
+          annotation={annotation.pending}
+          onSubmit={annotation.onSubmit}
+          onCancel={annotation.onCancel}
+          onDiscard={annotation.onDiscard}
         />
       ) : null}
-      {!props.emptyState ? (
+      {!canvas.emptyState ? (
         <ChartAxisControls
-          yAxisMode={props.yAxisMode}
-          onToggleLog={props.onToggleYAxisMode}
-          onResetAuto={props.onResetYAxisAutoScale}
+          yAxisMode={canvas.yAxisMode}
+          onToggleLog={canvas.onToggleYAxisMode}
+          onResetAuto={canvas.onResetYAxisAutoScale}
         />
       ) : null}
-      {props.emptyState ? (
+      {canvas.emptyState ? (
         <div
-          className={`chart-panel__empty chart-panel__empty--${props.emptyState.tone}`}
+          className={`chart-panel__empty chart-panel__empty--${canvas.emptyState.tone}`}
           data-testid="chart-empty-state"
           role="status"
           aria-live="polite"
         >
-          <strong>{props.emptyState.title}</strong>
-          {props.emptyState.detail ? <p>{props.emptyState.detail}</p> : null}
+          <strong>{canvas.emptyState.title}</strong>
+          {canvas.emptyState.detail ? <p>{canvas.emptyState.detail}</p> : null}
         </div>
       ) : null}
     </div>

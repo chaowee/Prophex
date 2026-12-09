@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -16,6 +18,7 @@ from prophex_gateway.models.chart_objects import (
     ChartAssetUpdateRequest,
 )
 from prophex_gateway.services.alerts.alert_service import AlertService
+from prophex_gateway.services.alerts.crossing import ClosedCandleSample
 from prophex_gateway.services.chart.chart_object_service import ChartAssetService
 from prophex_gateway.services.infra.storage import SQLiteStorage
 
@@ -112,7 +115,8 @@ def test_chart_asset_update_and_delete_sync_bound_alerts(tmp_path: Path) -> None
         alerts = AlertService(storage, live_price_reader=lambda _s: "95")
         assets.set_lifecycle_callbacks(
             on_updated=alerts.sync_asset_updated,
-            on_deleted=alerts.delete_by_asset,
+            on_deleted=alerts.soft_delete_by_asset,
+            on_restored=alerts.restore_by_asset_paused,
         )
 
         ts = datetime(2026, 8, 1, tzinfo=UTC)
@@ -149,6 +153,45 @@ def test_chart_asset_update_and_delete_sync_bound_alerts(tmp_path: Path) -> None
 
         assets.delete_asset(created_asset.asset_id)
         assert alerts.list_alerts(symbol="BTCUSDT") == []
+        assert alerts.internal_streams() == (frozenset(), frozenset())
+
+        # 软删期间禁止 rearm
+        with pytest.raises(KeyError):
+            alerts.rearm_alert(bound_alert.alert_id)
+
+        # 撤销删除：图层与绑定提醒一同恢复，但提醒保持 `paused` 防止误触发
+        restored = assets.restore_asset(created_asset.asset_id)
+        assert restored is not None
+        assert restored.restored_paused_alerts == 1
+        restored_alerts = alerts.list_alerts(symbol="BTCUSDT")
+        assert len(restored_alerts) == 1
+        assert restored_alerts[0].alert_id == bound_alert.alert_id
+        assert restored_alerts[0].status == "paused"
+        assert alerts.internal_streams() == (frozenset(), frozenset())
+
+        # 暂停态越界不触发；拖动图层仍保持价位同步
+        fired: list[PriceAlertResponse] = []
+        alerts.set_stream_callbacks(on_alert_triggered=fired.append)
+        alerts.handle_stream_event({"type": "ticker", "symbol": "BTCUSDT", "price": "110"})
+        assert fired == []
+        assert alerts.evaluate_startup_gaps(symbol="BTCUSDT") == []
+
+        assets.update_asset(
+            created_asset.asset_id,
+            ChartAssetUpdateRequest(
+                kind="horizontal_line",
+                anchors=[ChartAnchor(time=ts, price="106")],
+                version=restored.version,
+            ),
+        )
+        assert alerts.list_alerts(symbol="BTCUSDT")[0].price_low == "106"
+
+        # 一键重新启用后恢复监控并正常触发
+        rearmed = alerts.rearm_alert(bound_alert.alert_id)
+        assert rearmed.status == "armed"
+        assert alerts.internal_streams()[0] == frozenset({"BTCUSDT"})
+        alerts.handle_stream_event({"type": "ticker", "symbol": "BTCUSDT", "price": "107"})
+        assert [item.alert_id for item in fired] == [bound_alert.alert_id]
     finally:
         storage.close()
 
@@ -223,7 +266,8 @@ def test_report_delete_clears_armed_cache_and_avwap_sync_respects_alert_timefram
         reports = ReportService(storage, on_deleted=alerts.on_report_deleted)
         assets.set_lifecycle_callbacks(
             on_updated=alerts.sync_asset_updated,
-            on_deleted=alerts.delete_by_asset,
+            on_deleted=alerts.soft_delete_by_asset,
+            on_restored=alerts.restore_by_asset_paused,
         )
 
         # 1. 报告删除后同步失效 _armed_cache 与后台流订阅集合
@@ -311,5 +355,130 @@ def test_report_delete_clears_armed_cache_and_avwap_sync_respects_alert_timefram
         )
         assert upserted.alert_id == a_4h.alert_id
         assert upserted.status == "armed"
+    finally:
+        storage.close()
+
+
+def test_unclosed_kline_wick_never_misfires_touch_and_close_gap_uses_closed_bars_only(
+    tmp_path: Path,
+) -> None:
+    storage = SQLiteStorage(tmp_path / "prophex.db")
+    storage.initialize()
+    try:
+        prices = {"BTCUSDT": "100", "ETHUSDT": "2000"}
+        closed_bars: dict[tuple[str, str], list[ClosedCandleSample]] = {}
+        fired: list[PriceAlertResponse] = []
+        service = AlertService(
+            storage,
+            live_price_reader=lambda sym: prices.get(sym),
+            closed_candles_reader=lambda sym, tf, _since: closed_bars.get((sym, tf), []),
+            on_alert_triggered=fired.append,
+        )
+
+        # 1. 新设防的 touch 提醒落在当根未收盘大周期影线内部，但现价仍在下方：不得被历史影线误触发。
+        touch_alert = service.create_alert(
+            PriceAlertCreateRequest(
+                symbol="BTCUSDT",
+                timeframe="4h",
+                source_kind="manual",
+                label="突破 105",
+                trigger_mode="touch",
+                condition="cross_up",
+                price_low="105",
+            )
+        )
+        service.handle_stream_event(
+            {
+                "type": "kline",
+                "symbol": "BTCUSDT",
+                "timeframe": "4h",
+                "closed": False,
+                "point": {"open": "100", "high": "108", "low": "99", "close": "101"},
+            }
+        )
+        assert fired == []
+        assert [a.status for a in service.list_alerts(symbol="BTCUSDT")] == ["armed"]
+
+        # 2. 停机/重连期间盘中现价越过 4h close 提醒位，但本地尚无已收盘越界 K 线：不得误判 triggered_offline。
+        close_alert = service.create_alert(
+            PriceAlertCreateRequest(
+                symbol="ETHUSDT",
+                timeframe="4h",
+                source_kind="manual",
+                label="4h 收盘站上 2100",
+                trigger_mode="close",
+                condition="cross_up",
+                price_low="2100",
+            )
+        )
+        prices["ETHUSDT"] = "2150"
+        assert service.evaluate_startup_gaps(symbol="ETHUSDT") == []
+        assert [a.status for a in service.list_alerts(symbol="ETHUSDT")] == ["armed"]
+
+        # 3. 当本地存在离线期间已收盘且收盘价越界的 K 线时，准确标为 triggered_offline。
+        closed_bars[("ETHUSDT", "4h")] = [
+            ClosedCandleSample(low=Decimal("2010"), high=Decimal("2160"), close=Decimal("2125"))
+        ]
+        hits = service.evaluate_startup_gaps(symbol="ETHUSDT")
+        assert [h.alert_id for h in hits] == [close_alert.alert_id]
+        assert hits[0].status == "triggered_offline"
+        assert hits[0].triggered_price == "2125"
+        # 未触发的 BTC touch 提醒仍保持 armed。
+        assert touch_alert.alert_id in {a.alert_id for a in service.list_alerts(symbol="BTCUSDT")}
+    finally:
+        storage.close()
+
+
+def test_seen_price_writes_are_throttled_and_flushed_on_shutdown(tmp_path: Path) -> None:
+    storage = SQLiteStorage(tmp_path / "prophex.db")
+    storage.initialize()
+    try:
+        clock = [100.0]
+        service = AlertService(
+            storage,
+            live_price_reader=lambda _s: "100",
+            seen_price_flush_interval_seconds=20.0,
+            monotonic=lambda: clock[0],
+        )
+        alert = service.create_alert(
+            PriceAlertCreateRequest(
+                symbol="BTCUSDT",
+                timeframe="1h",
+                source_kind="manual",
+                label="上破 150",
+                trigger_mode="touch",
+                condition="cross_up",
+                price_low="150",
+            )
+        )
+
+        # 节流窗口内多次跳价只更新内存，不逐笔落盘。
+        for price in ("101", "102", "103"):
+            service.handle_stream_event({"type": "ticker", "symbol": "BTCUSDT", "price": price})
+        with storage.read_connection() as conn:
+            row = conn.execute(
+                "SELECT last_seen_price FROM price_alerts WHERE alert_id = ?", (alert.alert_id,)
+            ).fetchone()
+        assert row is not None and row["last_seen_price"] == "100"
+        assert service.list_alerts(symbol="BTCUSDT")[0].last_seen_price == "103"
+
+        # 超过节流间隔后批量落盘。
+        clock[0] = 125.0
+        service.handle_stream_event({"type": "ticker", "symbol": "BTCUSDT", "price": "104"})
+        with storage.read_connection() as conn:
+            row = conn.execute(
+                "SELECT last_seen_price FROM price_alerts WHERE alert_id = ?", (alert.alert_id,)
+            ).fetchone()
+        assert row is not None and row["last_seen_price"] == "104"
+
+        # 停机前 shutdown() 必须刷出剩余未落盘价格。
+        clock[0] = 130.0
+        service.handle_stream_event({"type": "ticker", "symbol": "BTCUSDT", "price": "105"})
+        service.shutdown()
+        with storage.read_connection() as conn:
+            row = conn.execute(
+                "SELECT last_seen_price FROM price_alerts WHERE alert_id = ?", (alert.alert_id,)
+            ).fetchone()
+        assert row is not None and row["last_seen_price"] == "105"
     finally:
         storage.close()

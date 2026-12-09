@@ -13,7 +13,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from prophex_gateway._utils import utc_now_iso
-from prophex_gateway.services.infra.alert_migrations import _apply_price_alerts_schema
+from prophex_gateway.services.infra.alert_migrations import (
+    _apply_price_alerts_schema,
+    _apply_price_alerts_soft_delete,
+)
 from prophex_gateway.services.infra.chat_migrations import (
     _apply_chat_attachments_schema,
     _apply_chat_event_format_version,
@@ -334,6 +337,11 @@ GATEWAY_MIGRATIONS = (
         version=38,
         name="normalize_legacy_payloads",
         apply=_apply_normalize_legacy_payloads,
+    ),
+    MigrationRecord(
+        version=39,
+        name="price_alerts_soft_delete",
+        apply=_apply_price_alerts_soft_delete,
     ),
 )
 

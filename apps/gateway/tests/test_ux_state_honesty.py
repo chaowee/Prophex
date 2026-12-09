@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
@@ -130,7 +129,6 @@ def test_fact_window_marks_lagging_local_bars_as_cached_when_not_filling(tmp_pat
 
 def test_expired_queued_task_records_queue_timeout_error_code() -> None:
     service = TaskService(EventBus(), queue_timeout_seconds=10, monitor_interval_seconds=60)
-    service.set_orchestrator(Mock())
     try:
         first = service.create_task(
             TaskCreateRequest(symbol="BTCUSDT", workflow=WorkflowConfig(core_steps=[]))

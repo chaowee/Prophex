@@ -265,6 +265,21 @@ function WorkspacePageComponent({
     onRetry: () => void retryMarketConnection(),
   });
 
+  const handleWidthTransitionEnd = useCallback(() => {
+    setRailTransitionEndToken((token) => token + 1);
+  }, []);
+
+  const researchAnalysisProps = useMemo(
+    () =>
+      analysisPanelProps({
+        groups: { analysis, reports, task, ui },
+        selectedSymbolId,
+        readiness,
+        marketBlockHint: marketFreshness.analysisHint,
+      }),
+    [analysis, marketFreshness.analysisHint, readiness, reports, selectedSymbolId, task, ui],
+  );
+
   return (
     <div className="workspace-layout">
       {offlineCard ? (
@@ -285,7 +300,8 @@ function WorkspacePageComponent({
               freshnessTooltip={marketFreshness.tooltip}
               freshnessAttention={marketFreshness.attention}
               freshnessPopover={marketFreshness.popover}
-              price={market.livePrice ?? market.detail?.market.price ?? null}
+              price={market.detail?.market.price ?? null}
+              livePriceStore={market.livePriceStore}
               timeframe={market.timeframe}
               hasNewerBars={market.hasNewerBars}
               isLoading={market.isLoading}
@@ -397,7 +413,7 @@ function WorkspacePageComponent({
         activeTab={ui.researchTab}
         onActiveTabChange={ui.setResearchTab}
         isActive={isActive}
-        onWidthTransitionEnd={() => setRailTransitionEndToken((token) => token + 1)}
+        onWidthTransitionEnd={handleWidthTransitionEnd}
         chartTimeframe={market.timeframe}
         chatAvailableModels={market.availableModels}
         chatVisionModels={market.chatVisionModels}
@@ -410,12 +426,7 @@ function WorkspacePageComponent({
         onToggleReportPreview={reports.toggleReportPreview}
         onOpenReport={handleOpenReport}
         onDeleteReport={reports.deleteReport}
-        analysisProps={analysisPanelProps({
-          groups: { analysis, reports, task, ui },
-          selectedSymbolId,
-          readiness,
-          marketBlockHint: marketFreshness.analysisHint,
-        })}
+        analysisProps={researchAnalysisProps}
       />
 
       <WorkspaceLazyModals

@@ -268,16 +268,23 @@ def test_trend_context_topology_outputs_semantic_enum() -> None:
 
 
 def test_trend_bias_is_neutral_when_price_sits_on_ema200() -> None:
-    """价格恰好贴在最慢速核心锚点上时，方向票保持 neutral。"""
-    result = assessments.technical_assessment(
+    """多头排列顺势贴靠慢速核心锚点（at）保留多头回踩偏置；纠缠震荡贴线保持 neutral。"""
+    pullback = assessments.technical_assessment(
         snapshot=_snapshot(),
         technical_facts=_facts(_BULLISH_EMA_STACK, price_vs_ema200="at"),
         reference_technical_facts=[],
     )
-    assert result.trend_bias == "neutral"
-    trend_context = result.trend_context
+    assert pullback.trend_bias == "bullish"
+    trend_context = pullback.trend_context
     assert trend_context is not None
     assert trend_context["price_vs_key_levels"]["vs_ema200"]["position"] == "at"
+
+    mixed = assessments.technical_assessment(
+        snapshot=_snapshot(),
+        technical_facts=_facts(_MIXED_EMA_STACK, price_vs_ema200="at", state_code="range"),
+        reference_technical_facts=[],
+    )
+    assert mixed.trend_bias == "neutral"
 
 
 def test_pullback_in_rising_structure_above_slow_anchor_keeps_bullish_bias() -> None:
@@ -388,7 +395,9 @@ def test_nan_price_does_not_crash_the_assessment() -> None:
     assert result.trend_bias == "neutral"
     trend_context = result.trend_context
     assert trend_context is not None
-    assert trend_context["price_vs_key_levels"]["vs_ema200"]["value"] == "NaN"
+    assert trend_context["price"] == "NaN"
+    assert trend_context["price_vs_key_levels"]["vs_ema200"]["value"] == "98"
+    assert trend_context["price_vs_key_levels"]["vs_ema200"]["spread_pct"] is None
 
 
 def test_an_empty_window_with_all_none_indicators_is_reported_as_low_quality() -> None:

@@ -43,10 +43,14 @@ function degradedStagesCopy(
   const stages = report.degraded_stages ?? [];
   if (stages.length === 0) return null;
   const labels = stages.map((stage) => formatStageLabel(stage, language));
-  return t("本次有 {count} 个内容阶段降级（{stages}）：它们的内容是降级结果，结论可信度请按此打折。", {
-    count: stages.length,
-    stages: joinList(language, labels),
-  });
+  return t(
+    "本次有 {count} 个内容阶段降级（{stages}）：它们的内容是降级结果，结论可信度请按此打折。",
+    {
+      count: stages.length,
+      stages: joinList(language, labels),
+    },
+    stages.length === 1 ? "report.degraded_stages.one" : undefined,
+  );
 }
 
 function buildSnapshotMetaParts(report: ReportRecordResponse, t: ReportTranslator, language: OutputLanguage): string[] {
@@ -73,7 +77,11 @@ function buildSnapshotMetaParts(report: ReportRecordResponse, t: ReportTranslato
     parts.push(`${t("流派预设")} · ${t(formatAnalysisPresetLabel(report.provenance.indicator_preset))}`);
   } else if (mode === "custom") {
     const usedCount = report.provenance?.indicators_used?.length ?? 0;
-    parts.push(usedCount > 0 ? t("自定义方案（{count} 项）", { count: usedCount }) : t("纯裸 K（无技术指标）"));
+    parts.push(
+      usedCount > 0
+        ? t("自定义方案（{count} 项）", { count: usedCount }, usedCount === 1 ? "report.custom_scheme.one" : undefined)
+        : t("纯裸 K（无技术指标）"),
+    );
   }
   return parts;
 }
@@ -134,7 +142,6 @@ export function ReportMasthead({
                 const day = report.updated_at.slice(0, 10);
                 exportReportMarkdownFile({
                   fileName: `${report.symbol}_${day}_${report.report_id}.md`,
-                  language,
                   outcomeState,
                   report,
                 });

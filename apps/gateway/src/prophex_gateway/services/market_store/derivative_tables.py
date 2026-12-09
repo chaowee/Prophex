@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS derivative_snapshots (
 
 DERIVATIVE_TABLES_SQL = DERIVATIVE_POINTS_TABLE_SQL + DERIVATIVE_SNAPSHOTS_TABLE_SQL
 
+_DERIVATIVE_POINTS_RETENTION_MS = 90 * 86_400_000
+
 _UPSERT_DERIVATIVE_POINTS_SQL = """
 INSERT INTO derivative_points (symbol, series, period, ts, payload_json, updated_at)
 VALUES (?, ?, ?, ?, ?, ?)
@@ -91,6 +93,13 @@ def upsert_derivative_points(
         for ts, payload in points
     ]
     connection.executemany(_UPSERT_DERIVATIVE_POINTS_SQL, values)
+    max_ts = max(item[3] for item in values)
+    cutoff_ts = max_ts - _DERIVATIVE_POINTS_RETENTION_MS
+    if cutoff_ts > 0:
+        connection.execute(
+            "DELETE FROM derivative_points WHERE series = ? AND period = ? AND ts < ?",
+            (series, period, cutoff_ts),
+        )
     connection.commit()
 
 

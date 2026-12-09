@@ -106,7 +106,7 @@ function resolveMarket(input: SymbolReadinessInput): MarketReadiness {
   return "unknown";
 }
 
-function statusLabelOf(task: TaskReadiness): string {
+function taskStatusLabel(task: TaskReadiness): string {
   if (task.kind === "unknown") return "正在确认任务状态…";
   if (task.kind === "idle") return "待启动";
   if (task.kind === "active") return task.task ? taskStatusCopy(task.task) : "分析执行中";
@@ -129,7 +129,7 @@ export function buildSymbolReadiness(input: SymbolReadinessInput): SymbolReadine
   return {
     task,
     market,
-    statusLabel: statusLabelOf(task),
+    statusLabel: taskStatusLabel(task),
     canStart: (task.kind === "idle" || task.kind === "terminal") && market === "live",
     hint,
   };

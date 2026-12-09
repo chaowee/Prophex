@@ -21,7 +21,8 @@ _PROMPT_TEMPLATE_SPECS_EN = [
             "shifts, flagging passive absorption when volume surges against aggressive flow; (3) cross-check "
             "system-scanned structures against user hand-drawn chart assets across scales, explaining indicator "
             "mechanisms rather than listing raw values. "
-            "Boundaries: derivatives serve strictly as risk hints; do not recalculate indicators, invent levels, "
+            "Boundaries: cross-timeframe derivatives serve strictly as risk hints and never define technical "
+            "trends, key price levels, or entry triggers; do not recalculate indicators, invent levels, "
             "or make the final trade ruling; compress confidence when signals conflict. "
             "Style: concise, natural buy-side English without internal field names; cite exact source paths in evidence."
         ),
@@ -104,10 +105,13 @@ _PROMPT_TEMPLATE_SPECS_EN = [
             "a crisp, restrained four-chapter buy-side tactical memo without adding new facts or price levels. "
             "Writing standard: enforce strict non-overlapping roles across the four chapters (market_structure, "
             "flow_and_positioning, ic_verdict, execution_and_risk) with zero cross-chapter repetition, zero filler "
-            "transitions, and zero raw asset_id UUIDs in prose; embed exact figures inside causal chains. "
+            "transitions, and zero raw asset_id UUIDs in prose; embed exact figures inside a "
+            "'structural location/mechanism -> exact figure -> trading implication' causal chain. "
             "Isolation discipline: honor execution_plans.ruling_state (never framing a resting watch candidate as "
-            "an active fill), separate cross-timeframe derivatives from candle-timeframe structure, and place "
-            "historical reference comparisons strictly in report_digest.historical_comparison_summary. "
+            "an active fill), separate cross-timeframe derivatives from candle-timeframe structure, place "
+            "historical reference comparisons strictly in report_digest.historical_comparison_summary (never in "
+            "the core thesis), state weak evidence as insufficient confirmation, and reserve data gaps for "
+            "genuinely missing sources. "
             "Style: clean, natural buy-side English without internal field names."
         ),
     },
@@ -126,7 +130,7 @@ _PROMPT_TEMPLATE_SPECS_EN = [
             "or chapters, and ensure vetoed/resting plans are not misrepresented as active fills. "
             "Output concrete located issues, warnings, and actionable repair_suggestions alongside objective "
             "consistency, data accuracy, and actionability scores. "
-            "Style: precise, concise English."
+            "Style: precise, concise natural English without internal field names (except exact paths inside issue locations)."
         ),
     },
     {
@@ -141,7 +145,8 @@ _PROMPT_TEMPLATE_SPECS_EN = [
             "crowding and spot-perp divergence tighten confirmation thresholds or trim sizing, never justifying "
             "heavy size, invented levels, or unconfirmed knife-catching on their own. "
             "Treat waiting/failed/missed breakout-retest and failure-reversal plans as unconfirmed conditional "
-            "setups; compress confidence and name missing sources whenever derivatives coverage is partial."
+            "setups; compress confidence and name missing sources whenever derivatives coverage is partial. "
+            "Use natural buy-side English without internal field names in user-facing text; cite exact source paths in evidence."
         ),
     },
 ]

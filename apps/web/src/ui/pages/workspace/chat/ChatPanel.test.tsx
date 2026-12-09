@@ -72,7 +72,9 @@ function renderPanel(overrides: Partial<ComponentProps<typeof ChatPanel>> = {}) 
 }
 
 async function openLibrary() {
-  fireEvent.click(screen.getByRole("button", { name: "全部会话" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "全部会话" }));
+  });
   return screen.getByRole("region", { name: "全部会话" });
 }
 
@@ -282,10 +284,13 @@ describe("ChatPanel", () => {
   });
 
   it("shows the true loaded/total scope and loads older sessions", async () => {
-    clientMocks.listChatSessions.mockResolvedValueOnce({ items: [SESSION, OTHER], total: 3 }).mockResolvedValueOnce({
-      items: [{ ...SESSION, session_id: "chat_3", title: "更早会话", updated_at: "2026-11-06T00:00:00+00:00" }],
-      total: 3,
-    });
+    clientMocks.listChatSessions
+      .mockResolvedValueOnce({ items: [SESSION, OTHER], total: 3 })
+      .mockResolvedValueOnce({ items: [SESSION, OTHER], total: 3 })
+      .mockResolvedValueOnce({
+        items: [{ ...SESSION, session_id: "chat_3", title: "更早会话", updated_at: "2026-11-06T00:00:00+00:00" }],
+        total: 3,
+      });
     renderPanel();
     await screen.findByRole("tab", { name: "测试会话" });
     const library = await openLibrary();
@@ -402,6 +407,9 @@ describe("ChatPanel", () => {
 
     const tab = await screen.findByRole("tab", { name: "第二个会话" });
     await waitFor(() => expect(document.activeElement).toBe(tab));
+    await act(async () => {
+      await Promise.resolve();
+    });
   });
 
   it("returns focus to the reference trigger after Escape closes the picker", async () => {
@@ -451,5 +459,29 @@ describe("ChatPanel", () => {
     expect(document.activeElement).toBe(input);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves newly typed draft text if the user edits while an async send is in flight", async () => {
+    let resolveSend!: () => void;
+    clientMocks.openChatMessageStream.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSend = () => resolve(null);
+        }),
+    );
+    renderPanel();
+    await screen.findByRole("tab", { name: "测试会话" });
+
+    const input = screen.getByLabelText("聊天输入") as HTMLTextAreaElement;
+    await waitFor(() => expect(input.disabled).toBe(false));
+    fireEvent.change(input, { target: { value: "第一句问题" } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    fireEvent.change(input, { target: { value: "等待期间新敲的追问" } });
+    await act(async () => {
+      resolveSend();
+    });
+
+    expect((screen.getByLabelText("聊天输入") as HTMLTextAreaElement).value).toBe("等待期间新敲的追问");
   });
 });

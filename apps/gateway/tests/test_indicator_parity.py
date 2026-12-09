@@ -18,8 +18,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Final
 
+from prophex_gateway.contracts import SHARED_CONSTANTS
+from prophex_gateway.models.technical import IndicatorSpec
 from prophex_gateway.services.technical.indicator_debug_service import compute_indicator_series
 from prophex_gateway.services.technical.indicators import _ema, _rsi
+from prophex_gateway.services.technical.indicators_extended import compute_spec_series
 
 BARS: Final = 600
 TOLERANCE: Final = 1e-9
@@ -165,3 +168,61 @@ def test_rsi_still_carries_its_seed_gap_at_the_front() -> None:
     assert first_gap >= RSI_FIRST_BAR_DIFFERENCE_FLOOR, (
         f"RSI 首根差仅剩 {first_gap:.4f}，教科书 SMA 种子口径被意外改动"
     )
+
+
+def _extended_series(
+    bars: int = BARS,
+) -> tuple[list[float], list[float], list[float], list[float], list[float], list[float]]:
+    """与前端 `indicator-cross-language-parity.test.ts` 同源的 600 根完整序列（含 open 与 takerBuyVolume）。"""
+    highs, lows, closes, volumes = _series(bars)
+    opens: list[float] = []
+    taker_buy_volumes: list[float] = []
+    for index in range(bars):
+        middle = 1000.0 + index * 0.35 + 12.0 * math.sin(index / 7.0) + 4.0 * math.sin(index / 2.3)
+        spread = 6.0 + 3.0 * ((index % 5) - 2)
+        opens.append(round(middle - (spread if index % 2 else -spread) * 0.15, 4))
+        taker_buy_volumes.append(round(volumes[index] * (0.45 + 0.15 * math.sin(index / 3.5)), 4))
+    return opens, highs, lows, closes, volumes, taker_buy_volumes
+
+
+def test_every_catalog_indicator_computes_aligned_spot_values_across_35_specs() -> None:
+    """全部 35 项标准目录指标在 600 根序列上都能产出有限序列，并与前端跨语言黄金抽检值一致。"""
+    opens, highs, lows, closes, volumes, taker_buy_volumes = _extended_series()
+    catalog = SHARED_CONSTANTS["indicators"]["catalog"]
+    assert len(catalog) == 35
+
+    computed_by_id: dict[str, dict[str, list[float | None]]] = {}
+    for entry in catalog:
+        spec = IndicatorSpec.model_validate(
+            {"type": entry["id"], "params": list(entry["default_params"])}
+        )
+        series_map = compute_spec_series(
+            spec,
+            opens=opens,
+            highs=highs,
+            lows=lows,
+            closes=closes,
+            volumes=volumes,
+            taker_buy_volumes=taker_buy_volumes,
+        )
+        assert series_map, f"指标 {spec.type} 未产出任何子序列"
+        computed_by_id[spec.type] = {key: vals for key, (vals, _warmup) in series_map.items()}
+        for key, (vals, _warmup) in series_map.items():
+            assert len(vals) == BARS, f"{spec.type}.{key} 序列长度不为 {BARS}"
+            tail = vals[599]
+            assert tail is not None and math.isfinite(tail), f"{spec.type}.{key}@599 不是有限值"
+
+    # 抽检新扩展与内置指标在 [100, 300, 599] 处与前端 TS / KLineCharts 同源对齐
+    spot_checks = {
+        ("superTrend", "supertrend"): (1011.4086258913724, 1079.6855467851797, 1188.1345736765625),
+        ("vwap", "vwap_mid"): (1034.4288453150089, 1096.3941471597402, 1212.2786988135356),
+        ("kc", "kc_mid"): (1035.9279506490025, 1095.0890099102817, 1208.2688034708035),
+        ("dc", "dc_mid"): (1032.54455, 1095.6, 1211.72875),
+        ("cvd", "cvd"): (-14303.4651, -90236.0403, -308930.3573),
+    }
+    for (ind_id, series_key), expected in spot_checks.items():
+        actual = computed_by_id[ind_id][series_key]
+        for idx, want in zip((100, 300, 599), expected, strict=True):
+            got = actual[idx]
+            assert got is not None
+            assert abs(got - want) <= 1e-6, f"{ind_id}.{series_key}@{idx}: {got} != {want}"

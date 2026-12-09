@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, cast
 
+from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.prompting import (
     SentimentAssessmentBlock,
     TechnicalAssessmentBlock,
@@ -42,6 +43,18 @@ CANVAS_PLAN_KINDS: Final[frozenset[str]] = frozenset(
     {"risk_reward", "rectangle", "horizontal_line", "anchored_vwap"}
 )
 CANVAS_STOP_ATR_BAND: Final[tuple[float, float]] = (0.3, 3.5)
+_KIND_LABEL_ZH: Final[dict[str, str]] = {
+    "risk_reward": "风险收益比图层",
+    "rectangle": "矩形区间图层",
+    "horizontal_line": "水平关键位图层",
+    "anchored_vwap": "锚定 VWAP 图层",
+}
+_KIND_LABEL_EN: Final[dict[str, str]] = {
+    "risk_reward": "risk-reward drawing",
+    "rectangle": "rectangle zone drawing",
+    "horizontal_line": "horizontal level drawing",
+    "anchored_vwap": "anchored VWAP drawing",
+}
 
 
 @dataclass(frozen=True)
@@ -186,6 +199,7 @@ def build_canvas_plans(
     ladder: Sequence[TargetCandidate] = (),
     atr: float | None = None,
     current_price: float | None = None,
+    output_language: str = "zh-CN",
 ) -> list[ExecutionPlan]:
     """从当前可见手绘资产生成 `long_canvas` / `short_canvas` 候选（无符合条件图层时返回空表）。"""
     if not chart_content or not geometry_readouts:
@@ -364,6 +378,22 @@ def build_canvas_plans(
             windows=technical_facts.multi_window_structure,
         )
         status: ExecutionPlanStatus = "actionable" if grade != "watch" else "watch_only"
+        is_english = normalize_output_language(output_language) == "en-US"
+        kind_label = (
+            _KIND_LABEL_EN.get(chosen.kind, chosen.kind)
+            if is_english
+            else _KIND_LABEL_ZH.get(chosen.kind, chosen.kind)
+        )
+        side_label = side if is_english else ("做多" if side == "long" else "做空")
+        rationale = (
+            f"{side_label} canvas-anchored plan derived from user {kind_label}; "
+            f"entry {fmt_price(chosen.entry)}, invalidation {fmt_price(chosen.stop)}, "
+            f"target {fmt_price(chosen.target)}."
+            if is_english
+            else f"{side_label}画布锚定方案（源自用户{kind_label}）；"
+            f"入场 {fmt_price(chosen.entry)}，失效位 {fmt_price(chosen.stop)}，"
+            f"目标 {fmt_price(chosen.target)}。"
+        )
         plan = ExecutionPlan(
             direction=side,
             plan_id=f"{side}_canvas",
@@ -385,15 +415,16 @@ def build_canvas_plans(
             grade=grade,
             status=status,
             watch_only_reason=None if status == "actionable" else "grade downgraded to watch",
-            rationale=(
-                f"{side} canvas-anchored plan derived from user drawing {chosen.kind} ({chosen.asset_id}); "
-                f"entry {fmt_price(chosen.entry)}, invalidation {fmt_price(chosen.stop)}, "
-                f"target {fmt_price(chosen.target)} ({chosen.target_source})."
-            ),
+            rationale=rationale,
         )
         if status == "actionable":
             plan = apply_structure_penalty(
-                plan, plan_structure_penalty_for(plan=plan, technical_facts=technical_facts)
+                plan,
+                plan_structure_penalty_for(
+                    plan=plan,
+                    technical_facts=technical_facts,
+                    output_language=output_language,
+                ),
             )
             plan = _with_current_pricing(
                 plan,

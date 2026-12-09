@@ -21,11 +21,21 @@ from prophex_gateway.models.technical import (
     MarketAnalysisSnapshot,
     TechnicalFacts,
 )
+from prophex_gateway.services.market.forming_bar import build_forming_bar_context
 from prophex_gateway.services.technical import signal_copy
 from prophex_gateway.services.technical.signal_sentiment_events import build_sentiment_signals
 
-_BULLISH_STATE_MARKERS = ("上移", "抬高", "上升", "多头")
-_BEARISH_STATE_MARKERS = ("下移", "压低", "下降", "空头")
+_BULLISH_STATE_MARKERS = ("上移", "抬高", "上升", "多头", "rising", "higher", "bullish", "breakout")
+_BEARISH_STATE_MARKERS = (
+    "下移",
+    "压低",
+    "下降",
+    "空头",
+    "falling",
+    "lower",
+    "bearish",
+    "breakdown",
+)
 
 SIGNAL_INDICATOR_IDS: Final[tuple[str, ...]] = (
     "ema_stack",
@@ -46,6 +56,7 @@ SIGNAL_INDICATOR_IDS: Final[tuple[str, ...]] = (
     "cci",
     "structure_state",
     "range_position",
+    "intrabar_regime_shock",
     "cvd",
     "obv",
     "volume_confirmation",
@@ -144,6 +155,32 @@ def build_signal_events(
     events.extend(
         _range_position_signals(snapshot, technical_facts, assessment, timeframe, language)
     )
+    forming_ctx = build_forming_bar_context(
+        snapshot, technical_facts=technical_facts, language=language
+    )
+    if forming_ctx is not None and forming_ctx.shock_alert:
+        shock_dir: SignalDirection = (
+            "bullish"
+            if forming_ctx.shock_direction == "bullish"
+            else "bearish"
+            if forming_ctx.shock_direction == "bearish"
+            else "neutral"
+        )
+        events.append(
+            _signal(
+                indicator="intrabar_regime_shock",
+                category="structure",
+                direction=shock_dir,
+                strength="strong",
+                value=(
+                    f"{forming_ctx.intrabar_change_pct} ({forming_ctx.deviation_from_last_close_atr} ATR)"
+                    if forming_ctx.deviation_from_last_close_atr
+                    else forming_ctx.intrabar_change_pct
+                ),
+                basis=forming_ctx.shock_summary or forming_ctx.intrabar_change_pct,
+                timeframe=timeframe,
+            )
+        )
 
     # --- volume ---
     events.extend(_volume_signals(technical_facts, assessment, timeframe, language))
@@ -194,7 +231,13 @@ def _trend_indicator_signals(
                         direction=cast(SignalDirection, topo),
                         strength="strong",
                         value=None,
-                        basis=signal_copy.ema_stack_basis(language, topo, reading.summary),
+                        basis=signal_copy.ema_stack_basis(
+                            language,
+                            topo,
+                            reading.summary,
+                            label=reading.label,
+                            params=reading.params,
+                        ),
                         timeframe=timeframe,
                     )
                 )
@@ -301,11 +344,7 @@ def _trend_indicator_signals(
                     direction=cast(SignalDirection, reading.bias),
                     strength="strong" if reading.type == "superTrend" else "moderate",
                     value=reading.lines[0].value if reading.lines else None,
-                    basis=signal_copy.indicator_reading_basis(
-                        language,
-                        reading.summary,
-                        f"{reading.label}: {reading.state}",
-                    ),
+                    basis=signal_copy.trailing_trend_signal_basis(language, reading),
                     timeframe=timeframe,
                 )
             )
@@ -570,10 +609,13 @@ def _state_direction(state: str, state_code: str | None = None) -> SignalDirecti
     if state_code in {"range", "compression", "transition"}:
         return "neutral"
     sanitized = (
-        state.replace("未抬高", "")
+        state.lower()
+        .replace("未抬高", "")
         .replace("未上移", "")
         .replace("未下移", "")
         .replace("未降低", "")
+        .replace("not rising", "")
+        .replace("not falling", "")
     )
     if any(marker in sanitized for marker in _BULLISH_STATE_MARKERS):
         return "bullish"
@@ -650,10 +692,10 @@ def _volume_signals(
                 direction=cast(SignalDirection, cvd_r.bias),
                 strength="strong" if "absorption" in cvd_r.state else "moderate",
                 value=ratio_line.value if ratio_line else None,
-                basis=signal_copy.indicator_reading_basis(
+                basis=signal_copy.cvd_signal_basis(
                     language,
-                    cvd_r.summary,
-                    f"CVD net flow ratio {ratio_line.value if ratio_line else ''} ({cvd_r.state})",
+                    cvd_r,
+                    ratio_line.value if ratio_line else None,
                 ),
                 timeframe=timeframe,
             )

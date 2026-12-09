@@ -14,7 +14,8 @@ import type { WorkspaceTaskStatus } from "@/ui/streams/task-status-context";
 import { MarketStreamProvider } from "@/ui/streams/market-stream-provider";
 import { TaskStatusContext } from "@/ui/streams/task-status-context";
 
-import type { AppMode, SettingsSectionId } from "./app-mode";
+import type { SettingsSectionId } from "@/ui/lib/settings-sections";
+import type { AppMode } from "./app-mode";
 import { AlertNotificationBridge } from "./alert-notification-bridge";
 import { AppShellView } from "./app-shell-view";
 import { DesktopHandoffVeil } from "./desktop-handoff-veil";

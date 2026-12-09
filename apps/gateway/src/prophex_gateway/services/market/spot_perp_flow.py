@@ -238,13 +238,18 @@ class SpotPerpFlowCollector:
                 interval=SPOT_PERP_TIMEFRAME,
                 limit=SPOT_PERP_WINDOW_BARS + 2,
             )
-        except BinanceClientError:
+        except BinanceClientError as exc:
             unavailable = SpotPerpFlowContext(
                 spot_available=False,
                 timeframe=SPOT_PERP_TIMEFRAME,
                 flow_divergence_state="unavailable",
             )
-            self._cache.set(symbol, unavailable)
+            detail = exc.detail or ""
+            is_permanent_missing = exc.code in {"http_400", "http_404", "invalid_symbol"} or (
+                "-1121" in detail
+            )
+            if is_permanent_missing:
+                self._cache.set(symbol, unavailable)
             return unavailable
 
         if not isinstance(spot_rows, list) or not spot_rows:

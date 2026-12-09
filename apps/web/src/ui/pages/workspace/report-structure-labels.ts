@@ -5,11 +5,12 @@
  */
 import type { OutputLanguage } from "@/generated/gateway-contracts";
 import { currentUiLanguage, joinList, translate } from "@/ui/lib/i18n/ui-language";
+import { normalizeOutputLanguage } from "@/ui/lib/output-language";
 import { formatDirectionLabel, formatTimeframeLabel } from "@/ui/lib/presentation";
 
 import type { ReportExecutionPlans, ReportRecordResponse } from "./report-client";
 import { formatReportNumber, formatReportRange } from "./report-numbers";
-import { formatPlanGrade, formatPlanSetup } from "./report-quality-labels";
+import { formatPlanGrade, formatPlanSetup, formatWatchReason } from "./report-quality-labels";
 
 const DOWNGRADE_PATTERN = /Structure downgrade ([A-C])->([A-C]):\s*(.+?)\.?\s*$/;
 const CAUTION_PATTERN = /Structure caution ([A-C]):\s*(.+?)\.?\s*$/;
@@ -27,9 +28,10 @@ function formatDivergenceIndicator(raw: string, language: OutputLanguage): strin
   const match = /^([A-Za-z0-9_]+)(?:\(([^)]*)\))?$/.exec(compact);
   const base = (match?.[1] ?? compact).toLowerCase();
   const params = match?.[2] ? `(${match[2]})` : "";
-  const zhMap: Record<string, string> = {
-    macd_histogram: "MACD 柱",
-    macd_dif: "MACD 快线",
+  const localized = normalizeOutputLanguage(language);
+  const labelMap: Record<string, string> = {
+    macd_histogram: translate("MACD 柱", localized),
+    macd_dif: translate("MACD 快线", localized),
     stoch_rsi: "StochRSI",
     stoch_rsi_k: "StochRSI",
     stoch_rsi_d: "StochRSI",
@@ -37,17 +39,7 @@ function formatDivergenceIndicator(raw: string, language: OutputLanguage): strin
     kdj_d: "KDJ",
     kdj_j: "KDJ",
   };
-  const enMap: Record<string, string> = {
-    macd_histogram: "MACD Hist",
-    macd_dif: "MACD DIF",
-    stoch_rsi: "StochRSI",
-    stoch_rsi_k: "StochRSI",
-    stoch_rsi_d: "StochRSI",
-    kdj_k: "KDJ",
-    kdj_d: "KDJ",
-    kdj_j: "KDJ",
-  };
-  const label = (language === "en-US" ? enMap[base] : zhMap[base]) ?? base.toUpperCase();
+  const label = labelMap[base] ?? base.toUpperCase();
   return `${label}${params}`;
 }
 
@@ -101,11 +93,16 @@ function formatDowngradeReasonToken(token: string, language: OutputLanguage): st
             : "看涨顺势隐性背离",
       language,
     );
-    return translate("近期存在反向{kind}（{indicator}，{bars} 根前）", language, {
-      kind: kindLabel,
-      indicator: formatDivergenceIndicator(indicator ?? "", language),
-      bars: bars ?? "",
-    });
+    return translate(
+      "近期存在反向{kind}（{indicator}，{bars} 根前）",
+      language,
+      {
+        kind: kindLabel,
+        indicator: formatDivergenceIndicator(indicator ?? "", language),
+        bars: bars ?? "",
+      },
+      bars === "1" ? "report.divergence_opposes.one" : undefined,
+    );
   }
 
   return trimmed;
@@ -231,7 +228,7 @@ export function formatPriceLadderHint(
 ): string | null {
   const trimmed = hint?.trim();
   if (!trimmed) return null;
-  if (trimmed === "系统结构") {
+  if (trimmed === "系统结构" || trimmed === "System structure") {
     return translate("系统结构", language);
   }
   const boxMatch = /^(\d+)B$/i.exec(trimmed);
@@ -241,13 +238,72 @@ export function formatPriceLadderHint(
   if (/^\d+[mhdwM]$/.test(trimmed)) {
     return formatTimeframeLabel(trimmed, language);
   }
+  const isEnglish = normalizeOutputLanguage(language) === "en-US";
   return trimmed.replace(/\b(MACD_HISTOGRAM|MACD_DIF)\b/gi, (token) =>
     token.toLowerCase() === "macd_histogram"
-      ? language === "en-US"
-        ? "MACD Hist"
+      ? isEnglish
+        ? "MACD histogram"
         : "MACD 柱体"
-      : language === "en-US"
+      : isEnglish
         ? "MACD DIF"
         : "MACD 快线",
   );
+}
+
+const MISSING_SOURCE_LABELS: Record<string, string> = {
+  funding: "资金费率",
+  funding_rate: "资金费率",
+  oi_stats: "持仓量",
+  oi_stats_1h: "持仓量(1h)",
+  oi_stats_4h: "持仓量(4h)",
+  open_interest: "持仓量",
+  price_klines_5m: "5m 价格 K 线",
+  price_klines_1h: "1h 价格 K 线",
+  price_klines_4h: "4h 价格 K 线",
+  global_ratio: "全局多空比",
+  global_long_short_ratio: "全局多空比",
+  top_position_ratio: "大户持仓比",
+  top_trader_position_ratio: "大户持仓比",
+  top_account_ratio: "大户账户比",
+  top_trader_account_ratio: "大户账户比",
+  taker_ratio: "主动买卖比(5m)",
+  taker_ratio_1h: "主动买卖比(1h)",
+  taker_buy_sell_ratio: "主动买卖比(5m)",
+  premium: "溢价指数",
+  premium_klines: "溢价 K 线",
+  candles: "K 线数据",
+  volume_profile: "筹码分布",
+  trade_activity: "成交活跃度",
+};
+
+/** 已知后端数据缺口键转为界面语言标签，未登记键原样透出。 */
+export function formatMissingSourceLabel(source: string, language: OutputLanguage = currentUiLanguage()): string {
+  const mapped = MISSING_SOURCE_LABELS[source];
+  return mapped ? translate(mapped, language) : source;
+}
+
+/** 置信度跨语种归一化：将中/英“未评估”哨兵按目标语言显示，百分比原样保留。 */
+export function formatReportConfidence(value: string, language: OutputLanguage = currentUiLanguage()): string {
+  const trimmed = value.trim();
+  if (trimmed === "未评估" || trimmed === "Not assessed") {
+    return translate("未评估", language);
+  }
+  return value;
+}
+
+/** 赔率内联标签：英文面统一使用 `R/R`，中文面保持 `RR`。 */
+export function formatRrTag(rr: string, language: OutputLanguage = currentUiLanguage()): string {
+  return normalizeOutputLanguage(language) === "en-US" ? `R/R ${rr}` : `RR ${rr}`;
+}
+
+const POSITION_WATCH_REASON_LABELS: Record<string, string> = {
+  "no directional bias": "本次结论无方向偏向，不生成建议仓位。",
+  "stop/target on the wrong side of entry": "止损或目标位于入场价错误一侧，不生成建议仓位。",
+  "position size rounds down to zero": "按风险上限折算的数量不足最小精度，不生成建议仓位。",
+};
+
+export function formatPositionWatchReason(reason: string, language: OutputLanguage = currentUiLanguage()): string {
+  const mapped = POSITION_WATCH_REASON_LABELS[reason];
+  if (mapped) return translate(mapped, language);
+  return formatWatchReason(reason, language);
 }

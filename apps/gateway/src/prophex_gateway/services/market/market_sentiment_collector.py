@@ -18,6 +18,7 @@ from prophex_gateway.models.technical import (
     CrowdingVolatilityRegime,
     DerivativeMarketContext,
     IndicatorDirection,
+    PercentileBasis,
     PremiumIndexTrend,
     SentimentCollectionStatus,
     SentimentDirection,
@@ -35,19 +36,14 @@ from prophex_gateway.services.market.constants import (
     SENTIMENT_MAX_CONCURRENCY,
 )
 from prophex_gateway.services.market.helpers import (
-    _json_rows,
     compute_sentiment_window,
-    format_bps_change,
-    format_pct_change,
     format_sentiment_window,
     validate_symbol,
 )
 from prophex_gateway.services.market.market_sentiment import _extract_debug_map, _split_pipe_list
 from prophex_gateway.services.market.request_budget import current_pacing_policy
-from prophex_gateway.services.market.sentiment_delta_fetcher import (
-    SentimentDeltaFetcher,
-    _extract_positive_ts,
-)
+from prophex_gateway.services.market.sentiment_delta_fetcher import SentimentDeltaFetcher
+from prophex_gateway.services.market.sentiment_windows import append_derivative_windows
 from prophex_gateway.services.market.spot_perp_flow import SpotPerpFlowCollector
 
 DerivativesSnapshotSource = Literal["sentiment_cache", "market_store"]
@@ -116,6 +112,8 @@ class SentimentValues:
     crowding_high_pct: str | None = None
     crowding_low_pct: str | None = None
     crowding_state: CrowdingState | None = None
+    crowding_basis: PercentileBasis | None = None
+    crowding_sample_size: int | None = None
     sentiment_data_completeness: str | None = None
     sentiment_evidence: list[str] = field(default_factory=list)
     debug: dict[str, str] = field(default_factory=dict)
@@ -217,6 +215,15 @@ class SentimentValues:
             crowding_state=cast(
                 CrowdingState | None,
                 _opt_enum("crowding_state", get_args(CrowdingState)),
+            ),
+            crowding_basis=cast(
+                PercentileBasis | None,
+                _opt_enum("crowding_basis", get_args(PercentileBasis)),
+            ),
+            crowding_sample_size=(
+                int(raw_n)
+                if (raw_n := _opt_str("crowding_sample_size")) is not None and raw_n.isdigit()
+                else None
             ),
             sentiment_data_completeness=_opt_str("sentiment_data_completeness"),
             sentiment_evidence=_split_pipe_list(_opt_str("sentiment_evidence")),
@@ -369,6 +376,11 @@ class MarketSentimentCollector:
         if spot_context is None:
             return collection
         collection.values.spot_perp_context = spot_context
+        cached_entry = self._cache.get(symbol)
+        if isinstance(cached_entry, dict):
+            updated_entry = dict(cached_entry)
+            updated_entry["spot_perp_context"] = spot_context.model_dump(mode="json")
+            self._cache.set(symbol, updated_entry)
         self._persist_snapshot(symbol, collection)
         return collection
 
@@ -398,8 +410,15 @@ class MarketSentimentCollector:
                 logging.getLogger(__name__).debug(
                     "invalid cached sentiment collected_at %r: %s", raw_collected_at, exc
                 )
+        parsed_values = SentimentValues.from_dict(values)
+        raw_spot = cached.get("spot_perp_context")
+        if isinstance(raw_spot, dict):
+            try:
+                parsed_values.spot_perp_context = SpotPerpFlowContext.model_validate(raw_spot)
+            except ValidationError:
+                parsed_values.spot_perp_context = None
         return SentimentCollectionResult(
-            values=SentimentValues.from_dict(values),
+            values=parsed_values,
             status=str(cached.get("status", "complete")),
             missing_sources=missing_sources,
             wait_ms=int(raw_wait_ms) if isinstance(raw_wait_ms, (int, float, str)) else 0,
@@ -530,9 +549,7 @@ class MarketSentimentCollector:
                     fallback_label = futures[future]
                     try:
                         label, value = future.result()
-                    except (
-                        Exception
-                    ) as exc:  # pragma: no cover - defensive guard for unexpected client errors
+                    except Exception as exc:
                         label = fallback_label
                         value = results[fallback_label]
                         missing_sources.add(label)
@@ -580,88 +597,7 @@ class MarketSentimentCollector:
         *,
         now_ms: int | None = None,
     ) -> None:
-        funding = _json_rows(results.get("funding"))
-        timed_funding: list[tuple[int | None, float]] = []
-        for item in funding:
-            rate = safe_float(item.get("fundingRate"))
-            if rate is not None:
-                timed_funding.append((_extract_positive_ts(item, "fundingTime"), rate))
-        known_ts = [ts for ts, _ in timed_funding if ts is not None]
-        if known_ts:
-            cutoff_ts = max(known_ts) - 86_400_000
-            funding_values = [rate for ts, rate in timed_funding if ts is None or ts >= cutoff_ts]
-        else:
-            funding_values = [rate for _, rate in timed_funding]
-        if funding_values:
-            result["funding_rate_24h_mean"] = f"{sum(funding_values) / len(funding_values):.6f}"
-        if len(funding_values) >= 2:
-            result["funding_rate_24h_change_bps"] = (
-                format_bps_change(funding_values[-1], funding_values[0]) or ""
-            )
-
-        for period, key in (("5m", "oi_stats"), ("1h", "oi_stats_1h"), ("4h", "oi_stats_4h")):
-            values = _json_rows(results.get(key))
-            if len(values) >= 2:
-                current = safe_float(values[-1].get("sumOpenInterestValue"))
-                previous = safe_float(values[-2].get("sumOpenInterestValue"))
-                result[f"oi_change_{period}"] = format_pct_change(current, previous) or ""
-                coin_cur = safe_float(values[-1].get("sumOpenInterest"))
-                coin_prev = safe_float(values[-2].get("sumOpenInterest"))
-                if (
-                    coin_cur is not None
-                    and coin_cur > 0
-                    and coin_prev is not None
-                    and coin_prev > 0
-                ):
-                    result[f"coin_oi_change_{period}"] = (
-                        format_pct_change(coin_cur, coin_prev) or ""
-                    )
-
-        effective_now_ms = int(time.time() * 1000) if now_ms is None else now_ms
-        period_ms_map = {"5m": 5 * 60 * 1000, "1h": 60 * 60 * 1000, "4h": 4 * 60 * 60 * 1000}
-        for period, key in (
-            ("5m", "price_klines_5m"),
-            ("1h", "price_klines_1h"),
-            ("4h", "price_klines_4h"),
-        ):
-            price_rows = _json_rows(results.get(key))
-            if len(price_rows) >= 3:
-                raw_ts = price_rows[-1].get("ts")
-                if isinstance(raw_ts, str) and raw_ts:
-                    try:
-                        tail_ms = int(
-                            datetime.fromisoformat(raw_ts.replace("Z", "+00:00")).timestamp() * 1000
-                        )
-                        current_open_ms = effective_now_ms - (
-                            effective_now_ms % period_ms_map[period]
-                        )
-                        if tail_ms >= current_open_ms:
-                            price_rows = price_rows[:-1]
-                    except ValueError as exc:
-                        logging.getLogger(__name__).debug(
-                            "invalid sentiment kline timestamp %r: %s", raw_ts, exc
-                        )
-            price_closes = [safe_float(row.get("close")) for row in price_rows]
-            paired_closes = [value for value in price_closes if value is not None]
-            if len(paired_closes) >= 2:
-                result[f"price_change_{period}"] = (
-                    format_pct_change(paired_closes[-1], paired_closes[-2]) or ""
-                )
-
-        premium = _json_rows(results.get("premium_klines"))
-        raw_closes = [safe_float(item.get("close")) for item in premium]
-        closes: list[float] = [value for value in raw_closes if value is not None]
-        if closes:
-            result["premium_index_24h_mean"] = f"{sum(closes) / len(closes):.8f}"
-        if len(closes) >= 2:
-            result["premium_index_24h_change_bps"] = format_bps_change(closes[-1], closes[0]) or ""
-            result["premium_index_trend"] = (
-                "rising"
-                if closes[-1] > closes[0]
-                else "falling"
-                if closes[-1] < closes[0]
-                else "flat"
-            )
+        append_derivative_windows(result, results, now_ms=now_ms)
 
 
 def build_derivatives_context(
@@ -717,6 +653,8 @@ def build_derivatives_context(
         crowding_high_pct=values.crowding_high_pct,
         crowding_low_pct=values.crowding_low_pct,
         crowding_state=values.crowding_state,
+        crowding_basis=values.crowding_basis,
+        crowding_sample_size=values.crowding_sample_size,
         price_change_horizons=dict(values.price_change_horizons),
         sentiment_data_completeness=safe_float(values.sentiment_data_completeness),
         sentiment_collection_status=cast(SentimentCollectionStatus, sentiment_result.status),

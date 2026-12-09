@@ -23,7 +23,16 @@ _SIDE_LABELS: Final[dict[str, str]] = {
     "below": "现价在线下方",
     "at": "现价贴线",
 }
-_POSITION_LABELS: Final[dict[str, str]] = {"above": "上方", "below": "下方", "inside": "通道内"}
+_CHANNEL_POSITION_LABELS: Final[dict[str, str]] = {
+    "above": "上方",
+    "below": "下方",
+    "inside": "通道内",
+}
+_RANGE_POSITION_LABELS: Final[dict[str, str]] = {
+    "above": "上方",
+    "below": "下方",
+    "inside": "区间内",
+}
 _DIRECTION_LABELS: Final[dict[str, str]] = {"long": "做多", "short": "做空"}
 
 
@@ -86,7 +95,7 @@ def _line_summary(kind: str, values: Mapping[str, Any]) -> str | None:
         return _join(
             f"通道 {base}–{parallel}",
             f"宽 {_text(values.get('width'))}" if _text(values.get("width")) else None,
-            f"价格在{_POSITION_LABELS.get(str(values.get('position')), '通道内')}",
+            f"价格在{_CHANNEL_POSITION_LABELS.get(str(values.get('position')), '通道内')}",
         )
     return None
 
@@ -100,7 +109,7 @@ def _box_summary(kind: str, values: Mapping[str, Any]) -> str | None:
         return _join(
             f"区间 {lower}–{upper}",
             f"高 {_text(values.get('height'))}" if _text(values.get("height")) else None,
-            f"价格在{_POSITION_LABELS.get(str(values.get('position')), '区间内')}",
+            f"价格在{_RANGE_POSITION_LABELS.get(str(values.get('position')), '区间内')}",
         )
     if kind == "measure":
         start = _text(values.get("start_price"))
@@ -159,7 +168,7 @@ def _pattern_summary(kind: str, values: Mapping[str, Any]) -> str | None:
         return _join(
             f"上轨 {upper} · 下轨 {lower}",
             f"宽 {_text(values.get('width'))}" if _text(values.get("width")) else None,
-            f"价格在{_POSITION_LABELS.get(str(values.get('position')), '区间内')}",
+            f"价格在{_RANGE_POSITION_LABELS.get(str(values.get('position')), '区间内')}",
         )
     if kind in {"elliott_impulse", "elliott_correction"}:
         legs = values.get("legs")

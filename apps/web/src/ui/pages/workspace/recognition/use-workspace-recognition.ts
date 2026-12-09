@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { RecognitionCategory, RecognitionScale } from "@/generated/gateway-contracts";
+import type { ChartAssetKind, RecognitionCategory, RecognitionScale } from "@/generated/gateway-contracts";
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import type {
@@ -39,7 +39,7 @@ export interface WorkspaceRecognitionGroup {
   viewportFocusRequest: ChartViewportFocusRequest | null;
 }
 
-function anchorsRoughlyEqual(a: ChartAssetAnchor[], b: ChartAssetAnchor[]): boolean {
+function anchorsRoughlyEqual(kind: ChartAssetKind, a: ChartAssetAnchor[], b: ChartAssetAnchor[]): boolean {
   if (a.length !== b.length || a.length === 0) return false;
   return a.every((left, index) => {
     const right = b[index];
@@ -49,8 +49,8 @@ function anchorsRoughlyEqual(a: ChartAssetAnchor[], b: ChartAssetAnchor[]): bool
     if (!Number.isFinite(p1) || !Number.isFinite(p2) || p1 <= 0 || p2 <= 0) return false;
     const relDiff = Math.abs(p1 - p2) / Math.max(p1, p2);
     if (relDiff > 1e-4) return false;
-    // 水平线仅靠价格定位；其余多锚图元同时核对锚点时刻一致
-    if (a.length === 1 && left.time && right.time) {
+    // 水平线仅靠价格定位（允许锚点无时间字段）；其余图元同时核对锚点时刻一致
+    if (kind === "horizontal_line") {
       return true;
     }
     const t1 = left.time ? Date.parse(left.time) : Number.NaN;
@@ -61,7 +61,8 @@ function anchorsRoughlyEqual(a: ChartAssetAnchor[], b: ChartAssetAnchor[]): bool
 
 function findMatchingAsset(draft: ChartAssetDraft, assets: readonly ChartAsset[]): ChartAsset | undefined {
   return assets.find(
-    (asset) => !asset.deleted_at && asset.kind === draft.kind && anchorsRoughlyEqual(asset.anchors, draft.anchors),
+    (asset) =>
+      !asset.deleted_at && asset.kind === draft.kind && anchorsRoughlyEqual(draft.kind, asset.anchors, draft.anchors),
   );
 }
 
@@ -102,6 +103,8 @@ export function useWorkspaceRecognition({
   const [reloadToken, setReloadToken] = useState(0);
   const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const selectedItemIdRef = useRef<string | null>(null);
+  selectedItemIdRef.current = selectedItemId;
   const [viewportFocusRequest, setViewportFocusRequest] = useState<ChartViewportFocusRequest | null>(null);
   const focusTokenRef = useRef(0);
   const requestGenRef = useRef(0);
@@ -109,6 +112,7 @@ export function useWorkspaceRecognition({
   // 切币种或切周期时清空单条聚焦态，避免旧周期选中项残留
   useEffect(() => {
     setHoveredItemId(null);
+    selectedItemIdRef.current = null;
     setSelectedItemId(null);
   }, [selectedSymbolId, timeframe, scale]);
 
@@ -195,11 +199,10 @@ export function useWorkspaceRecognition({
 
   const selectItem = useCallback(
     (item: RecognitionItemResponse) => {
-      setSelectedItemId((prev) => {
-        const next = prev === item.item_id ? null : item.item_id;
-        if (next !== null) triggerViewportFocus(item, null);
-        return next;
-      });
+      const next = selectedItemIdRef.current === item.item_id ? null : item.item_id;
+      selectedItemIdRef.current = next;
+      setSelectedItemId(next);
+      if (next !== null) triggerViewportFocus(item, null);
     },
     [triggerViewportFocus],
   );

@@ -20,7 +20,6 @@ from prophex_gateway.services.technical.divergence import divergence_readings
 from prophex_gateway.services.technical.indicator_names import (
     format_divergence_indicator_names,
 )
-from prophex_gateway.services.technical.indicator_semantics import evaluate_indicators
 
 _HARMONIC_LABELS: Final[dict[str, tuple[str, str]]] = {
     "gartley": ("加特利", "Gartley"),
@@ -133,7 +132,18 @@ def _detect_harmonics(
             if not matched:
                 continue
 
-            fam = matched[0]
+            def _family_error(
+                family_name: str,
+                measured: dict[str, float] = ratios,
+            ) -> float:
+                family_bands = SHARED_CONSTANTS["harmonics"]["bands"][family_name]
+                errs: list[float] = []
+                for key, raw_band in family_bands.items():
+                    mid = (float(raw_band[0]) + float(raw_band[1])) / 2.0
+                    errs.append(abs(measured[key] - mid) / max(mid, 1e-6))
+                return sum(errs) / max(len(errs), 1)
+
+            fam = min(matched, key=_family_error)
             fam_zh, fam_en = _HARMONIC_LABELS.get(fam, (fam, fam))
             direction: RecognitionDirection = "bullish" if bullish else "bearish"
             dist_atr = abs(ctx.last_close - d) / atr
@@ -317,16 +327,7 @@ def _detect_divergences(
             seen_types.add(spec.type)
             specs.append(spec)
 
-    _, div_series = evaluate_indicators(
-        specs,
-        opens=list(ctx.opens),
-        highs=list(ctx.highs),
-        lows=list(ctx.lows),
-        closes=list(ctx.closes),
-        volumes=list(ctx.volumes),
-        taker_buy_volumes=list(ctx.taker_buys),
-        atr_series=list(ctx.atr_series),
-    )
+    div_series = ctx.divergence_series(specs)
     readings = divergence_readings(
         ctx.candles,
         ctx.highs,

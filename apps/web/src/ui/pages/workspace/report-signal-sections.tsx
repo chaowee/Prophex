@@ -10,8 +10,9 @@ import {
   formatSignalStrength,
 } from "@/ui/lib/presentation";
 
-import type { SignalCategory } from "@/generated/gateway-contracts";
-import type { ReportRecordResponse, SignalEventResponse } from "./report-client";
+import type { OutputLanguage, SignalCategory } from "@/generated/gateway-contracts";
+import type { SignalEventResponse } from "@/generated/gateway-response-contracts";
+import type { ReportRecordResponse } from "./report-client";
 import { formatReportNumber } from "./report-numbers";
 import { formatJudgeSelectedPlanLabel } from "./report-structure-labels";
 
@@ -32,7 +33,7 @@ function personaDirectionStampClass(direction: string): string {
 }
 
 /** 能量条：色=方向、宽度=强度。左栏明细与右栏"关键读数"共用这一个形状。 */
-export function SignalMeter({ direction, strength }: { direction: string; strength: string | null }) {
+export function SignalMeter({ direction, strength }: { direction: string; strength?: string | null }) {
   const language = useUiLanguage();
   return (
     <span
@@ -46,7 +47,13 @@ export function SignalMeter({ direction, strength }: { direction: string; streng
   );
 }
 
-export function SignalEventRail({ events }: { events: ReportRecordResponse["signal_events"] }) {
+export function SignalEventRail({
+  events,
+  contentLanguage,
+}: {
+  events: ReportRecordResponse["signal_events"];
+  contentLanguage?: OutputLanguage;
+}) {
   const t = useT();
   if (!events?.length) return null;
   const bullish = events.filter((event) => event.direction === "bullish").length;
@@ -61,24 +68,41 @@ export function SignalEventRail({ events }: { events: ReportRecordResponse["sign
       <div className="report-page__section-head">
         <h4>{t("信号事件流")}</h4>
         <span className="report-page__section-count">
-          {t("{count} 条 · {bullish} 多 / {bearish} 空 / {neutral} 中性", {
-            count: events.length,
-            bullish,
-            bearish,
-            neutral,
-          })}
+          {t(
+            "{count} 条 · {bullish} 多 / {bearish} 空 / {neutral} 中性",
+            {
+              count: events.length,
+              bullish,
+              bearish,
+              neutral,
+            },
+            events.length === 1 ? "report.signal_items.one" : undefined,
+          )}
         </span>
       </div>
       <div className="report-rail__signal-groups">
         {groups.map((group) => (
-          <SignalGroup key={group.category} category={group.category} items={group.items} />
+          <SignalGroup
+            key={group.category}
+            category={group.category}
+            contentLanguage={contentLanguage}
+            items={group.items}
+          />
         ))}
       </div>
     </section>
   );
 }
 
-function SignalGroup({ category, items }: { category: SignalCategory; items: SignalEventResponse[] }) {
+function SignalGroup({
+  category,
+  items,
+  contentLanguage,
+}: {
+  category: SignalCategory;
+  items: SignalEventResponse[];
+  contentLanguage?: OutputLanguage;
+}) {
   const t = useT();
   const language = useUiLanguage();
   const bullish = items.filter((event) => event.direction === "bullish").length;
@@ -106,7 +130,9 @@ function SignalGroup({ category, items }: { category: SignalCategory; items: Sig
             <SignalMeter direction={event.direction} strength={event.strength} />
             <span className="report-rail__signal-strength">{formatSignalStrength(event.strength, language)}</span>
             {event.value ? <span className="report-rail__signal-value">{formatReportNumber(event.value)}</span> : null}
-            <p className="report-rail__signal-basis">{event.basis}</p>
+            <p className="report-rail__signal-basis" lang={contentLanguage}>
+              {event.basis}
+            </p>
           </li>
         ))}
       </ul>
@@ -120,9 +146,11 @@ const PERSONA_ORDER = ["Technical", "Sentiment", "Long", "Short", "Judge"];
 export function PersonaViewsRail({
   views,
   plans,
+  contentLanguage,
 }: {
   views: ReportRecordResponse["persona_views"];
   plans?: ReportRecordResponse["execution_plans"];
+  contentLanguage?: OutputLanguage;
 }) {
   const t = useT();
   const language = useUiLanguage();
@@ -183,17 +211,35 @@ export function PersonaViewsRail({
                   {verdictMeta.join(" · ")}
                 </p>
               ) : null}
-              {view.summary_short ? <p className="report-rail__persona-summary">{view.summary_short}</p> : null}
+              {view.summary_short ? (
+                <p className="report-rail__persona-summary" lang={contentLanguage}>
+                  {view.summary_short}
+                </p>
+              ) : null}
               {showReasoning ? (
-                <p className="report-rail__persona-summary" data-testid="report-persona-reasoning">
+                <p
+                  className="report-rail__persona-summary"
+                  data-testid="report-persona-reasoning"
+                  lang={contentLanguage}
+                >
                   {view.reasoning}
                 </p>
+              ) : null}
+              {view.bull_fatal_flaw || view.bear_fatal_flaw ? (
+                <ul className="report-rail__persona-risks" data-testid="report-persona-fatal-flaws">
+                  {view.bull_fatal_flaw ? (
+                    <li lang={contentLanguage}>{t("多头致命硬伤：{detail}", { detail: view.bull_fatal_flaw })}</li>
+                  ) : null}
+                  {view.bear_fatal_flaw ? (
+                    <li lang={contentLanguage}>{t("空头致命硬伤：{detail}", { detail: view.bear_fatal_flaw })}</li>
+                  ) : null}
+                </ul>
               ) : null}
               {view.key_points.length > 0 ? (
                 <ul className="report-rail__persona-points">
                   {view.key_points.map((point, index) => (
                     <li key={`${point.point}-${index}`}>
-                      <span>{point.point}</span>
+                      <span lang={contentLanguage}>{point.point}</span>
                       {point.evidence ? <span className="report-rail__persona-source">{point.evidence}</span> : null}
                     </li>
                   ))}
@@ -202,7 +248,9 @@ export function PersonaViewsRail({
               {view.risks.length > 0 ? (
                 <ul className="report-rail__persona-risks">
                   {view.risks.map((risk, index) => (
-                    <li key={`${risk}-${index}`}>{risk}</li>
+                    <li key={`${risk}-${index}`} lang={contentLanguage}>
+                      {risk}
+                    </li>
                   ))}
                 </ul>
               ) : null}

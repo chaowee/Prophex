@@ -9,8 +9,6 @@ from pathlib import Path
 from threading import Thread
 from typing import Callable, Literal, cast
 
-from pydantic import ValidationError
-
 from prophex_gateway.config import AppSettings
 from prophex_gateway.local_runtime_core import (
     _process_start_marker,
@@ -25,14 +23,9 @@ from prophex_gateway.models.system import (
     ReadinessStatus,
     RuntimeStatus,
 )
-from prophex_gateway.models.technical import (
-    MAX_ANALYSIS_CUSTOM_INDICATORS,
-    IndicatorMode,
-    IndicatorPresetId,
-    IndicatorSpec,
-    resolve_preset_indicator_specs,
-)
+from prophex_gateway.models.technical import IndicatorMode, IndicatorSpec
 from prophex_gateway.services.alerts.alert_service import AlertService
+from prophex_gateway.services.alerts.crossing import ClosedCandleSample
 from prophex_gateway.services.analysis.analysis_orchestrator_service import (
     AnalysisOrchestratorService,
 )
@@ -54,6 +47,7 @@ from prophex_gateway.services.chat.turn_bus import ChatEventBroker, ChatTurnRegi
 from prophex_gateway.services.geometry_readout import geometry_readouts_for
 from prophex_gateway.services.infra.event_bus import EventBus
 from prophex_gateway.services.infra.log_service import LogService
+from prophex_gateway.services.infra.price_decimal import finite_decimal
 from prophex_gateway.services.infra.provider_registry_service import DeepSeekProviderClient
 from prophex_gateway.services.infra.proxy import ProxyRuntime
 from prophex_gateway.services.infra.storage import SQLiteStorage
@@ -64,6 +58,7 @@ from prophex_gateway.services.market.market_download_service import MarketDownlo
 from prophex_gateway.services.market.market_service import MarketService
 from prophex_gateway.services.market.market_storage_service import MarketStorageService
 from prophex_gateway.services.market.market_stream_service import MarketStreamService
+from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS, last_closed_epoch
 from prophex_gateway.services.market_store.derivative_store import DerivativeDataStore
 from prophex_gateway.services.market_store.store import MarketDataStore
 from prophex_gateway.services.prompt_builder.prompt_builder_service import PromptBuilderService
@@ -77,6 +72,7 @@ from prophex_gateway.services.system.diagnostics_export_service import Diagnosti
 from prophex_gateway.services.system.diagnostics_service import DiagnosticsService
 from prophex_gateway.services.system.readiness_service import ReadinessService
 from prophex_gateway.services.task.task_service import TaskService
+from prophex_gateway.services.technical.indicator_catalog import resolve_indicator_preferences
 from prophex_gateway.services.technical.objective_facts_service import ObjectiveFactsService
 from prophex_gateway.services.technical.technical_analysis_service import TechnicalAnalysisService
 from prophex_gateway.services.trading.position_service import PositionService
@@ -159,6 +155,7 @@ class GatewayRuntime:
                 "price"
             ),
             anchored_vwap_reader=self._resolve_anchored_vwap_price,
+            closed_candles_reader=self._read_closed_candles_since,
             on_streams_changed=self.market_stream_service.notify_internal_subscriptions_changed,
             on_alert_triggered=lambda alert: self.market_stream_service.broadcast_event(
                 {
@@ -171,12 +168,15 @@ class GatewayRuntime:
         )
         self.chart_asset_service.set_lifecycle_callbacks(
             on_updated=self.alert_service.sync_asset_updated,
-            on_deleted=self.alert_service.delete_by_asset,
+            on_deleted=self.alert_service.soft_delete_by_asset,
+            on_restored=self.alert_service.restore_by_asset_paused,
         )
         self.report_service.set_on_deleted(self.alert_service.on_report_deleted)
         self.market_stream_service.set_frame_listener(self.alert_service.handle_stream_event)
         self.market_stream_service.set_reconnect_gap_listener(
-            lambda: None if not self.alert_service.evaluate_startup_gaps() else None
+            lambda symbol: (
+                None if not self.alert_service.evaluate_startup_gaps(symbol=symbol) else None
+            )
         )
         self.watchlist_service = WatchlistService(self.storage, self.market_service)
         self.derivatives_warmup_service = DerivativesWarmupService(
@@ -263,6 +263,7 @@ class GatewayRuntime:
         self.chat_turn_registry.cancel_all()
         self.chat_event_broker.close_all()
         self.market_stream_service.stop()
+        self.alert_service.shutdown()
         self._server_exit_trigger()
         return True
 
@@ -341,6 +342,9 @@ class GatewayRuntime:
             report_service=self.report_service,
             report_outcome_service=self.report_outcome_service,
             recognition_service=self.recognition_service,
+            alert_service=self.alert_service,
+            watchlist_service=self.watchlist_service,
+            position_service=self.position_service,
             objective_facts_service=self.objective_facts_service,
             technical_analysis_service=self.technical_analysis_service,
             web_client=self.chat_web_client,
@@ -458,6 +462,8 @@ class GatewayRuntime:
         except ValueError:
             candles = []
         _, extra_specs = self._resolve_chat_indicators()
+        raw_live = self.market_service.live_symbol_ticker(symbol).get("price")
+        live_price = float(raw_live) if raw_live else None
         return self.recognition_service.scan(
             symbol=symbol,
             timeframe=timeframe,
@@ -465,6 +471,7 @@ class GatewayRuntime:
             scale=scale,
             language=language,
             extra_indicators=extra_specs,
+            live_price=live_price,
         )
 
     def reconnect_upstreams(self) -> NetworkReconnectResponse:
@@ -535,50 +542,14 @@ class GatewayRuntime:
 
     def _resolve_chat_indicators(self) -> tuple[IndicatorMode, list[IndicatorSpec]]:
         """解析会话工具使用的技术指标集合：跟随界面模式偏好（流派预设 vs 独立自定义指标方案）。"""
-        raw_mode = self.ui_preference_service.get("analysis_indicator_mode")
-        if raw_mode != "custom":
-            raw_preset = self.ui_preference_service.get("analysis_indicator_preset")
-            preset_id: IndicatorPresetId = (
-                cast(IndicatorPresetId, raw_preset)
-                if raw_preset in {"balanced", "trend_breakout", "range_reversion", "orderflow_pa"}
-                else "balanced"
-            )
-            return "preset", list(resolve_preset_indicator_specs(preset_id))
-        raw_custom = self.ui_preference_service.get("analysis_custom_indicators")
-        if raw_custom is None or not isinstance(raw_custom, list):
-            self.log_service.warning(
-                "gateway.ui_preferences",
-                "analysis_custom_indicators is missing or unreadable; falling back to balanced",
-            )
-            return "custom", list(resolve_preset_indicator_specs("balanced"))
-        if not raw_custom:
-            return "custom", []
-        specs: list[IndicatorSpec] = []
-        seen: set[str] = set()
-        for item in raw_custom:
-            if not isinstance(item, dict):
-                continue
-            raw_type = item.get("type")
-            raw_params = item.get("params")
-            if (
-                not isinstance(raw_type, str)
-                or raw_type in seen
-                or not isinstance(raw_params, list)
-            ):
-                continue
-            try:
-                spec = IndicatorSpec.model_validate({"type": raw_type, "params": raw_params})
-            except ValidationError:
-                continue
-            seen.add(spec.type)
-            specs.append(spec)
-        if not specs:
-            self.log_service.warning(
-                "gateway.ui_preferences",
-                "analysis_custom_indicators has no valid spec; falling back to balanced",
-            )
-            return "custom", list(resolve_preset_indicator_specs("balanced"))
-        return "custom", specs[:MAX_ANALYSIS_CUSTOM_INDICATORS]
+        mode, specs, warning = resolve_indicator_preferences(
+            self.ui_preference_service.get("analysis_indicator_mode"),
+            self.ui_preference_service.get("analysis_indicator_preset"),
+            self.ui_preference_service.get("analysis_custom_indicators"),
+        )
+        if warning is not None:
+            self.log_service.warning("gateway.ui_preferences", warning)
+        return mode, specs
 
     def chat_available_models(self) -> list[str]:
         settings_service = self.settings_service
@@ -608,6 +579,7 @@ class GatewayRuntime:
         self.chat_turn_registry.cancel_all()
         self.chat_event_broker.close_all()
         self.market_stream_service.stop()
+        self.alert_service.shutdown()
         # 2. 立即关闭上游 HTTP 连接池，使阻塞在网络读上的分析/会话工作线程快速中断返回。
         if self.binance_client is not None:
             self.binance_client.shutdown()
@@ -678,6 +650,42 @@ class GatewayRuntime:
             self.log_service.warning(
                 "gateway.runtime", "Failed to remove discovery file during shutdown"
             )
+
+    def _read_closed_candles_since(
+        self, symbol: str, timeframe: str, since: datetime
+    ) -> list[ClosedCandleSample]:
+        interval_ms = TIMEFRAME_MS.get(timeframe)
+        if interval_ms is None:
+            return []
+        now_ms = self.market_data_store.now()
+        last_closed = last_closed_epoch(now_ms, timeframe)
+        if last_closed < 0:
+            return []
+        since_ms = int(since.timestamp() * 1000)
+        start_ms = max(0, since_ms - interval_ms + 1)
+        if start_ms > last_closed:
+            return []
+        try:
+            rows = self.market_data_store.read_range_local(
+                symbol, timeframe, start_ms, last_closed, limit=500
+            )
+        except (OSError, ValueError):
+            return []
+        samples: list[ClosedCandleSample] = []
+        for row in rows:
+            ts_val = row.get("ts_ms")
+            if (
+                not isinstance(ts_val, int)
+                or ts_val > last_closed
+                or ts_val + interval_ms <= since_ms
+            ):
+                continue
+            low_d = finite_decimal(row.get("low"))
+            high_d = finite_decimal(row.get("high"))
+            close_d = finite_decimal(row.get("close"))
+            if low_d is not None and high_d is not None and close_d is not None:
+                samples.append(ClosedCandleSample(low=low_d, high=high_d, close=close_d))
+        return samples
 
     def _run_background_full_probe(self) -> None:
         try:

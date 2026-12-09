@@ -1,22 +1,9 @@
-import type { OutputLanguage } from "@/generated/gateway-contracts";
-import { translate, useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
+import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 
 import { LevelRows } from "./report-level-rows";
-import type { ReportPositionResult } from "./report-client";
+import type { ReportPositionResult } from "@/generated/gateway-response-contracts";
 import { formatReportNumber } from "./report-numbers";
-import { formatWatchReason } from "./report-quality-labels";
-
-const POSITION_WATCH_REASON_LABELS: Record<string, string> = {
-  "no directional bias": "本次结论无方向偏向，不生成建议仓位。",
-  "stop/target on the wrong side of entry": "止损或目标位于入场价错误一侧，不生成建议仓位。",
-  "position size rounds down to zero": "按风险上限折算的数量不足最小精度，不生成建议仓位。",
-};
-
-function formatPositionWatchReason(reason: string, language: OutputLanguage): string {
-  const mapped = POSITION_WATCH_REASON_LABELS[reason];
-  if (mapped) return translate(mapped, language);
-  return formatWatchReason(reason, language);
-}
+import { formatPositionWatchReason } from "./report-structure-labels";
 
 /** 报告仓位换算明细：如实列出本金、风险上限与建议仓位，仅观察时说明原因而不渲染占位 0。 */
 export function ReportPositionSection({ position }: { position: ReportPositionResult }) {

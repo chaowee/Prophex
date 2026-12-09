@@ -113,8 +113,9 @@ describe("WorkspacePage market refresh", () => {
     });
 
     // 网关够不着时图表头换成离线卡，但研究台仍挂着（同一行里的「技术输入」就是锚点）。
+    const techButton = await screen.findByRole("button", { name: "技术输入" });
     await act(async () => {
-      fireEvent.click(await screen.findByRole("button", { name: "技术输入" }));
+      fireEvent.click(techButton);
     });
     const dialog = await screen.findByRole("dialog", { name: "技术输入" }, { timeout: 5_000 });
     expect(within(dialog).getByText("激活技术指标")).toBeTruthy();

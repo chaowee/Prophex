@@ -41,6 +41,15 @@ interface ChatDrafts {
   resetUploadedAttachments: (key: string) => void;
   /** 按页签键清空正文、引用与附件：关闭草稿丢弃 / 首条消息发送成功后清理。 */
   clearEntry: (key: string) => void;
+  /** 当前活动草稿正文版本号：异步发送完成时比对，防止清空用户在等待期间新输入的文本。 */
+  getDraftVersion: (key: string) => number;
+  /** 发送成功后按快照安全清理：仅当正文版本未变时清空正文，并仅移除本次随发出的引用与附件。 */
+  clearSentEntry: (
+    key: string,
+    expectedTextVersion: number,
+    sentReportIds: readonly string[],
+    sentAttachmentLocalIds: readonly string[],
+  ) => void;
 }
 
 function unique(values: string[]): string[] {
@@ -60,10 +69,18 @@ export function useChatDrafts(activeTabId: string | null): ChatDrafts {
   const [references, setReferences] = useState<Record<string, string[]>>({});
   const [attachmentDrafts, setAttachmentDrafts] = useState<Record<string, ChatDraftAttachment[]>>({});
   const localIdRef = useRef(0);
+  const draftVersionRef = useRef<Record<string, number>>({});
   const activeKey = activeTabId ?? NO_SESSION_DRAFT_KEY;
+
+  const bumpDraftVersion = useCallback((key: string) => {
+    draftVersionRef.current[key] = (draftVersionRef.current[key] ?? 0) + 1;
+  }, []);
+
+  const getDraftVersion = useCallback((key: string) => draftVersionRef.current[key] ?? 0, []);
 
   const setDraft = useCallback(
     (value: string) => {
+      bumpDraftVersion(activeKey);
       setDrafts((current) => {
         if (value === "") {
           if (!(activeKey in current)) return current;
@@ -75,7 +92,7 @@ export function useChatDrafts(activeTabId: string | null): ChatDrafts {
         return { ...current, [activeKey]: value };
       });
     },
-    [activeKey],
+    [activeKey, bumpDraftVersion],
   );
 
   const setPendingReferences = useCallback(
@@ -224,27 +241,79 @@ export function useChatDrafts(activeTabId: string | null): ChatDrafts {
     });
   }, []);
 
-  const clearEntry = useCallback((key: string) => {
-    setDrafts((current) => {
-      if (!(key in current)) return current;
-      const next = { ...current };
-      delete next[key];
-      return next;
-    });
-    setReferences((current) => {
-      if (!(key in current)) return current;
-      const next = { ...current };
-      delete next[key];
-      return next;
-    });
-    setAttachmentDrafts((current) => {
-      if (!(key in current)) return current;
-      for (const entry of current[key] ?? []) revokePreview(entry.previewUrl);
-      const next = { ...current };
-      delete next[key];
-      return next;
-    });
-  }, []);
+  const clearEntry = useCallback(
+    (key: string) => {
+      bumpDraftVersion(key);
+      setDrafts((current) => {
+        if (!(key in current)) return current;
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+      setReferences((current) => {
+        if (!(key in current)) return current;
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+      setAttachmentDrafts((current) => {
+        if (!(key in current)) return current;
+        for (const entry of current[key] ?? []) revokePreview(entry.previewUrl);
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+    },
+    [bumpDraftVersion],
+  );
+
+  const clearSentEntry = useCallback(
+    (
+      key: string,
+      expectedTextVersion: number,
+      sentReportIds: readonly string[],
+      sentAttachmentLocalIds: readonly string[],
+    ) => {
+      if ((draftVersionRef.current[key] ?? 0) === expectedTextVersion) {
+        bumpDraftVersion(key);
+        setDrafts((current) => {
+          if (!(key in current)) return current;
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+      }
+      if (sentReportIds.length > 0) {
+        const sentSet = new Set(sentReportIds);
+        setReferences((current) => {
+          const existing = current[key];
+          if (!existing) return current;
+          const remaining = existing.filter((id) => !sentSet.has(id));
+          const next = { ...current };
+          if (remaining.length === 0) delete next[key];
+          else next[key] = remaining;
+          return next;
+        });
+      }
+      if (sentAttachmentLocalIds.length > 0) {
+        const sentAttSet = new Set(sentAttachmentLocalIds);
+        setAttachmentDrafts((current) => {
+          const existing = current[key];
+          if (!existing) return current;
+          const remaining: ChatDraftAttachment[] = [];
+          for (const entry of existing) {
+            if (sentAttSet.has(entry.localId)) revokePreview(entry.previewUrl);
+            else remaining.push(entry);
+          }
+          const next = { ...current };
+          if (remaining.length === 0) delete next[key];
+          else next[key] = remaining;
+          return next;
+        });
+      }
+    },
+    [bumpDraftVersion],
+  );
 
   return {
     draft: drafts[activeKey] ?? "",
@@ -260,5 +329,7 @@ export function useChatDrafts(activeTabId: string | null): ChatDrafts {
     moveEntry,
     resetUploadedAttachments,
     clearEntry,
+    getDraftVersion,
+    clearSentEntry,
   };
 }

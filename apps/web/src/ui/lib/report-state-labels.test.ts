@@ -13,8 +13,8 @@ describe("四状态标签", () => {
   });
 
   it("maps to english when the report language asks for it", () => {
-    expect(formatSentimentStateValue("crowding_state", "crowded_longs", "en-US")).toBe("crowded longs");
-    expect(formatSentimentStateValue("leverage_regime", "long_buildup", "en-US")).toBe("long buildup");
+    expect(formatSentimentStateValue("crowding_state", "crowded_longs", "en-US")).toBe("Crowded longs");
+    expect(formatSentimentStateValue("leverage_regime", "long_buildup", "en-US")).toBe("Long buildup");
   });
 
   it("passes unregistered values through instead of inventing a translation", () => {
@@ -36,6 +36,6 @@ describe("四状态标签", () => {
 
   it("labels the four kinds themselves bilingually", () => {
     expect(formatSentimentStateKind("leverage_regime", "zh-CN")).toBe("杠杆");
-    expect(formatSentimentStateKind("leverage_regime", "en-US")).toBe("leverage");
+    expect(formatSentimentStateKind("leverage_regime", "en-US")).toBe("Leverage");
   });
 });

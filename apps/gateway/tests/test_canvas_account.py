@@ -195,3 +195,27 @@ def test_no_readout_unavailable_and_unknown_kinds_never_get_a_summary() -> None:
         is None
     )
     assert canvas_readout_summary("text", {"readout_status": "ok", "values": {}}) is None
+
+
+def test_fibonacci_readout_flows_end_to_end_into_canvas_summary() -> None:
+    """真实 `fibonacci_readouts_for` 产物直入 `canvas_readout_summary`，不得因缺 price 键退回 None。"""
+    from prophex_gateway.services.chart.fibonacci_readout import fibonacci_readouts_for
+
+    readout = fibonacci_readouts_for(
+        [
+            {
+                "asset_id": "fib-e2e",
+                "kind": "fibonacci_retracement",
+                "anchors": [
+                    {"time": "2026-08-13T00:00:00Z", "price": "100"},
+                    {"time": "2026-08-14T00:00:00Z", "price": "102"},
+                ],
+                "note": None,
+            }
+        ],
+        basis_price="101.2",
+    )[0]
+    summary = canvas_readout_summary("fibonacci_retracement", readout, "zh-CN")
+    assert summary is not None
+    assert "0.382" in summary
+    assert "101.2" in summary

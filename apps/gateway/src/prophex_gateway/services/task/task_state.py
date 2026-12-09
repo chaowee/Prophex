@@ -203,13 +203,15 @@ def restore_unfinished_tasks_locked(service: Any) -> tuple[list[str], str | None
                     restart_count=task.restart_count,
                 )
             continue
+        was_running = task.status is TaskStatus.running
         task.status = TaskStatus.queued
         task.active_stage = None
         task.stage_progress = StageProgress()
         task.updated_at = now
         task.queued_at = now
         task.started_at = None
-        task.restart_count += 1
+        if was_running:
+            task.restart_count += 1
         session = Session(
             session_id=f"session_{uuid4().hex[:12]}",
             task_id=task.task_id,

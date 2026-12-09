@@ -97,7 +97,8 @@ export function useWorkspaceMarketData({
     useGatewaySettings({
       gatewayFailure,
     });
-  const { applyLivePrice, detail, livePrice, marketError, refreshDetail } = useMarketSymbolDetail(selectedSymbolId);
+  const { applyLivePrice, detail, livePriceStore, marketError, refreshDetail } =
+    useMarketSymbolDetail(selectedSymbolId);
   const chartDataSourceRef = useRef<MarketChartResponse["data_source"] | undefined>(undefined);
   chartDataSourceRef.current = chart?.data_source;
   const chartRequestRef = useRef<PendingRequest | null>(null);
@@ -363,15 +364,18 @@ export function useWorkspaceMarketData({
     setStreamStatus(sharedStreamStatus);
   }, [sharedStreamStatus]);
 
+  const detailSymbol = detail?.symbol ?? null;
+  const detailDataSource = detail?.data_source ?? null;
+
   useEffect(() => {
     if (!marketLive || !selectedSymbolId) return;
-    if (detail === null || detail.data_source !== "live") {
+    if (detailSymbol !== selectedSymbolId || detailDataSource !== "live") {
       refreshDetail(false);
     }
     if (chartDataSourceRef.current === "cached" && viewportAtLatestRef.current && !trimmedRightEdgeRef.current) {
       syncTail();
     }
-  }, [detail, marketLive, refreshDetail, selectedSymbolId, syncTail]);
+  }, [detailDataSource, detailSymbol, marketLive, refreshDetail, selectedSymbolId, syncTail]);
 
   const retryChartFailure = useCallback(() => {
     if (chartFailureKindRef.current === "history") {
@@ -416,7 +420,7 @@ export function useWorkspaceMarketData({
     chartRefreshMessage,
     chartStalledSeconds,
     detail,
-    livePrice,
+    livePriceStore,
     hasNewerBars: !viewportAtLatest || hasTrimmedRightEdge,
     hasTrimmedRightEdge,
     historyUnlockToken,

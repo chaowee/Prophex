@@ -315,4 +315,111 @@ describe("报告导出", () => {
     expect(clicks).toEqual(["BTCUSDT_2026-10-23_r_md.md"]);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:md");
   });
+
+  it("defaults English Markdown export to report.output_language with valid CommonMark, R/R, units, and zero CJK punctuation", () => {
+    const enReport = reportRecord("r_md_en", {
+      output_language: "en-US",
+      updated_at: "2026-10-23T08:00:00Z",
+      live_price: "98650",
+      live_price_at: "2026-10-23T07:59:50Z",
+      summary: {
+        direction: "long",
+        confidence: "未评估",
+        thesis: "Price -- steady on spot demand -- holds ++98000 support++ while watching --96800--.",
+        primary_timeframe: "4h",
+      },
+      execution_plans: {
+        ruling_state: "actionable_selected",
+        selected_direction: "long",
+        long_plan: {
+          direction: "long",
+          setup: "trend_continuation",
+          entry_zone: "98000 - 98500",
+          entry_price_hint: "98500",
+          stop_loss: "96800",
+          invalidation_level: "96800",
+          targets: ["102500"],
+          rr: "2.35",
+          grade: "A",
+          status: "actionable",
+        },
+      },
+      position_result: {
+        bias: "neutral",
+        account_capital: "10000",
+        risk_per_trade: "1",
+        max_loss_amount: "100",
+        suggested_size: "0",
+        suggested_notional: "0",
+        watch_only_reason: "no directional bias",
+        summary: "No directional bias.",
+      },
+      derivatives_context: {
+        funding_observation_window: "recent_3_settlements",
+        open_interest_observation_windows: {},
+        open_interest_horizons: {},
+        premium_observation_window: "1h_x_24",
+        premium_index_trend: "flat",
+        sentiment_collection_status: "complete",
+        global_long_short_ratio: "1.42",
+        global_long_short_ratio_window_percentile: "105",
+      },
+      timeframe_alignment: {
+        higher: {
+          alignment: "aligned_bullish",
+          score: 2,
+          detail: [{ timeframe: "1d", side: "higher", ema_topology: "bullish", alignment_vs_main: "aligned" }],
+        },
+        lower: { alignment: "insufficient", score: 0, detail: [] },
+      },
+      provenance: {
+        primary_timeframe: "4h",
+        reference_timeframes: ["1d"],
+        indicator_mode: "custom",
+        indicators_used: ["EMA(20,50,200)"],
+        technical_input_keys: ["technical_facts"],
+        backgrounds: [],
+        degradations: [],
+      },
+      data_quality: {
+        status: "partial",
+        completeness: 0.75,
+        missing_sources: ["funding_rate", "oi_stats_4h"],
+      },
+    });
+
+    const md = buildReportExportMarkdown(enReport, {
+      outcomeState: {
+        kind: "ready",
+        outcome: {
+          report_id: "r_md_en",
+          symbol: "BTCUSDT",
+          status: "tp1_hit",
+          invalidation_before_entry: false,
+          tp1_reached: true,
+          bars_evaluated: 1,
+          realized_r: "2.35",
+        },
+      },
+    });
+
+    expect(md).toContain("# BTCUSDT report");
+    expect(md).toContain("- **Indicator mode**: Custom indicators (1 item)");
+    expect(md).toContain("- **Confidence**: Not assessed");
+    expect(md).toContain("Price -- steady on spot demand -- holds **98000 support** while watching **96800**.");
+    expect(md).toContain("- **Selected:** Long · Trend continuation");
+    expect(md).not.toContain("**Selected: **");
+    expect(md).toContain("R/R 2.35");
+    expect(md).not.toContain("RR 2.35");
+    expect(md).toContain("- **Account capital**: 10,000.00 USDT");
+    expect(md).toContain("- **Risk per trade**: 1%");
+    expect(md).toContain("- **Max loss cap**: 100.00 USDT");
+    expect(md).toContain("No directional bias in this ruling; no suggested position size.");
+    expect(md).not.toContain("**Suggested size**");
+    expect(md).toContain("- **Realized R**: +2.35R");
+    expect(md).toContain("Percentile 100");
+    expect(md).toContain("1d Long (Aligned)");
+    expect(md).toContain("Funding rate, Open interest (4h)");
+    expect(md).not.toMatch(/[\u3400-\u9fff（），。；：！？、「」『』【】《》]/);
+  });
 });

@@ -201,7 +201,13 @@ def _evaluate_four_point_outline(
         f"[{ctx.timeframe} 识别] {title_zh} ({lo_str}–{up_str})",
         f"[{ctx.timeframe}] {title_en} ({lo_str}–{up_str})",
     )
-    ref_price = upper_now if direction == "bullish" else lower_now
+    ref_price = (
+        upper_now
+        if direction == "bullish"
+        else lower_now
+        if direction == "bearish"
+        else (upper_now + lower_now) / 2.0
+    )
     cand = CandidateItem(
         item_id=stable_item_id(family, direction, anchors),
         category="classic_pattern",
@@ -471,6 +477,8 @@ def _detect_head_and_shoulders(
             nk1_p, nk2_p = ctx.highs[nk1.index], ctx.highs[nk2.index]
             if hd_p > min(ls_p, rs_p) - 0.8 * atr or abs(ls_p - rs_p) > 0.65 * atr:
                 continue
+            if any(ctx.lows[k] < hd_p - 0.15 * atr for k in range(rs.index + 1, last_idx + 1)):
+                continue
             nk_slope = (nk2_p - nk1_p) / nk_span
             if abs(nk_slope) > 0.25 * atr:
                 continue
@@ -494,6 +502,8 @@ def _detect_head_and_shoulders(
             ls_p, hd_p, rs_p = ctx.highs[ls.index], ctx.highs[hd.index], ctx.highs[rs.index]
             nk1_p, nk2_p = ctx.lows[nk1.index], ctx.lows[nk2.index]
             if hd_p < max(ls_p, rs_p) + 0.8 * atr or abs(ls_p - rs_p) > 0.65 * atr:
+                continue
+            if any(ctx.highs[k] > hd_p + 0.15 * atr for k in range(rs.index + 1, last_idx + 1)):
                 continue
             nk_slope = (nk2_p - nk1_p) / nk_span
             if abs(nk_slope) > 0.25 * atr:

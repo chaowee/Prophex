@@ -236,7 +236,7 @@ def _read_bounded_error_body(response: httpx.Response, limit: int = _MAX_ERROR_B
                 break
             chunks.append(chunk)
             total += len(chunk)
-    except Exception:  # pragma: no cover - 错误报文读取异常时只报 HTTP 状态码
+    except (httpx.HTTPError, OSError):
         return ""
     return b"".join(chunks).decode("utf-8", errors="replace")
 

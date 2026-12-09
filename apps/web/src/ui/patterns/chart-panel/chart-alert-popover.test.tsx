@@ -2,6 +2,7 @@ import { createRef } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
 import * as alertsClient from "@/ui/lib/alerts-client";
 import { UiLanguageProvider } from "@/ui/lib/i18n/ui-language";
 
@@ -37,7 +38,7 @@ describe("ChartAlertPopover & ChartAlertTrigger", () => {
     ]);
 
     const createSpy = vi.spyOn(alertsClient, "createPriceAlert").mockImplementation(async (payload) => {
-      const item: alertsClient.PriceAlertItem = {
+      const item: PriceAlertItem = {
         alert_id: "alt_new",
         symbol: payload.symbol,
         timeframe: payload.timeframe ?? "1h",
@@ -193,5 +194,69 @@ describe("ChartAlertPopover & ChartAlertTrigger", () => {
     expect(screen.getByRole("button", { name: "解锁图层" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "切回全周期可见" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("object-toolbar-alert").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("暂停态提醒显示「已暂停」与重新启用按钮，不可点击行不渲染死按钮，错误文案带 role=alert", async () => {
+    alertsClient.setPriceAlertsInStore([
+      {
+        alert_id: "alt_paused_1",
+        symbol: "BTCUSDT",
+        timeframe: "1h",
+        source_kind: "canvas_asset",
+        asset_id: "missing_asset",
+        label: "撤销恢复水平线",
+        trigger_mode: "touch",
+        condition: "cross_any",
+        price_low: "69500",
+        price_high: "69500",
+        status: "paused",
+        acknowledged: false,
+        created_at: "2026-08-10T00:00:00Z",
+        updated_at: "2026-08-10T01:00:00Z",
+      },
+    ]);
+    const rearmSpy = vi.spyOn(alertsClient, "rearmPriceAlert").mockResolvedValue({
+      alert_id: "alt_paused_1",
+      symbol: "BTCUSDT",
+      timeframe: "1h",
+      source_kind: "canvas_asset",
+      asset_id: "missing_asset",
+      label: "撤销恢复水平线",
+      trigger_mode: "touch",
+      condition: "cross_any",
+      price_low: "69500",
+      price_high: "69500",
+      status: "armed",
+      acknowledged: false,
+      created_at: "2026-08-10T00:00:00Z",
+      updated_at: "2026-08-10T02:00:00Z",
+    });
+
+    const triggerRef = createRef<HTMLButtonElement>();
+    render(
+      <UiLanguageProvider initialLanguage="zh-CN">
+        <ChartAlertPopover
+          assets={[]}
+          onDismiss={() => undefined}
+          onLocateAsset={() => undefined}
+          symbol="BTCUSDT"
+          timeframe="1h"
+          triggerRef={triggerRef}
+        />
+      </UiLanguageProvider>,
+    );
+
+    expect(screen.getByText("已暂停")).toBeTruthy();
+    // 无关联可见图层且非未读时，不渲染无动作的按钮容器
+    expect(screen.getByText("BTCUSDT · 撤销恢复水平线").closest("button")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "重新启用提醒" }));
+    await waitFor(() => {
+      expect(rearmSpy).toHaveBeenCalledWith("alt_paused_1");
+    });
+
+    fireEvent.change(screen.getByTestId("alert-manual-price-input"), { target: { value: "-5" } });
+    fireEvent.click(screen.getByTestId("alert-manual-submit"));
+    expect(screen.getByRole("alert").textContent).toContain("价格无效");
   });
 });

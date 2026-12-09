@@ -46,20 +46,22 @@
 
 .report-rail__signal-list {
   display: grid;
+  grid-template-columns: minmax(10em, max-content) minmax(48px, max-content) minmax(3em, max-content) minmax(0, 1fr);
   /* 行与行之间（10）比行内两行之间（4）宽：多条两行读数并排时，靠这个差看清行边界。 */
-  gap: var(--space-10);
+  column-gap: var(--space-8);
+  row-gap: var(--space-10);
   margin: 0;
   padding: var(--space-2) 0 var(--space-12) var(--space-20);
   list-style: none;
 }
 
-/* 值跟着强度排；四轨宽度定死，前三轨定宽让所有行纵向对齐，末轨取内容宽。 */
+/* 父容器共享四轨网格，子行以 subgrid 严格对齐前三轨，兼容中英文不同词长且不发生列碰撞。 */
 .report-rail__signal-row {
+  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: 12em 48px 3em max-content;
-  justify-content: start;
+  grid-template-columns: subgrid;
   align-items: baseline;
-  gap: var(--space-4) var(--space-8);
+  row-gap: var(--space-4);
   @apply type-label-sm;
 }
 
@@ -74,13 +76,15 @@
   align-items: center;
   justify-content: center;
   gap: 3px;
-  width: 48px;
+  min-width: 48px;
+  width: 100%;
   padding: 0;
 }
 
 .report-rail__signal-meter-label {
   width: 100%;
   text-align: center;
+  white-space: nowrap;
   @apply type-label-sm;
   color: var(--text-3);
 }
@@ -124,12 +128,13 @@
 
 .report-rail__signal-strength {
   color: var(--text-3);
+  white-space: nowrap;
 }
 
 .report-rail__signal-value {
   @apply type-data-md;
   color: var(--text);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .report-rail__signal-basis {
@@ -320,9 +325,10 @@ span.report-projection-rail__source {
 
 .report-projection-rail__card-head strong {
   @apply type-title-sm;
+  flex: 1 1 110px;
   color: var(--text);
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .report-projection-rail__actions {
@@ -330,6 +336,7 @@ span.report-projection-rail__source {
   align-items: center;
   gap: var(--space-4);
   flex: 0 0 auto;
+  margin-left: auto;
 }
 
 .report-projection-rail__rows {
@@ -340,24 +347,28 @@ span.report-projection-rail__source {
 }
 
 .report-projection-rail__rows > div {
-  display: grid;
-  grid-template-columns: minmax(64px, max-content) minmax(0, 1fr);
+  display: flex;
   align-items: baseline;
+  justify-content: space-between;
   gap: var(--space-8);
   min-width: 0;
 }
 
 .report-projection-rail__rows dt {
   @apply type-body-xs;
+  flex: 0 1 auto;
+  min-width: 64px;
   color: var(--text-3);
 }
 
 .report-projection-rail__rows dd {
   margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
   @apply type-data-xs;
   color: var(--text);
   text-align: right;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .report-projection-rail__empty {

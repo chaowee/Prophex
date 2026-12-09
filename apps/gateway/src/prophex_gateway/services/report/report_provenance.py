@@ -93,10 +93,17 @@ def build_input_provenance(
 
     # 没有对应 persona 结果的降级阶段（如仓位输入降级、非关键 persona 执行失败）：
     # 优先使用编排层记录的结构化 `(kind, reason)`，未提供时只记原因未记录。
+    has_derivatives_degradation = any(item.stage_id == "data_gathering" for item in degradations)
     for stage_id in degraded_stages or []:
-        if stage_id == "data_gathering" or stage_id in covered_content_stages:
+        if stage_id in covered_content_stages:
             continue
         recorded = stage_degradations.get(stage_id) if stage_degradations is not None else None
+        if (
+            stage_id == "data_gathering"
+            and has_derivatives_degradation
+            and (recorded is None or recorded[1] == "market_derivatives_partial")
+        ):
+            continue
         kind, stage_reason = recorded if recorded is not None else ("content", None)
         degradations.append(ReportDegradation(stage_id=stage_id, kind=kind, reason=stage_reason))
 

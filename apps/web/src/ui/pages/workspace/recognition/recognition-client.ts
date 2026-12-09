@@ -1,6 +1,7 @@
 import type {
   RecognitionCategory,
   RecognitionDirection,
+  RecognitionIntrabarStatus,
   RecognitionScale,
   RecognitionScanStatus,
   RecognitionState,
@@ -23,6 +24,8 @@ export interface RecognitionItemResponse {
   focus_start_time: string;
   focus_end_time: string;
   reference_price?: string | null;
+  intrabar_status?: RecognitionIntrabarStatus;
+  intrabar_note?: string | null;
   preview_draft: ChartAssetDraft;
   adopt_draft: ChartAssetDraft;
 }

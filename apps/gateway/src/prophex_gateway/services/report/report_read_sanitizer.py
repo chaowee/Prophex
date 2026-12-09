@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+import math
 import re
 
+from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.report_provenance import (
     ReportCanvasEvidenceEntry,
     ReportInputProvenance,
 )
-from prophex_gateway.models.reports import AnalysisReport, PriceLadderItem, ReportDigest
+from prophex_gateway.models.reports import (
+    REPORT_DIGEST_CHAPTER_KEYS,
+    AnalysisReport,
+    PersonaView,
+    PriceLadderItem,
+    ReportDigest,
+)
 from prophex_gateway.services.deterministic.values import fmt_price, to_float
 from prophex_gateway.services.technical.indicator_names import (
     has_raw_indicator_token,
@@ -102,9 +110,13 @@ def _repair_canvas_ladder_item(
     values = _corrupt_canvas_range_values(item)
     if values is None:
         return item
-    # 旧记录把“距离 - 价格”当成区间；较大的那个才是价位，较小的只是百分比。
-    price = max(values)
+    # 旧记录把“距离百分比 - 价格”当成区间；有现价时按对数尺度离现价最近的数选真实价位，
+    # 兼容低单价币种（如 0.000012 与 2.5%），缺失现价时再退回较大值。
     live = to_float(live_price)
+    if live is not None and live > 0:
+        price = min(values, key=lambda val: abs(math.log(val / live)))
+    else:
+        price = max(values)
     distance = item.distance_pct
     side = item.side
     if live is not None and live > 0:
@@ -120,6 +132,39 @@ def _repair_canvas_ladder_item(
     )
 
 
+def _sanitize_persona_view(view: PersonaView) -> tuple[PersonaView, bool]:
+    changed = False
+    view_updates: dict[str, object] = {}
+    if view.summary_short and "\ufffd" in view.summary_short:
+        view_updates["summary_short"] = _strip_replacement(view.summary_short) or ""
+        changed = True
+    if view.reasoning and "\ufffd" in view.reasoning:
+        view_updates["reasoning"] = _strip_replacement(view.reasoning) or ""
+        changed = True
+    if view.risks and any("\ufffd" in risk for risk in view.risks):
+        view_updates["risks"] = [_strip_replacement(risk) or "" for risk in view.risks]
+        changed = True
+    if view.key_points and any(
+        "\ufffd" in kp.point or (kp.evidence is not None and "\ufffd" in kp.evidence)
+        for kp in view.key_points
+    ):
+        view_updates["key_points"] = [
+            kp.model_copy(
+                update={
+                    "point": _strip_replacement(kp.point) or "",
+                    "evidence": (
+                        _strip_replacement(kp.evidence)
+                        if kp.evidence is not None and "\ufffd" in kp.evidence
+                        else kp.evidence
+                    ),
+                }
+            )
+            for kp in view.key_points
+        ]
+        changed = True
+    return (view.model_copy(update=view_updates), True) if changed else (view, False)
+
+
 def sanitize_loaded_report(report: AnalysisReport) -> AnalysisReport:
     """读取存量报告时进行纯内存兼容净化，不改动底层数据库记录。"""
     updates: dict[str, object] = {}
@@ -132,7 +177,7 @@ def sanitize_loaded_report(report: AnalysisReport) -> AnalysisReport:
     if report.digest is not None:
         digest = report.digest
         digest_updates: dict[str, object] = {}
-        for key in ("market_structure", "flow_and_positioning", "ic_verdict", "execution_and_risk"):
+        for key in REPORT_DIGEST_CHAPTER_KEYS:
             lines = getattr(digest, key)
             if isinstance(lines, list) and any("\ufffd" in line for line in lines):
                 digest_updates[key] = [_strip_replacement(line) or "" for line in lines]
@@ -156,7 +201,17 @@ def sanitize_loaded_report(report: AnalysisReport) -> AnalysisReport:
             for item in report.quality_issues
         ]
 
-    is_english = report.output_language == "en-US"
+    if report.persona_views:
+        sanitized_views: list[PersonaView] = []
+        views_changed = False
+        for view in report.persona_views:
+            healed_view, view_changed = _sanitize_persona_view(view)
+            sanitized_views.append(healed_view)
+            views_changed = views_changed or view_changed
+        if views_changed:
+            updates["persona_views"] = sanitized_views
+
+    is_english = normalize_output_language(report.output_language) == "en-US"
     provenance: ReportInputProvenance | None = report.provenance
     prov_changed = False
     if provenance is not None and provenance.canvas_evidence.entries:
@@ -189,24 +244,27 @@ def sanitize_loaded_report(report: AnalysisReport) -> AnalysisReport:
             provenance = provenance.model_copy(update={"recognized_structures": healed_recs})
             updates["provenance"] = provenance
 
-    if any(_corrupt_canvas_range_values(item) is not None for item in report.price_ladder):
-        # 只修误解析的那一格：取区间里真正的价位，重算距离；其余档位和已落库的 ATR 容差不动。
-        updates["price_ladder"] = [
-            _repair_canvas_ladder_item(item, report.live_price) for item in report.price_ladder
-        ]
-    elif report.price_ladder and any(
-        item.label_hint and has_raw_indicator_token(item.label_hint) for item in report.price_ladder
-    ):
-        updates["price_ladder"] = [
-            item.model_copy(
-                update={
-                    "label_hint": heal_raw_indicator_tokens(item.label_hint, english=is_english)
-                }
-            )
-            if item.label_hint and has_raw_indicator_token(item.label_hint)
-            else item
-            for item in report.price_ladder
-        ]
+    if report.price_ladder:
+        ladder = list(report.price_ladder)
+        ladder_changed = False
+        if any(_corrupt_canvas_range_values(item) is not None for item in ladder):
+            # 只修误解析的那一格：取区间里真正的价位，重算距离；其余档位和已落库的 ATR 容差不动。
+            ladder = [_repair_canvas_ladder_item(item, report.live_price) for item in ladder]
+            ladder_changed = True
+        if any(item.label_hint and has_raw_indicator_token(item.label_hint) for item in ladder):
+            ladder = [
+                item.model_copy(
+                    update={
+                        "label_hint": heal_raw_indicator_tokens(item.label_hint, english=is_english)
+                    }
+                )
+                if item.label_hint and has_raw_indicator_token(item.label_hint)
+                else item
+                for item in ladder
+            ]
+            ladder_changed = True
+        if ladder_changed:
+            updates["price_ladder"] = ladder
 
     return report.model_copy(update=updates) if updates else report
 

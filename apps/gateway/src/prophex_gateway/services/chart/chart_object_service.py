@@ -5,7 +5,7 @@ import logging
 import sqlite3
 import uuid
 from datetime import datetime
-from typing import Any, Callable, Iterable, cast
+from typing import Any, Callable, Iterable, Literal, cast
 
 from pydantic import ValidationError
 
@@ -15,6 +15,7 @@ from prophex_gateway.models.chart_objects import (
     ChartAssetKind,
     ChartAssetPayload,
     ChartAssetResponse,
+    ChartAssetRestoreResponse,
     ChartAssetUpdateRequest,
     ChartToolPreferenceRequest,
     ChartToolPreferenceResponse,
@@ -33,19 +34,21 @@ class ChartAssetService:
         self._repository = ChartAssetRepository(storage)
         self._on_asset_updated: Callable[[ChartAssetResponse], Any] | None = None
         self._on_asset_deleted: Callable[[str], Any] | None = None
+        self._on_asset_restored: Callable[[str], int] | None = None
 
     def set_lifecycle_callbacks(
         self,
         *,
         on_updated: Callable[[ChartAssetResponse], Any] | None = None,
         on_deleted: Callable[[str], Any] | None = None,
+        on_restored: Callable[[str], int] | None = None,
     ) -> None:
-        """注册图层更新/删除后的同步钩子（用于本机图层触价提醒联动更新与清理）。"""
+        """注册图层更新/删除/恢复后的同步钩子（用于本机图层触价提醒联动）。"""
         self._on_asset_updated = on_updated
         self._on_asset_deleted = on_deleted
+        self._on_asset_restored = on_restored
 
-    def is_layers_globally_hidden(self) -> bool:
-        """读取界面全局「隐藏图层」开关（`ui_preferences.chart_layer_view`）。"""
+    def _read_layer_view_payload(self) -> dict[str, Any]:
         try:
             with self._storage.read_connection() as connection:
                 row = connection.execute(
@@ -54,15 +57,23 @@ class ChartAssetService:
                 ).fetchone()
         except sqlite3.OperationalError as exc:
             if "no such table" in str(exc):
-                return False
+                return {}
             raise
         if row is None:
-            return False
+            return {}
         try:
             payload = json.loads(str(row["payload_json"]))
         except (json.JSONDecodeError, TypeError, KeyError):
-            return False
-        return isinstance(payload, dict) and payload.get("hidden") is True
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    def is_layers_globally_hidden(self) -> bool:
+        """读取界面全局「隐藏图层」开关（`ui_preferences.chart_layer_view`）。"""
+        return self._read_layer_view_payload().get("hidden") is True
+
+    def current_price_scale(self) -> Literal["linear", "log"]:
+        """读取界面主图 Y 轴当前刻度（线性 / 对数）。"""
+        return "log" if self._read_layer_view_payload().get("yAxisMode") == "log" else "linear"
 
     def list_assets(
         self, symbol: str, *, include_deleted: bool = False
@@ -159,11 +170,29 @@ class ChartAssetService:
             self._on_asset_deleted(asset_id)
         return deleted
 
-    def restore_asset(self, asset_id: str) -> ChartAssetResponse | None:
-        if not self._repository.restore(asset_id):
-            return None
-        row = self._repository.get_row(asset_id)
-        return None if row is None else self._to_model(row)
+    def restore_asset(self, asset_id: str) -> ChartAssetRestoreResponse | None:
+        with self._storage.write_connection():
+            existing = self._repository.get_row(asset_id, include_deleted=True)
+            if existing is None or existing["deleted_at"] is None:
+                return None
+            symbol = str(existing["symbol"])
+            if (
+                len(self._repository.list_rows(symbol, include_deleted=False))
+                >= MAX_ASSETS_PER_SYMBOL
+            ):
+                raise ValueError("chart_asset_limit_exceeded")
+            if not self._repository.restore(asset_id):
+                return None
+            row = self._repository.get_row(asset_id)
+            if row is None:
+                return None
+            model = self._to_model(row)
+        restored_paused_alerts = (
+            int(self._on_asset_restored(asset_id)) if self._on_asset_restored is not None else 0
+        )
+        return ChartAssetRestoreResponse.model_validate(
+            {**model.model_dump(), "restored_paused_alerts": restored_paused_alerts}
+        )
 
     def list_preferences(self) -> list[ChartToolPreferenceResponse]:
         return self._valid_rows(self._repository.list_preferences(), self._preference_to_model)

@@ -22,17 +22,18 @@ import type { ChartIndicatorInstance } from "./chart-types";
 
 export function ChartPanelView(props: ChartPanelViewProps) {
   const t = useT();
-  const { assetMenuAnchor, onClearAssetContext } = props;
-  const anyInChartMenuOpen = Boolean(assetMenuAnchor);
+  const { market, canvas, layers, selection, selectedAsset, feedback } = props;
+  const { menuAnchor, onClearContext } = selectedAsset;
+  const anyInChartMenuOpen = Boolean(menuAnchor);
   useEffect(() => {
     if (!anyInChartMenuOpen) return;
     const onPointerDown = (event: globalThis.PointerEvent) => {
       if (isOverlaySurfaceTarget(event.target)) return;
-      onClearAssetContext();
+      onClearContext();
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [anyInChartMenuOpen, onClearAssetContext]);
+  }, [anyInChartMenuOpen, onClearContext]);
 
   const [indicatorsOpen, setIndicatorsOpen] = useState(false);
   const [gapsOpen, setGapsOpen] = useState(false);
@@ -52,11 +53,11 @@ export function ChartPanelView(props: ChartPanelViewProps) {
   const gapTriggerRef = useRef<HTMLButtonElement>(null);
   const layerTriggerRef = useRef<HTMLButtonElement>(null);
   const alertTriggerRef = useRef<HTMLButtonElement>(null);
-  const instances = props.indicatorInstances;
-  const isGapsOpen = gapsOpen && props.windowGaps.length > 0;
+  const instances = market.indicatorInstances;
+  const isGapsOpen = gapsOpen && market.windowGaps.length > 0;
 
   const commitInstances = (next: ChartIndicatorInstance[]) =>
-    props.onIndicatorsChange?.(dedupeIndicatorInstances(next));
+    market.onIndicatorsChange?.(dedupeIndicatorInstances(next));
 
   const closePopover = (reason: ChartPopoverDismissReason) => {
     setIndicatorsOpen(false);
@@ -79,7 +80,7 @@ export function ChartPanelView(props: ChartPanelViewProps) {
   };
 
   return (
-    <section className="chart-panel" aria-label={t("{symbol} 主观交易画布", { symbol: props.symbol })}>
+    <section className="chart-panel" aria-label={t("{symbol} 主观交易画布", { symbol: market.symbol })}>
       <div className="chart-panel__control-bar">
         <div aria-label={t("指标")} className="chart-panel__command-group" role="group">
           <ChartIndicatorTrigger
@@ -94,10 +95,10 @@ export function ChartPanelView(props: ChartPanelViewProps) {
             ref={indicatorTriggerRef}
           />
         </div>
-        {props.windowGaps.length > 0 ? (
+        {market.windowGaps.length > 0 ? (
           <div aria-label={t("数据完整性")} className="chart-panel__command-group" role="group">
             <ChartGapTrigger
-              gaps={props.windowGaps}
+              gaps={market.windowGaps}
               onToggle={() => {
                 setIndicatorsOpen(false);
                 setLayersOpen(false);
@@ -125,7 +126,7 @@ export function ChartPanelView(props: ChartPanelViewProps) {
             ref={alertTriggerRef}
           />
           <ChartLayerTrigger
-            count={props.layerCount}
+            count={layers.layerCount}
             onToggle={() => {
               setIndicatorsOpen(false);
               setGapsOpen(false);
@@ -136,41 +137,41 @@ export function ChartPanelView(props: ChartPanelViewProps) {
             ref={layerTriggerRef}
           />
           <Button
-            aria-pressed={props.layersHidden}
-            onClick={props.onToggleLayersHidden}
+            aria-pressed={layers.layersHidden}
+            onClick={layers.onToggleLayersHidden}
             size="dense"
-            title={t("共 {count} 个图层", { count: props.layerCount })}
+            title={t("共 {count} 个图层", { count: layers.layerCount })}
             trailingIcon={
-              props.layersHidden ? <EyeOff aria-hidden="true" size={13} /> : <Eye aria-hidden="true" size={13} />
+              layers.layersHidden ? <EyeOff aria-hidden="true" size={13} /> : <Eye aria-hidden="true" size={13} />
             }
-            variant={props.layersHidden ? "solid" : "ghost"}
+            variant={layers.layersHidden ? "solid" : "ghost"}
           >
-            {props.layersHidden ? t("显示图层") : t("隐藏图层")}
+            {layers.layersHidden ? t("显示图层") : t("隐藏图层")}
           </Button>
           <Button
-            aria-pressed={props.selectionMode}
-            disabled={props.layersHidden}
-            onClick={props.onToggleSelection}
+            aria-pressed={selection.selectionMode}
+            disabled={layers.layersHidden}
+            onClick={selection.onToggleSelection}
             size="dense"
             title={
-              props.layersHidden
+              layers.layersHidden
                 ? t("已开启隐藏图层，显示图层后可批量选择")
                 : t("拖拽选择与选择框相交的图层；按 Shift 可追加选择")
             }
-            variant={props.selectionMode ? "solid" : "ghost"}
+            variant={selection.selectionMode ? "solid" : "ghost"}
           >
             {t("批量选择")}
           </Button>
-          <Button disabled={!props.hasSelection} onClick={props.onDeleteSelected} size="dense" variant="ghost">
+          <Button disabled={!selection.hasSelection} onClick={selection.onDeleteSelected} size="dense" variant="ghost">
             {t("删除所选")}
           </Button>
-          <Button disabled={!props.hasAssets} onClick={() => setClearCanvasOpen(true)} size="dense" variant="ghost">
+          <Button disabled={!layers.hasAssets} onClick={() => setClearCanvasOpen(true)} size="dense" variant="ghost">
             {t("清空画布")}
           </Button>
-          <Button disabled={!props.canUndo} onClick={props.onUndo} size="dense" variant="ghost">
+          <Button disabled={!canvas.canUndo} onClick={canvas.onUndo} size="dense" variant="ghost">
             {t("撤销")}
           </Button>
-          <Button disabled={!props.canRedo} onClick={props.onRedo} size="dense" variant="ghost">
+          <Button disabled={!canvas.canRedo} onClick={canvas.onRedo} size="dense" variant="ghost">
             {t("重做")}
           </Button>
         </div>
@@ -188,10 +189,10 @@ export function ChartPanelView(props: ChartPanelViewProps) {
       <OverlayPresence open={isGapsOpen}>
         {isGapsOpen ? (
           <ChartGapPopover
-            gaps={props.windowGaps}
+            gaps={market.windowGaps}
             onDismiss={closeGapPopover}
-            sourceUnavailable={props.gapSourceUnavailable}
-            timezone={props.timezone}
+            sourceUnavailable={market.gapSourceUnavailable}
+            timezone={market.timezone}
             triggerRef={gapTriggerRef}
           />
         ) : null}
@@ -199,12 +200,12 @@ export function ChartPanelView(props: ChartPanelViewProps) {
       <OverlayPresence open={alertsOpen}>
         {alertsOpen ? (
           <ChartAlertPopover
-            assets={props.assets}
-            monitoringDegraded={props.gapSourceUnavailable || props.streamConnected === false}
+            assets={layers.assets}
+            monitoringDegraded={market.gapSourceUnavailable || market.streamConnected === false}
             onDismiss={closeAlertPopover}
-            onLocateAsset={props.onLocateAsset}
-            symbol={props.symbol}
-            timeframe={props.timeframe}
+            onLocateAsset={layers.onLocateAsset}
+            symbol={market.symbol}
+            timeframe={market.timeframe}
             triggerRef={alertTriggerRef}
           />
         ) : null}
@@ -212,16 +213,16 @@ export function ChartPanelView(props: ChartPanelViewProps) {
       <OverlayPresence open={layersOpen}>
         {layersOpen ? (
           <ChartLayerPopover
-            assets={props.assets}
-            selectedAssetId={props.selectedAsset?.asset_id ?? null}
-            timeframe={props.timeframe}
+            assets={layers.assets}
+            selectedAssetId={selectedAsset.asset?.asset_id ?? null}
+            timeframe={market.timeframe}
             onLocate={(asset) => {
-              props.onLocateAsset(asset);
+              layers.onLocateAsset(asset);
               setLayersOpen(false);
             }}
-            onToggleHidden={props.onToggleAssetHidden}
-            onToggleLock={props.onToggleAssetLock}
-            onDelete={props.onDeleteAssetItem}
+            onToggleHidden={layers.onToggleAssetHidden}
+            onToggleLock={layers.onToggleAssetLock}
+            onDelete={layers.onDeleteAssetItem}
             onDismiss={closeLayerPopover}
             triggerRef={layerTriggerRef}
           />
@@ -229,61 +230,61 @@ export function ChartPanelView(props: ChartPanelViewProps) {
       </OverlayPresence>
       <div className="chart-panel__workarea" data-testid="chart-panel__workarea">
         <ToolRail
-          activeTool={props.activeTool}
-          magnetMode={props.magnetMode}
-          onToggleMagnet={props.onToggleMagnetMode}
-          lockDrawing={props.lockDrawing}
-          onToggleLockDrawing={props.onToggleLockDrawing}
-          rememberedDrawerTools={props.rememberedDrawerTools}
-          onCreate={props.onCreateAsset}
+          activeTool={canvas.activeTool}
+          magnetMode={canvas.magnetMode}
+          onToggleMagnet={canvas.onToggleMagnetMode}
+          lockDrawing={canvas.lockDrawing}
+          onToggleLockDrawing={canvas.onToggleLockDrawing}
+          rememberedDrawerTools={canvas.rememberedDrawerTools}
+          onCreate={canvas.onCreateAsset}
         />
         <ChartStage {...props} />
       </div>
-      <ChartFeedbackLayer feedback={props.feedback} onDismiss={props.onFeedbackDismiss} />
-      {props.selectedAsset ? (
+      <ChartFeedbackLayer feedback={feedback.model} onDismiss={feedback.onDismiss} />
+      {selectedAsset.asset ? (
         <ChartAssetToolbar
-          asset={props.selectedAsset}
-          saveState={props.selectedAssetSaveState}
-          alertArmed={props.selectedAssetAlertArmed}
-          onToggleAlert={props.onToggleSelectedAssetAlert}
-          onDuplicate={props.onDuplicateSelectedAsset}
-          onToggleLock={props.onToggleSelectedAssetLock}
-          onToggleTimeframeScope={props.onToggleSelectedAssetTimeframeScope}
-          onDelete={props.onDeleteSelectedAsset}
-          onOpenEditor={props.onOpenAssetEditor}
-          anchor={props.assetToolbarAnchor}
+          asset={selectedAsset.asset}
+          saveState={selectedAsset.saveState}
+          alertArmed={selectedAsset.alertArmed}
+          onToggleAlert={selectedAsset.onToggleAlert}
+          onDuplicate={selectedAsset.onDuplicate}
+          onToggleLock={selectedAsset.onToggleLock}
+          onToggleTimeframeScope={selectedAsset.onToggleTimeframeScope}
+          onDelete={selectedAsset.onDelete}
+          onOpenEditor={selectedAsset.onOpenEditor}
+          anchor={selectedAsset.toolbarAnchor}
         />
       ) : null}
-      <OverlayPresence open={Boolean(props.assetMenuAnchor && props.selectedAsset)}>
-        {props.assetMenuAnchor && props.selectedAsset ? (
+      <OverlayPresence open={Boolean(selectedAsset.menuAnchor && selectedAsset.asset)}>
+        {selectedAsset.menuAnchor && selectedAsset.asset ? (
           <ChartAssetContextMenu
-            anchor={props.assetMenuAnchor}
-            object={props.selectedAsset}
-            alertArmed={props.selectedAssetAlertArmed}
+            anchor={selectedAsset.menuAnchor}
+            object={selectedAsset.asset}
+            alertArmed={selectedAsset.alertArmed}
             onToggleAlert={
-              props.onToggleSelectedAssetAlert
+              selectedAsset.onToggleAlert
                 ? () => {
-                    props.onToggleSelectedAssetAlert?.();
-                    props.onCloseAssetMenu();
+                    selectedAsset.onToggleAlert?.();
+                    selectedAsset.onCloseMenu();
                   }
                 : undefined
             }
-            onClose={props.onCloseAssetMenu}
+            onClose={selectedAsset.onCloseMenu}
             onDelete={() => {
-              props.onDeleteSelectedAsset();
-              props.onCloseAssetMenu();
+              selectedAsset.onDelete();
+              selectedAsset.onCloseMenu();
             }}
             onDuplicate={() => {
-              props.onDuplicateSelectedAsset();
-              props.onCloseAssetMenu();
+              selectedAsset.onDuplicate();
+              selectedAsset.onCloseMenu();
             }}
             onOpenEditor={() => {
-              props.onOpenAssetEditor();
-              props.onCloseAssetMenu();
+              selectedAsset.onOpenEditor();
+              selectedAsset.onCloseMenu();
             }}
             onToggleLock={() => {
-              props.onToggleSelectedAssetLock();
-              props.onCloseAssetMenu();
+              selectedAsset.onToggleLock();
+              selectedAsset.onCloseMenu();
             }}
           />
         ) : null}
@@ -295,7 +296,7 @@ export function ChartPanelView(props: ChartPanelViewProps) {
         onClose={() => setClearCanvasOpen(false)}
         onConfirm={() => {
           setClearCanvasOpen(false);
-          props.onClearCanvas();
+          canvas.onClearCanvas();
         }}
         open={clearCanvasOpen}
         title={t("清空画布")}

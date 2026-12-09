@@ -80,3 +80,48 @@ def price_decimals(candles: Sequence[MarketSnapshotCandle]) -> int:
 def format_price(value: float, decimals: int) -> str:
     """把算出来的浮点写回这根 K 线的精度。"""
     return f"{float(value):.{decimals}f}"
+
+
+def true_ranges(
+    highs: Sequence[float], lows: Sequence[float], closes: Sequence[float]
+) -> list[float]:
+    """真实波幅：首根取 `high-low`（没有前收盘），其后取三者的最大。"""
+    if not highs:
+        return []
+    result = [highs[0] - lows[0]]
+    for index in range(1, len(highs)):
+        result.append(
+            max(
+                highs[index] - lows[index],
+                abs(highs[index] - closes[index - 1]),
+                abs(lows[index] - closes[index - 1]),
+            )
+        )
+    return result
+
+
+def wilder_seeded(values: Sequence[float | None], period: int) -> list[float | None]:
+    """SMA 种子 + Wilder 递推（α = 1/period）：供技术指标与确定性波动分位共用同一把尺。"""
+    result: list[float | None] = [None] * len(values)
+    if len(values) < period:
+        return result
+    window = [value for value in values[:period] if value is not None]
+    if not window:
+        return result
+    value = sum(window) / len(window)
+    result[period - 1] = value
+    alpha = 1 / period
+    for index in range(period, len(values)):
+        raw = values[index]
+        if raw is None:
+            continue
+        value = value * (1 - alpha) + alpha * raw
+        result[index] = value
+    return result
+
+
+def wilder_atr_series(
+    highs: Sequence[float], lows: Sequence[float], closes: Sequence[float], period: int = 14
+) -> list[float | None]:
+    """ATR：前 `period` 根真实波幅均值作种子，其后 Wilder 递推。"""
+    return wilder_seeded(true_ranges(highs, lows, closes), period)

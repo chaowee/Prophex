@@ -2,6 +2,7 @@ import { Bell, BellRing, Check, ChevronDown, RotateCcw, Trash2, Volume2, VolumeX
 import { forwardRef, useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 
 import type { AnalysisTimeframe, PriceAlertTriggerMode } from "@/generated/gateway-contracts";
+import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
 import {
   canUseDesktopNotifications,
   desktopNotificationPermission,
@@ -16,7 +17,6 @@ import {
   deletePriceAlert,
   rearmPriceAlert,
   usePriceAlerts,
-  type PriceAlertItem,
 } from "@/ui/lib/alerts-client";
 import { isDesktopHost } from "@/ui/lib/desktop-bridge";
 import { useT } from "@/ui/lib/i18n/ui-language";
@@ -211,7 +211,11 @@ export function ChartAlertPopover({
           {t("设防")}
         </Button>
       </form>
-      {errorMsg ? <p className="chart-panel__indicator-empty">{errorMsg}</p> : null}
+      {errorMsg ? (
+        <p className="chart-panel__indicator-empty" role="alert">
+          {errorMsg}
+        </p>
+      ) : null}
       {monitoringDegraded && sortedAlerts.some((item) => item.status === "armed") ? (
         <p className="chart-panel__indicator-empty" data-testid="alert-monitoring-degraded-note">
           {t("实时行情未就绪，已设防提醒将在行情恢复后自动补查。")}
@@ -233,38 +237,50 @@ export function ChartAlertPopover({
                 ? monitoringDegraded
                   ? t("待行情恢复")
                   : t("监控中")
-                : item.status === "triggered_offline"
-                  ? t("离线已越界")
-                  : t("已触发");
+                : item.status === "paused"
+                  ? t("已暂停")
+                  : item.status === "triggered_offline"
+                    ? t("离线已越界")
+                    : t("已触发");
             const modeText =
               item.trigger_mode === "close" ? t("{timeframe} 收盘", { timeframe: item.timeframe }) : t("触价");
+            const isInteractive = isUnread || Boolean(boundAsset);
+            const rowContent = (
+              <>
+                <span className="chart-panel__layer-meta">
+                  <span className="chart-panel__layer-title">{`${item.symbol} · ${item.label}`}</span>
+                  <span className="chart-panel__layer-sub">
+                    {`${formatAlertBounds(item)} · ${modeText}${
+                      item.triggered_price ? ` · ${t("触发价 {price}", { price: item.triggered_price })}` : ""
+                    }`}
+                  </span>
+                </span>
+                <span className="chart-panel__layer-badge">{statusText}</span>
+              </>
+            );
             return (
               <li key={item.alert_id} className={`chart-panel__layer-row${isUnread ? " is-selected" : ""}`}>
-                <button
-                  type="button"
-                  className="chart-panel__layer-locate"
-                  onClick={() => {
-                    if (isUnread) {
-                      void acknowledgePriceAlert(item.alert_id).catch(() => {
-                        setErrorMsg(t("提醒操作失败，请稍后重试。"));
-                      });
-                    }
-                    if (boundAsset) {
-                      onLocateAsset(boundAsset);
-                      onDismiss("outside");
-                    }
-                  }}
-                >
-                  <span className="chart-panel__layer-meta">
-                    <span className="chart-panel__layer-title">{`${item.symbol} · ${item.label}`}</span>
-                    <span className="chart-panel__layer-sub">
-                      {`${formatAlertBounds(item)} · ${modeText}${
-                        item.triggered_price ? ` · ${t("触发价 {price}", { price: item.triggered_price })}` : ""
-                      }`}
-                    </span>
-                  </span>
-                  <span className="chart-panel__layer-badge">{statusText}</span>
-                </button>
+                {isInteractive ? (
+                  <button
+                    type="button"
+                    className="chart-panel__layer-locate"
+                    onClick={() => {
+                      if (isUnread) {
+                        void acknowledgePriceAlert(item.alert_id).catch(() => {
+                          setErrorMsg(t("提醒操作失败，请稍后重试。"));
+                        });
+                      }
+                      if (boundAsset) {
+                        onLocateAsset(boundAsset);
+                        onDismiss("outside");
+                      }
+                    }}
+                  >
+                    {rowContent}
+                  </button>
+                ) : (
+                  <div className="chart-panel__layer-locate chart-panel__layer-locate--static">{rowContent}</div>
+                )}
                 <div className="chart-panel__layer-actions">
                   {isUnread ? (
                     <button
@@ -285,8 +301,8 @@ export function ChartAlertPopover({
                     <button
                       type="button"
                       className="chart-panel__layer-icon-btn"
-                      aria-label={t("重新设防提醒")}
-                      title={t("重新设防")}
+                      aria-label={item.status === "paused" ? t("重新启用提醒") : t("重新设防提醒")}
+                      title={item.status === "paused" ? t("重新启用") : t("重新设防")}
                       onClick={() =>
                         void rearmPriceAlert(item.alert_id).catch(() => {
                           setErrorMsg(t("提醒操作失败，请稍后重试。"));

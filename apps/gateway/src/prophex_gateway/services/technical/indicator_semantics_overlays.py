@@ -15,6 +15,12 @@ from prophex_gateway.models.technical import (
 from prophex_gateway.services.infra.number_format import format_channel_price
 from prophex_gateway.services.technical.average_fan import bars_since_pair_cross, multi_series_fan
 from prophex_gateway.services.technical.indicator_catalog import IndicatorCatalogMeta
+from prophex_gateway.services.technical.indicator_summary_copy import (
+    channel_summary,
+    ema_ma_summary,
+    ichimoku_summary,
+    trailing_trend_summary,
+)
 from prophex_gateway.services.technical.indicators import (
     _bollinger_bandwidth_state,
     _bollinger_price_position,
@@ -111,6 +117,7 @@ def build_overlay_reading(
     lows: list[float],
     closes: list[float],
     atr_series: Sequence[float | None],
+    output_language: str = "zh-CN",
 ) -> tuple[IndicatorReading, tuple[float, float] | None, tuple[float, float] | None]:
     """构建主图趋势/通道叠加指标读数，并返回可选的 `(boll_rails, kc_rails)` 供 TTM Squeeze 合流。"""
     latest_close = closes[-1] if closes else None
@@ -180,15 +187,8 @@ def build_overlay_reading(
                     )
                     extra["channel_state"] = c_state
                     break
-        summary = (
-            f"{label} 数据不足，尚处预热期"
-            if not avail
-            else f"{label} {'多头排列' if state == 'stacked_up' else '空头排列' if state == 'stacked_down' else '均线交织或回调测试'}"
-            + (
-                f"，价格位于 {extra['channel_pair']} 通道{'上方' if extra.get('channel_state') == 'above_channel' else '下方' if extra.get('channel_state') == 'below_channel' else '内部'}({extra.get('channel_bounds')})"
-                if "channel_pair" in extra
-                else ""
-            )
+        summary = ema_ma_summary(
+            label, avail=avail, state=state, extra=extra, output_language=output_language
         )
         return (
             IndicatorReading(
@@ -232,6 +232,7 @@ def build_overlay_reading(
             up_s[-2] if len(up_s) > 1 else None,
             dn_s[-2] if len(dn_s) > 1 else None,
             mid_s[-2] if len(mid_s) > 1 else None,
+            output_language=output_language,
         )
         boll_rail: tuple[float, float] | None = None
         kc_rail: tuple[float, float] | None = None
@@ -257,17 +258,30 @@ def build_overlay_reading(
                 if c_bias == "bullish"
                 else "lower_half"
             )
-            summary = (
-                f"{label}：{_bollinger_price_position(latest_close, up_v, dn_v, mid_v)}；{bw_summary}"
+            summary = channel_summary(
+                t,
+                label,
+                avail=True,
+                pos_pct=pos_pct,
+                c_state=c_state,
+                c_bias=c_bias,
+                boll_pos=_bollinger_price_position(
+                    latest_close, up_v, dn_v, mid_v, output_language=output_language
+                )
                 if t == "boll"
-                else f"{label}：价格位于通道 {pos_pct:.1f}% 分位（{'上轨外突破' if c_state == 'above_upper' else '下轨外跌破' if c_state == 'below_lower' else '中轨上方偏强' if c_bias == 'bullish' else '中轨下方偏弱'}）"
+                else None,
+                bw_summary=bw_summary,
+                output_language=output_language,
             )
             extra_c: dict[str, str | int | float | bool | None] = {
                 "channel_position_pct": _format_number(pos_pct, 1),
                 "bandwidth_ratio": _format_number(bw_val, 4),
             }
         else:
-            c_bias, c_state, summary, extra_c = "unknown", "warming_up", f"{label} 预热不足", {}
+            c_bias = "unknown"
+            c_state = "warming_up"
+            summary = channel_summary(t, label, avail=False, output_language=output_language)
+            extra_c = {}
         return (
             IndicatorReading(
                 type=t,
@@ -323,9 +337,24 @@ def build_overlay_reading(
             else:
                 i_bias = "neutral"
                 i_state = "inside_cloud"
-            summary = f"{label}：现价位于当期云层{'上方' if i_state == 'above_cloud' else '下方' if i_state == 'below_cloud' else '内部'}，前移 {p1} 根未来云呈{'多头阳云' if fut_bias == 'bullish' else '空头阴云' if fut_bias == 'bearish' else '平云'}"
+            summary = ichimoku_summary(
+                label,
+                avail=True,
+                i_state=i_state,
+                p1=p1,
+                fut_bias=fut_bias,
+                output_language=output_language,
+            )
         else:
-            i_bias, i_state, summary = "unknown", "warming_up", f"{label} 云层预热不足"
+            i_bias, i_state = "unknown", "warming_up"
+            summary = ichimoku_summary(
+                label,
+                avail=False,
+                i_state=i_state,
+                p1=p1,
+                fut_bias=fut_bias,
+                output_language=output_language,
+            )
         return (
             IndicatorReading(
                 type=t,
@@ -364,11 +393,12 @@ def build_overlay_reading(
     s_state = (
         "bullish_trend" if cur_dir == 1 else "bearish_trend" if cur_dir == -1 else "warming_up"
     )
-    summary = (
-        f"{label}：{'多头跟踪轨在下方支撑' if cur_dir == 1 else '空头跟踪轨在上方压制'}"
-        + (f"（已持续 {flip_bars} 根）" if flip_bars is not None else "")
-        if avail
-        else f"{label} 预热不足"
+    summary = trailing_trend_summary(
+        label,
+        avail=avail,
+        cur_dir=cur_dir,
+        flip_bars=flip_bars,
+        output_language=output_language,
     )
     return (
         IndicatorReading(

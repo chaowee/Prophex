@@ -17,6 +17,7 @@ from prophex_gateway.models.prompting import (
     AnalysisExecutionContext,
     PersonaExecutionResult,
     PersonaPop,
+    PostJudgeRulingBlock,
 )
 from prophex_gateway.models.reports import ExecutionPlan, ExecutionPlans
 from prophex_gateway.services.deterministic.constants import GRADE_RANK
@@ -78,6 +79,7 @@ def apply_plan_selection(
         technical_facts=context.technical_facts,
         reference_snapshots=context.reference_snapshots,
         objective_snapshot=context.objective_snapshot,
+        recognized_structures=getattr(context, "recognized_structures", ()),
     )
     plan_map = build_plan_map(
         plan=selected,
@@ -101,6 +103,7 @@ def apply_plan_selection(
             current_price=(
                 to_float(context.snapshot.live_price) if context.snapshot.live_price else None
             ),
+            output_language=context.output_language,
         )
     if selected.direction == "long":
         plans.long_plan = selected
@@ -147,6 +150,7 @@ def apply_judge_neutral_ruling(context: AnalysisExecutionContext) -> None:
             technical_facts=context.technical_facts,
             reference_snapshots=context.reference_snapshots,
             objective_snapshot=context.objective_snapshot,
+            recognized_structures=getattr(context, "recognized_structures", ()),
         )
         resting_map = build_plan_map(
             plan=resting_copy,
@@ -164,6 +168,7 @@ def apply_judge_neutral_ruling(context: AnalysisExecutionContext) -> None:
                 technical_assessment=context.deterministic_analysis.technical_assessment,
                 sentiment_assessment=context.deterministic_analysis.sentiment_assessment,
                 current_price=live_price,
+                output_language=context.output_language,
             )
         plans.resting_plan_id = resting.plan_id
         plans.resting_plan = resting_copy
@@ -179,6 +184,7 @@ def apply_judge_neutral_ruling(context: AnalysisExecutionContext) -> None:
         context.technical_facts,
         plans,
         trend_bias=context.deterministic_analysis.technical_assessment.trend_bias,
+        output_language=context.output_language,
     )
 
 
@@ -186,17 +192,37 @@ def sync_judge_plan_selection(
     context: AnalysisExecutionContext,
     results: Sequence[PersonaExecutionResult],
 ) -> None:
-    """将最后一轮 Judge 裁决同步至上下文，并清空共享输入包缓存供后续阶段按定型方案重建。"""
+    """将最后一轮 Judge 裁决同步至上下文，并产出独立尾缀块 `post_judge_ruling` 保持共享前缀不变。"""
     judge_pop = _last_judge_pop(results)
     if judge_pop is None:
         return
+    prior_contradictions = list(context.deterministic_analysis.technical_assessment.contradictions)
     selected_id = judge_plan_selection(results)
-    if selected_id is None:
+    if selected_id is None or not apply_plan_selection(context, selected_id):
         apply_judge_neutral_ruling(context)
-        context.prompt_input_bundle = None
-        return
-    if apply_plan_selection(context, selected_id):
-        context.prompt_input_bundle = None
+    plans = context.deterministic_analysis.execution_plans
+    added_contradictions = [
+        item
+        for item in context.deterministic_analysis.technical_assessment.contradictions
+        if item not in prior_contradictions
+    ]
+    context.post_judge_ruling = PostJudgeRulingBlock(
+        ruling_state=plans.ruling_state,
+        selected_direction=plans.selected_direction,
+        selected_plan=plans.selected_plan,
+        long_plan=plans.long_plan.model_copy(deep=True) if plans.long_plan is not None else None,
+        short_plan=plans.short_plan.model_copy(deep=True) if plans.short_plan is not None else None,
+        plan_map=plans.plan_map.model_copy(deep=True) if plans.plan_map is not None else None,
+        resting_plan_id=plans.resting_plan_id,
+        resting_plan=plans.resting_plan.model_copy(deep=True)
+        if plans.resting_plan is not None
+        else None,
+        resting_plan_map=plans.resting_plan_map.model_copy(deep=True)
+        if plans.resting_plan_map is not None
+        else None,
+        structured_levels=context.deterministic_analysis.structured_levels.model_copy(deep=True),
+        ruling_contradictions=added_contradictions,
+    )
 
 
 def selected_plan_waits_for_trigger(plans: ExecutionPlans) -> bool:
@@ -299,7 +325,9 @@ def _append_penalty_reasons(context: AnalysisExecutionContext, plan: ExecutionPl
     """把选中方案的结构扣分理由补进所有角色共享的 `contradictions` 通道（去重）。"""
     contradictions = context.deterministic_analysis.technical_assessment.contradictions
     for reason in plan_structure_penalty_for(
-        plan=plan, technical_facts=context.technical_facts
+        plan=plan,
+        technical_facts=context.technical_facts,
+        output_language=context.output_language,
     ).reasons:
         if reason not in contradictions:
             contradictions.append(reason)

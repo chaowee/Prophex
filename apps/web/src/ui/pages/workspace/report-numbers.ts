@@ -149,3 +149,19 @@ function singlePrice(raw: string | null | undefined): [string, string] | null {
   const value = Number((raw ?? "").replace(/,/g, "").trim());
   return Number.isFinite(value) && value > 0 ? [String(value), String(value)] : null;
 }
+
+/** 实盘核验 R 值统一格式化：正数补 `+` 号，UI 与 Markdown 导出共用。 */
+export function formatSignedR(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const num = Number(value);
+  if (!Number.isFinite(num)) return `${value}R`;
+  return `${num > 0 ? "+" : ""}${value}R`;
+}
+
+/** 分位值钳位至 0–100，异常字符串返回 null。 */
+export function clampPercentile(raw: string | null | undefined): number | null {
+  if (raw === null || raw === undefined || raw.trim() === "") return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return null;
+  return Math.min(100, Math.max(0, value));
+}

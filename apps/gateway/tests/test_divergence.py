@@ -527,3 +527,20 @@ def test_an_unknown_timeframe_omits_the_annotation() -> None:
 
     assert note is not None and note.endswith("@21bars")
     assert "（约" not in note
+
+
+def test_nearest_match_never_swallows_earlier_divergence_across_indicators() -> None:
+    """不同指标各自独立查找最近匹配背离，新增指标不得吞掉既有指标更早的 nearest_match。"""
+    values = [12.0, 10.0, 13.0, 9.0, 13.0, 8.0, 13.0, 7.0, 12.0]
+    candles = _candles_from(values)
+    highs, lows = _ohlc(candles)
+    rsi: list[float | None] = [50.0, 10.0, 50.0, 30.0, 50.0, 30.0, 50.0, 25.0, 50.0]
+    obv: list[float | None] = [50.0, 40.0, 50.0, 20.0, 50.0, 30.0, 50.0, 25.0, 50.0]
+
+    only_rsi = divergence_readings(candles, highs, lows, {"rsi": rsi}, window=1)
+    with_obv = divergence_readings(candles, highs, lows, {"obv": obv, "rsi": rsi}, window=1)
+
+    rsi_only_pairs = [(r.left_index, r.right_index) for r in only_rsi if r.indicator == "rsi"]
+    rsi_with_obv_pairs = [(r.left_index, r.right_index) for r in with_obv if r.indicator == "rsi"]
+    assert (1, 7) in rsi_only_pairs
+    assert rsi_with_obv_pairs == rsi_only_pairs

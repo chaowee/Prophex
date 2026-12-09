@@ -26,12 +26,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final, cast
 
+from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.reports import TRADE_SIDES, ExecutionPlanGrade, TradeSide
 from prophex_gateway.models.technical import DivergenceReading
 from prophex_gateway.services.deterministic.constants import (
     DIVERGENCE_OPPOSITION_MAX_AGE_BARS,
     GRADE_RANK,
 )
+from prophex_gateway.services.deterministic.values import fmt_price
 from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
 
 #: `|entry − stop| / ATR` 的合理带。两个端点都是**判断**，不是事实：0.3 ATR 以下落在
@@ -53,7 +55,7 @@ _GRADE_LADDER: Final[tuple[ExecutionPlanGrade, ...]] = tuple(
 )
 
 
-def _wall_clock_note(bars: int, timeframe: str | None) -> str:
+def _wall_clock_note(bars: int, timeframe: str | None, *, output_language: str = "zh-CN") -> str:
     """把"多少根之前"换算成"大约多久之前"的墙钟标注（同课：绝对数不跨周期说事）。
 
     周期认不出或 `bars <= 0` → 空串（不加标注，不编数）。换算只是**呈现**——
@@ -64,22 +66,29 @@ def _wall_clock_note(bars: int, timeframe: str | None) -> str:
     period_ms = TIMEFRAME_MS.get(timeframe)
     if period_ms is None:
         return ""
+    english = normalize_output_language(output_language) == "en-US"
     total_minutes = bars * period_ms / 60000
     if total_minutes < 60:
-        return f"（约 {round(total_minutes)} 分钟）"
+        mins = round(total_minutes)
+        return f" (approx. {mins}m)" if english else f"（约 {mins} 分钟）"
     hours = total_minutes / 60
     if hours < 48:
-        return f"（约 {round(hours)} 小时）"
+        hrs = round(hours)
+        return f" (approx. {hrs}h)" if english else f"（约 {hrs} 小时）"
     days = hours / 24
     if days < 60:
-        return f"（约 {round(days)} 天）"
-    return f"（约 {round(days / 30)} 个月）"
+        d = round(days)
+        return f" (approx. {d}d)" if english else f"（约 {d} 天）"
+    months = round(days / 30)
+    return f" (approx. {months}mo)" if english else f"（约 {months} 个月）"
 
 
 def divergence_opposition(
     readings: list[DivergenceReading],
     selected_direction: str,
     timeframe: str | None = None,
+    *,
+    output_language: str = "zh-CN",
 ) -> str | None:
     """最近的背离与所选方案方向相反时，返回一条分歧提示；否则 `None`。
 
@@ -111,7 +120,8 @@ def divergence_opposition(
     return (
         f"technical.divergence_opposes_plan_direction:"
         f"{opposed_kind}/{latest.indicator}/{latest.pairing_mode}"
-        f"@{latest.bars_since_right}bars" + _wall_clock_note(latest.bars_since_right, timeframe)
+        f"@{latest.bars_since_right}bars"
+        + _wall_clock_note(latest.bars_since_right, timeframe, output_language=output_language)
     )
 
 
@@ -147,7 +157,8 @@ def target_inside_band_reason(
         return None
     band = "resistance" if direction == "long" else "support"
     return (
-        f"plan.structure.target_inside_{band}_band:{target:.4f}({band_lower:.4f}..{band_upper:.4f})"
+        f"plan.structure.target_inside_{band}_band:"
+        f"{fmt_price(target)}({fmt_price(band_lower)}..{fmt_price(band_upper)})"
     )
 
 
@@ -166,10 +177,10 @@ def target_blocked_by_poc_reason(
         if (poc - entry) >= POC_BLOCK_ENTRY_ATR * atr and (
             target - poc
         ) >= POC_BLOCK_TARGET_ATR * atr:
-            return f"plan.structure.target_crosses_poc:{poc:.4f}"
+            return f"plan.structure.target_crosses_poc:{fmt_price(poc)}"
         return None
     if (entry - poc) >= POC_BLOCK_ENTRY_ATR * atr and (poc - target) >= POC_BLOCK_TARGET_ATR * atr:
-        return f"plan.structure.target_crosses_poc:{poc:.4f}"
+        return f"plan.structure.target_crosses_poc:{fmt_price(poc)}"
     return None
 
 

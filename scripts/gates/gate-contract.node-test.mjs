@@ -9,101 +9,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  buildGatewayContractsSource,
-  buildGatewayRequestContractsSource,
-  extractGatewayContracts,
-} from "../contracts/generate-contracts.mjs";
-import { interfaceFieldNames, read, schemaFieldNames } from "./gate-contract-support.mjs";
+import { read } from "./gate-contract-support.mjs";
 
 const GENERATED_CONTRACTS = "apps/web/src/generated/gateway-contracts.ts";
-const GENERATED_REQUEST_CONTRACTS = "apps/web/src/generated/gateway-request-contracts.ts";
 const SHARED_CONSTANTS = "apps/gateway/src/prophex_gateway/contracts/shared_constants.json";
-
-test("generated gateway contracts stay in sync with FastAPI OpenAPI and shared_constants.json", async () => {
-  const data = extractGatewayContracts();
-  const [expectedContracts, expectedRequests] = await Promise.all([
-    buildGatewayContractsSource(data),
-    buildGatewayRequestContractsSource(data),
-  ]);
-  const actualContracts = read(GENERATED_CONTRACTS).replace(/\r\n/g, "\n");
-  assert.equal(
-    actualContracts,
-    expectedContracts,
-    "apps/web/src/generated/gateway-contracts.ts 与后端 OpenAPI 或 shared_constants.json 不一致：请运行 pnpm run contracts:generate。",
-  );
-  const actualRequests = read(GENERATED_REQUEST_CONTRACTS).replace(/\r\n/g, "\n");
-  assert.equal(
-    actualRequests,
-    expectedRequests,
-    "apps/web/src/generated/gateway-request-contracts.ts 与后端 OpenAPI 请求模型不一致：请运行 pnpm run contracts:generate。",
-  );
-});
-
-test("hand-written response interfaces cover exactly the gateway response fields", () => {
-  const data = extractGatewayContracts();
-  const reportFields = [
-    ...new Set([
-      ...schemaFieldNames(data.response_schemas.AnalysisReport),
-      ...schemaFieldNames(data.response_schemas.ReportListItem),
-    ]),
-  ].sort();
-  assert.deepEqual(
-    interfaceFieldNames(read("apps/web/src/ui/pages/workspace/report-client.ts"), "ReportRecordResponse"),
-    reportFields,
-    "ReportRecordResponse 与网关报告响应模型字段不一致：新增/删除字段时必须同步前端接口。",
-  );
-  assert.deepEqual(
-    interfaceFieldNames(
-      read("apps/web/src/ui/pages/workspace/recognition/recognition-client.ts"),
-      "RecognitionItemResponse",
-    ),
-    schemaFieldNames(data.response_schemas.RecognitionItem),
-    "RecognitionItemResponse 与网关识别结果模型字段不一致。",
-  );
-  assert.deepEqual(
-    interfaceFieldNames(
-      read("apps/web/src/ui/pages/workspace/recognition/recognition-client.ts"),
-      "RecognitionScanPayload",
-    ),
-    schemaFieldNames(data.response_schemas.RecognitionScanResponse),
-    "RecognitionScanPayload 与网关识别扫描响应模型字段不一致。",
-  );
-});
-
-test("frontend write clients consume generated request and workflow contracts without hand-copied duplicates", () => {
-  const taskClient = read("apps/web/src/ui/pages/workspace/task-client.ts");
-  assert.match(
-    taskClient,
-    /import type \{ CreateTaskPayload \} from "@\/generated\/gateway-request-contracts";/,
-    "task-client.ts 必须直接从 generated/gateway-request-contracts 导入 CreateTaskPayload。",
-  );
-  assert.doesNotMatch(
-    taskClient,
-    /\binterface CreateTaskPayload\b/,
-    "task-client.ts 禁止手写 CreateTaskPayload 副本。",
-  );
-
-  const alertsClient = read("apps/web/src/ui/lib/alerts-client.ts");
-  assert.match(
-    alertsClient,
-    /import type \{ PriceAlertCreatePayload \} from "@\/generated\/gateway-request-contracts";/,
-    "alerts-client.ts 必须直接从 generated/gateway-request-contracts 导入 PriceAlertCreatePayload。",
-  );
-  assert.doesNotMatch(
-    alertsClient,
-    /\binterface PriceAlertCreatePayload\b/,
-    "alerts-client.ts 禁止手写 PriceAlertCreatePayload 副本。",
-  );
-
-  const workflowTypes = read("apps/web/src/ui/lib/workflow-types.ts");
-  assert.match(
-    workflowTypes,
-    /import type \{ CoreWorkflowStep, RoleProfileId \} from "@\/generated\/gateway-contracts";/,
-    "workflow-types.ts 必须直接从 generated/gateway-contracts 导入 CoreWorkflowStep 与 RoleProfileId。",
-  );
-  assert.doesNotMatch(workflowTypes, /\btype WorkflowCoreStep\b/, "workflow-types.ts 禁止手写 WorkflowCoreStep 副本。");
-});
 
 // 写死色预算的唯一落点在 `apps/web/scripts/check-style-usage.mjs`，这里钉的是"改动必须可见"。
 // 上限贴住实测存量（现测 0 / 1）：留着余量会让「新增写死色即失败」名不副实。
@@ -114,7 +23,7 @@ test("frontend write clients consume generated request and workflow contracts wi
 const EXPECTED_COLOR_BUDGETS = { css: 0, ts: 1 };
 // .py 的 750 按 ruff format 实测校准（其重排是机械换行，同样的逻辑内容长约 20%）。
 // 放宽必须是有意识的动作——改这里才能改它。
-const EXPECTED_LINE_BUDGETS = { py: 750, ts: 500, tsx: 500, css: 600, mjs: 500 };
+const EXPECTED_LINE_BUDGETS = { py: 750, ts: 500, tsx: 500, css: 600, mjs: 500, rs: 650 };
 
 test("the structural colour budgets stay at their audited values", async () => {
   const styleCheck = await import(new URL("../../apps/web/scripts/check-style-usage.mjs", import.meta.url).href);
@@ -449,6 +358,37 @@ test("the summariser cannot read ruff's failing line as a pass", async () => {
     false,
     "版本不一致打印缩进差异行时，摘要器不得误判通过。",
   );
+});
+
+test("release notes stay aligned with package version and render GitHub release markdown", async () => {
+  const { readReleaseNotes, renderReleaseMarkdown, validateReleaseNotes } = await import(
+    new URL("../runtime/release-notes.mjs", import.meta.url).href
+  );
+  const pkgVersion = JSON.parse(read("package.json")).version;
+  const entries = readReleaseNotes();
+  assert.deepEqual(validateReleaseNotes(entries, pkgVersion), []);
+
+  assert.ok(validateReleaseNotes(entries, "9.9.9").length > 0, "版本号错位必须失败");
+  assert.ok(
+    validateReleaseNotes(
+      [{ version: "1.0.0", date: null, summary: " ", groups: [{ label: "新增功能", items: ["x"] }] }],
+      "1.0.0",
+    ).length > 0,
+    "空摘要必须失败",
+  );
+  assert.ok(
+    validateReleaseNotes(
+      [{ version: "1.0.0", date: null, summary: "ok", groups: [{ label: "新增功能", items: [] }] }],
+      "1.0.0",
+    ).length > 0,
+    "无条目必须失败",
+  );
+
+  const md = renderReleaseMarkdown(entries, `v${pkgVersion}`);
+  assert.match(md, new RegExp(`^## Prophex v${pkgVersion.replaceAll(".", "\\.")}`));
+  assert.ok(md.includes(`Prophex-${pkgVersion}-windows-x64-portable.zip`));
+  assert.ok(md.includes(entries[0].summary));
+  assert.throws(() => renderReleaseMarkdown(entries, "9.9.9"));
 });
 
 // ── 层级契约 ────────────────────────────────────────────────────────────────

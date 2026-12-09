@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Notify;
@@ -9,7 +9,7 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::gateway::GatewayConnection;
+use crate::gateway::{GatewayConnection, GatewayManager};
 use crate::notify::show_alert_toast;
 use crate::sound::play_alert_chime;
 use crate::tray::{refresh_tray, TraySnapshot, UnreadAlertBrief};
@@ -67,12 +67,12 @@ struct StreamEnvelope {
 
 pub fn spawn_alert_watcher(
     app: AppHandle,
-    conn: GatewayConnection,
+    gateway: Arc<GatewayManager>,
     tray_state: Arc<Mutex<TraySnapshot>>,
     refresh_notify: Arc<Notify>,
 ) {
     let sync_app = app.clone();
-    let sync_conn = conn.clone();
+    let sync_gateway = Arc::clone(&gateway);
     let sync_tray = Arc::clone(&tray_state);
     let sync_notify = Arc::clone(&refresh_notify);
 
@@ -88,32 +88,34 @@ pub fn spawn_alert_watcher(
         };
         let mut offline_reported = false;
         loop {
-            let offline_unread =
-                sync_snapshot(&sync_app, &client, &sync_conn, &sync_tray).await;
-            if !offline_reported && offline_unread > 0 {
-                offline_reported = true;
-                let (en, muted) = sync_tray
-                    .lock()
-                    .map(|g| (g.is_english(), g.sound_muted))
-                    .unwrap_or((false, false));
-                let title = if en {
-                    "Prophex · Offline alerts crossed"
-                } else {
-                    "Prophex · 离线期间提醒已越界"
-                };
-                let body = if en {
-                    format!(
-                        "{offline_unread} armed price alert(s) crossed while Prophex was closed."
-                    )
-                } else {
-                    format!(
-                        "离线期间已有 {offline_unread} 条已设防触价提醒越界，点击查看详情。"
-                    )
-                };
-                if !muted {
-                    play_alert_chime();
+            if let Some(sync_conn) = sync_gateway.connection() {
+                let offline_unread =
+                    sync_snapshot(&sync_app, &client, &sync_conn, &sync_tray).await;
+                if !offline_reported && offline_unread > 0 {
+                    offline_reported = true;
+                    let (en, muted) = sync_tray
+                        .lock()
+                        .map(|g| (g.is_english(), g.sound_muted))
+                        .unwrap_or((false, false));
+                    let title = if en {
+                        "Prophex · Offline alerts crossed"
+                    } else {
+                        "Prophex · 离线期间提醒已越界"
+                    };
+                    let body = if en {
+                        format!(
+                            "{offline_unread} armed price alert(s) crossed while Prophex was closed."
+                        )
+                    } else {
+                        format!(
+                            "离线期间已有 {offline_unread} 条已设防触价提醒越界，点击查看详情。"
+                        )
+                    };
+                    if !muted {
+                        play_alert_chime();
+                    }
+                    show_alert_toast(&sync_app, title, &body, None, None, true);
                 }
-                show_alert_toast(&sync_app, title, &body, None, None, true);
             }
 
             tokio::select! {
@@ -125,11 +127,15 @@ pub fn spawn_alert_watcher(
 
     // 2) 本机行情流 WebSocket 旁路监听任务（隐藏到托盘后依然 100% 实时接收 alert_triggered）
     tauri::async_runtime::spawn(async move {
-        let ws_url = format!("ws://127.0.0.1:{}/api/v1/market/stream", conn.port);
-        let origin = format!("http://127.0.0.1:{}", conn.port);
-        let proto = format!("prophex-v1, {}", conn.token);
-
         loop {
+            let Some(conn) = gateway.connection() else {
+                update_stream_connected(&app, &tray_state, false);
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            };
+            let ws_url = format!("ws://127.0.0.1:{}/api/v1/market/stream", conn.port);
+            let origin = format!("http://127.0.0.1:{}", conn.port);
+            let proto = format!("prophex-v1, {}", conn.token);
             let Ok(mut req) = ws_url.as_str().into_client_request() else {
                 tokio::time::sleep(Duration::from_secs(3)).await;
                 continue;
@@ -142,30 +148,41 @@ pub fn spawn_alert_watcher(
 
             match connect_async(req).await {
                 Ok((ws_stream, _)) => {
-                    let (_write, mut read) = ws_stream.split();
-                    while let Some(frame) = read.next().await {
-                        let text = match frame {
-                            Ok(Message::Text(payload)) => payload,
-                            Ok(_) => continue,
-                            Err(_) => break,
-                        };
-                        let Ok(envelope) = serde_json::from_str::<StreamEnvelope>(text.as_str()) else {
-                            continue;
-                        };
-                        match envelope.event_type.as_deref() {
-                            Some("connection") => {
-                                let connected = envelope.status.as_deref() == Some("connected");
-                                update_stream_connected(&app, &tray_state, connected);
-                            }
-                            Some("alert_triggered") => {
-                                if let Some(alert) = envelope.alert {
-                                    handle_live_alert_triggered(&app, &tray_state, alert);
-                                    refresh_notify.notify_one();
+                    let (mut write, mut read) = ws_stream.split();
+                    loop {
+                        match tokio::time::timeout(Duration::from_secs(60), read.next()).await {
+                            Ok(Some(Ok(Message::Text(payload)))) => {
+                                let Ok(envelope) =
+                                    serde_json::from_str::<StreamEnvelope>(payload.as_str())
+                                else {
+                                    continue;
+                                };
+                                match envelope.event_type.as_deref() {
+                                    Some("connection") => {
+                                        let connected =
+                                            envelope.status.as_deref() == Some("connected");
+                                        update_stream_connected(&app, &tray_state, connected);
+                                    }
+                                    Some("alert_triggered") => {
+                                        if let Some(alert) = envelope.alert {
+                                            handle_live_alert_triggered(&app, &tray_state, alert);
+                                            refresh_notify.notify_one();
+                                        }
+                                    }
+                                    _ => {}
                                 }
                             }
-                            _ => {}
+                            Ok(Some(Ok(Message::Ping(data)))) => {
+                                if write.send(Message::Pong(data)).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Ok(Some(Ok(Message::Close(_)))) | Ok(None) => break,
+                            Ok(Some(Ok(_))) => continue,
+                            Ok(Some(Err(_))) | Err(_) => break,
                         }
                     }
+                    update_stream_connected(&app, &tray_state, false);
                 }
                 Err(_) => {
                     update_stream_connected(&app, &tray_state, false);
@@ -174,6 +191,31 @@ pub fn spawn_alert_watcher(
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
     });
+}
+
+fn apply_alerts_to_snapshot(guard: &mut TraySnapshot, items: &[AlertRecord]) -> usize {
+    let armed = items.iter().filter(|a| a.status == "armed").count();
+    let mut unread_items: Vec<&AlertRecord> = items
+        .iter()
+        .filter(|a| (a.status == "triggered" || a.status == "triggered_offline") && !a.acknowledged)
+        .collect();
+    unread_items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    let offline_unread = unread_items
+        .iter()
+        .filter(|a| a.status == "triggered_offline")
+        .count();
+    guard.armed_count = armed;
+    guard.unread_count = unread_items.len();
+    guard.latest_unread = unread_items.first().map(|item| UnreadAlertBrief {
+        alert_id: item.alert_id.clone(),
+        symbol: item.symbol.clone(),
+        label: item.label.clone(),
+        price: item
+            .triggered_price
+            .clone()
+            .unwrap_or_else(|| item.price_low.clone()),
+    });
+    offline_unread
 }
 
 async fn sync_snapshot(
@@ -200,29 +242,7 @@ async fn sync_snapshot(
             guard.sound_muted = muted;
         }
         if let Some(items) = alerts {
-            let armed = items.iter().filter(|a| a.status == "armed").count();
-            let mut unread_items: Vec<&AlertRecord> = items
-                .iter()
-                .filter(|a| {
-                    (a.status == "triggered" || a.status == "triggered_offline") && !a.acknowledged
-                })
-                .collect();
-            unread_items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-            offline_unread = unread_items
-                .iter()
-                .filter(|a| a.status == "triggered_offline")
-                .count();
-            guard.armed_count = armed;
-            guard.unread_count = unread_items.len();
-            guard.latest_unread = unread_items.first().map(|item| UnreadAlertBrief {
-                alert_id: item.alert_id.clone(),
-                symbol: item.symbol.clone(),
-                label: item.label.clone(),
-                price: item
-                    .triggered_price
-                    .clone()
-                    .unwrap_or_else(|| item.price_low.clone()),
-            });
+            offline_unread = apply_alerts_to_snapshot(&mut guard, &items);
         }
         if *guard != prev {
             Some(guard.clone())
@@ -255,6 +275,31 @@ fn update_stream_connected(
     refresh_tray(app, &next);
 }
 
+fn format_alert_toast(alert: &AlertRecord, en: bool) -> (String, String) {
+    let price = alert
+        .triggered_price
+        .as_deref()
+        .unwrap_or(alert.price_low.as_str());
+    let is_offline = alert.status == "triggered_offline";
+    let title = if en {
+        if is_offline {
+            format!("Prophex · {} Crossed offline", alert.symbol)
+        } else {
+            format!("Prophex · {} Price alert", alert.symbol)
+        }
+    } else if is_offline {
+        format!("Prophex · {} 离线已越界", alert.symbol)
+    } else {
+        format!("Prophex · {} 触价提醒", alert.symbol)
+    };
+    let body = if en {
+        format!("{} ({})", alert.label, price)
+    } else {
+        format!("{}（{}）", alert.label, price)
+    };
+    (title, body)
+}
+
 fn handle_live_alert_triggered(
     app: &AppHandle,
     tray_state: &Arc<Mutex<TraySnapshot>>,
@@ -285,19 +330,7 @@ fn handle_live_alert_triggered(
         play_alert_chime();
     }
 
-    let is_offline = alert.status == "triggered_offline";
-    let title = if en {
-        if is_offline {
-            format!("Prophex · {} Crossed offline", alert.symbol)
-        } else {
-            format!("Prophex · {} Price alert", alert.symbol)
-        }
-    } else if is_offline {
-        format!("Prophex · {} 离线已越界", alert.symbol)
-    } else {
-        format!("Prophex · {} 触价提醒", alert.symbol)
-    };
-    let body = format!("{}（{}）", alert.label, price);
+    let (title, body) = format_alert_toast(&alert, en);
 
     show_alert_toast(
         app,
@@ -315,15 +348,14 @@ pub fn toggle_sound_muted(
     tray_state: Arc<Mutex<TraySnapshot>>,
     refresh_notify: Arc<Notify>,
 ) {
-    let next_muted = {
+    let (next_muted, snap) = {
         let Ok(mut guard) = tray_state.lock() else {
             return;
         };
         guard.sound_muted = !guard.sound_muted;
-        let snap = guard.clone();
-        refresh_tray(&app, &snap);
-        guard.sound_muted
+        (guard.sound_muted, guard.clone())
     };
+    refresh_tray(&app, &snap);
 
     tauri::async_runtime::spawn(async move {
         if let Ok(client) = reqwest::Client::builder()
@@ -418,4 +450,58 @@ async fn fetch_language(client: &reqwest::Client, conn: &GatewayConnection) -> O
     }
     let body = resp.json::<SettingsEnvelope>().await.ok()?;
     body.data.system.and_then(|s| s.language)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_alert(id: &str, status: &str, acknowledged: bool, updated_at: &str) -> AlertRecord {
+        AlertRecord {
+            alert_id: id.to_string(),
+            symbol: "BTCUSDT".to_string(),
+            label: "Resistance".to_string(),
+            price_low: "90000".to_string(),
+            status: status.to_string(),
+            acknowledged,
+            triggered_price: Some("90123.5".to_string()),
+            updated_at: updated_at.to_string(),
+        }
+    }
+
+    #[test]
+    fn format_alert_toast_uses_ascii_parens_in_english_and_cjk_in_chinese() {
+        let live = sample_alert("a1", "triggered", false, "2026-06-01T10:00:00Z");
+        let (en_title, en_body) = format_alert_toast(&live, true);
+        assert_eq!(en_title, "Prophex · BTCUSDT Price alert");
+        assert_eq!(en_body, "Resistance (90123.5)");
+
+        let (zh_title, zh_body) = format_alert_toast(&live, false);
+        assert_eq!(zh_title, "Prophex · BTCUSDT 触价提醒");
+        assert_eq!(zh_body, "Resistance（90123.5）");
+
+        let mut offline = sample_alert("a2", "triggered_offline", false, "2026-06-01T10:05:00Z");
+        offline.triggered_price = None;
+        let (off_title, off_body) = format_alert_toast(&offline, true);
+        assert_eq!(off_title, "Prophex · BTCUSDT Crossed offline");
+        assert_eq!(off_body, "Resistance (90000)");
+    }
+
+    #[test]
+    fn apply_alerts_to_snapshot_tracks_armed_unread_offline_and_latest() {
+        let mut snap = TraySnapshot::default();
+        let items = vec![
+            sample_alert("armed1", "armed", false, "2026-06-01T08:00:00Z"),
+            sample_alert("old_trig", "triggered", false, "2026-06-01T09:00:00Z"),
+            sample_alert("ack_trig", "triggered", true, "2026-06-01T11:00:00Z"),
+            sample_alert("new_off", "triggered_offline", false, "2026-06-01T10:00:00Z"),
+        ];
+        let offline_unread = apply_alerts_to_snapshot(&mut snap, &items);
+        assert_eq!(snap.armed_count, 1);
+        assert_eq!(snap.unread_count, 2);
+        assert_eq!(offline_unread, 1);
+        let latest = snap.latest_unread.expect("latest unread should be populated");
+        assert_eq!(latest.alert_id, "new_off");
+        assert_eq!(latest.price, "90123.5");
+    }
 }

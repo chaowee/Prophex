@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { SettingsSectionId } from "@/app/app-mode";
+import type { SettingsSectionId } from "@/ui/lib/settings-sections";
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import {
   loadDiagnosticsSummary,

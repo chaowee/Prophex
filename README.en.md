@@ -20,7 +20,7 @@
 Charting, drawing, deterministic structure recognition, AI analysis, and traceable reports live on one machine;<br>
 it never connects to a trading account or places orders.</p>
 
-<p><strong>Quick start</strong>: download <code>Prophex-v*-win-x64-portable.zip</code> from <a href="https://github.com/chaowee/Prophex/releases">GitHub Releases</a> → extract to any writable folder → double-click <code>Prophex.exe</code>. Windows 10/11 x64 · zero-install portable edition</p>
+<p><strong>Quick start</strong>: download <code>Prophex-*-windows-x64-portable.zip</code> from <a href="https://github.com/chaowee/Prophex/releases">GitHub Releases</a> → extract to any writable folder → double-click <code>Prophex.exe</code>. Windows 10/11 x64 · zero-install portable edition</p>
 
 [Why Prophex](#why-prophex) · [Capabilities](#capabilities-and-workflow) · [Canvas Input](#the-canvas-is-the-analysis-input) · [Install](#install-and-setup) · [Architecture](#architecture) · [Operations](#operations-and-troubleshooting) · [Privacy](#privacy-and-boundaries)
 
@@ -122,7 +122,7 @@ Every mark on the chart is part of the evidence, not decoration.
 
 ### Download and launch (portable edition)
 
-1. Download `Prophex-v<version>-win-x64-portable.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/chaowee/Prophex/releases) (optional integrity check: `Get-FileHash Prophex-v*-win-x64-portable.zip -Algorithm SHA256`).
+1. Download `Prophex-<version>-windows-x64-portable.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/chaowee/Prophex/releases) (optional integrity check: `Get-FileHash Prophex-*-windows-x64-portable.zip -Algorithm SHA256`).
 2. Extract the archive into **any writable folder** (for example `D:\Tools\Prophex\`; do not place it under protected locations such as `C:\Program Files\` or run it directly from inside a zip preview).
 3. Double-click `Prophex.exe` to open the frameless desktop window.
 
@@ -140,7 +140,7 @@ Notes:
 
 - **Windows SmartScreen prompt**: the portable binary is unsigned. If Windows shows "Windows protected your PC" on first launch, verify the archive against `SHA256SUMS.txt`, then click **More info → Run anyway**.
 - **Closing hides to system tray by default**: clicking `×` hides the window instead of exiting so the local market stream stays connected and armed price alerts keep watching. To exit completely, right-click the tray icon and choose **Quit Prophex**.
-- **Portability boundary**: all databases, keys, logs, and WebView2 user data live inside the sibling `data/` folder. The only system-level write is a single per-user registry key (`HKCU\Software\Classes\AppUserModelId\Prophex.Desktop`) required for native Windows toast notifications; no administrator privileges are required.
+- **Portability boundary**: all databases, keys, logs, and WebView2 user data live inside the sibling `data/` folder. The only system-level write is a single per-user registry key (`HKCU\Software\Classes\AppUserModelId\Prophex.Desktop`) required for native Windows toast notifications; no administrator privileges are required, and deleting that key on removal is safe.
 
 ### First configuration
 
@@ -230,7 +230,7 @@ pnpm desktop:smoke          # isolated verification of the portable Python runti
 pnpm check                  # full quality gate (15 stages)
 ```
 
-Portable releases are built on GitHub Actions (`windows-latest`) by `.github/workflows/release-portable.yml`, which compiles the Tauri desktop shell and packages `Prophex-v*-win-x64-portable.zip` + `SHA256SUMS.txt` into a Draft Release on `v*` tags (and also supports manual `workflow_dispatch` preview builds).
+Portable releases are built on GitHub Actions (`windows-latest`) by `.github/workflows/release-portable.yml`, which compiles the Tauri desktop shell and outputs `release/Prophex-*-windows-x64-portable.zip` + `release/SHA256SUMS.txt` (uploaded to a Draft Release on `v*` tags, or as an artifact on manual `workflow_dispatch` preview builds).
 
 Repository layout:
 

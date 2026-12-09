@@ -30,7 +30,9 @@ export function AlertNotificationBridge({ gatewayConnected }: { gatewayConnected
     let cancelled = false;
     void loadPriceAlerts()
       .then((items) => {
-        if (cancelled || offlineReportedRef.current) return;
+        if (cancelled) return;
+        notifications.dismissByKey("alerts-bootstrap-failed");
+        if (offlineReportedRef.current) return;
         const offlineItems = items.filter((item) => item.status === "triggered_offline" && !item.acknowledged);
         if (offlineItems.length > 0) {
           offlineReportedRef.current = true;
@@ -42,7 +44,10 @@ export function AlertNotificationBridge({ gatewayConnected }: { gatewayConnected
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          log.debug("Initial price alerts bootstrap skipped", { error: String(error) });
+          log.warn("Initial price alerts bootstrap failed", { error: String(error) });
+          notifications.error(t("本机触价提醒列表初始化未读到，已设防提醒与离线越界状态暂未同步。"), {
+            key: "alerts-bootstrap-failed",
+          });
         }
       });
     return () => {

@@ -4,7 +4,7 @@ import re
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from typing import cast
 
-from prophex_gateway.localization import format_position_summary
+from prophex_gateway.localization import format_position_summary, normalize_output_language
 from prophex_gateway.models.reports import TRADE_SIDES, PositionResult, TradeBias
 from prophex_gateway.services.deterministic.constants import MIN_PLAN_RR
 from prophex_gateway.services.infra.price_decimal import plain_decimal_str
@@ -195,10 +195,22 @@ class PositionService:
             TradeBias,
             direction if direction in TRADE_SIDES else "neutral",
         )
+        direction_zh = {"long": "做多", "short": "做空", "neutral": "观望"}.get(
+            direction_bias, direction_bias
+        )
+        reason_zh_map = {
+            "no directional bias": "无方向偏向",
+            "invalid stop distance": "止损距离无效",
+            "stop/target on the wrong side of entry": "止损或目标位于入场价错误一侧",
+            "position size rounds down to zero": "折算数量不足最小精度",
+        }
+        reason_zh = reason_zh_map.get(reason, reason)
+        if reason.startswith("RR below "):
+            reason_zh = f"盈亏比低于 {reason.removeprefix('RR below ')}"
         summary = (
             f"{symbol} {direction_bias} watch-only: {reason}."
-            if output_language == "en-US"
-            else f"{symbol} {direction_bias} 仅观察：{reason}。"
+            if normalize_output_language(output_language) == "en-US"
+            else f"{symbol} {direction_zh}仅观察：{reason_zh}。"
         )
         return PositionResult(
             bias=direction_bias,

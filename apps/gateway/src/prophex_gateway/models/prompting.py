@@ -9,8 +9,10 @@ from prophex_gateway.localization import OutputLanguage
 from prophex_gateway.models._validators import output_language_validator
 from prophex_gateway.models.report_outcome import ReportOutcomeStatus
 from prophex_gateway.models.reports import (
+    ExecutionPlan,
     ExecutionPlans,
     PartialReason,
+    PlanMap,
     PlanRulingState,
     PositionResult,
     ReportContentScope,
@@ -25,6 +27,7 @@ from prophex_gateway.models.reports import (
 from prophex_gateway.models.tasks import PositionInputs, TaskCreateRequest
 from prophex_gateway.models.technical import (
     DerivativeMarketContext,
+    FormingBarContext,
     MarketAnalysisSnapshot,
     SentimentDirection,
     SentimentStates,
@@ -111,6 +114,9 @@ class PersonaPop(BaseModel):
     generated_at: datetime
     winner: TradeBias | None = None
     reasoning: str | None = None
+    #: Judge 必须显式点名的多头/空头唯一致命硬伤；其他角色恒 None。
+    bull_fatal_flaw: str | None = None
+    bear_fatal_flaw: str | None = None
     #: Judge 从 `execution_plans.candidates` 里选的 `plan_id`；其他角色恒 None。
     selected_plan: str | None = None
     data_sources_used: list[str] = Field(default_factory=list)
@@ -138,6 +144,8 @@ class PriorPersonaSummary(BaseModel):
     winner: TradeBias | None = None
     selected_plan: str | None = None
     reasoning: str | None = None
+    bull_fatal_flaw: str | None = None
+    bear_fatal_flaw: str | None = None
     generated_at: datetime
     round: int = 1
     is_rebuttal: bool = False
@@ -277,6 +285,7 @@ class HistoricalReferenceCard(BaseModel):
 
     report_id: str
     symbol: str
+    output_language: OutputLanguage = "zh-CN"
     generated_at: datetime
     status: ReportStatus
     content_scope: ReportContentScope | None = None
@@ -391,6 +400,8 @@ class MarketFactsBlock(BaseModel):
     backgrounds: list[MarketBackgroundBlock] = Field(default_factory=list)
     #: 主周期确定性图表识别出的高置信度形态、趋势通道与价格带共振摘要（纯系统客观扫描，非手绘画布资产）。
     recognized_structures: list[dict[str, Any]] = Field(default_factory=list)
+    #: 当前未收盘形成中 K 线的只读盘中旁轨与异动预警（严禁替代已收盘结构/指标）。
+    forming_bar_context: FormingBarContext | None = None
 
 
 class TechnicalFactsPromptBlock(BaseModel):
@@ -468,14 +479,26 @@ class DeterministicAnalysisBundle(BaseModel):
     segment_context: SegmentContext | None = None
 
 
-class SharedPromptInputs(BaseModel):
-    """一次分析只装配一次的五条共享输入。
+class PostJudgeRulingBlock(BaseModel):
+    """Judge 终审落槌后的增量定型块（仅置于 FinalReporter / Evaluator 动态尾缀，避免篡改共享缓存前缀）。"""
 
-    五条内容对所有角色是同一份事实：技术附录、市场事实、参考周期摘要、确定性分析、
-    情绪附录。每个角色仍按 `persona_layers` 的受众表决定自己拿到哪几条；这里只把
-    "重复构造"变成"构造一次、按角色投影"。`deterministic_analysis` 会在方案选择时
-    被原地修改，编排层负责清掉缓存，让 FinalReporter/Evaluator 拿到选择后的版本。
-    """
+    model_config = ConfigDict(extra="forbid")
+
+    ruling_state: PlanRulingState
+    selected_direction: TradeBias
+    selected_plan: str | None = None
+    long_plan: ExecutionPlan | None = None
+    short_plan: ExecutionPlan | None = None
+    plan_map: PlanMap | None = None
+    resting_plan_id: str | None = None
+    resting_plan: ExecutionPlan | None = None
+    resting_plan_map: PlanMap | None = None
+    structured_levels: StructuredLevels
+    ruling_contradictions: list[str] = Field(default_factory=list)
+
+
+class SharedPromptInputs(BaseModel):
+    """一次分析只装配一次的五条共享输入（全程不可变，供所有角色共享 DeepSeek KV 缓存前缀）。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -513,6 +536,7 @@ class PromptBuildRequest(BaseModel):
     backgrounds: list[MarketBackgroundBlock] = Field(default_factory=list)
     recognized_structures: list[dict[str, Any]] = Field(default_factory=list)
     shared_inputs: SharedPromptInputs | None = Field(default=None, exclude=True, repr=False)
+    post_judge_ruling: PostJudgeRulingBlock | None = None
     trading_style_template: str | None = None
     user_instruction: str | None = None
     # 本次分析使用的单笔风险（有效值：本次覆盖或设置默认），FinalReporter 仓位参数层读取它。
@@ -539,6 +563,7 @@ class PromptBuildResult(BaseModel):
     final_report_digest: ReportDigest | None = None
     final_report_structured_levels: StructuredLevels | None = None
     final_position_result: PositionResult | None = None
+    post_judge_ruling: PostJudgeRulingBlock | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     market_regime_summary: dict[str, Any] | None = None
     cross_persona_alerts: list[str] | None = None
@@ -600,9 +625,10 @@ class AnalysisExecutionContext(BaseModel):
     recognized_structures: list[dict[str, Any]] = Field(default_factory=list)
     # 本次分析使用的单笔风险（有效值：本次覆盖或设置默认）；仓位阶段与 FinalReporter 读同一份。
     risk_per_trade: str | None = None
-    # 一次分析共享的五条输入：首个 persona 提示词时懒加载，之后所有 persona 复用。
-    # 方案选择会原地改 `deterministic_analysis`，编排层在那之后必须把它清空。
+    # 一次分析共享的五条输入：首个 persona 提示词时懒加载，全程不可变以稳定命中 DeepSeek KV 缓存前缀。
     prompt_input_bundle: SharedPromptInputs | None = Field(default=None, exclude=True, repr=False)
+    # Judge 裁决后的定型增量块：独立下发至 FinalReporter/Evaluator 尾缀，不回改共享前缀。
+    post_judge_ruling: PostJudgeRulingBlock | None = None
 
     _normalize_output_language = output_language_validator()
 

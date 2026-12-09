@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
@@ -36,7 +35,6 @@ def test_queued_task_is_auto_cancelled_after_queue_timeout() -> None:
     service = TaskService(
         EventBus(), monitor_interval_seconds=60, queue_timeout_seconds=0.05, now=clock
     )
-    service.set_orchestrator(Mock())
     try:
         # 第一个任务直接 running，占住单运行槽位
         service.create_task(
@@ -119,7 +117,6 @@ def test_completion_interval_seconds_property_reports_configured_value() -> None
 
 def test_queued_task_promotes_in_fifo_order_when_slot_frees() -> None:
     service = TaskService(EventBus(), monitor_interval_seconds=60)
-    service.set_orchestrator(Mock())
     try:
         first = service.create_task(
             TaskCreateRequest(symbol="BTCUSDT", workflow=WorkflowConfig(core_steps=[]))

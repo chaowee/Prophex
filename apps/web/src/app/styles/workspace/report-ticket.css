@@ -1,7 +1,8 @@
 /* 买方研报报头、1px 贯通委托账本与统一折叠指示器：全量引用设计令牌，零左缘粗线、零彩色底盒。 */
 
 .report-page .page-head__intro {
-  max-width: 72ch;
+  flex: 1 1 360px;
+  max-width: none;
 }
 
 .report-page__title {
@@ -48,7 +49,7 @@
   @apply type-data-xs;
   margin: 0;
   color: var(--text);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .report-plan-block__candidate-head {
@@ -134,7 +135,7 @@
 /* 1px 贯通双格委托账本：外围单框、内部分界发丝线，仅对止损/失效数值精确点色。 */
 .report-ticket-ledger {
   display: grid;
-  grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr);
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
   gap: 1px;
   min-width: 0;
   border: 1px solid var(--surface-border);
@@ -167,7 +168,7 @@
   @apply type-data-md;
   font-weight: var(--weight-semibold);
   color: var(--text);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .report-ticket-ledger__cell--stop .report-ticket-ledger__value {
@@ -254,6 +255,20 @@ details[open] > .report-fold-summary .report-fold-chevron {
 }
 
 @media (max-width: 1080px) {
+  .report-page__details-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .report-page__details-rail {
+    border-left: 0;
+  }
+
+  .report-page__details-main + .report-page__details-rail {
+    border-top: 1px solid var(--surface-border);
+  }
+}
+
+@container report-page (max-width: 820px) {
   .report-page__details-body {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -361,5 +376,5 @@ details[open] > .report-fold-summary .report-fold-chevron {
   @apply type-body-2xs;
   color: var(--text-2);
   line-height: var(--leading-relaxed);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }

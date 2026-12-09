@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from contextlib import AbstractContextManager
 from typing import Protocol
@@ -99,17 +100,21 @@ class CoverageFacts:
             empty_by_timeframe.setdefault(str(empty_row["timeframe"]), []).append(
                 (int(empty_row["start_epoch"]), int(empty_row["end_epoch"]))
             )
-        return {
-            str(row["timeframe"]): _row_to_coverage(
-                str(row["timeframe"]),
+        result: dict[str, CoverageRecord] = {}
+        for row in rows:
+            timeframe = str(row["timeframe"])
+            interval_ms = TIMEFRAME_MS.get(timeframe)
+            if interval_ms is None:
+                logging.getLogger(__name__).warning(
+                    "Skipping coverage row with unknown timeframe %r for %s", timeframe, symbol
+                )
+                continue
+            result[timeframe] = _row_to_coverage(
+                timeframe,
                 row,
-                merge_spans(
-                    empty_by_timeframe.get(str(row["timeframe"]), []),
-                    TIMEFRAME_MS[str(row["timeframe"])],
-                ),
+                merge_spans(empty_by_timeframe.get(timeframe, []), interval_ms),
             )
-            for row in rows
-        }
+        return result
 
     def record_earliest_known(
         self, symbol: str, timeframe: str, epoch_ms: int, updated_at: str

@@ -1,12 +1,15 @@
 // check-version-consistency.mjs — 版本一致性校验
-// 比对七处版本声明字面量：根 package.json / apps/web package.json / pyproject.toml /
+// 比对八处版本声明字面量：根 package.json / apps/web package.json / pyproject.toml /
 //   apps/gateway/src/prophex_gateway/__init__.py 的 __version__ / config.py 的默认值 /
-//   apps/desktop/src-tauri/Cargo.toml / apps/desktop/src-tauri/tauri.conf.json。
+//   apps/desktop/src-tauri/Cargo.toml / apps/desktop/src-tauri/tauri.conf.json /
+//   apps/web/src/ui/pages/settings/about-content.ts 的 RELEASE_NOTES[0]（含内容非空校验）。
 // 由 `dependencies:consistency` 以 `--quiet` 调用：成功不输出，保持第 3 段“无输出即通过”；
-// 失败仍打印差异。升级版本时改漏一处会立刻让门禁变红。
+// 失败仍打印差异。升级版本时改漏一处或漏写版本迭代说明都会立刻让门禁变红。
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { readReleaseNotes, validateReleaseNotes } from "../runtime/release-notes.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -69,6 +72,15 @@ const sources = [
   },
 ];
 
+let releaseNotes = [];
+try {
+  releaseNotes = readReleaseNotes(repoRoot);
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`版本一致性检查读取失败：关于页 RELEASE_NOTES — ${message}`);
+  process.exit(2);
+}
+
 const values = [];
 for (const source of sources) {
   try {
@@ -82,9 +94,11 @@ for (const source of sources) {
 
 const first = values[0].value;
 const mismatches = values.filter((entry) => entry.value !== first);
-if (mismatches.length > 0) {
+const releaseNoteErrors = validateReleaseNotes(releaseNotes, first);
+if (mismatches.length > 0 || releaseNoteErrors.length > 0) {
   for (const entry of mismatches) console.error(`  ${entry.label}: ${entry.value}（基准 ${first}）`);
+  for (const issue of releaseNoteErrors) console.error(`  ${issue}`);
   process.exit(1);
 }
 const quiet = process.argv.includes("--quiet");
-if (!quiet) console.log(`版本一致性检查通过：${values.length} 处声明均为 ${first}`);
+if (!quiet) console.log(`版本一致性检查通过：${values.length + 1} 处声明均为 ${first}`);

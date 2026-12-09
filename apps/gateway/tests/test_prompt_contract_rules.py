@@ -38,7 +38,7 @@ def test_the_writing_rules_hold_in_both_languages() -> None:
     en = build_output_contract("FinalReporter", "en-US")
 
     assert "2–4 条因果完整的买方论断" in zh and "700–1300 字" in zh
-    assert "2-4 causal buy-side points" in en and "700-1300" in en
+    assert "2-4 causal buy-side points" in en and "450-850 words" in en
     assert "四舍五入" in zh and "rounding" in en.lower()
     assert DIGEST_UNCOVERED_SENTINEL in zh and DIGEST_UNCOVERED_SENTINEL in en
     assert f"`{DIGEST_UNCOVERED_SENTINEL}`" in zh and f"`{DIGEST_UNCOVERED_SENTINEL}`" in en

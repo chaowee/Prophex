@@ -20,6 +20,7 @@ from prophex_gateway.services.prompt_builder.output_contract import (
 )
 from prophex_gateway.services.prompt_builder.persona_layers import receives
 from prophex_gateway.services.prompt_builder.sections import (
+    format_post_judge_ruling_note,
     format_reference_context_note,
     format_sentiment_appendix_note,
     format_technical_appendix_note,
@@ -44,6 +45,8 @@ class PromptBuilderService:
                 request.snapshot,
                 request.backgrounds,
                 getattr(request, "recognized_structures", ()),
+                technical_facts=request.technical_facts,
+                output_language=output_language,
             )
         )
         sentiment_facts = (
@@ -103,6 +106,9 @@ class PromptBuilderService:
             if has_final_report
             else None,
             final_position_result=request.final_position_result if has_final_report else None,
+            post_judge_ruling=request.post_judge_ruling
+            if receives(request.persona, "post_judge_ruling")
+            else None,
             metadata=metadata,
             market_regime_summary=request.market_regime_summary,
             cross_persona_alerts=list(request.cross_persona_alerts)
@@ -173,14 +179,12 @@ class PromptBuilderService:
             else None
         )
         final_report = self._final_report_payload(result)
-        final_report_enabled = final_report is not None
         if history_reference is not None:
-            # `_history_reference_payload` 已经包好 `history_reference`；这里再 shape 一次
-            # 会让模型看到两层同名键。
+            # 历史参考卡全员字节相同，置于共享前缀区（11）以命中 KV 缓存。
             assert result.reference_card is not None
             layers.add_json_layer(
                 layers_map,
-                12,
+                11,
                 "reference_context",
                 history_reference,
                 normalized_language,
@@ -189,42 +193,7 @@ class PromptBuilderService:
                 ),
                 present=present,
             )
-        if final_report is not None:
-            layers.add_json_layer(
-                layers_map,
-                13,
-                "final_report",
-                shape_final_report_payload(final_report),
-                normalized_language,
-                present=present,
-            )
-        position_index = 14 if final_report_enabled else 13
-        reference_index = 15 if final_report_enabled else 14
-        technical_index = 16 if final_report_enabled else 15
-        sentiment_index = 17 if final_report_enabled else 16
-        output_index = 18 if final_report_enabled else 17
-        user_index = 19 if final_report_enabled else 18
 
-        position_params = None
-        if (
-            receives(result.persona, "position_parameters")
-            and result.position_inputs is not None
-            and request.risk_per_trade is not None
-        ):
-            # 本次风险（覆盖值或默认值）由编排层解析后传进来；仓位参数层只抄这一份，
-            # 于是"risk_budget from position_parameters"这条提示词契约只有一个来源。
-            position_params = {
-                **result.position_inputs.model_dump(mode="json"),
-                "risk_per_trade": request.risk_per_trade,
-            }
-        layers.add_json_layer(
-            layers_map,
-            position_index,
-            "position_parameters",
-            position_params,
-            normalized_language,
-            present=present,
-        )
         reference_timeframe_summaries = (
             result.reference_timeframe_summaries
             if receives(result.persona, "technical_reference_timeframes")
@@ -232,7 +201,7 @@ class PromptBuilderService:
         )
         layers.add_json_layer(
             layers_map,
-            reference_index,
+            23,
             "technical_reference_timeframes",
             reference_timeframe_summaries if reference_timeframe_summaries else None,
             normalized_language,
@@ -241,13 +210,10 @@ class PromptBuilderService:
         technical_appendix = self._technical_appendix_payload(result)
         layers.add_json_layer(
             layers_map,
-            technical_index,
+            24,
             "technical_appendix",
             technical_appendix,
             normalized_language,
-            # `divergence_readings` 不配注解就是一段裸 JSON，而它的读法（两种口径、
-            # 最近优先、空清单的含义、它不是方向票）没有第二处写得出。注解点名的键与附录真键
-            # 由 `test_prompt_size_and_completion` 之外的那条用例对账——注解写错一个路径不会红任何门禁。
             note=format_technical_appendix_note(normalized_language),
             present=present,
         )
@@ -258,28 +224,58 @@ class PromptBuilderService:
         )
         layers.add_json_layer(
             layers_map,
-            sentiment_index,
+            25,
             "sentiment_appendix",
             sentiment_appendix,
             normalized_language,
             note=format_sentiment_appendix_note(normalized_language),
             present=present,
         )
+        if result.post_judge_ruling is not None and receives(result.persona, "post_judge_ruling"):
+            layers.add_json_layer(
+                layers_map,
+                27,
+                "post_judge_ruling",
+                result.post_judge_ruling.model_dump(mode="json"),
+                normalized_language,
+                note=format_post_judge_ruling_note(normalized_language),
+                present=present,
+            )
 
-        # 记账必须在**建契约之前**：契约的默认来源清单按"这次真渲染出来的层"过滤
-        # （`citable_sources_in`），而这一层就在下一行写出来。记账晚一行，清单里就少一项，
-        # 模型如实声明它时被判 `invalid_data_source`。
+        position_params = None
+        if (
+            receives(result.persona, "position_parameters")
+            and result.position_inputs is not None
+            and request.risk_per_trade is not None
+        ):
+            position_params = {
+                **result.position_inputs.model_dump(mode="json"),
+                "risk_per_trade": request.risk_per_trade,
+            }
+        layers.add_json_layer(
+            layers_map,
+            28,
+            "position_parameters",
+            position_params,
+            normalized_language,
+            present=present,
+        )
+        if final_report is not None:
+            layers.add_json_layer(
+                layers_map,
+                29,
+                "final_report",
+                shape_final_report_payload(final_report),
+                normalized_language,
+                present=present,
+            )
+
+        # 记账必须在**建契约之前**：契约的默认来源清单按"这次真渲染出来的层"过滤。
         present.add("output_format")
         pop_template = self._build_output_contract(result.persona, normalized_language, present)
-        # `build_output_contract` 的返回类型是 `str`——它没有 None 分支，所以这里过去那句
-        # `if pop_template is not None` 是一条恒真的假护栏（AGENTS §2）。
-        layers_map[output_index] = (
-            section_heading("output_format", normalized_language) + "\n" + pop_template
-        )
+        layers_map[30] = section_heading("output_format", normalized_language) + "\n" + pop_template
 
-        layers_map[user_index] = (
-            request.user_instruction or _DEFAULT_USER_INSTRUCTION[normalized_language]
-        )
+        layers_map[31] = request.user_instruction or _DEFAULT_USER_INSTRUCTION[normalized_language]
 
     @staticmethod
     def _technical_appendix_payload(prompt: PromptBuildResult) -> dict[str, Any] | None:

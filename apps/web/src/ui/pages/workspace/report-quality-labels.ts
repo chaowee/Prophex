@@ -59,6 +59,7 @@ const PLAN_TARGET_SOURCE_LABELS: Record<PlanTargetSource, string> = {
   wide_structure: "宽结构",
   reference_timeframe: "参考周期",
   measured_move: "箱体量度",
+  recognized_structure: "识别结构",
   round_number: "整数关",
   range_structure: "区间结构",
   canvas_asset: "画布图层",

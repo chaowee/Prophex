@@ -97,9 +97,9 @@ class MarketStreamService:
         self._family_subscribed_utc: dict[str, datetime] = {}
         self._status: StreamStatus = "disconnected"
         self._had_disconnect = False
-        self._awaiting_recovery_frame = False
+        self._pending_recovery_symbols: set[str] = set()
         self._frame_listener: Callable[[StreamEvent], None] | None = None
-        self._reconnect_gap_listener: Callable[[], None] | None = None
+        self._reconnect_gap_listener: Callable[[str], None] | None = None
         self._kline_persister = KlinePersistenceQueue(
             lambda sym, tf, pt: self._market_service.apply_stream_kline(sym, tf, pt, True)
         )
@@ -120,8 +120,8 @@ class MarketStreamService:
         """注册实时行情帧旁路监听器（在行情缓存更新后调用）。"""
         self._frame_listener = listener
 
-    def set_reconnect_gap_listener(self, listener: Callable[[], None] | None) -> None:
-        """注册断流重连恢复后首帧观测时的离线越界补核监听器。"""
+    def set_reconnect_gap_listener(self, listener: Callable[[str], None] | None) -> None:
+        """注册断流重连恢复后各标的首帧观测时的按标的离线越界补核监听器。"""
         self._reconnect_gap_listener = listener
 
     def broadcast_event(self, event: StreamEvent) -> None:
@@ -154,7 +154,7 @@ class MarketStreamService:
             self._family_subscribed_at.clear()
             self._family_subscribed_utc.clear()
             self._had_disconnect = False
-            self._awaiting_recovery_frame = False
+            self._pending_recovery_symbols.clear()
 
     def request_reconnect(self) -> None:
         """让当前上游连接立刻退场；`_run` 用当前代理计划重新建连。"""
@@ -246,7 +246,15 @@ class MarketStreamService:
                 self._family_subscribed_utc = {
                     family: connected_utc for family in subscribed_families(self._applied_streams)
                 }
-                self._awaiting_recovery_frame = self._had_disconnect
+                with self._lock:
+                    if self._had_disconnect:
+                        self._pending_recovery_symbols = {
+                            sym
+                            for stream in self._applied_streams
+                            if (sym := self._stream_symbol(stream)) is not None
+                        }
+                    else:
+                        self._pending_recovery_symbols.clear()
                 self._reconnect_requested.clear()
                 self._set_status("connected")
                 retry_seconds = 1.0
@@ -448,13 +456,20 @@ class MarketStreamService:
             f" message={error.message}",
         )
 
-    def _flush_recovery_gaps_after_price_update(self) -> None:
-        if not self._awaiting_recovery_frame:
-            return
-        self._awaiting_recovery_frame = False
+    @staticmethod
+    def _stream_symbol(stream: str) -> str | None:
+        head, sep, _ = stream.partition("@")
+        return head.upper() if sep and head else None
+
+    def _flush_recovery_gaps_after_price_update(self, symbol: str) -> None:
+        normalized = symbol.upper()
+        with self._lock:
+            if normalized not in self._pending_recovery_symbols:
+                return
+            self._pending_recovery_symbols.discard(normalized)
         gap_listener = self._reconnect_gap_listener
         if gap_listener is not None:
-            gap_listener()
+            gap_listener(normalized)
 
     def _handle_ticker(self, data: Mapping[str, object]) -> None:
         parsed = parse_ticker_frame(data)
@@ -464,7 +479,7 @@ class MarketStreamService:
         if not self._hub.record_and_publish_ticker(symbol, event):
             return
         self._market_service.apply_stream_ticker(symbol, price=price, change_pct=raw_change)
-        self._flush_recovery_gaps_after_price_update()
+        self._flush_recovery_gaps_after_price_update(symbol)
         listener = self._frame_listener
         if listener is not None:
             listener(event)
@@ -480,7 +495,7 @@ class MarketStreamService:
             self._market_service.apply_stream_kline(symbol, timeframe, point, False)
         else:
             self._market_service.apply_stream_kline(symbol, timeframe, point, closed)
-        self._flush_recovery_gaps_after_price_update()
+        self._flush_recovery_gaps_after_price_update(symbol)
         listener = self._frame_listener
         if listener is not None:
             listener(event)

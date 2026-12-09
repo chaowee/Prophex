@@ -77,14 +77,20 @@ export function ReportDetails({
         }
       >
         {hasLeft ? (
-          <div className="report-page__details-main" lang={report.output_language}>
-            <PersonaViewsRail plans={report.execution_plans} views={report.persona_views} />
-            <SignalEventRail events={report.signal_events} />
+          <div className="report-page__details-main">
+            <PersonaViewsRail
+              contentLanguage={report.output_language}
+              plans={report.execution_plans}
+              views={report.persona_views}
+            />
+            <SignalEventRail contentLanguage={report.output_language} events={report.signal_events} />
           </div>
         ) : null}
         {hasRight ? (
           <div className="report-page__details-rail">
-            {report.provenance ? <InputProvenanceSection provenance={report.provenance} /> : null}
+            {report.provenance ? (
+              <InputProvenanceSection contentLanguage={report.output_language} provenance={report.provenance} />
+            ) : null}
             {hasQualityBlock ? (
               <section className="report-page__rail-section" aria-label={t("质量审计")} data-testid="report-quality">
                 <div className="report-page__section-head">
@@ -124,7 +130,9 @@ export function ReportDetails({
                               </span>
                               {location ? <span className="report-rail__quality-location">{location}</span> : null}
                             </div>
-                            <span className="report-rail__quality-detail">{issue.detail || issue.type}</span>
+                            <span className="report-rail__quality-detail" lang={report.output_language}>
+                              {issue.detail || issue.type}
+                            </span>
                           </li>
                         );
                       })}

@@ -21,16 +21,16 @@ jobs:
       PYTHONUTF8: "1"
       PYTHONIOENCODING: "utf-8"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Restore runtime bundle
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: vendor
           key: runtime-vendor-${{ hashFiles('scripts/runtime/runtime-bundle.json') }}
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 10.11.0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 20
           cache: pnpm
@@ -42,6 +42,8 @@ jobs:
         run: pnpm check
       - name: Run settings test suite
         run: pnpm --filter web test:settings
+      - name: Verify npm third-party license notices
+        run: node scripts/licenses/scan-npm-licenses.mjs --check
       - name: Smoke-test portable Python runtime bundle
         run: node scripts/runtime/pack_portable.mjs --smoke-runtime-only
 
@@ -51,17 +53,21 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Restore Cargo cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             apps/desktop/src-tauri/target/
-          key: cargo-check-win-x64-${{ hashFiles('apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/src-tauri/tauri.conf.json') }}
+          key: cargo-check-win-x64-${{ hashFiles('apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/tauri.conf.json') }}
           restore-keys: |
             cargo-check-win-x64-
+      - name: Lint Tauri desktop Rust crate with Clippy
+        run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Run Tauri desktop Rust unit tests
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
       - name: Check Tauri desktop Rust crate
         run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml

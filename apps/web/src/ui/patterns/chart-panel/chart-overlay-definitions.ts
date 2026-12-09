@@ -249,7 +249,7 @@ function measureFigures(coordinates: Point[], text: string, styles: FigureStyles
 function measureLabel(points: Array<{ value?: number; timestamp?: number }>, decimals: number, bars: KLineData[]) {
   const start = points[0]?.value;
   const end = points[1]?.value;
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return "测量";
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return translate("测量", currentUiLanguage());
   const delta = end! - start!;
   const parts = [
     `${delta >= 0 ? "+" : ""}${formatGroupedPrice(delta, decimals)} (${start ? ((delta / start!) * 100).toFixed(2) : "--"}%)`,

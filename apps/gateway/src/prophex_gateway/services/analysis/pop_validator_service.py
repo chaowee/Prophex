@@ -99,12 +99,14 @@ class PopValidatorService:
             if deterministic_analysis is not None
             else []
         )
+        winner = _normalizer.normalize_winner(payload.get("winner"), persona, degraded_reasons)
         selected_plan = _normalizer.normalize_selected_plan(
             payload.get("selected_plan"),
             persona,
             candidates,
             analysis.direction,
             degraded_reasons,
+            winner=winner,
         )
         pop = PersonaPop(
             persona=persona,
@@ -115,8 +117,14 @@ class PopValidatorService:
                 payload.get("sentiment_states"), persona, degraded_reasons
             ),
             generated_at=generated_at,
-            winner=_normalizer.normalize_winner(payload.get("winner"), persona, degraded_reasons),
+            winner=winner,
             reasoning=reasoning,
+            bull_fatal_flaw=_optional_string(payload, "bull_fatal_flaw")
+            if persona == "Judge"
+            else None,
+            bear_fatal_flaw=_optional_string(payload, "bear_fatal_flaw")
+            if persona == "Judge"
+            else None,
             selected_plan=selected_plan,
             data_sources_used=_normalizer.normalize_data_sources(
                 payload.get("data_sources_used"), degraded_reasons
@@ -186,9 +194,9 @@ class PopValidatorService:
         overall_score = pop.overall_score
         if overall_score is None:
             return None
-        overall = int(overall_score * 100)
+        overall = round(overall_score * 100)
         dimensions = {
-            name: int(score * 100)
+            name: round(score * 100)
             for name, score in (
                 ("consistency", pop.consistency),
                 ("data_accuracy", pop.data_accuracy),

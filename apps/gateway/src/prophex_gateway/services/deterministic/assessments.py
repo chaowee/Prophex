@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any, cast
 
 from prophex_gateway._utils import safe_float
@@ -41,6 +40,16 @@ from prophex_gateway.models.technical import (
     StructureContext,
     TechnicalFacts,
 )
+from prophex_gateway.services.deterministic.assessment_metrics import (
+    major_anchor_side,
+    volatility_regime_with_meta,
+)
+from prophex_gateway.services.deterministic.assessment_metrics import (
+    momentum_bias as _metric_momentum_bias,
+)
+from prophex_gateway.services.deterministic.assessment_metrics import (
+    trend_bias as _metric_trend_bias,
+)
 from prophex_gateway.services.deterministic.data_profile import (
     calc_context_freshness,
     calc_coverage_end,
@@ -59,86 +68,23 @@ from prophex_gateway.services.deterministic.helpers import (
     taker_flow_reading,
 )
 from prophex_gateway.services.deterministic.values import to_float
-from prophex_gateway.services.infra.price_metrics import atr_to_price_ratio
 from prophex_gateway.services.market.market_sentiment import (
     CROWDING_HIGH_PCT,
     CROWDING_LOW_PCT,
     describe_sentiment,
 )
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
 
 
 def _major_anchor_side(facts: TechnicalFacts) -> str:
-    """读取最慢速主图趋势锚点（如 EMA200 / MA120 / SuperTrend / 云层）相对现价的位置。"""
-    for reading in facts.indicator_readings:
-        if not reading.available:
-            continue
-        if reading.type in {"ema", "ma"} and reading.lines:
-            side = reading.lines[-1].price_vs_line
-            if side in {"above", "below", "at"}:
-                return side
-        if reading.type in {"superTrend", "ichimoku", "sar"} and reading.bias in {
-            "bullish",
-            "bearish",
-        }:
-            return "above" if reading.bias == "bullish" else "below"
-    return "unknown"
+    return major_anchor_side(facts)
 
 
 def _trend_bias(facts: TechnicalFacts) -> str:
-    """方向票：综合激活趋势指标拓扑、慢速趋势锚点与价格摆动结构，顺势健康回踩不误退中性。"""
-    topology = facts_trend_topology(facts)
-    anchor_side = _major_anchor_side(facts)
-    state_code = facts.structure_context.state_code
-
-    if topology == "bullish" and anchor_side in {"above", "unknown"}:
-        return "bullish"
-    if topology == "bearish" and anchor_side in {"below", "unknown"}:
-        return "bearish"
-    # 顺势回踩保护：大摆动结构仍保持 HH+HL 且守在核心慢速趋势线上方时，快线短暂纠缠仍维持多头偏置
-    if state_code in {"rising_structure", "breakout_attempt"} and anchor_side == "above":
-        return "bullish"
-    if state_code in {"falling_structure", "breakdown_attempt"} and anchor_side == "below":
-        return "bearish"
-    return "neutral"
+    return _metric_trend_bias(facts)
 
 
 def _momentum_bias(facts: TechnicalFacts) -> str:
-    """从当前激活的振荡器、趋向与主动量流读数聚合动量多数票；0 指标裸 K 下诚实返回 neutral。"""
-    bullish_votes = 0
-    bearish_votes = 0
-    for reading in facts.indicator_readings:
-        if not reading.available:
-            continue
-        if reading.type == "macd":
-            if reading.macd_zero_axis == "above_zero" or (
-                reading.macd_zero_axis == "at_zero" and reading.bias == "bullish"
-            ):
-                bullish_votes += 1
-            elif reading.macd_zero_axis == "below_zero" or (
-                reading.macd_zero_axis == "at_zero" and reading.bias == "bearish"
-            ):
-                bearish_votes += 1
-        elif reading.type == "dmi":
-            if reading.bias == "bullish":
-                bullish_votes += 1
-            elif reading.bias == "bearish":
-                bearish_votes += 1
-        elif reading.type == "rsi":
-            if reading.rsi_regime == "bull_range":
-                bullish_votes += 1
-            elif reading.rsi_regime == "bear_range":
-                bearish_votes += 1
-        elif reading.group in {"oscillator", "volume"} and reading.type != "volume":
-            if reading.bias == "bullish":
-                bullish_votes += 1
-            elif reading.bias == "bearish":
-                bearish_votes += 1
-    if bullish_votes > bearish_votes:
-        return "bullish"
-    if bearish_votes > bullish_votes:
-        return "bearish"
-    return "neutral"
+    return _metric_momentum_bias(facts)
 
 
 def _volume_confirmation(volume_change: float | None, trade_change: float | None) -> str:
@@ -204,22 +150,18 @@ def _volatility_regime(
     atr_value: float | None,
     price_value: float | None,
     timeframe: str = "1h",
+    candles: list[Any] | None = None,
 ) -> str:
-    """波动档：挤压优先判 compressed，通道扩张判 expanded，其余按时间尺度自适应 ATR/价格比判定。"""
-    if state_code == "compression" or squeeze_on or bandwidth_state == "squeeze":
-        return "compressed"
-    if bandwidth_state == "expanding":
-        return "expanded"
-    atr_ratio = atr_to_price_ratio(atr_value, price_value)
-    if atr_ratio is None:
-        return "unknown"
-    period_ms = TIMEFRAME_MS.get(timeframe, 3_600_000)
-    scale = min(max(math.sqrt(period_ms / 3_600_000.0), 0.35), 6.5)
-    if atr_ratio >= 0.012 * scale:
-        return "expanded"
-    if atr_ratio <= 0.0035 * scale:
-        return "compressed"
-    return "normal"
+    regime, _meta = volatility_regime_with_meta(
+        candles or [],
+        state_code=state_code,
+        bandwidth_state=bandwidth_state,
+        squeeze_on=squeeze_on,
+        atr_value=atr_value,
+        price_value=price_value,
+        timeframe=timeframe,
+    )
+    return regime
 
 
 def _timeframe_alignment(
@@ -353,7 +295,7 @@ def _trend_context_block(facts: TechnicalFacts, price_value: float | None) -> di
                 else None
             )
             price_vs_levels[f"vs_{line.name}"] = {
-                "value": facts.price,
+                "value": line.value,
                 "spread_pct": spread_pct,
                 "position": line.price_vs_line,
             }
@@ -374,7 +316,7 @@ def _trend_context_block(facts: TechnicalFacts, price_value: float | None) -> di
             else None
         )
         price_vs_levels[f"vs_{anchor_line.name}"] = {
-            "value": facts.price,
+            "value": anchor_line.value,
             "spread_pct": spread,
             "position": anchor_line.price_vs_line,
         }
@@ -406,6 +348,7 @@ def _trend_context_block(facts: TechnicalFacts, price_value: float | None) -> di
         if item.available
     ]
     return {
+        "price": facts.price,
         "indicator_mode": facts.indicator_mode,
         "ema_stack": ema_stack_block,
         "price_vs_key_levels": price_vs_levels,
@@ -436,7 +379,7 @@ def _technical_data_profile(snapshot: MarketAnalysisSnapshot) -> dict[str, Any]:
 
 def _key_levels(trend_bias: str, structure: StructureContext) -> tuple[str, str]:
     if trend_bias == "bearish":
-        return structure.resistance_zone.upper, structure.support_zone.lower
+        return structure.resistance_zone.upper, structure.support_zone.upper
     return structure.support_zone.lower, structure.resistance_zone.lower
 
 
@@ -475,13 +418,14 @@ def technical_assessment(
             volume_confirmation = "mixed"
             flow_absorption = True
     bar_surge = _breakout_bar_surge(snapshot, structure.state_code)
-    volatility_regime = _volatility_regime(
-        structure.state_code,
-        bandwidth_state,
-        squeeze_on,
-        atr_value,
-        price_value,
-        technical_facts.timeframe,
+    volatility_regime, volatility_meta = volatility_regime_with_meta(
+        snapshot.candles,
+        state_code=structure.state_code,
+        bandwidth_state=bandwidth_state,
+        squeeze_on=squeeze_on,
+        atr_value=atr_value,
+        price_value=price_value,
+        timeframe=technical_facts.timeframe,
     )
     timeframe_alignment = _timeframe_alignment(
         reference_technical_facts, reference_snapshots, trend_bias, technical_facts.timeframe
@@ -556,6 +500,7 @@ def technical_assessment(
     resistance_zone = f"{structure.resistance_zone.lower} - {structure.resistance_zone.upper}"
 
     trend_context = _trend_context_block(technical_facts, price_value)
+    trend_context.update(volatility_meta)
     data_profile = _technical_data_profile(snapshot)
     invalidation_level, target_level = _key_levels(trend_bias, structure)
 

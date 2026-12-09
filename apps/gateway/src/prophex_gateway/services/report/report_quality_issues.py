@@ -9,6 +9,7 @@ from prophex_gateway.models.prompting import DeterministicAnalysisBundle, Person
 from prophex_gateway.models.reports import (
     TRADE_SIDES,
     QualityIssue,
+    ReportDigest,
     ReportSummary,
     StructuredLevels,
 )
@@ -29,6 +30,7 @@ def build_quality_issues(
     final: PersonaExecutionResult | None,
     evaluator: PersonaExecutionResult | None,
     summary: ReportSummary | None,
+    digest: ReportDigest | None = None,
     deterministic: DeterministicAnalysisBundle | None,
     levels: StructuredLevels | None = None,
     levels_drop: str | None = None,
@@ -39,7 +41,9 @@ def build_quality_issues(
 ) -> list[QualityIssue]:
     issues = _evaluator_issues(evaluator)
     issues.extend(_deterministic_issues(deterministic, technical_facts, language))
-    issues.extend(_unsourced_number_issues(payload, final, levels, language))
+    issues.extend(
+        _unsourced_number_issues(payload, final, levels, language, summary=summary, digest=digest)
+    )
     issues.extend(_thesis_missing_issues(summary, language))
     issues.extend(_direction_conflict_issues(summary, deterministic, language))
     issues.extend(_dropped_levels_issues(levels_drop, language))
@@ -67,6 +71,9 @@ def _unsourced_number_issues(
     final: PersonaExecutionResult | None,
     levels: StructuredLevels | None,
     language: str,
+    *,
+    summary: ReportSummary | None = None,
+    digest: ReportDigest | None = None,
 ) -> list[QualityIssue]:
     source_text = getattr(getattr(final, "prompt", None), "full_prompt", "")
     if final is None or not isinstance(source_text, str) or not source_text.strip():
@@ -76,6 +83,11 @@ def _unsourced_number_issues(
         if levels is not None
         else payload.get("report_structured_levels")
     )
+    audit_payload: dict[str, Any] = dict(payload)
+    if summary is not None:
+        audit_payload["report_summary_thesis"] = summary.thesis
+    if digest is not None:
+        audit_payload["report_digest"] = digest.model_dump(mode="json", exclude_none=True)
     return [
         QualityIssue(
             type="unsourced_number",
@@ -91,7 +103,7 @@ def _unsourced_number_issues(
             location=finding.location,
         )
         for finding in audit_report_numbers(
-            payload=payload,
+            payload=audit_payload,
             source_text=source_text,
             structured_levels=allowed_levels,
             language=language,

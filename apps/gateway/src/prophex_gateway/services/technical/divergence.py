@@ -67,18 +67,18 @@ def divergence_readings(
     )
     found: list[DivergenceReading] = []
     adjacent_pairs = _adjacent_same_kind(chain)
-    sources: tuple[tuple[DivergencePairingMode, dict[str, list[tuple[int, int]]]], ...] = (
-        ("adjacent", adjacent_pairs),
-        (
-            "nearest_match",
-            _nearest_match_pairs(chain, highs, lows, series, adjacent_pairs, indicator_keys),
-        ),
-    )
-    for mode, pairs in sources:
-        for indicator in indicator_keys:
-            values = series.get(indicator)
-            if values is None or len(values) != len(candles):
-                continue
+    for indicator in indicator_keys:
+        values = series.get(indicator)
+        if values is None or len(values) != len(candles):
+            continue
+        sources: tuple[tuple[DivergencePairingMode, dict[str, list[tuple[int, int]]]], ...] = (
+            ("adjacent", adjacent_pairs),
+            (
+                "nearest_match",
+                _nearest_match_pairs_for_indicator(chain, highs, lows, values, adjacent_pairs),
+            ),
+        )
+        for mode, pairs in sources:
             for direction, rows in pairs.items():
                 for left, right in rows:
                     if right - left > MAX_SPAN_BARS:
@@ -101,15 +101,14 @@ def divergence_readings(
     return found
 
 
-def _nearest_match_pairs(
+def _nearest_match_pairs_for_indicator(
     chain: Sequence[Pivot],
     highs: Sequence[float],
     lows: Sequence[float],
-    series: Mapping[str, Sequence[float | None]],
+    values: Sequence[float | None],
     adjacent_pairs: Mapping[str, list[tuple[int, int]]],
-    indicator_keys: Sequence[str],
 ) -> dict[str, list[tuple[int, int]]]:
-    """就近匹配口径：对每个摆动极值向前找**最近的**一个满足"价格与指标反向"的同类极值。"""
+    """就近匹配口径：对单个指标独立向前找最近的满足“价格与指标反向”的同类极值，避免跨指标吞噬。"""
     rows: dict[str, list[tuple[int, int]]] = {"high": [], "low": []}
     by_direction: dict[str, list[int]] = {"high": [], "low": []}
     for pivot in chain:
@@ -122,27 +121,22 @@ def _nearest_match_pairs(
         for position, right in enumerate(indexes):
             if position == 0:
                 continue
+            right_value = values[right]
+            if right_value is None:
+                continue
             for left in reversed(indexes[:position]):
                 if (left, right) in covered:
                     continue
-                for indicator in indicator_keys:
-                    values = series.get(indicator)
-                    if values is None or len(values) != len(prices):
-                        continue
-                    left_value = values[left]
-                    right_value = values[right]
-                    if left_value is None or right_value is None:
-                        continue
-                    if direction == "low":
-                        hit = prices[right] < prices[left] and right_value > left_value
-                    else:
-                        hit = prices[right] > prices[left] and right_value < left_value
-                    if hit:
-                        rows[direction].append((left, right))
-                        break
-                else:
+                left_value = values[left]
+                if left_value is None:
                     continue
-                break
+                if direction == "low":
+                    hit = prices[right] < prices[left] and right_value > left_value
+                else:
+                    hit = prices[right] > prices[left] and right_value < left_value
+                if hit:
+                    rows[direction].append((left, right))
+                    break
     return rows
 
 

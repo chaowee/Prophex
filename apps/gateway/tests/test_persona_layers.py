@@ -26,6 +26,7 @@ from prophex_gateway.models.prompting import (
     HistoricalReferenceCard,
     PersonaPopAnalysis,
     PersonaType,
+    PostJudgeRulingBlock,
     PriorPersonaSummary,
     PromptBuildRequest,
     ReferenceCardSummary,
@@ -191,6 +192,17 @@ def _request(persona: PersonaType) -> PromptBuildRequest:
             suggested_size="0.02",
             summary="按本金与风险算出的仓位。",
         ),
+        post_judge_ruling=PostJudgeRulingBlock(
+            ruling_state="standby",
+            selected_direction="neutral",
+            selected_plan=None,
+            structured_levels=StructuredLevels(
+                observation_zone="95 - 100",
+                invalidation_level="90",
+                target_level="120",
+                entry_hint="100",
+            ),
+        ),
         market_regime_summary=deterministic.build_market_regime_summary(bundle),
         chart_content=[{"asset_id": "asset_manual"}],
         fibonacci_readouts=[{"asset_id": "asset_manual"}],
@@ -281,6 +293,7 @@ _RESTRICTED_AUDIENCES: dict[str, set[str]] = {
     "technical_appendix": {"Technical"},
     "sentiment_appendix": {"Sentiment", "FinalReporter", "Evaluator"},
     "final_report": {"FinalReporter", "Evaluator"},
+    "post_judge_ruling": {"FinalReporter", "Evaluator"},
     "prior_summaries": {"Long", "Short", "Judge", "FinalReporter", "Evaluator"},
 }
 
@@ -347,7 +360,7 @@ def test_the_contract_default_lists_only_the_layers_actually_rendered() -> None:
     built = PromptBuilderService().build(without_canvas)
 
     assert "=== 图表内容 ===" in built.full_prompt
-    assert '"chart_content": []' in built.full_prompt
+    assert '"chart_content":[]' in built.full_prompt
     assert "manual_objects" not in built.full_prompt
     assert "rule_candidates" not in built.full_prompt
     assert "kept_structures" not in built.full_prompt

@@ -198,39 +198,52 @@ def _text(value: JSONValue | None) -> str:
     )
 
 
-def _rank_percentile(values: Sequence[float | None], current: float | None) -> str | None:
-    """秩分位：分布里 ≤ 当前值的占比（百分数取整，字符串）。没有分布或当前值 → None。
+MIN_PERCENTILE_SAMPLES = 30
+_FIXED_CROWDING_LONG_RATIO = 2.2
+_FIXED_CROWDING_SHORT_RATIO = 0.55
 
-    这是**实测的秩位**，不是估计——四状态的判定语言是"该标的自己近期分布里的异常度"
-    没有分布就没有分位，绝不拿公式编一个。
-    """
+
+def _rank_percentile(
+    values: Sequence[float | None],
+    current: float | None,
+    *,
+    min_samples: int = MIN_PERCENTILE_SAMPLES,
+) -> str | None:
+    """秩分位：分布里 ≤ 当前值的占比（百分数取整，字符串）。样本不足 `min_samples` 或缺失 → None。"""
     usable = [value for value in values if value is not None]
-    if current is None or not usable:
+    if current is None or len(usable) < min_samples:
         return None
     below = sum(1 for value in usable if value <= current)
     return f"{round(below / len(usable) * 100)}"
 
 
 def _realized_vol_percentile(rows: list[JSONObject], window: int = 20) -> str | None:
-    """该标的 1h 已实现波动率的自身分位；没有足够收盘价就 None。
-
-    用 20 根滚动对数收益的样本标准差，当前值在自身滚动序列里的秩位。它只回答
-    "这段波动在该标的自己的历史里算高还是低"，不跨标的比较。
-    """
+    """该标的 1h 已实现波动率的自身分位；需要 ≥30 个滚动波动样本，不足则 None。"""
     closes = [safe_float(row.get("close")) for row in rows]
     usable = [value for value in closes if value is not None and value > 0]
-    if len(usable) < window + 2:
+    if len(usable) < window + MIN_PERCENTILE_SAMPLES:
         return None
     returns = [
         math.log(current / previous) for previous, current in zip(usable, usable[1:], strict=False)
     ]
-    if len(returns) < window + 1:
+    if len(returns) < window + MIN_PERCENTILE_SAMPLES - 1:
         return None
     vols = [
         statistics.stdev(returns[index - window : index])
         for index in range(window, len(returns) + 1)
     ]
-    return _rank_percentile(vols, vols[-1]) if len(vols) >= 2 else None
+    return _rank_percentile(vols, vols[-1]) if len(vols) >= MIN_PERCENTILE_SAMPLES else None
+
+
+def _crowding_state_fixed_fallback(global_ratio: float | None) -> CrowdingState:
+    """短历史新币（样本 <30）的保守固定拥挤阈值回退。"""
+    if global_ratio is None or global_ratio <= 0:
+        return "unknown"
+    if global_ratio >= _FIXED_CROWDING_LONG_RATIO:
+        return "crowded_longs"
+    if global_ratio <= _FIXED_CROWDING_SHORT_RATIO:
+        return "crowded_shorts"
+    return "balanced"
 
 
 def _crowding_thresholds(vol_percentile: str | None) -> tuple[int, int, str | None]:
@@ -348,6 +361,7 @@ def compute_sentiment_window(results: JSONObject) -> JSONObject:
     global_mean = _window_mean_text(global_values, precision=3)
     taker_mean = _window_mean_text(taker_values, precision=3)
     taker_1h_mean = _window_mean_text(taker_1h_values, precision=3)
+    global_usable_n = sum(1 for value in global_values if value is not None)
     global_percentile = _rank_percentile(global_values, safe_float(global_current))
     top_position_percentile = _rank_percentile(
         top_position_values,
@@ -356,7 +370,17 @@ def compute_sentiment_window(results: JSONObject) -> JSONObject:
     taker_1h_percentile = _rank_percentile(taker_1h_values, safe_float(taker_1h_current))
     realized_vol_percentile = _realized_vol_percentile(price_1h_rows)
     crowding_high, crowding_low, vol_regime = _crowding_thresholds(realized_vol_percentile)
-    crowding_state = _crowding_state_from_percentile(global_percentile, crowding_high, crowding_low)
+    if global_percentile is not None:
+        crowding_state = _crowding_state_from_percentile(
+            global_percentile, crowding_high, crowding_low
+        )
+        crowding_basis = "rolling_percentile"
+    elif global_usable_n > 0:
+        crowding_state = _crowding_state_fixed_fallback(safe_float(global_current))
+        crowding_basis = "fixed_threshold_fallback"
+    else:
+        crowding_state = "unknown"
+        crowding_basis = ""
 
     # 拥挤/持仓/杠杆/资金流四个状态在这里**没有判定**：判定归 Sentiment 角色的
     # LLM 写回，网关只准备判定原料。拥挤是例外：它需要按标的波动动态调阈值，且会反向
@@ -417,6 +441,8 @@ def compute_sentiment_window(results: JSONObject) -> JSONObject:
             "crowding_high_pct": str(crowding_high),
             "crowding_low_pct": str(crowding_low),
             "crowding_state": crowding_state,
+            "crowding_basis": crowding_basis,
+            "crowding_sample_size": global_usable_n,
             "evidence": evidence,
             "top_account_ratio": top_account_ratio,
             "top_position_ratio": top_position_ratio,
@@ -511,6 +537,8 @@ def format_sentiment_window(computed: JSONObject) -> dict[str, str]:
         "crowding_high_pct": _text(crowding_high_pct),
         "crowding_low_pct": _text(crowding_low_pct),
         "crowding_state": _text(crowding_state),
+        "crowding_basis": _text(computed.get("crowding_basis")),
+        "crowding_sample_size": _text(computed.get("crowding_sample_size")),
         "sentiment_evidence": "|".join(evidence_items),
         "debug_funding_current": _text(funding_current),
         "debug_funding_previous": _text(funding_previous),

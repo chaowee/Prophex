@@ -28,6 +28,7 @@ import json
 import time
 from collections.abc import Callable, Sequence
 
+from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.chat import ChatCompactionSse
 from prophex_gateway.services.chat.compaction_prompts import (
     collect_reference_ids as _reference_ids,
@@ -215,12 +216,14 @@ class ChatCompactionService:
                 events, self._retain_start_seq(events, model)
             )
             self._prune_oversized_results(
-                session_id, events, retain_start_seq, estimate - threshold
+                session_id, events, retain_start_seq, estimate - threshold, language=language
             )
             events = self._store.list_events(session_id)
             candidate = _with_system(
                 system_message,
-                self._model_history(session_id, model, thinking_enabled=thinking_enabled),
+                self._model_history(
+                    session_id, model, thinking_enabled=thinking_enabled, language=language
+                ),
             )
             estimate = estimate_tokens(candidate) + extra_input_tokens
             if estimate <= threshold:
@@ -242,7 +245,9 @@ class ChatCompactionService:
         return (
             _with_system(
                 system_message,
-                self._model_history(session_id, model, thinking_enabled=thinking_enabled),
+                self._model_history(
+                    session_id, model, thinking_enabled=thinking_enabled, language=language
+                ),
             ),
             last_sse,
         )
@@ -250,13 +255,19 @@ class ChatCompactionService:
     # --- 内部 ---
 
     def _model_history(
-        self, session_id: str, model: str, *, thinking_enabled: bool = False
+        self,
+        session_id: str,
+        model: str,
+        *,
+        thinking_enabled: bool = False,
+        language: str | None = None,
     ) -> list[dict[str, object]]:
         """压缩估算与回退都用**当前模型**能读的投影（图片对文本模型是占位）。"""
         return self._store.project_model_history(
             session_id,
             supports_vision=model in DEEPSEEK_VISION_MODELS,
             thinking_enabled=thinking_enabled,
+            language=language,
         )
 
     @staticmethod
@@ -355,14 +366,19 @@ class ChatCompactionService:
                     retain_start_seq = span_start
                     changed = True
 
-        for index in range(1, len(user_seqs) - 1):
+        for index in range(len(user_seqs) - 1):
             if user_seqs[index] < retain_start_seq < user_seqs[index + 1]:
-                retain_start_seq = user_seqs[index]
+                # 第 0 轮若退回 user_seqs[0] 会使可摘要区变空；收进下一轮起点可完整摘要第 0 轮且避免无头残轮。
+                retain_start_seq = user_seqs[index + 1] if index == 0 else user_seqs[index]
                 break
         return retain_start_seq
 
     def _prunable(
-        self, events: list[ChatEventRecord], retain_start_seq: int
+        self,
+        events: list[ChatEventRecord],
+        retain_start_seq: int,
+        *,
+        language: str | None = None,
     ) -> list[ChatEventRecord]:
         """可裁剪的工具结果：未被摘要遮挡、未被重试取代、足够长；保留区外的优先。
 
@@ -383,7 +399,9 @@ class ChatCompactionService:
 
         def savings(event: ChatEventRecord) -> int:
             original = str(event.payload.get("content") or "")
-            return estimate_text_tokens(original) - estimate_text_tokens(_pruned_content(original))
+            return estimate_text_tokens(original) - estimate_text_tokens(
+                _pruned_content(original, language=language)
+            )
 
         candidates.sort(key=lambda event: (event.seq >= retain_start_seq, -savings(event)))
         return candidates
@@ -394,12 +412,14 @@ class ChatCompactionService:
         events: list[ChatEventRecord],
         retain_start_seq: int,
         needed_tokens: int,
+        *,
+        language: str | None = None,
     ) -> None:
         if needed_tokens <= 0:
             return
-        for event in self._prunable(events, retain_start_seq):
+        for event in self._prunable(events, retain_start_seq, language=language):
             original = str(event.payload.get("content") or "")
-            replacement = _pruned_content(original)
+            replacement = _pruned_content(original, language=language)
             if replacement == original:
                 continue
             self._store.append_event(
@@ -444,7 +464,12 @@ class ChatCompactionService:
         )
         if not region:
             # 没有可摘要的区间却仍然超预算：如实让 provider 的上下文错误说话。
-            return self._model_history(session_id, model, thinking_enabled=thinking_enabled), None
+            return (
+                self._model_history(
+                    session_id, model, thinking_enabled=thinking_enabled, language=language
+                ),
+                None,
+            )
 
         labels = _prompt_labels(language)
         prompt_parts = [
@@ -486,7 +511,9 @@ class ChatCompactionService:
             },
         )
         return (
-            self._model_history(session_id, model, thinking_enabled=thinking_enabled),
+            self._model_history(
+                session_id, model, thinking_enabled=thinking_enabled, language=language
+            ),
             ChatCompactionSse(summary_seq=summary_seq, shadowed_count=len(shadowed_seqs)),
         )
 
@@ -579,14 +606,20 @@ def _with_system(
     return ([system_message] if system_message is not None else []) + projection
 
 
-def _pruned_content(original: str) -> str:
-    """工具结果裁剪：保留首尾，中间给可读标记；不把整条证据删成一句话。"""
+def _pruned_content(original: str, *, language: str | None = None) -> str:
+    """工具结果裁剪：保留首尾，中间给按会话语言本地化的可读标记；不把整条证据删成一句话。"""
     if len(original) <= PRUNE_MIN_CHARS:
         return original
-    marker = (
-        f"\n\n【工具结果已裁剪：原 {len(original)} 字符，仅保留首尾；"
-        "需要完整内容请重新调用工具或缩小区间】\n\n"
-    )
+    if normalize_output_language(language) == "en-US":
+        marker = (
+            f"\n\n[Tool output pruned: originally {len(original)} chars, kept head and tail only; "
+            "re-call the tool or narrow the range for full content]\n\n"
+        )
+    else:
+        marker = (
+            f"\n\n【工具结果已裁剪：原 {len(original)} 字符，仅保留首尾；"
+            "需要完整内容请重新调用工具或缩小区间】\n\n"
+        )
     return original[:PRUNE_HEAD_CHARS] + marker + original[-PRUNE_TAIL_CHARS:]
 
 

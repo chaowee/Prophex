@@ -12,6 +12,7 @@ import type {
 import type { PositionCapitalState } from "@/ui/domains/trading-profile/trading-profile-types";
 import { gatewayErrorFact } from "@/ui/lib/gateway-client";
 import { useNotify } from "@/ui/notifications/notification-contract";
+import { readChartLayerView } from "@/ui/patterns/chart-panel/chart-layers-hidden";
 import { cancelTask, createTask, loadTask, type TaskResponse } from "./task-client";
 import type { WorkflowConfigResponse } from "@/ui/lib/workflow-types";
 import { isActiveTask } from "./workspace-controller-utils";
@@ -129,6 +130,7 @@ export function useWorkspaceAnalysisActions(options: Options) {
         indicator_mode: indicatorMode,
         indicator_preset: indicatorMode === "preset" ? indicatorPreset : null,
         custom_indicators: indicatorMode === "custom" ? customIndicators : null,
+        price_scale: readChartLayerView().yAxisMode === "log" ? "log" : "linear",
         position_inputs: positionEnabled
           ? {
               account_capital: positionInputs.accountCapital,

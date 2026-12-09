@@ -44,7 +44,11 @@ from prophex_gateway.services.chat.session_store import (
     ChatSessionStore,
     ChatTurnNotRetryableError,
 )
-from prophex_gateway.services.chat.step_runner import TurnCancelled, run_turn_steps
+from prophex_gateway.services.chat.step_runner import (
+    TurnCancelled,
+    TurnStepContext,
+    run_turn_steps,
+)
 from prophex_gateway.services.chat.turn_budget import TurnBudget
 from prophex_gateway.services.chat.turn_bus import (
     ChatEventBroker,
@@ -316,23 +320,25 @@ class ChatAgentLoop:
                     load_references=load_references,
                 )
             run_turn_steps(
-                store=self._store,
-                publisher=self._publisher,
-                chat_client=self._chat_client,
-                tool_executor=self._tool_executor,
-                compaction=self._compaction,
-                prompt_source=self._prompt_source,
-                session_id=session_id,
-                turn_id=turn_id,
-                web_enabled=session.web_enabled,
-                params=params,
-                cancel_event=running.cancel_event,
-                budget=budget,
-                live=running.live,
-                turn_budget=turn_budget,
-                language_fn=self._language,
-                workspace_symbol=running.workspace_symbol,
-                workspace_timeframe=running.workspace_timeframe,
+                TurnStepContext(
+                    store=self._store,
+                    publisher=self._publisher,
+                    chat_client=self._chat_client,
+                    tool_executor=self._tool_executor,
+                    compaction=self._compaction,
+                    prompt_source=self._prompt_source,
+                    session_id=session_id,
+                    turn_id=turn_id,
+                    web_enabled=session.web_enabled,
+                    params=params,
+                    cancel_event=running.cancel_event,
+                    budget=budget,
+                    live=running.live,
+                    turn_budget=turn_budget,
+                    language_fn=self._language,
+                    workspace_symbol=running.workspace_symbol,
+                    workspace_timeframe=running.workspace_timeframe,
+                )
             )
         except (ChatStreamCancelled, TurnCancelled):
             self._publisher.finish(session_id, turn_id, "cancelled", None, running.live)

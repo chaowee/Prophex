@@ -5,52 +5,21 @@ import type {
   PlanMapAlignment,
   PlanRulingState,
   PlanTargetRole,
-  PriceLadderRole,
-  ReportOutcomeStatus,
   ReportStatus,
-  SignalCategory,
-  SignalDirection,
-  SignalStrength,
 } from "@/generated/gateway-contracts";
+import type {
+  PersonaViewResponse,
+  PriceLadderItemResponse,
+  ReportBackgroundProvenance,
+  ReportDegradation,
+  ReportDigestSections,
+  ReportPlanOutcomeResponse,
+  ReportPositionResult,
+  ReportRecognizedStructureEntry,
+  SignalEventResponse,
+} from "@/generated/gateway-response-contracts";
 import { fetchGatewayJson } from "@/ui/lib/gateway-client";
 import { buildQuery } from "@/ui/lib/query-utils";
-
-export interface SignalEventResponse {
-  indicator: string;
-  category: SignalCategory;
-  direction: SignalDirection;
-  strength: SignalStrength | null;
-  value?: string | null;
-  basis: string;
-  timeframe: string;
-}
-
-export interface PersonaViewResponse {
-  persona: string;
-  direction: string;
-  confidence?: number | null;
-  summary_short?: string | null;
-  key_points: Array<{ point: string; evidence?: string | null }>;
-  risks: string[];
-  cited_asset_ids?: string[];
-  winner?: string | null;
-  selected_plan?: string | null;
-  reasoning?: string | null;
-}
-
-/**
- * 终稿报告的四章战术备忘录与历史对比段。
- *
- * 四章均为 `string[]`（网关把模型偶发写成的段落包成单元素列表）；历史对比段为单字符串。
- * 某一章没有上游依据时，模型按契约写 `uncovered` 哨兵字符串——界面显示为"本节上游未覆盖"，不直接露出英文原词。
- */
-export interface ReportDigestSections {
-  market_structure?: string[] | null;
-  flow_and_positioning?: string[] | null;
-  ic_verdict?: string[] | null;
-  execution_and_risk?: string[] | null;
-  historical_comparison_summary?: string | null;
-}
 
 /** 系统算出的执行方案（上屏）：入场区/止损/目标/盈亏比/评级。 */
 export interface ReportExecutionPlan {
@@ -126,16 +95,6 @@ export interface ReportExecutionPlans {
   plan_map?: ReportPlanMap | null;
 }
 
-/** 服务端按价格降序聚合的空间价位尺刻度。 */
-export interface PriceLadderItemResponse {
-  price: string;
-  range_text?: string | null;
-  roles: PriceLadderRole[];
-  label_hint?: string | null;
-  distance_pct?: number | null;
-  side: "above" | "at" | "below";
-}
-
 /** 多周期读数：参考周期按分析周期分两侧，各自算一致性。词表在 `report-quality-labels.ts`。 */
 interface ReportAlignmentTimeframe {
   timeframe: string;
@@ -159,22 +118,6 @@ interface ReportTimeframeAlignment {
 
 interface ReportChartContentAccount {
   total: number;
-}
-
-export interface ReportBackgroundProvenance {
-  timeframe: string;
-  roles: string[];
-  as_of?: string | null;
-  data_source: string;
-}
-
-export interface ReportDegradation {
-  stage_id: string;
-  kind: "input" | "content";
-  reason?: string | null;
-  missing_sources: number;
-  wait_ms?: number | null;
-  timeframe?: string | null;
 }
 
 interface ReportCanvasCitation {
@@ -204,20 +147,6 @@ interface ReportCanvasEvidence {
   uncited_asset_ids: string[];
 }
 
-export interface ReportRecognizedStructureEntry {
-  item_id: string;
-  category: string;
-  family: string;
-  direction: string;
-  state?: string | null;
-  title: string;
-  freshness_label?: string | null;
-  bars_ago?: number;
-  score?: number | null;
-  reference_price?: string | null;
-  confluence_note?: string | null;
-}
-
 /** 报告的制作溯源：这一次分析实际收到了什么。 */
 export interface ReportInputProvenance {
   primary_timeframe?: string | null;
@@ -236,23 +165,6 @@ export interface ReportInputProvenance {
   canvas_evidence?: ReportCanvasEvidence | null;
   /** 主周期确定性引擎扫描注入的结构与共振带；旧报告未记录时为 null/undefined。 */
   recognized_structures?: ReportRecognizedStructureEntry[] | null;
-}
-
-/** 系统按本金与单笔风险折算出的仓位结果。 */
-export interface ReportPositionResult {
-  bias: "long" | "short" | "neutral" | string;
-  entry_price_hint?: string | null;
-  stop_loss_hint?: string | null;
-  target_price_hint?: string | null;
-  risk_per_unit?: string | null;
-  rr?: string | null;
-  watch_only_reason?: string | null;
-  account_capital: string;
-  risk_per_trade: string;
-  max_loss_amount: string;
-  suggested_notional: string;
-  suggested_size: string;
-  summary: string;
 }
 
 export interface ReportRecordResponse {
@@ -418,35 +330,6 @@ export async function loadReportDetail(
     options,
   );
   return response.data;
-}
-
-export interface ReportPlanOutcomeResponse {
-  report_id: string;
-  symbol: string;
-  timeframe?: string | null;
-  plan_id?: string | null;
-  direction?: string | null;
-  setup?: string | null;
-  status: ReportOutcomeStatus;
-  invalidation_before_entry: boolean;
-  tp1_reached: boolean;
-  entry_zone?: string | null;
-  entry_price?: string | null;
-  invalidation_level?: string | null;
-  tp1_price?: string | null;
-  tp2_price?: string | null;
-  runner_price?: string | null;
-  as_of?: string | null;
-  evaluated_through?: string | null;
-  bars_evaluated: number;
-  entry_triggered_at?: string | null;
-  resolved_at?: string | null;
-  latest_price?: string | null;
-  realized_r?: string | null;
-  unrealized_r?: string | null;
-  mfe_r?: string | null;
-  mae_r?: string | null;
-  note_code?: string | null;
 }
 
 export async function loadReportOutcome(

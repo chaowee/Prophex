@@ -47,6 +47,24 @@ _IPV6_PATTERN = re.compile(
 _PASSTHROUGH_LOG_KEYS = frozenset(
     {"ts", "level", "source", "task_id", "persona", "symbol", "report_id", "request_id"}
 )
+_SENSITIVE_JSON_KEYS = frozenset(
+    {
+        "api_key",
+        "apikey",
+        "authorization",
+        "x-prophex-token",
+        "token",
+        "access_token",
+        "refresh_token",
+        "auth_token",
+        "bearer_token",
+        "secret",
+        "password",
+        "passwd",
+        "cookie",
+        "set-cookie",
+    }
+)
 
 
 def _compile_root_patterns(sensitive_roots: Sequence[Path]) -> list[re.Pattern[str]]:
@@ -90,8 +108,55 @@ def _sanitize_log_text(
     return _IPV6_PATTERN.sub("[ip]", sanitized)
 
 
+def _sanitize_json_value(
+    value: object,
+    *,
+    sensitive_roots: Sequence[Path],
+    root_patterns: Sequence[re.Pattern[str]],
+    top_level: bool = False,
+) -> object:
+    if isinstance(value, str):
+        return _sanitize_log_text(
+            value, sensitive_roots=sensitive_roots, _root_patterns=root_patterns
+        )
+    if isinstance(value, dict):
+        sanitized_dict: dict[str, object] = {}
+        for raw_key, item in value.items():
+            key_str = str(raw_key)
+            if top_level and key_str in _PASSTHROUGH_LOG_KEYS:
+                sanitized_dict[key_str] = item
+                continue
+            if key_str.lower() in _SENSITIVE_JSON_KEYS:
+                sanitized_dict[key_str] = (
+                    "[redacted]"
+                    if not isinstance(item, (dict, list))
+                    else _sanitize_json_value(
+                        item,
+                        sensitive_roots=sensitive_roots,
+                        root_patterns=root_patterns,
+                    )
+                )
+                continue
+            sanitized_dict[key_str] = _sanitize_json_value(
+                item,
+                sensitive_roots=sensitive_roots,
+                root_patterns=root_patterns,
+            )
+        return sanitized_dict
+    if isinstance(value, list):
+        return [
+            _sanitize_json_value(
+                item,
+                sensitive_roots=sensitive_roots,
+                root_patterns=root_patterns,
+            )
+            for item in value
+        ]
+    return value
+
+
 def _sanitize_jsonl_log(raw: str, *, sensitive_roots: Sequence[Path] = ()) -> str:
-    """逐行解码 JSONL 日志，在解码后的 Unicode 字符串上执行脱敏后再序列化，避免 `\\uXXXX` 转义漏网。"""
+    """逐行解码 JSONL 日志，对任意嵌套 dict/list 递归执行脱敏后再序列化，避免 `\\uXXXX` 与深层字段漏网。"""
     root_patterns = _compile_root_patterns(sensitive_roots)
     out_lines: list[str] = []
     for raw_line in raw.splitlines(keepends=True):
@@ -118,23 +183,13 @@ def _sanitize_jsonl_log(raw: str, *, sensitive_roots: Sequence[Path] = ()) -> st
                 + newline
             )
             continue
-        for key, value in list(parsed.items()):
-            if key in _PASSTHROUGH_LOG_KEYS:
-                continue
-            if key == "context" and isinstance(value, dict):
-                parsed["context"] = {
-                    str(ctx_key): _sanitize_log_text(
-                        ctx_val, sensitive_roots=sensitive_roots, _root_patterns=root_patterns
-                    )
-                    if isinstance(ctx_val, str)
-                    else ctx_val
-                    for ctx_key, ctx_val in value.items()
-                }
-            elif isinstance(value, str):
-                parsed[key] = _sanitize_log_text(
-                    value, sensitive_roots=sensitive_roots, _root_patterns=root_patterns
-                )
-        out_lines.append(json.dumps(parsed, ensure_ascii=False) + newline)
+        sanitized = _sanitize_json_value(
+            parsed,
+            sensitive_roots=sensitive_roots,
+            root_patterns=root_patterns,
+            top_level=True,
+        )
+        out_lines.append(json.dumps(sanitized, ensure_ascii=False) + newline)
     return "".join(out_lines)
 
 

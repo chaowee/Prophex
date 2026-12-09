@@ -219,4 +219,176 @@ describe("ReportPageView in English", () => {
     expect(screen.getByRole("heading", { name: "This run's inputs" })).toBeTruthy();
     expectNoCjk(baseElement);
   });
+
+  it("handles singular counts, resting watch, coincident anchor roles, degradations, and strict lang scoping", async () => {
+    const complexReport = reportRecord("rpt_en_complex", {
+      output_language: "en-US",
+      status: "partial",
+      degraded_stages: ["sentiment"],
+      summary: {
+        direction: "long",
+        confidence: "未评估",
+        thesis: "Price -- consolidating -- respects 60,000 support.",
+      },
+      price_ladder: [
+        { price: "60000", roles: ["live_price", "plan_entry", "poc_wall"], distance_pct: 0, side: "at" },
+        { price: "57200", roles: ["plan_stop"], label_hint: "System structure", distance_pct: -4.67, side: "below" },
+      ],
+      execution_plans: {
+        ruling_state: "resting_watch",
+        selected_direction: "neutral",
+        resting_plan_id: "long_pullback",
+        candidates: [
+          {
+            plan_id: "long_pullback",
+            direction: "long",
+            setup: "breakout_retest",
+            entry_zone: "59500 - 60000",
+            entry_price_hint: "59800",
+            stop_loss: "57200",
+            targets: ["63500"],
+            rr: "2.15",
+            grade: "B",
+            status: "watch_only",
+            trigger_state: "awaiting_pullback",
+          },
+        ],
+      },
+      signal_events: [
+        {
+          indicator: "rsi",
+          category: "momentum",
+          direction: "bullish",
+          strength: "strong",
+          value: "62.5",
+          basis: "RSI is above 50.",
+          timeframe: "1h",
+        },
+      ],
+      segment_context: {
+        timeframe: "1h",
+        box: { window: 20, lower: "58000", upper: "62000", width_atr: "2.4", touches: 1 },
+        location: "inside",
+        departure: {
+          direction: "long",
+          bars: 1,
+          atr_multiple: "1.2",
+          close_beyond: true,
+          retest: "held",
+          retest_bars: 1,
+        },
+        reference_positions: [],
+      },
+      quality_issues: [
+        {
+          type: "number_audit",
+          severity: "warning",
+          detail: "One number checked.",
+          location: "summary",
+        },
+      ],
+      data_quality: { status: "partial", completeness: 0.8, missing_sources: ["funding_rate"] },
+      provenance: {
+        primary_timeframe: "1h",
+        reference_timeframes: ["4h"],
+        indicator_mode: "custom",
+        indicators_used: ["EMA(20,50,200)"],
+        technical_input_keys: ["technical_facts"],
+        backgrounds: [
+          { timeframe: "4h", roles: ["analysis_main"], as_of: "2026-09-13T00:00:00Z", data_source: "live" },
+        ],
+        degradations: [
+          { kind: "content", stage_id: "sentiment", reason: "unauthorized_reference:summary", missing_sources: 0 },
+          { kind: "input", stage_id: "sentiment", reason: "market_derivatives_partial", missing_sources: 1 },
+        ],
+        canvas_evidence: {
+          entries: [
+            {
+              asset_id: "asset_1",
+              kind: "ray",
+              readout: "geometry",
+              readout_status: "ok",
+              projected: false,
+              time_span_collapsed: false,
+              anchor_count: 1,
+              note: "Shelf",
+              readout_summary: "Above ray.",
+              citations: [{ persona: "Technical", via: ["structured"] }],
+            },
+          ],
+          uncited_asset_ids: [],
+        },
+      },
+    });
+    loadReports.mockResolvedValue({ items: [complexReport], total: 1 });
+    loadReportDetail.mockResolvedValue(complexReport);
+    loadReportOutcome.mockResolvedValue({
+      report_id: "rpt_en_complex",
+      symbol: "BTCUSDT",
+      timeframe: "1h",
+      status: "entered_open",
+      invalidation_before_entry: false,
+      tp1_reached: false,
+      bars_evaluated: 1,
+      unrealized_r: "0.75",
+    });
+
+    const { baseElement, container } = renderWithUiLanguage(
+      <ReportPageView onBack={vi.fn()} onOpenReport={vi.fn()} reportId="rpt_en_complex" symbol="BTCUSDT" />,
+      { language: "en-US" },
+    );
+
+    const thesis = await screen.findByTestId("report-thesis");
+    expect(thesis.getAttribute("lang")).toBe("en-US");
+    expect(container.querySelector("article.report-page")?.getAttribute("lang")).toBeNull();
+    expect(screen.getByText("Not assessed")).toBeTruthy();
+    expect(screen.getByTestId("report-degraded").textContent).toContain("1 content stage was degraded");
+    expect(screen.getByText(/Custom indicators \(1 item\)/)).toBeTruthy();
+    expect(screen.getByText(/1 time/)).toBeTruthy();
+    expect(screen.getAllByText(/1 bar ago/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(/1 closed candle/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/1 item · 1 long/)).toBeTruthy();
+    expect(screen.getByText(/1 quality issue · 1 warning/)).toBeTruthy();
+    expect(screen.getByText(/1 source missing/)).toBeTruthy();
+    expect(screen.getByText(/\(Thesis\)/)).toBeTruthy();
+    expect(screen.getByText(/1 block/)).toBeTruthy();
+    expect(screen.getByText(/1 entry · 1 with usable readings/)).toBeTruthy();
+    expect(screen.getByText("1 anchor")).toBeTruthy();
+    expect(screen.getByText(/Missing: Funding rate/)).toBeTruthy();
+    expect(container.querySelector(".report-price-ladder__anchor-tags")).toBeTruthy();
+    expectNoCjk(baseElement);
+  });
+
+  it("scopes lang attribute to backend prose nodes when viewing a Chinese report in English UI", async () => {
+    const zhReport = reportRecord("rpt_zh_in_en", {
+      output_language: "zh-CN",
+      summary: {
+        direction: "long",
+        confidence: "75%",
+        thesis: "结构多头维持。",
+      },
+    });
+    loadReports.mockResolvedValue({ items: [zhReport], total: 1 });
+    loadReportDetail.mockResolvedValue(zhReport);
+    loadReportOutcome.mockResolvedValue({
+      report_id: "rpt_zh_in_en",
+      symbol: "BTCUSDT",
+      timeframe: "1h",
+      status: "not_applicable",
+      invalidation_before_entry: false,
+      tp1_reached: false,
+      bars_evaluated: 0,
+    });
+
+    const { baseElement, container } = renderWithUiLanguage(
+      <ReportPageView onBack={vi.fn()} onOpenReport={vi.fn()} reportId="rpt_zh_in_en" symbol="BTCUSDT" />,
+      { language: "en-US" },
+    );
+
+    const thesis = await screen.findByTestId("report-thesis");
+    expect(thesis.getAttribute("lang")).toBe("zh-CN");
+    expect(container.querySelector("article.report-page")?.getAttribute("lang")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Analysis conclusions" }).closest('[lang="zh-CN"]')).toBeNull();
+    expectNoCjk(baseElement, { ignoreSelectors: ['[lang="zh-CN"]'] });
+  });
 });

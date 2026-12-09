@@ -53,6 +53,7 @@ CORE_ANALYSIS_STEPS: Final[tuple[CoreWorkflowStep, ...]] = ("technical", "sentim
 RoleProfileId = Literal["long_short_split"]
 
 AnalysisTimeframe = Literal["15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w"]
+PriceScale = Literal["linear", "log"]
 
 #: `AnalysisTimeframe` 的全部取值。**为什么只有这一份**：这张表原本被抄在四处（这里的 Literal、
 #: 流订阅的取值判据、两个 HTTP 查询各自的 `pattern`），加一档周期而漏掉任何一处都不会红任何门禁——
@@ -220,6 +221,8 @@ class TaskCreateRequest(BaseModel):
     indicator_mode: IndicatorMode = "preset"
     indicator_preset: IndicatorPresetId | None = None
     custom_indicators: list[IndicatorSpec] | None = None
+    #: 图表当前价格坐标刻度：对数坐标下画布几何/斐波读数按对数比例与屏幕所见保持一致。
+    price_scale: PriceScale = "linear"
     reference_report_id: str | None = None
     position_inputs: PositionInputs | None = None
     risk_per_trade: Decimal | None = Field(default=None, gt=0, le=100)

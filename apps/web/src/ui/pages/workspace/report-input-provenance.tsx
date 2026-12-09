@@ -13,7 +13,8 @@ import { formatReportNumber } from "./report-numbers";
 import { DEGRADATION_REASON_LABELS } from "./report-provenance-labels";
 import { formatIssueLocation } from "./report-quality-labels";
 import { MARKET_DATA_SOURCE_LABELS } from "./workspace-labels";
-import type { ReportBackgroundProvenance, ReportDegradation, ReportInputProvenance } from "./report-client";
+import type { ReportBackgroundProvenance, ReportDegradation } from "@/generated/gateway-response-contracts";
+import type { ReportInputProvenance } from "./report-client";
 
 const ROLE_LABELS: Record<string, string> = {
   analysis_main: "主",
@@ -76,7 +77,10 @@ function singleReasonTokenText(token: string, language: OutputLanguage): string 
     const codeLabel = DEGRADATION_REASON_LABELS[code];
     if (codeLabel && rawLocation) {
       const locationLabel = formatIssueLocation(rawLocation, language) ?? rawLocation;
-      return `${translate(codeLabel, language)}（${locationLabel}）`;
+      return translate("{status}（{reason}）", language, {
+        status: translate(codeLabel, language),
+        reason: locationLabel,
+      });
     }
   }
   return translate("原因码 {reason}", language, { reason: token });
@@ -86,6 +90,14 @@ function reasonText(item: ReportDegradation, language: OutputLanguage): string {
   const reason = item.reason;
   if (reason === "market_derivatives_partial") {
     const label = translate(DEGRADATION_REASON_LABELS[reason] ?? reason, language);
+    const singleMissing = item.missing_sources === 1;
+    const explicitKey = item.wait_ms
+      ? singleMissing
+        ? "report.missing_sources_wait.one"
+        : undefined
+      : singleMissing
+        ? "report.missing_sources.one"
+        : undefined;
     return translate(
       item.wait_ms ? "{label}（{missing} 个来源缺失，等待约 {seconds}s）" : "{label}（{missing} 个来源缺失）",
       language,
@@ -94,6 +106,7 @@ function reasonText(item: ReportDegradation, language: OutputLanguage): string {
         missing: item.missing_sources,
         seconds: item.wait_ms ? Math.round(item.wait_ms / 1000) : 0,
       },
+      explicitKey,
     );
   }
   if (reason === "asset_timeframe_unavailable") {
@@ -169,18 +182,28 @@ function degradationGroups(
 }
 
 /** 「本次输入」：报告的制作溯源，只住数据明细折叠层，不进正文。 */
-export function InputProvenanceSection({ provenance }: { provenance: ReportInputProvenance }) {
+export function InputProvenanceSection({
+  provenance,
+  contentLanguage,
+}: {
+  provenance: ReportInputProvenance;
+  contentLanguage?: OutputLanguage;
+}) {
   const t = useT();
   const language = useUiLanguage();
   const blocks = inputBlocks(provenance.technical_input_keys, t);
   const degradations = degradationGroups(provenance.degradations, t, language);
   const canvasEntries = provenance.canvas_evidence?.entries ?? null;
   const canvasSummary = canvasEntries
-    ? t("共 {total} 条 · {readable} 条有可用读数 · {cited} 条被角色引用", {
-        total: canvasEntries.length,
-        readable: canvasEntries.filter((entry) => entry.readout !== "none" && entry.readout_status === "ok").length,
-        cited: canvasEntries.filter((entry) => entry.citations.length > 0).length,
-      })
+    ? t(
+        "共 {total} 条 · {readable} 条有可用读数 · {cited} 条被角色引用",
+        {
+          total: canvasEntries.length,
+          readable: canvasEntries.filter((entry) => entry.readout !== "none" && entry.readout_status === "ok").length,
+          cited: canvasEntries.filter((entry) => entry.citations.length > 0).length,
+        },
+        canvasEntries.length === 1 ? "report.canvas_summary.one" : undefined,
+      )
     : null;
   return (
     <section className="report-page__rail-section report-input-provenance" aria-label={t("本次输入")}>
@@ -269,7 +292,13 @@ export function InputProvenanceSection({ provenance }: { provenance: ReportInput
             <ul className="report-input-provenance__blocks">
               {blocks.map((group) => (
                 <li key={group.label}>
-                  <strong>{t("{label} · {count} 块", { label: group.label, count: group.labels.length })}</strong>
+                  <strong>
+                    {t(
+                      "{label} · {count} 块",
+                      { label: group.label, count: group.labels.length },
+                      group.labels.length === 1 ? "report.blocks.one" : undefined,
+                    )}
+                  </strong>
                   <span>{joinList(language, group.labels)}</span>
                 </li>
               ))}
@@ -286,10 +315,16 @@ export function InputProvenanceSection({ provenance }: { provenance: ReportInput
           canvasEntries.length ? (
             <>
               <p className="canvas-input__summary">{canvasSummary}</p>
-              <CanvasInputRows entries={canvasEntries} />
+              <CanvasInputRows contentLanguage={contentLanguage} entries={canvasEntries} />
             </>
           ) : provenance.chart_content?.total ? (
-            <p>{t("旧报告没有逐条画布账（图表内容共 {count} 条）。", { count: provenance.chart_content.total })}</p>
+            <p>
+              {t(
+                "旧报告没有逐条画布账（图表内容共 {count} 条）。",
+                { count: provenance.chart_content.total },
+                provenance.chart_content.total === 1 ? "report.canvas_legacy_total.one" : undefined,
+              )}
+            </p>
           ) : (
             <p>{t("图上没有资产；这不是数据缺失。")}</p>
           )
@@ -314,8 +349,11 @@ export function InputProvenanceSection({ provenance }: { provenance: ReportInput
                 .join(" · ");
               return (
                 <li key={item.item_id}>
-                  <strong>{`${formatSignalDirectionLabel(item.direction, language)} · ${item.title}`}</strong>
-                  {meta ? <span>{meta}</span> : null}
+                  <strong>
+                    {`${formatSignalDirectionLabel(item.direction, language)} · `}
+                    <span lang={contentLanguage}>{item.title}</span>
+                  </strong>
+                  {meta ? <span lang={contentLanguage}>{meta}</span> : null}
                 </li>
               );
             })}
@@ -331,7 +369,7 @@ export function InputProvenanceSection({ provenance }: { provenance: ReportInput
           <ul className="report-input-provenance__degradations">
             {degradations.map((group) => (
               <li key={group.key}>
-                <strong>{t("{kind} · {reason}", { kind: group.kind, reason: group.reason })}</strong>
+                <strong>{`${group.kind} · ${group.reason}`}</strong>
                 <span>{joinList(language, group.stages)}</span>
               </li>
             ))}

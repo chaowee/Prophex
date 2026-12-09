@@ -10,7 +10,8 @@ import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-clie
 import type { SymbolReadinessSeed } from "@/ui/pages/workspace/symbol-readiness";
 import { AppSidebar } from "./app-sidebar";
 import { DesktopWindowBar } from "./desktop-window-bar";
-import type { AppMode, SettingsSectionId } from "./app-mode";
+import type { SettingsSectionId } from "@/ui/lib/settings-sections";
+import type { AppMode } from "./app-mode";
 
 const LazySettingsPage = lazy(async () => {
   const mod = await import("@/ui/pages/settings");

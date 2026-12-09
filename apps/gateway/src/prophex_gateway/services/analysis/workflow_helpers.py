@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any, Final, cast, get_args
 
+from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.prompting import (
     _VISIBLE_PRIOR_PERSONAS,
     AnalysisExecutionContext,
@@ -108,7 +109,7 @@ def build_persona_plan(workflow: WorkflowConfig) -> list[PersonaPlanStep]:
 
 
 def group_persona_waves(plan: list[PersonaPlanStep]) -> list[list[PersonaPlanStep]]:
-    """将无依赖的前序阶段（Technical ∥ Sentiment、首轮 Long ∥ Short）组合成并发执行波。"""
+    """将无依赖的同轮阶段（Technical ∥ Sentiment、各轮双盲 Long ∥ Short）组合成并发执行波。"""
     waves: list[list[PersonaPlanStep]] = []
     index = 0
     while index < len(plan):
@@ -117,11 +118,7 @@ def group_persona_waves(plan: list[PersonaPlanStep]) -> list[list[PersonaPlanSte
             nxt = plan[index + 1]
             pair = (current[1], nxt[1])
             if (pair == ("Technical", "Sentiment") and current[2] == 1 and nxt[2] == 1) or (
-                pair == ("Long", "Short")
-                and current[2] == 1
-                and nxt[2] == 1
-                and not current[3]
-                and not nxt[3]
+                pair == ("Long", "Short") and current[2] == nxt[2] and current[3] == nxt[3]
             ):
                 waves.append([current, nxt])
                 index += 2
@@ -369,7 +366,7 @@ def _defect_location_root(defect: str) -> str | None:
     if ":" not in defect:
         return None
     location = defect.split(":", 1)[1].strip()
-    head = re.split(r"[/、]", location, maxsplit=1)[0].strip()
+    head = re.split(r"[/、,]", location, maxsplit=1)[0].strip()
     if not head:
         return None
     return head.split(".", 1)[0].strip() or None
@@ -420,7 +417,7 @@ def build_parse_retry_hint(
     `finish_reason=length` 说明输出被 `max_tokens` 截断，提示据此要求压缩篇幅；
     其余（坏 JSON / 围栏 / 非对象）只要求合法 JSON。
     """
-    if (language or "").strip() == "en-US":
+    if normalize_output_language(language) == "en-US":
         hint = (
             "Your previous output could not be parsed as JSON "
             f"({degraded_reason or 'invalid format'}). "

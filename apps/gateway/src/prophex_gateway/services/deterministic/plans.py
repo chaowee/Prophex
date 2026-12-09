@@ -101,6 +101,7 @@ def plan_structure_penalty_for(
     plan: ExecutionPlan,
     technical_facts: TechnicalFacts,
     entry_override: float | None = None,
+    output_language: str = "zh-CN",
 ) -> PlanStructurePenalty:
     """从**方案与事实**复算同一个结构扣分。
 
@@ -132,7 +133,10 @@ def plan_structure_penalty_for(
         # 按**方案自己的**方向判，不按 `selected_direction` 判：两个方案各自被独立看一眼。
         # 方向选择读的是降档之后的 (评级, rr)，所以这一条从不自己指定方向。
         opposition=divergence_opposition(
-            technical_facts.divergence_readings, direction, timeframe=technical_facts.timeframe
+            technical_facts.divergence_readings,
+            direction,
+            timeframe=technical_facts.timeframe,
+            output_language=output_language,
         ),
     )
 
@@ -159,6 +163,7 @@ def build_direction_plan(
     technical_assessment: TechnicalAssessmentBlock,
     sentiment_assessment: SentimentAssessmentBlock,
     current_price: float | None = None,
+    output_language: str = "zh-CN",
 ) -> ExecutionPlan:
     """区间方案：入场/止损/目标按结构窗口定，rr 与评级按参考价口径。
 
@@ -305,7 +310,12 @@ def build_direction_plan(
     # `watch_only_reason` 已经把那件事说清楚了（"止损距离无效"比"结构扣分"更具体）。
     if status == "actionable":
         plan = apply_structure_penalty(
-            plan, plan_structure_penalty_for(plan=plan, technical_facts=technical_facts)
+            plan,
+            plan_structure_penalty_for(
+                plan=plan,
+                technical_facts=technical_facts,
+                output_language=output_language,
+            ),
         )
         return _with_current_pricing(
             plan,

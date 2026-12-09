@@ -1,6 +1,6 @@
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 
-import type { PriceLadderItemResponse } from "./report-client";
+import type { PriceLadderItemResponse } from "@/generated/gateway-response-contracts";
 import { formatReportNumber, formatReportRange } from "./report-numbers";
 import { formatPriceLadderRole } from "./report-quality-labels";
 import { formatPriceLadderHint } from "./report-structure-labels";
@@ -60,15 +60,27 @@ export function ReportPriceLadder({ ladder }: { ladder: PriceLadderItemResponse[
                 className="report-price-ladder__row--anchor"
                 data-testid="report-price-ladder-anchor"
               >
-                <span className="report-price-ladder__anchor-line" aria-hidden="true" />
-                <span className="report-price-ladder__anchor-badge">{t("当前价")}</span>
-                <strong className="report-price-ladder__anchor-price">{priceDisplay}</strong>
-                {nonAnchorRoles.map((role) => (
-                  <span key={role} className="report-price-ladder__tag">
-                    {formatPriceLadderRole(role, language)}
-                  </span>
-                ))}
-                <span className="report-price-ladder__anchor-line" aria-hidden="true" />
+                <div className="report-price-ladder__anchor-main">
+                  <span className="report-price-ladder__anchor-line" aria-hidden="true" />
+                  <span className="report-price-ladder__anchor-badge">{t("当前价")}</span>
+                  <strong className="report-price-ladder__anchor-price">{priceDisplay}</strong>
+                  <span className="report-price-ladder__anchor-line" aria-hidden="true" />
+                </div>
+                {nonAnchorRoles.length > 0 ? (
+                  <div className="report-price-ladder__anchor-tags">
+                    {nonAnchorRoles.map((role) => {
+                      const tone = roleToneClass([role]);
+                      return (
+                        <span
+                          key={role}
+                          className={tone ? `report-price-ladder__tag ${tone}` : "report-price-ladder__tag"}
+                        >
+                          {formatPriceLadderRole(role, language)}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : null}
               </li>
             );
           }

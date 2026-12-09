@@ -105,11 +105,11 @@ def test_extension_projects_the_leg_from_the_third_anchor() -> None:
     ("basis", "expected"),
     [
         # 10805.5 离 10764（0.382）比离 11000 近得多：价差换成百分比才跨周期可比。
-        ("10805.5", {"ratio": 0.382, "distance_pct": 0.39, "direction": "above"}),
+        ("10805.5", {"ratio": 0.382, "price": "10764", "distance_pct": 0.39, "direction": "above"}),
         # 正好落在档上：`distance_pct` 是 0 且方向是 `at`，不是"差 0.00% 但在上方"。
-        ("10764", {"ratio": 0.382, "distance_pct": 0.0, "direction": "at"}),
+        ("10764", {"ratio": 0.382, "price": "10764", "distance_pct": 0.0, "direction": "at"}),
         # 在下方时方向必须反过来，否则报告会写"价格已上破 0.618"。
-        ("10400", {"ratio": 0.236, "distance_pct": 0.69, "direction": "below"}),
+        ("10400", {"ratio": 0.236, "price": "10472", "distance_pct": 0.69, "direction": "below"}),
     ],
 )
 def test_nearest_reports_a_signed_distance_in_percent(basis: str, expected: dict[str, Any]) -> None:
@@ -123,6 +123,7 @@ def test_a_tie_between_two_levels_takes_the_lower_ratio() -> None:
     """
     assert retracement("10882")["nearest"] == {
         "ratio": 0.382,
+        "price": "10764",
         "distance_pct": 1.1,
         "direction": "above",
     }
@@ -163,7 +164,12 @@ def test_a_zero_level_gives_no_percentage_distance_but_still_a_direction() -> No
     )
 
     assert readouts[0]["leg"]["change_pct"] == -100.0
-    assert readouts[0]["nearest"] == {"ratio": 0.0, "distance_pct": None, "direction": "above"}
+    assert readouts[0]["nearest"] == {
+        "ratio": 0.0,
+        "price": "0",
+        "distance_pct": None,
+        "direction": "above",
+    }
 
 
 def test_a_zero_start_gives_no_percentage_change() -> None:
@@ -250,6 +256,40 @@ def test_the_entry_shape_is_a_written_down_contract() -> None:
         "basis",
     }
     assert set(readout["leg"]) == {"from", "to", "change_pct"}
-    assert set(readout["nearest"]) == {"ratio", "distance_pct", "direction"}
+    assert set(readout["nearest"]) == {"ratio", "price", "distance_pct", "direction"}
     assert set(readout["basis"]) == {"price", "source"}
     assert all(set(entry) == {"ratio", "price"} for entry in readout["levels"])
+
+
+def test_small_integer_anchor_span_avoids_quantum_collapse() -> None:
+    """整数锚点小跨度（100→102）不得因 quantum=1 把 0.382 与 0.5 全部坍塌到 101。"""
+    readouts = fibonacci_readouts_for(
+        [layer("obj-fib-small", "fibonacci_retracement", ["100", "102"])],
+        basis_price="101",
+    )
+    nearest = readouts[0]["nearest"]
+    assert nearest["ratio"] == 0.5
+    assert nearest["price"] == "101.0"
+    assert nearest["direction"] == "at"
+
+
+def test_log_scale_fibonacci_matches_geometric_canvas_positions() -> None:
+    """对数坐标下 100→400 的 50% 档位是几何中点 200（而非算术中点 250）。"""
+    retr = fibonacci_readouts_for(
+        [layer("obj-fib-log", "fibonacci_retracement", ["100", "400"])],
+        basis_price="200",
+        price_scale="log",
+    )[0]
+    assert retr["basis"]["price_scale"] == "log"
+    by_ratio = {entry["ratio"]: entry["price"] for entry in retr["levels"]}
+    assert by_ratio[0.5] == "200"
+    assert retr["nearest"]["ratio"] == 0.5
+    assert retr["nearest"]["price"] == "200"
+
+    ext = fibonacci_readouts_for(
+        [layer("obj-fib-ext-log", "fibonacci_extension", ["100", "400", "200"])],
+        basis_price="800",
+        price_scale="log",
+    )[0]
+    ext_by_ratio = {entry["ratio"]: entry["price"] for entry in ext["levels"]}
+    assert ext_by_ratio[1.0] == "800"

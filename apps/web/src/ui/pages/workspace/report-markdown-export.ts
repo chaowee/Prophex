@@ -2,7 +2,8 @@
  * 报告结构化 Markdown 导出：从 `ReportRecordResponse` 直接装配干净的买方战术备忘录，不带任何 HTML 标签。
  */
 import { DIGEST_UNCOVERED_SENTINEL, type OutputLanguage } from "@/generated/gateway-contracts";
-import { currentUiLanguage, joinList, translate } from "@/ui/lib/i18n/ui-language";
+import { joinList, translate } from "@/ui/lib/i18n/ui-language";
+import { normalizeOutputLanguage } from "@/ui/lib/output-language";
 import {
   formatDirectionLabel,
   formatPersonaLabel,
@@ -24,9 +25,10 @@ import {
 import { formatAnalysisPresetLabel } from "@/ui/patterns/chart-panel/analysis-indicator-preferences";
 
 import type { OutcomeLoadState } from "./ReportOutcomeSection";
-import type { ReportDigestSections, ReportRecordResponse } from "./report-client";
+import type { ReportDigestSections } from "@/generated/gateway-response-contracts";
+import type { ReportRecordResponse } from "./report-client";
 import { parseEmphasis } from "./report-emphasis-parse";
-import { formatReportNumber, formatReportRange } from "./report-numbers";
+import { clampPercentile, formatReportNumber, formatReportRange, formatSignedR } from "./report-numbers";
 import { formatReportOutcomeStatus } from "./report-outcome-labels";
 import {
   isPlanAwaitingTrigger,
@@ -52,8 +54,12 @@ import {
 } from "./report-quality-labels";
 import {
   formatJudgeSelectedPlanLabel,
+  formatMissingSourceLabel,
   formatPlanStructureDowngrade,
+  formatPositionWatchReason,
   formatPriceLadderHint,
+  formatReportConfidence,
+  formatRrTag,
   volumeProfileRows,
 } from "./report-structure-labels";
 
@@ -69,9 +75,15 @@ const MARKDOWN_DIGEST_CHAPTERS: Array<{
   { id: "history", title: "历史对比", keys: ["historical_comparison_summary"] },
 ];
 
+function wrapMarkdownStrong(text: string): string {
+  const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
+  if (!match || !match[2]) return text;
+  return `${match[1]}**${match[2]}**${match[3]}`;
+}
+
 function cleanEmphasisToMarkdown(text: string): string {
   return parseEmphasis(text)
-    .map((seg) => (seg.kind === "plain" ? seg.text : `**${seg.text}**`))
+    .map((seg) => (seg.kind === "plain" ? seg.text : wrapMarkdownStrong(seg.text)))
     .join("");
 }
 
@@ -114,25 +126,22 @@ function buildSentimentMarkdownLines(report: ReportRecordResponse, language: Out
     lines.push(`- **${translate("溢价指数", language)}**: ${premium}${meta ? ` (${meta})` : ""}`);
   }
   if (deriv.global_long_short_ratio) {
-    const pct = deriv.global_long_short_ratio_window_percentile
-      ? ` (${translate("{percentile} 分位", language, { percentile: deriv.global_long_short_ratio_window_percentile })})`
-      : "";
+    const pctVal = clampPercentile(deriv.global_long_short_ratio_window_percentile);
+    const pct = pctVal !== null ? ` (${translate("{percentile} 分位", language, { percentile: pctVal })})` : "";
     lines.push(
       `- **${translate("全局多空比", language)}**: ${formatReportNumber(deriv.global_long_short_ratio)}${pct}`,
     );
   }
   if (deriv.top_trader_long_short_position_ratio) {
-    const pct = deriv.top_trader_long_short_position_ratio_window_percentile
-      ? ` (${translate("{percentile} 分位", language, { percentile: deriv.top_trader_long_short_position_ratio_window_percentile })})`
-      : "";
+    const pctVal = clampPercentile(deriv.top_trader_long_short_position_ratio_window_percentile);
+    const pct = pctVal !== null ? ` (${translate("{percentile} 分位", language, { percentile: pctVal })})` : "";
     lines.push(
       `- **${translate("大户持仓比", language)}**: ${formatReportNumber(deriv.top_trader_long_short_position_ratio)}${pct}`,
     );
   }
   if (deriv.taker_buy_sell_ratio_1h) {
-    const pct = deriv.taker_buy_sell_ratio_1h_window_percentile
-      ? ` (${translate("{percentile} 分位", language, { percentile: deriv.taker_buy_sell_ratio_1h_window_percentile })})`
-      : "";
+    const pctVal = clampPercentile(deriv.taker_buy_sell_ratio_1h_window_percentile);
+    const pct = pctVal !== null ? ` (${translate("{percentile} 分位", language, { percentile: pctVal })})` : "";
     lines.push(
       `- **${translate("主动买卖比(1h)", language)}**: ${formatReportNumber(deriv.taker_buy_sell_ratio_1h)}${pct}`,
     );
@@ -166,9 +175,12 @@ function buildMultiTimeframeLines(report: ReportRecordResponse, language: Output
   ] as const) {
     if (!group || group.alignment === "insufficient" || !group.detail.length) continue;
     const detailText = group.detail
-      .map(
-        (row) =>
-          `${formatTimeframeLabel(row.timeframe, language)} ${formatEmaTopology(row.ema_topology, language)}（${formatAlignmentVsMain(row.alignment_vs_main, language)}）`,
+      .map((row) =>
+        translate("{tf} {topology}（{vsMain}）", language, {
+          tf: formatTimeframeLabel(row.timeframe, language),
+          topology: formatEmaTopology(row.ema_topology, language),
+          vsMain: formatAlignmentVsMain(row.alignment_vs_main, language),
+        }),
       )
       .join(" / ");
     lines.push(`- **${sideLabel}** (${formatReferenceAlignment(group.alignment, language)}): ${detailText}`);
@@ -183,7 +195,7 @@ export function buildReportExportMarkdown(
     outcomeState?: OutcomeLoadState;
   } = {},
 ): string {
-  const language = options.language ?? currentUiLanguage();
+  const language = options.language ?? normalizeOutputLanguage(report.output_language);
   const sections: string[] = [];
 
   const title = translate("{symbol} 报告", language, { symbol: report.symbol }, "report.title");
@@ -212,7 +224,12 @@ export function buildReportExportMarkdown(
       const customLabel =
         usedCount === 0
           ? translate("纯裸 K（无技术指标）", language)
-          : translate("自定义方案（{count} 项）", language, { count: usedCount });
+          : translate(
+              "自定义方案（{count} 项）",
+              language,
+              { count: usedCount },
+              usedCount === 1 ? "report.custom_scheme.one" : undefined,
+            );
       metaLines.push(`- **${translate("指标方案", language)}**: ${customLabel}`);
     }
   }
@@ -233,7 +250,7 @@ export function buildReportExportMarkdown(
   if (report.summary) {
     conclusionLines.push(
       `- **${translate("方向", language)}**: ${formatDirectionLabel(report.summary.direction, language)}`,
-      `- **${translate("置信度", language)}**: ${report.summary.confidence}`,
+      `- **${translate("置信度", language)}**: ${formatReportConfidence(report.summary.confidence, language)}`,
     );
   }
   sections.push(`## ${translate("分析结论", language)}\n\n${conclusionLines.join("\n\n")}`);
@@ -259,7 +276,7 @@ export function buildReportExportMarkdown(
         ? `${formatPlanRulingState("resting_watch", language)} · ${formatPlanGrade(plan.grade, language)}`
         : formatPlanGrade(plan.grade, language);
       const planLines = [
-        `- **${headerLead}**${formatDirectionLabel(plan.direction, language)}${setup ? ` · ${setup}` : ""}`,
+        `- ${wrapMarkdownStrong(headerLead)}${formatDirectionLabel(plan.direction, language)}${setup ? ` · ${setup}` : ""}`,
         `- **${translate("裁决状态", language)}**: ${formatPlanRulingState(ruling, language)}`,
         `- **${gradeKey}**: ${gradeVal}`,
         `- **${translate(awaiting ? "观察区" : "入场区", language)}**: ${formatReportRange(plan.entry_zone)}`,
@@ -272,14 +289,14 @@ export function buildReportExportMarkdown(
           const source = formatPlanTargetSource(target.source, language);
           const tf = target.timeframe ? formatTimeframeLabel(target.timeframe, language) : null;
           const sourceMeta = [source, tf].filter(Boolean).join(" · ");
-          const rr = !awaiting && target.rr ? ` · RR ${target.rr}` : "";
+          const rr = !awaiting && target.rr ? ` · ${formatRrTag(target.rr, language)}` : "";
           planLines.push(
             `- **${role}**: ${formatReportNumber(target.price)}${sourceMeta ? ` (${sourceMeta})` : ""}${rr}`,
           );
         }
       } else if (plan.targets.length) {
         planLines.push(
-          `- **${translate("目标", language)}**: ${plan.targets.map((p) => formatReportNumber(p)).join(" / ")}${!awaiting && plan.rr ? ` · RR ${plan.rr}` : ""}`,
+          `- **${translate("目标", language)}**: ${plan.targets.map((p) => formatReportNumber(p)).join(" / ")}${!awaiting && plan.rr ? ` · ${formatRrTag(plan.rr, language)}` : ""}`,
         );
       }
       if (planMap?.notes?.length) {
@@ -290,21 +307,33 @@ export function buildReportExportMarkdown(
       }
       if (report.position_result) {
         const pos = report.position_result;
+        const watchReason = pos.watch_only_reason ? formatPositionWatchReason(pos.watch_only_reason, language) : null;
         planLines.push(
           `\n### ${translate("仓位换算", language)}\n`,
-          `- **${translate("建议仓位", language)}**: ${pos.suggested_size} (${pos.suggested_notional})`,
-          `- **${translate("单笔最大亏损", language)}**: ${pos.max_loss_amount} (${pos.risk_per_trade})`,
+          `- **${translate("本次本金", language)}**: ${formatReportNumber(pos.account_capital)} USDT`,
+          `- **${translate("单笔风险", language)}**: ${pos.risk_per_trade}%`,
+          `- **${translate("最大亏损上限", language)}**: ${formatReportNumber(pos.max_loss_amount)} USDT`,
         );
+        if (watchReason) {
+          planLines.push(`- ${watchReason}`);
+        } else {
+          planLines.push(
+            `- **${translate("建议数量", language)}**: ${pos.suggested_size}`,
+            `- **${translate("建议名义仓位", language)}**: ${formatReportNumber(pos.suggested_notional)} USDT`,
+          );
+        }
       }
       if (options.outcomeState?.kind === "ready" && options.outcomeState.outcome.status !== "not_applicable") {
         const out = options.outcomeState.outcome;
+        const realizedR = formatSignedR(out.realized_r);
+        const unrealizedR = formatSignedR(out.unrealized_r);
         planLines.push(
           `\n### ${translate("方案实盘核验", language)}\n`,
           `- **${translate("实盘状态", language)}**: ${formatReportOutcomeStatus(out.status, language)}`,
           `- **${translate("已核验根数", language)}**: ${out.bars_evaluated}`,
         );
-        if (out.realized_r) planLines.push(`- **${translate("达成赔率", language)}**: ${out.realized_r}R`);
-        if (out.unrealized_r) planLines.push(`- **${translate("浮动赔率", language)}**: ${out.unrealized_r}R`);
+        if (realizedR) planLines.push(`- **${translate("达成赔率", language)}**: ${realizedR}`);
+        if (unrealizedR) planLines.push(`- **${translate("浮动赔率", language)}**: ${unrealizedR}`);
       }
       if (report.execution_plans.candidates?.length) {
         planLines.push(
@@ -421,9 +450,8 @@ export function buildReportExportMarkdown(
     qualityLines.push(`- **${translate("质量分", language)}**: ${report.quality_score.overall}`);
   }
   if (report.data_quality?.missing_sources.length) {
-    qualityLines.push(
-      `- **${translate("数据缺口", language)}**: ${joinList(language, report.data_quality.missing_sources)}`,
-    );
+    const missing = report.data_quality.missing_sources.map((src) => formatMissingSourceLabel(src, language));
+    qualityLines.push(`- **${translate("数据缺口", language)}**: ${joinList(language, missing)}`);
   }
   for (const issue of (report.quality_issues ?? []).filter(
     (item) => item.severity === "error" || item.severity === "warning",

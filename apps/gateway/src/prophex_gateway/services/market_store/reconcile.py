@@ -41,8 +41,24 @@ class CoverageReconcileResult:
     applied: bool
 
 
+def _open_readonly_reconcile(db_path: Path) -> sqlite3.Connection:
+    uri_base = f"file:{db_path.resolve().as_posix()}?mode=ro"
+    try:
+        connection = sqlite3.connect(uri_base, uri=True)
+        connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        return connection
+    except sqlite3.OperationalError:
+        if "connection" in locals():
+            connection.close()
+        # 崩溃残留孤立 WAL（缺 -shm）时只读 dry-run 不触碰磁盘，回退 immutable=1 只读主库。
+        fallback = sqlite3.connect(f"{uri_base}&immutable=1", uri=True)
+        fallback.execute("PRAGMA busy_timeout = 5000")
+        return fallback
+
+
 def _read_candle_opens_readonly(db_path: Path, timeframe: str) -> list[int]:
-    connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    connection = _open_readonly_reconcile(db_path)
     try:
         rows = connection.execute(
             "SELECT ts FROM candles WHERE timeframe = ? ORDER BY ts", (timeframe,)
@@ -55,7 +71,7 @@ def _read_candle_opens_readonly(db_path: Path, timeframe: str) -> list[int]:
 def _read_coverage_readonly(
     db_path: Path, timeframe: str
 ) -> tuple[int | None, int | None, tuple[tuple[int, int], ...]] | None:
-    connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    connection = _open_readonly_reconcile(db_path)
     try:
         row = connection.execute(
             "SELECT covered_from, covered_to, holes FROM coverage WHERE timeframe = ?",
@@ -79,48 +95,55 @@ def _read_coverage_readonly(
 
 
 def reconcile_market_coverage(state_dir: Path, *, apply: bool) -> list[CoverageReconcileResult]:
-    """对账全部行情库；`apply=False` 只读不写。"""
+    """对账全部行情库；`apply=False` 只读不写，退出前始终释放连接池。"""
     database = MarketStoreDatabase(Path(state_dir) / "market-data")
     facts = CoverageFacts(database)
     results: list[CoverageReconcileResult] = []
-    for symbol in database.store_symbols():
-        db_path = database.file_for(symbol)
-        for timeframe in TIMEFRAME_MS:
-            opens = _read_candle_opens_readonly(db_path, timeframe)
-            after_from, after_to, after_holes = coverage_from_opens(opens, timeframe)
-            before = _read_coverage_readonly(db_path, timeframe)
-            before_from, before_to, before_holes = (None, None, ()) if before is None else before
-            changed = (before_from, before_to, before_holes) != (
-                after_from,
-                after_to,
-                after_holes,
-            )
-            applied = False
-            if changed and apply:
-                facts.replace_coverage_spans(
-                    symbol,
-                    timeframe,
+    try:
+        for symbol in database.store_symbols():
+            db_path = database.file_for(symbol)
+            if not db_path.is_file():
+                continue
+            for timeframe in TIMEFRAME_MS:
+                opens = _read_candle_opens_readonly(db_path, timeframe)
+                after_from, after_to, after_holes = coverage_from_opens(opens, timeframe)
+                before = _read_coverage_readonly(db_path, timeframe)
+                before_from, before_to, before_holes = (
+                    (None, None, ()) if before is None else before
+                )
+                changed = (before_from, before_to, before_holes) != (
                     after_from,
                     after_to,
                     after_holes,
-                    utc_now_iso(),
                 )
-                applied = True
-            results.append(
-                CoverageReconcileResult(
-                    symbol=symbol,
-                    timeframe=timeframe,
-                    before_from=before_from,
-                    before_to=before_to,
-                    before_holes=len(before_holes),
-                    after_from=after_from,
-                    after_to=after_to,
-                    after_holes=len(after_holes),
-                    changed=changed,
-                    applied=applied,
+                applied = False
+                if changed and apply:
+                    facts.replace_coverage_spans(
+                        symbol,
+                        timeframe,
+                        after_from,
+                        after_to,
+                        after_holes,
+                        utc_now_iso(),
+                    )
+                    applied = True
+                results.append(
+                    CoverageReconcileResult(
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        before_from=before_from,
+                        before_to=before_to,
+                        before_holes=len(before_holes),
+                        after_from=after_from,
+                        after_to=after_to,
+                        after_holes=len(after_holes),
+                        changed=changed,
+                        applied=applied,
+                    )
                 )
-            )
-    return results
+        return results
+    finally:
+        database.close_all()
 
 
 def _format_result(result: CoverageReconcileResult) -> str:

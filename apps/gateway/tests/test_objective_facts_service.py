@@ -60,3 +60,20 @@ def test_read_many_names_the_lane_it_cannot_read() -> None:
     assert [item.timeframe for item in items] == ["1h", "1d"]
     assert [item.data_source for item in items] == ["cached", "cached"]
     assert unavailable == ["4h"]
+
+
+def test_different_window_length_with_same_last_bar_does_not_collide_in_cache() -> None:
+    """末根相同但补数后窗口根数变长时，不得命中残缺旧缓存。"""
+    from datetime import timedelta
+
+    service = ObjectiveFactsService(cast(Any, SimpleNamespace()))
+    partial = _snapshot()
+    earlier = partial.candles[0].model_copy(
+        update={"ts": partial.candles[0].ts - timedelta(days=1), "close": "80", "low": "78"}
+    )
+    full = partial.model_copy(update={"candles": [earlier, *partial.candles]})
+
+    partial_facts = service.for_snapshot(partial, data_source="live")
+    full_facts = service.for_snapshot(full, data_source="live")
+
+    assert full_facts is not partial_facts

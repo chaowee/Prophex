@@ -35,6 +35,8 @@ VALUE_AREA_SHARE: Final = 0.70
 
 #: 桶宽 = 中位 K 线振幅 ÷ 这个数（"一根典型 K 线五等分"，§11.7）。
 BUCKET_WIDTH_DIVISOR: Final = 5
+#: 极端插针或跨度异常时的最大桶数护栏，防止 O(N) 桶列表分配暴涨。
+MAX_BUCKETS: Final = 4000
 #: 显著筹码峰簇门槛（相对最高桶量占比）与双峰间低量流动性真空带（LVN）相对密度上限。
 PEAK_PROMINENCE_SHARE: Final = 0.35
 LVN_MAX_DENSITY_RATIO: Final = 0.30
@@ -71,7 +73,10 @@ class LevelReadout:
 
 
 def volume_profile_levels(
-    candles: Sequence[MarketSnapshotCandle], reference_range: float
+    candles: Sequence[MarketSnapshotCandle],
+    reference_range: float,
+    *,
+    precomputed_buckets: tuple[float, float, list[float]] | None = None,
 ) -> list[LevelReadout]:
     """POC/VAH/VAL（§11.7 的三条口径）：桶宽、按区间比例分摊量、CME 扩展法 70% 价值区。
 
@@ -79,7 +84,11 @@ def volume_profile_levels(
     `reference_range` 为 0（"一根典型 K 线"量不出 ⇒ 桶没有宽度）。量全为 0 也是同一种情形
     ——没有量的分布画不出价值区，回一个"0 到 0"的带才是撒谎。
     """
-    buckets = volume_buckets(candles, reference_range)
+    buckets = (
+        precomputed_buckets
+        if precomputed_buckets is not None
+        else volume_buckets(candles, reference_range)
+    )
     if buckets is None:
         return []
     base, width, volumes = buckets
@@ -160,6 +169,10 @@ def volume_buckets(
     if not rows:
         return None
     base = min(low for low, _high, _volume in rows)
+    ceiling = max(high for _low, high, _volume in rows)
+    span_all = ceiling - base
+    if span_all > 0 and span_all / width > MAX_BUCKETS:
+        width = span_all / MAX_BUCKETS
     volumes: list[float] = []
     for low, high, volume in rows:
         span = high - low
@@ -205,10 +218,17 @@ def _expand_value_area(volumes: Sequence[float], poc_index: int) -> tuple[int, i
 
 
 def volume_profile_zones(
-    candles: Sequence[MarketSnapshotCandle], reference_range: float
+    candles: Sequence[MarketSnapshotCandle],
+    reference_range: float,
+    *,
+    precomputed_buckets: tuple[float, float, list[float]] | None = None,
 ) -> VolumeProfileZones:
     """基于同源 `volume_buckets` 提取连续高量筹码峰簇（HVN）、内部流动性真空带（LVN）与突出 POC 墙。"""
-    buckets = volume_buckets(candles, reference_range)
+    buckets = (
+        precomputed_buckets
+        if precomputed_buckets is not None
+        else volume_buckets(candles, reference_range)
+    )
     if buckets is None:
         return VolumeProfileZones(high_volume_clusters=[], low_volume_zones=[], poc_wall_price=None)
     base, width, volumes = buckets

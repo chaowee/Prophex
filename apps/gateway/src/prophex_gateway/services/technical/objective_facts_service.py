@@ -124,6 +124,10 @@ class ObjectiveFactsService:
 
 
 def facts_cache_key(snapshot: MarketAnalysisSnapshot, *, data_source: str) -> str:
-    """缓存身份只含能改变事实的东西：标的、周期、末根已收盘 K、数据来源。"""
+    """缓存身份含能改变事实的全部维度：标的、周期、起止已收盘 K、窗口根数与数据来源。"""
+    first_bar = snapshot.candles[0].ts.isoformat() if snapshot.candles else "none"
     last_bar = snapshot.candles[-1].ts.isoformat() if snapshot.candles else "none"
-    return f"{snapshot.symbol}|{snapshot.timeframe}|{last_bar}|{data_source}"
+    return (
+        f"{snapshot.symbol}|{snapshot.timeframe}|{first_bar}|{last_bar}"
+        f"|{len(snapshot.candles)}|{data_source}"
+    )

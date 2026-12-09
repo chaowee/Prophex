@@ -690,6 +690,9 @@ _OFFLINE_TOOLS = {
     "get_report_inputs",
     "get_report_outcome",
     "scan_chart_recognition",
+    "list_alerts",
+    "get_watchlist",
+    "estimate_position",
 }
 
 

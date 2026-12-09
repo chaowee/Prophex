@@ -291,7 +291,7 @@ def test_concurrent_upserts_and_reads_do_not_lock_or_lose_data(tmp_path: Path) -
                     f'{{"value": {index * 1000 + offset}}}',
                 )
                 storage.get_settings_payload(f"concurrent-key-{index}")
-        except Exception as exc:  # pragma: no cover - 失败才会走到
+        except Exception as exc:  # 失败才会走到
             errors.append(exc)
 
     threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]

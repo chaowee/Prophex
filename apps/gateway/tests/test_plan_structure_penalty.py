@@ -214,6 +214,10 @@ def test_a_target_strictly_inside_the_band_is_a_reason_and_the_edge_is_not() -> 
         direction="short", target=91.0, band_lower=90.0, band_upper=92.0
     )
     assert short_side is not None and "target_inside_support_band" in short_side
+    micro_price = target_inside_band_reason(
+        direction="long", target=0.00001234, band_lower=0.00001100, band_upper=0.00001400
+    )
+    assert micro_price is not None and "0.00001234" in micro_price
 
 
 def test_a_target_inside_the_band_downgrades_the_plan_that_aims_at_it() -> None:

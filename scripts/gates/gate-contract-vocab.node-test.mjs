@@ -4,11 +4,127 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { quotedNames, read, webTreeMatching } from "./gate-contract-support.mjs";
+import {
+  buildGatewayContractsSource,
+  buildGatewayIndicatorContractsSource,
+  buildGatewayRequestContractsSource,
+  buildGatewayResponseContractsSource,
+  extractGatewayContracts,
+} from "../contracts/generate-contracts.mjs";
+import { interfaceFieldNames, quotedNames, read, schemaFieldNames, webTreeMatching } from "./gate-contract-support.mjs";
 
 const GENERATED_CONTRACTS = "apps/web/src/generated/gateway-contracts.ts";
+const GENERATED_INDICATOR_CONTRACTS = "apps/web/src/generated/gateway-indicator-contracts.ts";
+const GENERATED_REQUEST_CONTRACTS = "apps/web/src/generated/gateway-request-contracts.ts";
+const GENERATED_RESPONSE_CONTRACTS = "apps/web/src/generated/gateway-response-contracts.ts";
 const SHARED_CONSTANTS = "apps/gateway/src/prophex_gateway/contracts/shared_constants.json";
 const GW_MODELS = "apps/gateway/src/prophex_gateway/models";
+
+test("generated gateway contracts stay in sync with FastAPI OpenAPI and shared_constants.json", async () => {
+  const data = extractGatewayContracts();
+  const [expectedContracts, expectedIndicators, expectedRequests, expectedResponses] = await Promise.all([
+    buildGatewayContractsSource(data),
+    buildGatewayIndicatorContractsSource(data),
+    buildGatewayRequestContractsSource(data),
+    buildGatewayResponseContractsSource(data),
+  ]);
+  for (const [filePath, expected, label] of [
+    [GENERATED_CONTRACTS, expectedContracts, "核心契约"],
+    [GENERATED_INDICATOR_CONTRACTS, expectedIndicators, "指标目录契约"],
+    [GENERATED_REQUEST_CONTRACTS, expectedRequests, "请求模型契约"],
+    [GENERATED_RESPONSE_CONTRACTS, expectedResponses, "响应模型契约"],
+  ]) {
+    const actual = read(filePath).replace(/\r\n/g, "\n");
+    assert.equal(
+      actual,
+      expected,
+      `${filePath} 与后端 OpenAPI 或 shared_constants.json（${label}）不一致：请运行 pnpm run contracts:generate。`,
+    );
+  }
+});
+
+test("hand-written response interfaces cover exactly the gateway response fields", () => {
+  const data = extractGatewayContracts();
+  const reportFields = [
+    ...new Set([
+      ...schemaFieldNames(data.response_schemas.AnalysisReport),
+      ...schemaFieldNames(data.response_schemas.ReportListItem),
+    ]),
+  ].sort();
+  assert.deepEqual(
+    interfaceFieldNames(read("apps/web/src/ui/pages/workspace/report-client.ts"), "ReportRecordResponse"),
+    reportFields,
+    "ReportRecordResponse 与网关报告响应模型字段不一致：新增/删除字段时必须同步前端接口。",
+  );
+  assert.deepEqual(
+    interfaceFieldNames(
+      read("apps/web/src/ui/pages/workspace/recognition/recognition-client.ts"),
+      "RecognitionItemResponse",
+    ),
+    schemaFieldNames(data.response_schemas.RecognitionItem),
+    "RecognitionItemResponse 与网关识别结果模型字段不一致。",
+  );
+  assert.deepEqual(
+    interfaceFieldNames(
+      read("apps/web/src/ui/pages/workspace/recognition/recognition-client.ts"),
+      "RecognitionScanPayload",
+    ),
+    schemaFieldNames(data.response_schemas.RecognitionScanResponse),
+    "RecognitionScanPayload 与网关识别扫描响应模型字段不一致。",
+  );
+});
+
+test("frontend clients consume generated request, response, and workflow contracts without hand-copied duplicates", () => {
+  const taskClient = read("apps/web/src/ui/pages/workspace/task-client.ts");
+  assert.match(
+    taskClient,
+    /import type \{ CreateTaskPayload \} from "@\/generated\/gateway-request-contracts";/,
+    "task-client.ts 必须直接从 generated/gateway-request-contracts 导入 CreateTaskPayload。",
+  );
+  assert.doesNotMatch(
+    taskClient,
+    /\binterface CreateTaskPayload\b/,
+    "task-client.ts 禁止手写 CreateTaskPayload 副本。",
+  );
+
+  const alertsClient = read("apps/web/src/ui/lib/alerts-client.ts");
+  assert.match(
+    alertsClient,
+    /import type \{ PriceAlertCreatePayload \} from "@\/generated\/gateway-request-contracts";/,
+    "alerts-client.ts 必须直接从 generated/gateway-request-contracts 导入 PriceAlertCreatePayload。",
+  );
+  assert.doesNotMatch(
+    alertsClient,
+    /\binterface PriceAlertCreatePayload\b/,
+    "alerts-client.ts 禁止手写 PriceAlertCreatePayload 副本。",
+  );
+  assert.match(
+    alertsClient,
+    /import type \{ PriceAlertItem \} from "@\/generated\/gateway-response-contracts";/,
+    "alerts-client.ts 必须直接从 generated/gateway-response-contracts 导入 PriceAlertItem。",
+  );
+  assert.doesNotMatch(alertsClient, /\binterface PriceAlertItem\b/, "alerts-client.ts 禁止手写 PriceAlertItem 副本。");
+
+  const reportClient = read("apps/web/src/ui/pages/workspace/report-client.ts");
+  assert.match(
+    reportClient,
+    /from "@\/generated\/gateway-response-contracts";/,
+    "report-client.ts 必须直接从 generated/gateway-response-contracts 导入自动生成响应接口。",
+  );
+  assert.doesNotMatch(
+    reportClient,
+    /\binterface (ReportPlanOutcomeResponse|PriceLadderItemResponse|ReportPositionResult)\b/,
+    "report-client.ts 禁止手写已自动生成的响应接口副本。",
+  );
+
+  const workflowTypes = read("apps/web/src/ui/lib/workflow-types.ts");
+  assert.match(
+    workflowTypes,
+    /import type \{ CoreWorkflowStep, RoleProfileId \} from "@\/generated\/gateway-contracts";/,
+    "workflow-types.ts 必须直接从 generated/gateway-contracts 导入 CoreWorkflowStep 与 RoleProfileId。",
+  );
+  assert.doesNotMatch(workflowTypes, /\btype WorkflowCoreStep\b/, "workflow-types.ts 禁止手写 WorkflowCoreStep 副本。");
+});
 
 test("the market data-source vocabulary is one list, spelled in one place", () => {
   const gateway = quotedNames(
@@ -115,6 +231,7 @@ const CROSS_END_VOCABULARY_MIRRORS = [
   mirror("recognition.py", "RecognitionDirection"),
   mirror("recognition.py", "RecognitionState"),
   mirror("recognition.py", "RecognitionScanStatus"),
+  mirror("recognition.py", "RecognitionIntrabarStatus"),
   mirror("recognition.py", "HarmonicRatioKey"),
   mirror("recognition.py", "HarmonicFamily"),
 ];
@@ -148,7 +265,7 @@ const ONE_SPELLING_ONLY = [
   ["窗口缺口理由", /"pending_fill"\s*\|\s*"beyond_upstream"/],
   ["触价提醒来源", /"canvas_asset"\s*\|\s*"report_plan"/],
   ["触价提醒条件", /"cross_any"\s*\|\s*"cross_up"/],
-  ["触价提醒状态", /"armed"\s*\|\s*"triggered"\s*\|\s*"triggered_offline"/],
+  ["触价提醒状态", /"armed"\s*\|\s*"paused"\s*\|\s*"triggered"/],
   ["识别大类", /"trend_channel"\s*\|\s*"sr_fib"/],
   ["识别状态", /"testing"\s*\|\s*"active"\s*\|\s*"breakout"/],
   ["谐波比值键", /"ab_xa"\s*\|\s*"bc_ab"/],

@@ -24,6 +24,8 @@ _PERSONA_OUTPUT_CONTRACT_UPDATES: dict[str, dict[str, Any]] = {
     "Judge": {
         "winner": "long|short|neutral",
         "reasoning": "string",
+        "bull_fatal_flaw": "string",
+        "bear_fatal_flaw": "string",
         "selected_plan": "string|null",
     },
     "Sentiment": {
@@ -117,6 +119,8 @@ PERSONA_DESCRIPTIONS: dict[str, str] = {
         "scrutinize (1) whether TP1 must chew through a prominent POC wall (target_crosses_poc), "
         "(2) whether live_price slippage versus entry_price_hint has eroded real R/R (current_rr / current_grade), "
         "and (3) conditional trigger_state (waiting/failed/missed are unconfirmed orders, not fills). "
+        "Explicitly name the single most fatal flaw of the bull case in bull_fatal_flaw and the single most "
+        "fatal flaw of the bear case in bear_fatal_flaw before rendering your verdict. "
         "When price is trapped mid-box or lacks asymmetric R/R, rule neutral and set selected_plan to null."
     ),
     "FinalReporter": (
@@ -138,7 +142,8 @@ PERSONA_DESCRIPTIONS: dict[str, str] = {
         "genuine missing data sources. "
         "Inline emphasis may use only four symmetric closed markers (thesis and digest lines only): "
         "`**…**` neutral strong, `++…++` bullish, `--…--` bearish, `!!…!!` warning; at most 6 bold marks "
-        "overall and 2 per chapter, at most 3 per semantic tint, never nested, no HTML."
+        "overall and 2 per chapter, at most 3 per semantic tint, never nested, no HTML; write prose dashes "
+        "with an em dash `—` rather than `--`."
     ),
     "Evaluator": (
         "Role mandate: independent buy-side compliance and quality auditor (do not predict market direction "
@@ -178,6 +183,7 @@ _SECTION_HEADINGS: dict[str, dict[str, str]] = {
         "cross_persona_alerts": "=== CROSS-PERSONA CONSISTENCY ALERTS ===",
         "prior_summaries": "=== PRIOR ANALYSIS SUMMARIES ===",
         "reference_context": "=== REFERENCE CONTEXT ===",
+        "post_judge_ruling": "=== POST-JUDGE RULING ===",
         "final_report": "=== FINAL REPORT ===",
         "position_parameters": "=== POSITION PARAMETERS ===",
         "technical_reference_timeframes": "=== TECHNICAL APPENDIX: REFERENCE TIMEFRAMES ===",

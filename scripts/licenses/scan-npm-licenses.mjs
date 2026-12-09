@@ -122,9 +122,11 @@ for (const name of [...runtimeRoots, ...devRoots]) {
 }
 const selected = [...selectedMap.values()].sort((a, b) => a.name.localeCompare(b.name));
 
+const checkOnly = process.argv.includes("--check");
 const copied = [];
 const skippedExisting = [];
 const missingText = [];
+const driftedFiles = [];
 for (const pkg of selected) {
   if (alreadyAtTopLevel.has(pkg.name)) {
     skippedExisting.push(pkg);
@@ -135,9 +137,21 @@ for (const pkg of selected) {
     missingText.push(pkg);
     continue;
   }
-  fs.mkdirSync(destDir, { recursive: true });
+  if (!checkOnly) {
+    fs.mkdirSync(destDir, { recursive: true });
+  }
   for (const f of pkg.licenseFiles) {
-    fs.copyFileSync(path.join(pkg.dir, f), path.join(destDir, f));
+    const srcPath = path.join(pkg.dir, f);
+    const destPath = path.join(destDir, f);
+    if (checkOnly) {
+      if (!fs.existsSync(destPath)) {
+        driftedFiles.push(`missing ${path.relative(repoRoot, destPath).replaceAll(path.sep, "/")}`);
+      } else if (!fs.readFileSync(srcPath).equals(fs.readFileSync(destPath))) {
+        driftedFiles.push(`changed ${path.relative(repoRoot, destPath).replaceAll(path.sep, "/")}`);
+      }
+    } else {
+      fs.copyFileSync(srcPath, destPath);
+    }
   }
   copied.push(pkg);
 }
@@ -178,7 +192,24 @@ for (const p of all) {
       " |",
   );
 }
-fs.writeFileSync(inventoryOut, lines.join("\n") + "\n", "utf8");
+const renderedInventory = lines.join("\n") + "\n";
+if (checkOnly) {
+  const actualInventory = fs.existsSync(inventoryOut)
+    ? fs.readFileSync(inventoryOut, "utf8").replace(/\r\n/g, "\n")
+    : null;
+  if (actualInventory !== renderedInventory) {
+    driftedFiles.push("changed notices/npm/INVENTORY.md");
+  }
+  if (driftedFiles.length > 0) {
+    console.error("npm license notices drifted from installed dependencies:");
+    for (const item of driftedFiles) console.error(`  - ${item}`);
+    console.error("Run `node scripts/licenses/scan-npm-licenses.mjs` to refresh notices/npm/.");
+    process.exit(1);
+  }
+  console.log(`npm license check passed (${all.length} packages, ${copied.length} notice directories verified).`);
+  process.exit(0);
+}
+fs.writeFileSync(inventoryOut, renderedInventory, "utf8");
 
 console.log("installed packages:", all.length);
 console.log("runtime closure:", closure.size);

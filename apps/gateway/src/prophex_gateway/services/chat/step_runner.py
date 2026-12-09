@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from prophex_gateway._utils import utc_now_iso
 from prophex_gateway.localization import resolve_error_message
@@ -53,49 +54,53 @@ class TurnCancelled(Exception):
     """turn 在 step 边界被停止：内部信号，翻成 `turn/end cancelled`。"""
 
 
-def run_turn_steps(
-    *,
-    store: ChatSessionStore,
-    publisher: ChatTurnPublisher,
-    chat_client: ChatStreamClient,
-    tool_executor: ChatToolExecutor,
-    compaction: ChatCompactionStep,
-    prompt_source: ChatSystemPromptSource,
-    session_id: str,
-    turn_id: str,
-    web_enabled: bool,
-    params: ChatRunParams,
-    cancel_event: threading.Event,
-    budget: ToolRunBudget,
-    live: ChatLiveAttempt,
-    turn_budget: TurnBudget,
-    language_fn: Callable[[], str],
-    workspace_symbol: str | None = None,
-    workspace_timeframe: str | None = None,
-) -> None:
+@dataclass(frozen=True)
+class TurnStepContext:
+    """单轮多步推理共享的不可变执行上下文。"""
+
+    store: ChatSessionStore
+    publisher: ChatTurnPublisher
+    chat_client: ChatStreamClient
+    tool_executor: ChatToolExecutor
+    compaction: ChatCompactionStep
+    prompt_source: ChatSystemPromptSource
+    session_id: str
+    turn_id: str
+    web_enabled: bool
+    params: ChatRunParams
+    cancel_event: threading.Event
+    budget: ToolRunBudget
+    live: ChatLiveAttempt
+    turn_budget: TurnBudget
+    language_fn: Callable[[], str]
+    workspace_symbol: str | None = None
+    workspace_timeframe: str | None = None
+
+
+def run_turn_steps(ctx: TurnStepContext) -> None:
     step = 0
     repeat_state: dict[str, object] = {"last": None, "count": 0}
     next_loop_notice: str | None = None
     step_attempts_by_step: dict[int, int] = {}
     step_retries_by_step: dict[int, list[str]] = {}
     while True:
-        if cancel_event.is_set():
+        if ctx.cancel_event.is_set():
             raise TurnCancelled()
-        turn_budget.take_step()
+        ctx.turn_budget.take_step()
         step += 1
         if step > 1:
-            live.start_step()
+            ctx.live.start_step()
         step_attempts_by_step[step] = 1
         step_retries_by_step[step] = []
         step_start_payload: dict[str, object] = {
-            "turn_id": turn_id,
+            "turn_id": ctx.turn_id,
             "step": step,
             "started_at": utc_now_iso(),
         }
         if next_loop_notice is not None:
             step_start_payload["loop_notice"] = next_loop_notice
             next_loop_notice = None
-        store.append_event(session_id, "step/start", step_start_payload)
+        ctx.store.append_event(ctx.session_id, "step/start", step_start_payload)
         step_status = "ok"
         step_end_written = False
 
@@ -105,9 +110,9 @@ def run_turn_steps(
                 return
             step_end_written = True
             append_step_end(
-                store,
-                session_id,
-                turn_id,
+                ctx.store,
+                ctx.session_id,
+                ctx.turn_id,
                 step_number,
                 status,
                 attempts=step_attempts_by_step.get(step_number, 1),
@@ -116,70 +121,73 @@ def run_turn_steps(
 
         try:
             if step == _STEP_NOTICE_AT:
-                publisher.control(session_id, None, ChatStepNoticeSse(step=step), live)
-            tools = tool_executor.tool_schemas(web_enabled=web_enabled)
+                ctx.publisher.control(ctx.session_id, None, ChatStepNoticeSse(step=step), ctx.live)
+            tools = ctx.tool_executor.tool_schemas(web_enabled=ctx.web_enabled)
             extra_input_tokens = estimate_text_tokens(json.dumps(tools, ensure_ascii=False))
-            lang = language_fn()
+            lang = ctx.language_fn()
             base_messages: list[dict[str, object]] = [
                 {
                     "role": "system",
                     "content": compose_turn_system_prompt(
-                        prompt_source.system_prompt(web_enabled=web_enabled, language=lang),
+                        ctx.prompt_source.system_prompt(web_enabled=ctx.web_enabled, language=lang),
                         language=lang,
-                        workspace_symbol=workspace_symbol,
-                        workspace_timeframe=workspace_timeframe,
+                        workspace_symbol=ctx.workspace_symbol,
+                        workspace_timeframe=ctx.workspace_timeframe,
                     ),
                 }
             ]
             base_messages.extend(
-                store.project_model_history(
-                    session_id,
-                    supports_vision=params.supports_vision,
-                    thinking_enabled=params.thinking_enabled,
+                ctx.store.project_model_history(
+                    ctx.session_id,
+                    supports_vision=ctx.params.supports_vision,
+                    thinking_enabled=ctx.params.thinking_enabled,
+                    language=lang,
                 )
             )
-            messages, compaction_sse = compaction.prepare_messages(
-                session_id,
+            messages, compaction_sse = ctx.compaction.prepare_messages(
+                ctx.session_id,
                 base_messages,
-                model=params.model,
-                reserved_output_tokens=params.max_tokens,
-                web_enabled=web_enabled,
+                model=ctx.params.model,
+                reserved_output_tokens=ctx.params.max_tokens,
+                web_enabled=ctx.web_enabled,
                 extra_input_tokens=extra_input_tokens,
-                should_stop=cancel_event.is_set,
+                should_stop=ctx.cancel_event.is_set,
                 language=lang,
-                thinking_enabled=params.thinking_enabled,
+                thinking_enabled=ctx.params.thinking_enabled,
             )
-            if cancel_event.is_set():
+            if ctx.cancel_event.is_set():
                 step_status = "cancelled"
                 raise TurnCancelled()
             if compaction_sse is not None:
-                publisher.control(session_id, compaction_sse.summary_seq, compaction_sse, live)
+                ctx.publisher.control(
+                    ctx.session_id, compaction_sse.summary_seq, compaction_sse, ctx.live
+                )
             thinking_chunks: list[str] = []
             text_chunks: list[str] = []
 
             def on_thinking(text: str, chunks: list[str] = thinking_chunks) -> None:
                 chunks.append(text)
-                live.append_thinking(text)
-                publisher.live(session_id, live.take_due_frames())
+                ctx.live.append_thinking(text)
+                ctx.publisher.live(ctx.session_id, ctx.live.take_due_frames())
 
             def on_text(text: str, chunks: list[str] = text_chunks) -> None:
                 chunks.append(text)
-                live.append_text(text)
-                publisher.live(session_id, live.take_due_frames())
+                ctx.live.append_text(text)
+                ctx.publisher.live(ctx.session_id, ctx.live.take_due_frames())
 
             while True:
                 try:
-                    result = chat_client.stream_chat(
-                        base_url=params.base_url,
-                        api_key=params.api_key,
-                        model=params.model,
+                    result = ctx.chat_client.stream_chat(
+                        base_url=ctx.params.base_url,
+                        api_key=ctx.params.api_key,
+                        model=ctx.params.model,
                         messages=messages,
                         tools=tools,
-                        max_tokens=params.max_tokens,
-                        thinking_enabled=params.thinking_enabled,
-                        reasoning_effort=params.reasoning_effort,
-                        stream_idle_timeout_seconds=params.stream_idle_timeout_seconds,
-                        should_stop=cancel_event.is_set,
+                        max_tokens=ctx.params.max_tokens,
+                        thinking_enabled=ctx.params.thinking_enabled,
+                        reasoning_effort=ctx.params.reasoning_effort,
+                        stream_idle_timeout_seconds=ctx.params.stream_idle_timeout_seconds,
+                        should_stop=ctx.cancel_event.is_set,
                         on_thinking_delta=on_thinking,
                         on_text_delta=on_text,
                     )
@@ -187,9 +195,9 @@ def run_turn_steps(
                 except ChatStreamCancelled:
                     step_status = "cancelled"
                     persist_partial(
-                        store,
-                        session_id,
-                        turn_id,
+                        ctx.store,
+                        ctx.session_id,
+                        ctx.turn_id,
                         "".join(text_chunks),
                         "".join(thinking_chunks),
                         finish_reason="cancelled",
@@ -206,9 +214,9 @@ def run_turn_steps(
                     if retry is None:
                         step_status = "failed"
                         persist_partial(
-                            store,
-                            session_id,
-                            turn_id,
+                            ctx.store,
+                            ctx.session_id,
+                            ctx.turn_id,
                             "".join(text_chunks),
                             "".join(thinking_chunks),
                             finish_reason="failed",
@@ -216,28 +224,28 @@ def run_turn_steps(
                         raise
                     step_retries_by_step[step].append(exc.code)
                     step_attempts_by_step[step] += 1
-                    publisher.control(
-                        session_id,
+                    ctx.publisher.control(
+                        ctx.session_id,
                         None,
                         ChatNoticeSse(
                             kind="retry",
                             message=resolve_error_message(
                                 "chat_upstream_retrying",
-                                language_fn(),
+                                ctx.language_fn(),
                                 attempt=retry.attempt,
                             ),
                         ),
-                        live,
+                        ctx.live,
                     )
-                    if cancel_event.wait(retry.delay_seconds):
+                    if ctx.cancel_event.wait(retry.delay_seconds):
                         step_status = "cancelled"
                         raise TurnCancelled() from None
-            if cancel_event.is_set():
+            if ctx.cancel_event.is_set():
                 step_status = "cancelled"
                 persist_partial(
-                    store,
-                    session_id,
-                    turn_id,
+                    ctx.store,
+                    ctx.session_id,
+                    ctx.turn_id,
                     "".join(text_chunks) or result.text,
                     "".join(thinking_chunks) or result.thinking,
                     finish_reason="cancelled",
@@ -245,66 +253,46 @@ def run_turn_steps(
                 raise TurnCancelled()
             calls = [] if result.finish_reason == "length" else result.tool_calls
             if calls:
-                turn_budget.take_tool_calls(len(calls))
+                ctx.turn_budget.take_tool_calls(len(calls))
                 notice = record_repeated_calls(repeat_state, calls)
                 if notice is not None:
                     next_loop_notice = notice.model_text
-                    publisher.control(
-                        session_id,
+                    ctx.publisher.control(
+                        ctx.session_id,
                         None,
                         ChatNoticeSse(
                             kind="repeat_tool",
                             message=resolve_error_message(
                                 "chat_repeat_tool",
-                                language_fn(),
+                                ctx.language_fn(),
                                 tool=notice.tool_name,
                                 count=notice.count,
                             ),
                         ),
-                        live,
+                        ctx.live,
                     )
-                persist_step_assistant(store, session_id, turn_id, step, result, calls)
-                _publish_context(
-                    store=store,
-                    publisher=publisher,
-                    prompt_source=prompt_source,
-                    tool_executor=tool_executor,
-                    session_id=session_id,
-                    params=params,
-                    web_enabled=web_enabled,
-                    live=live,
-                    language=language_fn(),
-                    workspace_symbol=workspace_symbol,
-                    workspace_timeframe=workspace_timeframe,
-                )
+                persist_step_assistant(ctx.store, ctx.session_id, ctx.turn_id, step, result, calls)
+                _publish_context(ctx, language=ctx.language_fn())
                 run_tool_step(
-                    store=store,
-                    executor=tool_executor,
-                    session_id=session_id,
+                    store=ctx.store,
+                    executor=ctx.tool_executor,
+                    session_id=ctx.session_id,
                     calls=calls,
                     step=step,
-                    web_enabled=web_enabled,
-                    budget=budget,
-                    should_stop=cancel_event.is_set,
-                    publish=lambda seq, event: publisher.control(session_id, seq, event, live),
+                    web_enabled=ctx.web_enabled,
+                    budget=ctx.budget,
+                    should_stop=ctx.cancel_event.is_set,
+                    publish=lambda seq, event: ctx.publisher.control(
+                        ctx.session_id, seq, event, ctx.live
+                    ),
                 )
                 finish_step("ok")
                 continue
             _finish_answer(
-                store=store,
-                publisher=publisher,
-                prompt_source=prompt_source,
-                tool_executor=tool_executor,
-                session_id=session_id,
-                turn_id=turn_id,
+                ctx,
                 result=result,
-                params=params,
-                web_enabled=web_enabled,
                 before_turn_end=lambda: finish_step("ok"),
-                live=live,
-                language=language_fn(),
-                workspace_symbol=workspace_symbol,
-                workspace_timeframe=workspace_timeframe,
+                language=ctx.language_fn(),
             )
             return
         except TurnCancelled:
@@ -319,9 +307,9 @@ def run_turn_steps(
         except TurnBudgetExceeded:
             step_status = "failed"
             persist_partial(
-                store,
-                session_id,
-                turn_id,
+                ctx.store,
+                ctx.session_id,
+                ctx.turn_id,
                 "".join(text_chunks),
                 "".join(thinking_chunks),
                 finish_reason=result.finish_reason or "failed",
@@ -335,63 +323,28 @@ def run_turn_steps(
 
 
 def _finish_answer(
+    ctx: TurnStepContext,
     *,
-    store: ChatSessionStore,
-    publisher: ChatTurnPublisher,
-    prompt_source: ChatSystemPromptSource,
-    tool_executor: ChatToolExecutor,
-    session_id: str,
-    turn_id: str,
     result: ChatStreamResult,
-    params: ChatRunParams,
-    web_enabled: bool,
     before_turn_end: Callable[[], None],
-    live: ChatLiveAttempt,
     language: str,
-    workspace_symbol: str | None = None,
-    workspace_timeframe: str | None = None,
 ) -> None:
-    persist_answer(store, session_id, turn_id, result, before_turn_end=before_turn_end)
-    _publish_context(
-        store=store,
-        publisher=publisher,
-        prompt_source=prompt_source,
-        tool_executor=tool_executor,
-        session_id=session_id,
-        params=params,
-        web_enabled=web_enabled,
-        live=live,
-        language=language,
-        workspace_symbol=workspace_symbol,
-        workspace_timeframe=workspace_timeframe,
-    )
-    publisher.finish(session_id, turn_id, "completed", None, live)
+    persist_answer(ctx.store, ctx.session_id, ctx.turn_id, result, before_turn_end=before_turn_end)
+    _publish_context(ctx, language=language)
+    ctx.publisher.finish(ctx.session_id, ctx.turn_id, "completed", None, ctx.live)
 
 
-def _publish_context(
-    *,
-    store: ChatSessionStore,
-    publisher: ChatTurnPublisher,
-    prompt_source: ChatSystemPromptSource,
-    tool_executor: ChatToolExecutor,
-    session_id: str,
-    params: ChatRunParams,
-    web_enabled: bool,
-    live: ChatLiveAttempt,
-    language: str,
-    workspace_symbol: str | None = None,
-    workspace_timeframe: str | None = None,
-) -> None:
+def _publish_context(ctx: TurnStepContext, *, language: str) -> None:
     context = context_sse_for_params(
-        store=store,
-        session_id=session_id,
-        params=params,
-        web_enabled=web_enabled,
-        prompt_source=prompt_source,
-        tool_executor=tool_executor,
+        store=ctx.store,
+        session_id=ctx.session_id,
+        params=ctx.params,
+        web_enabled=ctx.web_enabled,
+        prompt_source=ctx.prompt_source,
+        tool_executor=ctx.tool_executor,
         language=language,
-        workspace_symbol=workspace_symbol,
-        workspace_timeframe=workspace_timeframe,
+        workspace_symbol=ctx.workspace_symbol,
+        workspace_timeframe=ctx.workspace_timeframe,
     )
     if context is not None:
-        publisher.control(session_id, None, context, live)
+        ctx.publisher.control(ctx.session_id, None, context, ctx.live)

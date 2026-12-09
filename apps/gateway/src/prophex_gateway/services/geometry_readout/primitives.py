@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from prophex_gateway.models.chart_objects import REQUIRED_ASSET_ANCHOR_COUNTS
 from prophex_gateway.models.technical import (
@@ -33,6 +33,7 @@ from prophex_gateway.models.technical import (
 from prophex_gateway.services.infra.price_decimal import decimal_quantum, finite_decimal, pct_value
 from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
 
+PriceScale = Literal["linear", "log"]
 SLOPE_QUANTUM: Final = Decimal("0.00000001")
 #: 未来锚点最多投影一个分析窗口；再远就不是"把线画到右边"，而是另一个市场阶段。
 MAX_PROJECTION_BARS: Final = ANALYSIS_WINDOW_BARS
@@ -43,6 +44,8 @@ class Anchor:
     time: datetime | None
     price: Decimal
     index: int | None
+    #: 未来锚点保留分数 bar 坐标，避免整除截断导致外推斜率失真；窗口内锚点为 None（退回 `index`）。
+    exact_index: Decimal | None = None
     #: 窗口外的未来锚点按时间间隔投影到 bar index；投影读数的 values 依赖它。
     projected: bool = False
     #: 投影失败的具体原因（`projection_limit_exceeded` / `non_contiguous_snapshot`）；
@@ -60,6 +63,7 @@ class Bars:
     #: 行情源没给实时价——距现价类字段（distance_pct/side/position）省略并带
     #: `NO_BASIS_PRICE`，不拿末根收盘价补位；线价投影等结构语义仍用末根 K。
     current_price: Decimal | None = None
+    price_scale: PriceScale = "linear"
     highs: tuple[Decimal, ...] = ()
     lows: tuple[Decimal, ...] = ()
     closes: tuple[Decimal, ...] = ()
@@ -68,6 +72,11 @@ class Bars:
     @property
     def as_of(self) -> str:
         return self.times[-1].isoformat().replace("+00:00", "Z")
+
+    @property
+    def as_of_close_time(self) -> datetime:
+        """末根已收盘 K 线的收盘边界（左闭右开上界），供子周期锚点域判定与窗口上界共用。"""
+        return self.times[-1] + timedelta(milliseconds=self.interval_ms)
 
     @property
     def last_index(self) -> int:
@@ -83,30 +92,26 @@ class Bars:
         )
 
     def index_for(self, time: datetime) -> int | None:
-        # 锚点落在某根 bar 的区间内就归入那一根：15m 上画的点映射到包含它的 1d bar。
-        # 窗口按最后一根 bar 的收盘边界算，而不是拿最后一根的开盘时刻当墙；否则最后一根
-        # bar 内画的所有锚点都会被误判成"窗口外"。
-        interval = timedelta(milliseconds=self.interval_ms)
-        if time < self.times[0] or time >= self.times[-1] + interval:
+        if time < self.times[0] or time >= self.as_of_close_time:
             return None
         index = bisect_right(self.times, time) - 1
         return index if index >= 0 else None
 
-    def projected_index_for(self, time: datetime) -> tuple[int | None, str | None]:
-        """未来锚点的时间间隔 → bar index；只投未来，过去仍是越界。
-
-        快照有洞时不能假设"一个周期一格"；超过 `MAX_PROJECTION_BARS` 也不投，
-        两种情形各自给原因，不混成一句"窗口外"。
-        """
-        interval = timedelta(milliseconds=self.interval_ms)
-        if time < self.times[-1] + interval:
-            return None, None
+    def projected_index_for(self, time: datetime) -> tuple[int | None, Decimal | None, str | None]:
+        """未来锚点的时间间隔 → `(int_index, exact_decimal_index, error_reason)`；只投未来。"""
+        if time < self.as_of_close_time:
+            return None, None, None
         if not self.is_contiguous:
-            return None, "non_contiguous_snapshot"
-        projected_bars = (time - self.times[-1]) // interval
-        if projected_bars > MAX_PROJECTION_BARS:
-            return None, "projection_limit_exceeded"
-        return self.last_index + int(projected_bars), None
+            return None, None, "non_contiguous_snapshot"
+        delta_ms = (time - self.times[-1]) // timedelta(milliseconds=1)
+        projected_bars = Decimal(delta_ms) / Decimal(self.interval_ms)
+        if projected_bars > Decimal(MAX_PROJECTION_BARS):
+            return None, None, "projection_limit_exceeded"
+        return (
+            self.last_index + int(projected_bars),
+            Decimal(self.last_index) + projected_bars,
+            None,
+        )
 
 
 @dataclass(frozen=True)
@@ -125,6 +130,7 @@ def bars_from_snapshot(
     snapshot: MarketAnalysisSnapshot | None,
     *,
     current_price: str | None = None,
+    price_scale: PriceScale = "linear",
 ) -> Bars | None:
     if snapshot is None or not snapshot.candles:
         return None
@@ -157,6 +163,7 @@ def bars_from_snapshot(
         interval_ms=interval_ms,
         last_close=last_close,
         current_price=finite_decimal(current_price),
+        price_scale=price_scale,
         highs=tuple(highs),
         lows=tuple(lows),
         closes=tuple(closes),
@@ -192,16 +199,18 @@ def parse_anchors(
             return None, "unreadable_anchor"
         parsed_time = _parse_time(raw.get("time"))
         index = bars.index_for(parsed_time) if parsed_time is not None else None
+        exact_index: Decimal | None = None
         projected = False
         index_reason: str | None = None
         if index is None and parsed_time is not None and allow_projection:
-            index, index_reason = bars.projected_index_for(parsed_time)
+            index, exact_index, index_reason = bars.projected_index_for(parsed_time)
             projected = index is not None
         anchors.append(
             Anchor(
                 time=parsed_time,
                 price=price,
                 index=index,
+                exact_index=exact_index,
                 projected=projected,
                 index_reason=index_reason,
             )
@@ -226,29 +235,56 @@ def index_of(anchor: Anchor) -> int:
     return anchor.index
 
 
+def coord_of(anchor: Anchor) -> Decimal:
+    """锚点的 bar 坐标：未来投影保留分数 bar，窗口内锚点取整数 bar index。"""
+    if anchor.exact_index is not None:
+        return anchor.exact_index
+    return Decimal(index_of(anchor))
+
+
+def price_coord(price: Decimal, scale: PriceScale = "linear") -> Decimal | None:
+    if scale == "log":
+        return price.ln() if price > 0 else None
+    return price
+
+
+def coord_to_price(coord: Decimal, scale: PriceScale = "linear") -> Decimal:
+    return coord.exp() if scale == "log" else coord
+
+
 def quantum_for(prices: Sequence[Decimal]) -> Decimal:
     return decimal_quantum(prices)
 
 
-def slope_between(first: Anchor, second: Anchor) -> Decimal:
-    return (second.price - first.price) / Decimal(index_of(second) - index_of(first))
+def slope_between(first: Anchor, second: Anchor, *, scale: PriceScale = "linear") -> Decimal | None:
+    y1 = price_coord(first.price, scale)
+    y2 = price_coord(second.price, scale)
+    if y1 is None or y2 is None:
+        return None
+    dx = coord_of(second) - coord_of(first)
+    if dx == 0:
+        return None
+    return (y2 - y1) / dx
 
 
 def slope_per_bar_from_times(
     first: Anchor,
     second: Anchor,
     interval_ms: int,
+    *,
+    scale: PriceScale = "linear",
 ) -> Decimal | None:
-    """同 bar 两锚点的斜率：bar index 差为 0，但时间差与价格差仍有定义。
-
-    只在快照连续时由调用方使用；时间完全相同返回 None（真正无定义）。
-    """
+    """同 bar 两锚点的斜率：bar index 差为 0，但时间差与价格差仍有定义。"""
     if first.time is None or second.time is None:
+        return None
+    y1 = price_coord(first.price, scale)
+    y2 = price_coord(second.price, scale)
+    if y1 is None or y2 is None:
         return None
     delta_ms = (second.time - first.time) // timedelta(milliseconds=1)
     if delta_ms == 0:
         return None
-    return (second.price - first.price) / (Decimal(delta_ms) / Decimal(interval_ms))
+    return (y2 - y1) / (Decimal(delta_ms) / Decimal(interval_ms))
 
 
 def line_at_time(
@@ -257,17 +293,33 @@ def line_at_time(
     time: datetime,
     interval_ms: int,
     quantum: Decimal,
+    *,
+    scale: PriceScale = "linear",
 ) -> Decimal:
-    """按时间空间外沿线价；`slope` 是每根 bar 的价格变化。"""
+    """按时间空间外推线价；`slope` 在线性/对数刻度下分别是每根 bar 的价格/对数变化。"""
     if anchor.time is None:
         raise ValueError("anchor has no time")
+    y0 = price_coord(anchor.price, scale)
+    if y0 is None:
+        raise ValueError("non_positive_log_anchor")
     delta_ms = (time - anchor.time) // timedelta(milliseconds=1)
     bars_elapsed = Decimal(delta_ms) / Decimal(interval_ms)
-    return quantize(anchor.price + slope * bars_elapsed, quantum)
+    return quantize(coord_to_price(y0 + slope * bars_elapsed, scale), quantum)
 
 
-def line_at(anchor: Anchor, slope: Decimal, index: int, quantum: Decimal) -> Decimal:
-    return quantize(anchor.price + slope * Decimal(index - index_of(anchor)), quantum)
+def line_at(
+    anchor: Anchor,
+    slope: Decimal,
+    index: int | Decimal,
+    quantum: Decimal,
+    *,
+    scale: PriceScale = "linear",
+) -> Decimal:
+    y0 = price_coord(anchor.price, scale)
+    if y0 is None:
+        raise ValueError("non_positive_log_anchor")
+    dx = Decimal(index) - coord_of(anchor)
+    return quantize(coord_to_price(y0 + slope * dx, scale), quantum)
 
 
 def distance_and_side(

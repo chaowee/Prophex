@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { formatErrorFact } from "@/ui/lib/gateway-client";
@@ -100,6 +101,20 @@ export function ChartFeedbackLayer({ feedback, onDismiss }: ChartFeedbackLayerPr
               onClick={primary.action.onClick}
             >
               {primary.action.busy ? t("{label}中", { label: primary.action.label }) : primary.action.label}
+            </button>
+          ) : null}
+          {!primary.id.startsWith("drawing:") ? (
+            <button
+              aria-label={t("关闭通知")}
+              className="chart-panel__feedback-action"
+              data-testid="chart-feedback-dismiss"
+              type="button"
+              onClick={() => {
+                setDismissedId(primary.id);
+                onDismissRef.current?.(primary.id);
+              }}
+            >
+              <X aria-hidden="true" size={12} />
             </button>
           ) : null}
         </div>

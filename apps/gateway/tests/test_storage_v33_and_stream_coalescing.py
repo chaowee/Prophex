@@ -11,7 +11,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
-from prophex_gateway.models.alerts import PriceAlertCreateRequest
 from prophex_gateway.models.chat import (
     ChatAttachmentModel,
     ChatToolCallPlan,
@@ -24,7 +23,6 @@ from prophex_gateway.models.tasks import (
     TaskStatus,
     WorkflowConfig,
 )
-from prophex_gateway.services.alerts.alert_service import AlertService
 from prophex_gateway.services.chat.compaction import ChatModelSummarizer
 from prophex_gateway.services.chat.contracts import ToolRunBudget
 from prophex_gateway.services.chat.event_view import retry_source_from_events
@@ -152,31 +150,39 @@ def test_migration_v37_backs_up_db_drops_suggestion_tables_and_preserves_user_as
     monkeypatch.setattr(SQLiteStorage, "_MIGRATIONS", v36_migrations)
     seed_storage = SQLiteStorage(db_path)
     seed_storage.initialize()
-    alert_service = AlertService(seed_storage, live_price_reader=lambda _sym: "100")
-    alert_service.create_alert(
-        PriceAlertCreateRequest(
-            symbol="BTCUSDT",
-            timeframe="1h",
-            source_kind="report_plan",
-            report_id="rpt_legacy",
-            label="入场",
-            trigger_mode="touch",
-            condition="cross_any",
-            price_low="105",
-        )
-    )
-    manual_alert = alert_service.create_alert(
-        PriceAlertCreateRequest(
-            symbol="BTCUSDT",
-            timeframe="1h",
-            source_kind="manual",
-            label="手动",
-            trigger_mode="touch",
-            condition="cross_any",
-            price_low="110",
-        )
-    )
+    manual_alert_id = "alt_legacy_manual"
     with seed_storage.write_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO price_alerts(
+                alert_id, symbol, timeframe, source_kind, asset_id, report_id, plan_id,
+                target_role, label, trigger_mode, condition, price_low, price_high,
+                status, acknowledged, last_seen_price, triggered_price, triggered_at,
+                created_at, updated_at
+            ) VALUES (
+                'alt_legacy_report', 'BTCUSDT', '1h', 'report_plan', NULL, 'rpt_legacy', NULL,
+                NULL, '入场', 'touch', 'cross_any', '105', '105',
+                'armed', 0, '100', NULL, NULL,
+                '2026-05-01T10:00:00+00:00', '2026-05-01T10:00:00+00:00'
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO price_alerts(
+                alert_id, symbol, timeframe, source_kind, asset_id, report_id, plan_id,
+                target_role, label, trigger_mode, condition, price_low, price_high,
+                status, acknowledged, last_seen_price, triggered_price, triggered_at,
+                created_at, updated_at
+            ) VALUES (
+                ?, 'BTCUSDT', '1h', 'manual', NULL, NULL, NULL,
+                NULL, '手动', 'touch', 'cross_any', '110', '110',
+                'armed', 0, '100', NULL, NULL,
+                '2026-05-01T10:00:00+00:00', '2026-05-01T10:00:00+00:00'
+            )
+            """,
+            (manual_alert_id,),
+        )
         conn.execute(
             "INSERT INTO reports(report_id, task_id, symbol, status, payload_json, created_at, updated_at) "
             "VALUES ('rpt_legacy', 'task_legacy', 'BTCUSDT', 'completed', '{}', "
@@ -213,7 +219,7 @@ def test_migration_v37_backs_up_db_drops_suggestion_tables_and_preserves_user_as
             alerts = [
                 row[0] for row in conn.execute("SELECT alert_id FROM price_alerts").fetchall()
             ]
-            assert alerts == [manual_alert.alert_id]
+            assert alerts == [manual_alert_id]
             assert conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 1
     finally:
         storage.close()

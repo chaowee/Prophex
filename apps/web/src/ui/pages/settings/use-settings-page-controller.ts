@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
-import type { SettingsSectionId } from "@/app/app-mode";
+import type { SettingsSectionId } from "@/ui/lib/settings-sections";
 import { TRADING_PROFILE_LIMITS } from "@/ui/domains/trading-profile/trading-profile-types";
 import { zhKey } from "@/ui/lib/i18n/ui-language";
 import { gatewayErrorFact, keyFact, type ErrorFact } from "@/ui/lib/gateway-client";
@@ -368,14 +368,9 @@ export function useSettingsPageController({ activeSection, onRuntimeSync }: UseS
     }
   }
 
-  // 模型下拉的清单只有一处兜底：空清单回当前模型本身；当前模型不在清单里时前插——
-  // 清单与「用户选了什么」是两个独立的事实，下拉必须能同时呈现两者。
-  const availableModels = (() => {
-    if (!data.settings) return [];
-    const { model } = data.settings;
-    const base = model.available_models.length ? model.available_models : [model.model];
-    return base.includes(model.model) ? base : [model.model, ...base];
-  })();
+  // 远端 `/models` 清单与「用户当前选了什么」是两个独立事实：不把当前模型混进清单，
+  // 下拉控件各自负责把不在清单里的已选模型置顶展示，确保「未在 /models 返回」告警真实生效。
+  const availableModels = data.settings?.model.available_models ?? [];
 
   const { pill, lastProbeAt } = resolveModelCardPillAndProbeAt({
     settings: data.settings,

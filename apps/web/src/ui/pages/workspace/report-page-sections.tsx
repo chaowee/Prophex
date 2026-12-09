@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 
-import { DIGEST_UNCOVERED_SENTINEL } from "@/generated/gateway-contracts";
+import { DIGEST_UNCOVERED_SENTINEL, type OutputLanguage } from "@/generated/gateway-contracts";
 import { useT } from "@/ui/lib/i18n/ui-language";
 
-import type { ReportDigestSections } from "./report-client";
+import type { ReportDigestSections } from "@/generated/gateway-response-contracts";
 import { EmphasisText } from "./report-emphasis";
 
 /**
@@ -40,6 +40,7 @@ function digestPoints(
 export function ReportNarrative({
   digest,
   comparisonFallback,
+  contentLanguage,
   background,
   dataGapExtra,
   hasReference = false,
@@ -47,6 +48,7 @@ export function ReportNarrative({
 }: {
   digest: ReportDigestSections | null | undefined;
   comparisonFallback?: string | null;
+  contentLanguage?: OutputLanguage;
   background?: ReactNode;
   dataGapExtra?: ReactNode;
   hasReference?: boolean;
@@ -98,6 +100,7 @@ export function ReportNarrative({
                 <li
                   key={`${chapter.id}-${idx}`}
                   className={point.uncovered ? "report-narrative__uncovered" : undefined}
+                  lang={point.uncovered ? undefined : contentLanguage}
                 >
                   {point.uncovered ? point.text : <EmphasisText text={point.text} />}
                 </li>

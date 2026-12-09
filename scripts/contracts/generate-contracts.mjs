@@ -4,12 +4,15 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { renderRequestContractsModule, REQUEST_SCHEMA_SPECS } from "./openapi-request-contracts.mjs";
+import { renderResponseContractsModule, RESPONSE_SCHEMA_SPECS } from "./openapi-response-contracts.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, "../..");
 const outputPath = path.join(repoRoot, "apps", "web", "src", "generated", "gateway-contracts.ts");
+const indicatorOutputPath = path.join(repoRoot, "apps", "web", "src", "generated", "gateway-indicator-contracts.ts");
 const requestOutputPath = path.join(repoRoot, "apps", "web", "src", "generated", "gateway-request-contracts.ts");
+const responseOutputPath = path.join(repoRoot, "apps", "web", "src", "generated", "gateway-response-contracts.ts");
 const prettierConfigPath = path.join(repoRoot, ".prettierrc.json");
 const prettierModulePath = path.join(repoRoot, "apps", "web", "node_modules", "prettier", "index.mjs");
 
@@ -140,6 +143,7 @@ payload = {
         "RecognitionDirection": list(get_args(recognition_models.RecognitionDirection)),
         "RecognitionState": list(get_args(recognition_models.RecognitionState)),
         "RecognitionScanStatus": list(get_args(recognition_models.RecognitionScanStatus)),
+        "RecognitionIntrabarStatus": list(get_args(recognition_models.RecognitionIntrabarStatus)),
         "HarmonicRatioKey": list(get_args(recognition_models.HarmonicRatioKey)),
         "HarmonicFamily": list(get_args(recognition_models.HarmonicFamily)),
     },
@@ -179,6 +183,7 @@ payload = {
             "ReportListItem",
             "RecognitionItem",
             "RecognitionScanResponse",
+            *${JSON.stringify(RESPONSE_SCHEMA_SPECS.map((entry) => entry.schemaName))},
         )
     },
 }
@@ -279,19 +284,47 @@ function renderTypeScriptModule(data) {
   );
   lines.push("");
 
-  lines.push(`export const INDICATOR_MAX_PARAM = ${data.shared.indicators.max_param};`);
-  lines.push("export interface IndicatorCatalogSpec {");
-  lines.push("  readonly id: IndicatorId;");
-  lines.push("  readonly label: string;");
-  lines.push("  readonly group: IndicatorGroup;");
-  lines.push("  readonly pane: IndicatorPane;");
-  lines.push("  readonly min_params: number;");
-  lines.push("  readonly max_params: number;");
-  lines.push("  readonly float_slots: readonly number[];");
-  lines.push("  readonly max_float: number | null;");
-  lines.push("  readonly default_params: readonly number[];");
-  lines.push("  readonly supports_divergence: boolean;");
-  lines.push("}");
+  lines.push('export type TechnicalInputSection = "technical_appendix" | "market_facts";');
+  lines.push('export type TechnicalInputAudience = "technical" | "all";');
+  const techSpecs = data.shared.technical_inputs.map((item) => `  ${JSON.stringify(item)},`).join("\n");
+  lines.push(`export const TECHNICAL_INPUT_SPECS = [\n${techSpecs}\n] as const;`);
+  lines.push(
+    `export const TECHNICAL_INPUT_AUDIENCE: Record<TechnicalInputSection, TechnicalInputAudience> = ${JSON.stringify(data.technical_audience, null, 2)};`,
+  );
+  lines.push("");
+
+  lines.push(`export const DIGEST_UNCOVERED_SENTINEL = ${JSON.stringify(data.sentinels.digest_uncovered)};`);
+  lines.push(
+    `export const OBSERVATION_ZONE_PLAN_BASIS = ${JSON.stringify(data.sentinels.observation_zone_plan_basis)};`,
+  );
+  lines.push(
+    `export const INVALIDATION_LEVEL_PLAN_BASIS = ${JSON.stringify(data.sentinels.invalidation_level_plan_basis)};`,
+  );
+  lines.push("");
+
+  return lines.join("\n");
+}
+
+function renderIndicatorContractsModule(data) {
+  const lines = [
+    "// 由 `pnpm run contracts:generate` 从 `shared_constants.json` 自动生成，请勿手改。",
+    "",
+    'import type { IndicatorGroup, IndicatorId, IndicatorPane, IndicatorPresetId } from "./gateway-contracts";',
+    "",
+    `export const INDICATOR_MAX_PARAM = ${data.shared.indicators.max_param};`,
+    "export interface IndicatorCatalogSpec {",
+    "  readonly id: IndicatorId;",
+    "  readonly label: string;",
+    "  readonly group: IndicatorGroup;",
+    "  readonly pane: IndicatorPane;",
+    "  readonly min_params: number;",
+    "  readonly max_params: number;",
+    "  readonly float_slots: readonly number[];",
+    "  readonly max_float: number | null;",
+    "  readonly default_params: readonly number[];",
+    "  readonly supports_divergence: boolean;",
+    "}",
+  ];
   const catalogRows = data.shared.indicators.catalog
     .map((item) =>
       JSON.stringify([
@@ -328,33 +361,21 @@ function renderTypeScriptModule(data) {
     `export const INDICATOR_PRESETS: Record<IndicatorPresetId, ReadonlyArray<{ readonly type: IndicatorId; readonly params: readonly number[] }>> = {\n${presetMapEntries}\n};`,
   );
   lines.push("");
-
-  lines.push('export type TechnicalInputSection = "technical_appendix" | "market_facts";');
-  lines.push('export type TechnicalInputAudience = "technical" | "all";');
-  const techSpecs = data.shared.technical_inputs.map((item) => `  ${JSON.stringify(item)},`).join("\n");
-  lines.push(`export const TECHNICAL_INPUT_SPECS = [\n${techSpecs}\n] as const;`);
-  lines.push(
-    `export const TECHNICAL_INPUT_AUDIENCE: Record<TechnicalInputSection, TechnicalInputAudience> = ${JSON.stringify(data.technical_audience, null, 2)};`,
-  );
-  lines.push("");
-
-  lines.push(`export const DIGEST_UNCOVERED_SENTINEL = ${JSON.stringify(data.sentinels.digest_uncovered)};`);
-  lines.push(
-    `export const OBSERVATION_ZONE_PLAN_BASIS = ${JSON.stringify(data.sentinels.observation_zone_plan_basis)};`,
-  );
-  lines.push(
-    `export const INVALIDATION_LEVEL_PLAN_BASIS = ${JSON.stringify(data.sentinels.invalidation_level_plan_basis)};`,
-  );
-  lines.push("");
-
   return lines.join("\n");
 }
 
-export async function buildGatewayContractsSource(data = extractGatewayContracts()) {
-  const raw = renderTypeScriptModule(data);
+async function formatGeneratedSource(raw, targetPath) {
   const prettierConfig = JSON.parse(fs.readFileSync(prettierConfigPath, "utf8"));
   const prettier = await import(pathToFileURL(prettierModulePath).href);
-  return prettier.format(raw, { ...prettierConfig, filepath: outputPath });
+  return prettier.format(raw, { ...prettierConfig, filepath: targetPath });
+}
+
+export async function buildGatewayContractsSource(data = extractGatewayContracts()) {
+  return formatGeneratedSource(renderTypeScriptModule(data), outputPath);
+}
+
+export async function buildGatewayIndicatorContractsSource(data = extractGatewayContracts()) {
+  return formatGeneratedSource(renderIndicatorContractsModule(data), indicatorOutputPath);
 }
 
 export async function buildGatewayRequestContractsSource(data = extractGatewayContracts()) {
@@ -362,10 +383,15 @@ export async function buildGatewayRequestContractsSource(data = extractGatewayCo
     ...data.unions,
     AnalysisTimeframe: data.tuples.ANALYSIS_TIMEFRAMES,
   };
-  const raw = renderRequestContractsModule(data.request_schemas, unionSources);
-  const prettierConfig = JSON.parse(fs.readFileSync(prettierConfigPath, "utf8"));
-  const prettier = await import(pathToFileURL(prettierModulePath).href);
-  return prettier.format(raw, { ...prettierConfig, filepath: requestOutputPath });
+  return formatGeneratedSource(renderRequestContractsModule(data.request_schemas, unionSources), requestOutputPath);
+}
+
+export async function buildGatewayResponseContractsSource(data = extractGatewayContracts()) {
+  const unionSources = {
+    ...data.unions,
+    AnalysisTimeframe: data.tuples.ANALYSIS_TIMEFRAMES,
+  };
+  return formatGeneratedSource(renderResponseContractsModule(data.response_schemas, unionSources), responseOutputPath);
 }
 
 async function syncTargetFile(filePath, expected, checkOnly) {
@@ -391,12 +417,16 @@ async function syncTargetFile(filePath, expected, checkOnly) {
 async function main() {
   const checkOnly = process.argv.includes("--check");
   const data = extractGatewayContracts();
-  const [expectedContracts, expectedRequests] = await Promise.all([
+  const [expectedContracts, expectedIndicators, expectedRequests, expectedResponses] = await Promise.all([
     buildGatewayContractsSource(data),
+    buildGatewayIndicatorContractsSource(data),
     buildGatewayRequestContractsSource(data),
+    buildGatewayResponseContractsSource(data),
   ]);
   await syncTargetFile(outputPath, expectedContracts, checkOnly);
+  await syncTargetFile(indicatorOutputPath, expectedIndicators, checkOnly);
   await syncTargetFile(requestOutputPath, expectedRequests, checkOnly);
+  await syncTargetFile(responseOutputPath, expectedResponses, checkOnly);
 }
 
 const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);

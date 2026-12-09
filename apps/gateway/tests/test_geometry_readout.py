@@ -335,3 +335,54 @@ def test_order_and_asset_ids_follow_the_input() -> None:
 
     assert [item["asset_id"] for item in readouts] == ["first", "bad", "second"]
     assert readouts[1]["unavailable_reason"] == "unreadable_anchor"
+
+
+def test_log_scale_trend_and_channel_match_geometric_projection() -> None:
+    """对数刻度下 2 根 bar 从 100 涨到 400（每 bar ×2），第 1 根应投影到几何中点 200。"""
+    snap = snapshot(["100", "200", "400"])
+    trend = geometry_readouts_for(
+        [asset("trend_line", [(bar_time(0), "100.00"), (bar_time(2), "400.00")])],
+        snapshot=snapshot(["100", "200"]),
+        current_price="200",
+        price_scale="log",
+    )[0]
+    assert trend["basis"]["price_scale"] == "log"
+    assert trend["values"]["line_price"] == "200.00"
+
+    # 平行通道：基线 (0, 100)->(2, 400)，第三锚点 (0, 200) 是基线的 2 倍，则在 bar 2 平行线为 800。
+    channel = geometry_readouts_for(
+        [
+            asset(
+                "parallel_channel",
+                [(bar_time(0), "100.00"), (bar_time(2), "400.00"), (bar_time(0), "200.00")],
+            )
+        ],
+        snapshot=snap,
+        current_price="600",
+        price_scale="log",
+    )[0]
+    assert channel["values"]["base_line_price"] == "400.00"
+    assert channel["values"]["parallel_line_price"] == "800.00"
+    assert channel["values"]["position"] == "inside"
+
+
+def test_sub_bar_anchor_inside_last_closed_bar_stays_in_domain_and_fractional_projection_keeps_precision() -> (
+    None
+):
+    """末根已收盘日线内的日内锚点不误判越界；未来 1.5 根 bar 投影保留分数坐标不整除截断。"""
+    # 日线 0..1，射线起点在末根日线内部（bar 1 的 06:00 → 12:00），不得误判 outside_ray_domain。
+    sub_bar_ray = one(
+        asset("ray", [(bar_time(1, 6), "100.00"), (bar_time(1, 12), "110.00")]),
+        snapshot(["95", "105"]),
+    )
+    assert sub_bar_ray["readout_status"] == "ok"
+    assert "unavailable_reason" not in sub_bar_ray
+
+    # 未来 1.5 根 bar 投影：bar 0 (100) → bar 2.5 (125) ⇒ 斜率 = 25 / 2.5 = 10/bar，bar 1 线价 = 110。
+    frac = one(
+        asset("trend_line", [(bar_time(0), "100.00"), (bar_time(2, 12), "125.00")]),
+        snapshot(["100", "110"]),
+    )
+    assert frac["projected"] is True
+    assert frac["values"]["slope_per_bar"] == "10.00000000"
+    assert frac["values"]["line_price"] == "110.00"

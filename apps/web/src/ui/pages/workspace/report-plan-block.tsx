@@ -24,7 +24,8 @@ import {
 import { planStopLevel } from "./report-plan-levels";
 import { CandidateMenuDetails, PlanTargetLadderTable } from "./report-plan-subblocks";
 import { ReportPositionSection } from "./report-position-section";
-import type { ReportExecutionPlan, ReportExecutionPlans, ReportPlanMap, ReportPositionResult } from "./report-client";
+import type { ReportPositionResult } from "@/generated/gateway-response-contracts";
+import type { ReportExecutionPlan, ReportExecutionPlans, ReportPlanMap } from "./report-client";
 import { formatReportNumber, formatReportRange, parseReportPriceRange } from "./report-numbers";
 import {
   formatPlanGrade,
@@ -36,14 +37,14 @@ import {
   formatPlanTriggerState,
   formatWatchReason,
 } from "./report-quality-labels";
-import { formatPlanStructureDowngrade } from "./report-structure-labels";
+import { formatPlanStructureDowngrade, formatRrTag } from "./report-structure-labels";
 
 type LevelRow = { label: string; value: string };
 
 function reportTimeValue(plan: ReportExecutionPlan, language: OutputLanguage): string | null {
   if (plan.current_grade) {
     const grade = formatPlanGrade(plan.current_grade, language);
-    return plan.current_rr ? `${grade} · RR ${plan.current_rr}` : grade;
+    return plan.current_rr ? `${grade} · ${formatRrTag(plan.current_rr, language)}` : grade;
   }
   if (plan.current_price) return translate("不在风险带内", language);
   return null;
@@ -334,9 +335,13 @@ export function SelectedPlanBlock({
             variant="ghost"
           >
             {planArmed
-              ? hasInvalidationAlert
-                ? t("已设防入场与失效提醒")
-                : t("已设防入场提醒")
+              ? isRestingMode
+                ? hasInvalidationAlert
+                  ? t("已设防观察区与失效提醒")
+                  : t("已设防观察区提醒")
+                : hasInvalidationAlert
+                  ? t("已设防入场与失效提醒")
+                  : t("已设防入场提醒")
               : isRestingMode
                 ? hasInvalidationAlert
                   ? t("一键设防观察区与失效提醒")

@@ -7,7 +7,7 @@ import { chartToolLabel } from "./chart-labels";
 import { TOOL_DRAWING_INSTRUCTIONS } from "./chart-panel-runtime";
 import { TOOL_STEP_INSTRUCTIONS } from "./chart-tool-meta";
 import type { ChartStatusTone } from "./chart-utils";
-import type { ChartPanelViewProps } from "./chart-panel-view-types";
+import type { ChartTool } from "./chart-panel-view-types";
 import type { ChartAssetSaveState } from "./chart-types";
 
 /** 动作类一次性通知的 id：到期回调要靠它认出"是我这条"，所以只在这里拼一次。 */
@@ -17,7 +17,7 @@ export function actionFeedbackId(message: MessageFact): string {
 }
 
 type Options = {
-  activeTool: ChartPanelViewProps["activeTool"];
+  activeTool: ChartTool | null;
   drawingStep: number;
   indicatorError: string | null;
   isLoadingHistory: boolean;

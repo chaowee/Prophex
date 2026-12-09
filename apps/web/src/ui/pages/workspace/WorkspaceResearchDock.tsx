@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import type { ErrorFact } from "@/ui/lib/gateway-client";
 import { useT } from "@/ui/lib/i18n/ui-language";
@@ -56,7 +56,7 @@ interface WorkspaceResearchDockProps {
   onWidthTransitionEnd?: () => void;
 }
 
-export function WorkspaceResearchDock({
+function WorkspaceResearchDockComponent({
   analysisProps,
   recognition = null,
   report,
@@ -243,3 +243,5 @@ export function WorkspaceResearchDock({
     </ResearchDockFrame>
   );
 }
+
+export const WorkspaceResearchDock = memo(WorkspaceResearchDockComponent);

@@ -408,6 +408,7 @@ export const EN_COPY_CHART: Record<string, string> = {
   "暂无触价提醒。可在上方输入价位，或在水平线、矩形、锚定 VWAP 上点铃铛设防。":
     "No price alerts yet. Enter a level above or click the bell on a horizontal line, rectangle, or Anchored VWAP.",
   监控中: "Armed",
+  已暂停: "Paused",
   待行情恢复: "Awaiting live feed",
   离线已越界: "Crossed offline",
   "实时行情未就绪，已设防提醒将在行情恢复后自动补查。":
@@ -418,8 +419,12 @@ export const EN_COPY_CHART: Record<string, string> = {
   "触发价 {price}": "hit {price}",
   标记提醒已读: "Mark alert read",
   标为已读: "Mark read",
+  重新启用提醒: "Resume alert",
+  重新启用: "Resume",
   重新设防提醒: "Rearm alert",
   重新设防: "Rearm",
+  "已恢复图层，关联的 {count} 条触价提醒已按暂停状态恢复，可随时重新启用。":
+    "Layer restored; {count} linked price alert(s) restored as paused and can be resumed anytime.",
   删除提醒: "Delete alert",
   取消图层触价提醒: "Disarm layer price alert",
   设防图层触价提醒: "Arm layer price alert",

@@ -35,6 +35,10 @@ from prophex_gateway.services.technical.candle_signals import SIGNAL_NAMES, cand
 from prophex_gateway.services.technical.divergence import divergence_readings
 from prophex_gateway.services.technical.indicator_semantics import evaluate_indicators
 from prophex_gateway.services.technical.indicator_semantics_overlays import price_vs_level
+from prophex_gateway.services.technical.indicator_summary_copy import (
+    structure_insufficient_copy,
+    structure_state_copy,
+)
 from prophex_gateway.services.technical.indicators import (
     _atr,
     _format_number,
@@ -56,6 +60,7 @@ class TechnicalAnalysisService:
         *,
         indicators: Sequence[IndicatorSpec] | None = None,
         indicator_mode: IndicatorMode = "preset",
+        output_language: str = "zh-CN",
     ) -> TechnicalFacts:
         structure_window = swing_window or window_for_timeframe(DEFAULT_WINDOW, snapshot.timeframe)
         effective_specs: Sequence[IndicatorSpec] = (
@@ -74,7 +79,7 @@ class TechnicalAnalysisService:
                 atr=_missing_numeric_indicator(),
                 atr_pct=_missing_numeric_indicator(),
                 structure_context=StructureContext(
-                    state="数据不足",
+                    state=structure_insufficient_copy(output_language),
                     state_code="unknown",
                     swing_window=structure_window,
                     support_zone=empty_zone,
@@ -112,6 +117,7 @@ class TechnicalAnalysisService:
             primary_window,
             structure_window,
             poc_wall_price=poc_wall_price,
+            output_language=output_language,
         )
 
         readings, divergence_series = evaluate_indicators(
@@ -123,6 +129,7 @@ class TechnicalAnalysisService:
             volumes=volumes,
             taker_buy_volumes=taker_buys,
             atr_series=atr_series,
+            output_language=output_language,
         )
         divergences = divergence_readings(
             snapshot.candles,
@@ -230,6 +237,7 @@ class TechnicalAnalysisService:
         swing_window: int = DEFAULT_WINDOW,
         *,
         poc_wall_price: str | None = None,
+        output_language: str = "zh-CN",
     ) -> StructureContext:
         window_closes = closes[-20:]
         prev_high = max(highs[:-1][-20:] or [highs[-1]])
@@ -242,16 +250,16 @@ class TechnicalAnalysisService:
         state: str
         if current_close > prev_high:
             state_code = "breakout_attempt"
-            state = "价格突破近20根K线高点。关键提醒：关注成交量配合及后续K线是否站稳突破位；回落到前高下方=突破失败"
+            state = structure_state_copy("breakout_attempt", output_language=output_language)
         elif current_close < prev_low:
             state_code = "breakdown_attempt"
-            state = "价格跌破近20根K线低点。关键提醒：关注成交量配合及后续K线是否站稳跌破位；回升到前低上方=破位失败"
+            state = structure_state_copy("breakdown_attempt", output_language=output_language)
         elif atr is not None and range_size <= atr * 2 and close_std <= atr * 0.35:
             state_code = "compression"
-            state = "市场压缩/收敛，波动率极低。关键提醒：低波动酝酿方向性突破，不宜提前押注方向；关注ADX从低位回升作为突破预警"
+            state = structure_state_copy("compression", output_language=output_language)
         else:
             state_code, state = TechnicalAnalysisService._swing_structure_state(
-                highs, lows, closes, swing_window
+                highs, lows, closes, swing_window, output_language=output_language
             )
         if primary is not None:
             support_zone = primary.support_zone
@@ -271,7 +279,12 @@ class TechnicalAnalysisService:
 
     @staticmethod
     def _swing_structure_state(
-        highs: list[float], lows: list[float], closes: list[float], swing_window: int
+        highs: list[float],
+        lows: list[float],
+        closes: list[float],
+        swing_window: int,
+        *,
+        output_language: str = "zh-CN",
     ) -> tuple[StructureState, str]:
         chain = alternating_chain(highs, lows, window=swing_window, valid_indices=range(len(highs)))
         high_indices = [item.index for item in chain if item.direction == "high"]
@@ -279,29 +292,40 @@ class TechnicalAnalysisService:
         if len(high_indices) >= 2 and len(low_indices) >= 2:
             higher_highs = highs[high_indices[-1]] > highs[high_indices[-2]]
             higher_lows = lows[low_indices[-1]] > lows[low_indices[-2]]
-            span = f"左右各 {swing_window} 根"
             if higher_highs and higher_lows:
                 return (
                     "rising_structure",
-                    f"摆动高点与低点同步抬高（{span}）。关键提醒：关注回调低点是否继续抬高；低点下移=结构转弱",
+                    structure_state_copy(
+                        "rising_swings",
+                        swing_window=swing_window,
+                        output_language=output_language,
+                    ),
                 )
             if not higher_highs and not higher_lows:
                 return (
                     "falling_structure",
-                    f"摆动高点与低点同步下移（{span}）。关键提醒：反弹高点不创新高、低点继续下移=空头结构仍在",
+                    structure_state_copy(
+                        "falling_swings",
+                        swing_window=swing_window,
+                        output_language=output_language,
+                    ),
                 )
             return (
                 "transition",
-                f"摆动高点与低点方向不一致（{span}），结构转换中。关键提醒：等下一次同向摆动确认，不提前站边",
+                structure_state_copy(
+                    "transition_swings",
+                    swing_window=swing_window,
+                    output_language=output_language,
+                ),
             )
         if closes[-1] > closes[-20:][0]:
             return (
                 "rising_structure",
-                "摆动点不足，回退到收盘重心：近20根收盘重心抬高。关键提醒：这不是摆动结构确认，低点下移仍可否定",
+                structure_state_copy("rising_close_fallback", output_language=output_language),
             )
         return (
             "range",
-            "摆动点不足且收盘重心未抬高，价格在区间内震荡。关键提醒：区间边界支撑/阻力有效性较高；关注区间有效突破信号",
+            structure_state_copy("range_fallback", output_language=output_language),
         )
 
     @staticmethod

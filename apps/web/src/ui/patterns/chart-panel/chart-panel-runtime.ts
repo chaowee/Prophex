@@ -6,7 +6,8 @@ import { readUiPreferenceRaw, useUiPreference } from "@/ui/lib/ui-preferences-st
 
 import type { ChartTool } from "./chart-panel-view-types";
 import { toKlineOverlayStyles } from "./drawing-style";
-import { INDICATOR_CATALOG, type ChartAssetKind, type IndicatorGroup } from "@/generated/gateway-contracts";
+import type { ChartAssetKind, IndicatorGroup } from "@/generated/gateway-contracts";
+import { INDICATOR_CATALOG } from "@/generated/gateway-indicator-contracts";
 import type {
   ChartIndicatorInstance,
   ChartIndicatorKey,

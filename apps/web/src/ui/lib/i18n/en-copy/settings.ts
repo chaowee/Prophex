@@ -364,22 +364,56 @@ export const EN_COPY_SETTINGS: Record<string, string> = {
   新增功能: "New features",
   体验优化: "Improvements",
   问题修复: "Bug fixes",
-  "新增 Tauri v2 免安装便携桌面版，关闭窗口后仍在托盘监控触价提醒。":
-    "A new Tauri v2 portable desktop edition keeps monitoring armed price alerts in the tray after the window closes.",
+  "新增 Tauri v2 免安装便携桌面版与托盘提醒守护，上线大周期盘中异动监测、双盲辩论与会话交易工具，全面对齐中英文报告、核验与长时运行稳态。":
+    "Adds the Tauri v2 portable desktop edition with tray alert monitoring, higher-timeframe intrabar shock tracking, double-blind debate and chat trading tools, while aligning bilingual reports, outcome replay and long-running stability.",
   "桌面版：提供免安装便携包，内置独立 Python 运行时、网关与前端，解压双击 Prophex.exe 即可使用，无需安装 Node.js 或 Python。":
     "Desktop: a portable package bundles its own Python runtime, gateway and frontend; unzip and double-click Prophex.exe, with no Node.js or Python installation required.",
   "提醒：关闭窗口默认隐藏到系统托盘，已设防触价提醒继续监控；触发时发送 Windows 原生通知并播放提示音，托盘图标显示未读与已设防状态。":
     "Alerts: closing the window hides it to the system tray while armed price alerts keep watching; triggers raise native Windows notifications with a chime, and the tray icon reflects unread and armed counts.",
   "托盘菜单：可查看最近触发、全部标为已读、切换提醒静音、打开数据目录与退出。":
     "Tray menu: view the latest trigger, mark all as read, mute alert sound, open the data folder and quit.",
+  "盘中异动监测：大周期分析在保持已收盘结构口径的同时，独立呈现当前未收盘 K 线的盘中异动与结构刺破状态，并在自动识别卡片标注「盘中刺破/盘中受测」。":
+    'Intrabar shock monitoring: higher-timeframe analysis preserves closed-bar structure while separately surfacing forming-bar shocks and structural breaches, and recognition cards display read-only "Intrabar breach / tested" badges.',
+  "会话交易工具：会话助手新增只读工具，可直接查询本机已设防/已触发触价提醒、当前自选与最新行情快照，并复用确定性规则实时测算参考仓位与单笔最大亏损。":
+    "Chat trading tools: the assistant gained read-only tools to inspect local armed/triggered price alerts, the current watchlist with live snapshots, and deterministic position-sizing and max-loss estimates.",
   "窗口：无边框顶轨提供最小化、最大化、隐藏到托盘，双击顶轨切换最大化；启动过渡页在网关就绪后交接工作台。":
     "Window: a frameless top rail offers minimize, maximize and hide-to-tray, double-clicking it toggles maximize, and a startup transition page hands over to the workspace once the gateway is ready.",
   "数据：便携版把业务数据、日志与 WebView 缓存放在程序同级 data/，升级前整体备份即可迁移。":
     "Data: the portable edition keeps business data, logs and the WebView cache in a sibling data/ folder; back up that folder before upgrading.",
+  "报告版式：统一中英文报告列对齐与容器响应式布局，情绪轨道、信号条、多周期读数表与空间价位尺在英文长标签下不再挤压错位。":
+    "Report layout: aligned bilingual report columns and responsive containers so sentiment tracks, signal meters, multi-timeframe tables and the spatial price ladder stay clean under longer English labels.",
+  "导出与单复数：Markdown 导出默认跟随报告自身语言并补齐仓位单位与合规加粗语法，英文界面补齐单复数、术语与全角标点一致性。":
+    "Export & copy: Markdown export now defaults to the report's own language with proper bold syntax and position units, and English UI copy aligns singular/plural forms, terminology and punctuation.",
+  "对数坐标：图表切换对数坐标后，斐波那契标签与发送给分析的几何读数同步按对数比例计算，保持所见即所得。":
+    "Log scale: when the chart switches to logarithmic scale, Fibonacci labels and the geometry readouts sent to analysis both use logarithmic proportions for exact visual parity.",
+  "多空论证与成本：多空反驳改为双盲并行推演，终审角色显式裁决多空双方最核心硬伤，并重构共享提示词前缀缓存与紧凑序列化以降低分析耗时与 Token 成本。":
+    "Debate & efficiency: bull/bear rebuttals run in parallel double-blind waves, the judge explicitly rules on each side's core fatal flaw, and an immutable shared prompt prefix with compact JSON cuts latency and token cost.",
+  "自动识别与评估：自动识别结果（含最高参考周期高分结构）作为只读结构参考融入宽视野目标阶梯且严守手绘主权；波动率与衍生品拥挤度采用滚动自分位（不足 30 根自动回退固定阈值）并按三族去共线性投票。":
+    "Recognition & assessment: auto-recognized structures (including top higher-reference structures) feed the wide target ladder as read-only references without overriding manual drawings; volatility and crowding use rolling self-percentiles (fixed fallback below 30 bars) with three-family momentum voting.",
+  "画布撤销与提醒衔接：撤销刚删除的手绘资产时，原绑定提醒会以「已暂停」状态一并恢复，需手动点「重新启用」后才重新布防，防止撤回瞬间误触发。":
+    "Canvas undo & alert safety: undoing a deleted drawing restores its linked alerts in a paused state so they do not misfire before you explicitly re-arm them.",
+  "事后路径核验与高频流畅度：报告核验新增默认分批止盈综合 R 辅助读数（两档 50%/50%、三档 40%/30%/30%，不覆盖主结论）；高频实时跳价改为叶节点直订，避免工作台整页重渲染。":
+    "Post-hoc replay & live-price smoothness: report verification adds a secondary blended partial-TP R reading (50%/50% for two targets, 40%/30%/30% for three, leaving the primary status intact), and live price ticks now update leaf price readouts without re-rendering the whole workspace.",
   "工作台：修复窗口控制命令在远端页面被权限拦截，导致最小化、最大化与关闭到托盘无响应的问题。":
     "Workspace: fixed window-control commands being blocked by permissions on the remote page, which left minimize, maximize and hide-to-tray unresponsive.",
   "启动器：移除旧的本地控制脚本与后台守护进程，网关生命周期统一由桌面壳托管。":
     "Launcher: removed the legacy local control scripts and background supervisor; the desktop shell now owns the gateway lifecycle.",
+  "英文报告链路：补齐技术结构、指标读数、信号依据、量价叙事与衍生品证据的英文生成，消除英文报告中的中文混入。":
+    "English report pipeline: localized technical structure, indicator summaries, signal bases, price-action narratives and derivatives evidence so English reports stay free of Chinese leaks.",
+  "英文审计与截断：修复英文句末价格漏审、小数点误截断摘要、双连字符破折号误标红，以及否定表述被误判为致命降级的问题。":
+    "English audit & truncation: fixed sentence-final price extraction, decimal-point summary cuts, prose double-hyphen false emphasis and negated info notes triggering fatal degradation.",
+  "触价提醒：修复未收盘大周期影线误触发即触提醒、收盘提醒在重连离线核查时被未收盘现价误判、多标的断流重连漏检及高频跳价逐笔落盘问题。":
+    "Price alerts: fixed unclosed higher-timeframe wicks misfiring touch alerts, unclosed prices falsely triggering offline close alerts, multi-symbol reconnect gap misses and per-tick disk flushes.",
+  "会话与设置：修复并行工具调用中途取消后后续轮次持续报错的问题，并修复模型未在远端清单返回时设置页缺失告警不显示的问题。":
+    "Chat & settings: fixed cancelled parallel tool calls breaking subsequent turns with provider errors, and restored missing-from-/models alerts on the settings page.",
+  "分析与报告数据：修复均线读数与收盘价契约、跨指标背离漏检、低价币扣分归零、斐波那契最近档位与楔形交点读数、历史引用卡预案及空间价位尺千分位与科学计数解析问题。":
+    "Analysis & report data: fixed moving-average and close-price readouts, cross-indicator divergence masking, low-price token formatting, Fibonacci nearest-level and wedge apex readouts, reference-card resting plans, and comma/scientific price ladder parsing.",
+  "识别与数据校准：修复极端插针筹码桶上限、多空隐性背离冲突、头肩形态失效判定、箱体择优、斐波那契采纳锚点、谐波择优、OI 与 K 线时间戳对齐、期现流缓存与报告数值审计口径问题。":
+    "Recognition & data calibration: capped extreme-wick volume buckets, resolved opposing hidden-divergence conflicts, added head-and-shoulders invalidation, global range-box scoring, Fibonacci adopt anchors, minimum-error harmonic selection, OI-kline timestamp alignment, spot-perp caching and report number auditing.",
+  "长时稳态：加固本地行情库连接池淘汰与定期 WAL 归并、衍生品 90 天保留清理、任务队列异常收口与优雅关机恢复，以及桌面壳启动重入保护与行情流心跳断连检测。":
+    "Long-running stability: hardened market-store pool eviction and periodic WAL checkpoints, 90-day derivative point retention pruning, task queue closeout and graceful shutdown recovery, plus desktop boot reentrancy guards and market-stream heartbeat disconnect detection.",
+  "界面状态诚实性与安全：修复自动识别切换周期空态闪现、待观察方案提醒文案、提醒初始化失败静默吞错、画布与会话通知条缺少手动关闭、发送中覆盖新草稿、2 轮会话摘要截断与英文标记混入，以及诊断包嵌套日志敏感字段脱敏问题。":
+    "UI honesty & diagnostics safety: fixed recognition empty-state flashes on timeframe switches, resting-watch alert copy, silent alert bootstrap errors, missing dismiss buttons on canvas/chat banners, draft overwrite during send, two-turn compaction slicing and English markers, plus recursive redaction of nested secrets in exported diagnostics.",
   "识别补上 70% 价值区，报告、画布与提醒在异常状态下如实呈现。":
     "Recognition gains the 70% value area, and reports, canvas and alerts stay honest when data is degraded.",
   "识别：新增 70% 价值区（VAH–VAL）带，与 POC、高量带一起给出筹码分布读数。":

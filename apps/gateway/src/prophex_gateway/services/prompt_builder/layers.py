@@ -13,6 +13,7 @@ from typing import Any
 from prophex_gateway.localization import format_role_label
 from prophex_gateway.models.prompting import PromptBuildRequest, PromptBuildResult
 from prophex_gateway.services.prompt_builder.canvas_context import chart_context_section
+from prophex_gateway.services.prompt_builder.payloads import sentiment_evidence_lines
 from prophex_gateway.services.prompt_builder.persona_layers import receives
 from prophex_gateway.services.prompt_builder.sections import (
     build_decision_chain_guide,
@@ -27,41 +28,6 @@ from prophex_gateway.services.prompt_builder.templates import (
     PERSONA_DESCRIPTIONS,
 )
 from prophex_gateway.services.prompt_builder.zh_role_contracts import ZH_PERSONA_DESCRIPTIONS
-
-#: 当角色同时接收 `sentiment_appendix` 时，从 `derivatives_context` 剥离已在附录逐项出现的平面键，
-#: 仅保留附录未承载的观察窗口、多周期持仓/价格序列、期现对照与 24h 聚合字段。
-_APPENDIX_OVERLAP_DERIVATIVE_KEYS = frozenset(
-    {
-        "funding_rate",
-        "funding_rate_previous",
-        "funding_rate_change_bps",
-        "funding_window_mean",
-        "open_interest",
-        "open_interest_previous",
-        "open_interest_change_pct",
-        "open_interest_window_mean",
-        "global_long_short_ratio",
-        "global_long_short_ratio_previous",
-        "global_long_short_ratio_change_pct",
-        "global_long_short_ratio_window_mean",
-        "top_trader_long_short_account_ratio",
-        "top_trader_long_short_position_ratio",
-        "taker_buy_sell_ratio",
-        "taker_buy_sell_ratio_change_pct",
-        "taker_buy_sell_ratio_window_mean",
-        "mark_price",
-        "index_price",
-        "premium_index",
-        "sentiment_direction",
-        "realized_vol_percentile",
-        "crowding_volatility_regime",
-        "crowding_high_pct",
-        "crowding_low_pct",
-        "crowding_state",
-        "sentiment_data_completeness",
-        "sentiment_evidence",
-    }
-)
 
 
 def analysis_candle_count_note(request: PromptBuildRequest, normalized_language: str) -> str | None:
@@ -94,7 +60,26 @@ def market_facts_note(request: PromptBuildRequest, normalized_language: str) -> 
             else "recognized_structures 为本地引擎在已收盘 K 线上客观扫描出的高置信度形态、通道与价格带共振"
             "（纯系统客观检测，不同于用户手绘的 chart_content 图层）。"
         )
-    parts = [note for note in (candle_note, backgrounds_note, rec_note) if note]
+    forming_ctx = getattr(
+        getattr(getattr(request, "shared_inputs", None), "market_facts", None),
+        "forming_bar_context",
+        None,
+    )
+    has_forming = forming_ctx is not None or (
+        getattr(getattr(request, "snapshot", None), "forming_bar_candle", None) is not None
+    )
+    forming_note: str | None = None
+    if has_forming:
+        forming_note = (
+            "forming_bar_context is a read-only snapshot of the currently unclosed primary bar "
+            "(strictly isolated from closed-bar indicators and structures). When shock_alert=true, "
+            "treat it as a live intrabar regime-shift warning when assessing R/R and stops, "
+            "without altering closed-bar structural prices."
+            if normalized_language == "en-US"
+            else "forming_bar_context 是当前主周期未收盘形成中 K 线的只读盘中旁轨（与已收盘指标和结构严格隔离）；"
+            "当 shock_alert=true 时，必须将其作为盘中突发异动风险纳入赔率与止损评估，但不得篡改已收盘结构价位。"
+        )
+    parts = [note for note in (candle_note, backgrounds_note, rec_note, forming_note) if note]
     return "\n".join(parts)
 
 
@@ -115,7 +100,7 @@ def add_json_layer(
     lines = [section_heading(key, normalized_language)]
     if note is not None:
         lines.append(note)
-    lines.append(json.dumps(payload, ensure_ascii=False, indent=2))
+    lines.append(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
     layers[index] = "\n".join(lines)
 
 
@@ -126,7 +111,21 @@ def populate_persona_intro_layers(
     normalized_language: str,
     present: set[str],
 ) -> None:
+    """填充跨角色共享静态头部（1..3）与角色专属身份/纪律尾缀（20..22），最大化 DeepSeek KV 前缀命中。"""
     del request
+    layers[1] = _DATA_DISCIPLINE[normalized_language]
+    if result.market_regime_summary and receives(result.persona, "market_regime"):
+        present.add("market_regime")
+        layers[3] = (
+            section_heading("market_regime", normalized_language)
+            + "\n"
+            + json.dumps(
+                result.market_regime_summary,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        )
+
     fallback_description = (
         PERSONA_DESCRIPTIONS.get(result.persona, "")
         if normalized_language == "en-US"
@@ -140,24 +139,12 @@ def populate_persona_intro_layers(
         if normalized_language == "en-US"
         else f"你是加密买方交易台 USDT-M 永续合约的「{persona_name}」分析角色。"
     )
-    layers[1] = intro
-    layers[2] = _PERSONA_DESCRIPTIONS[normalized_language].get(result.persona, fallback_description)
-    layers[3] = _DATA_DISCIPLINE[normalized_language]
-    layers[10] = build_decision_chain_guide(result.persona, normalized_language)
+    layers[20] = intro
+    layers[21] = _PERSONA_DESCRIPTIONS[normalized_language].get(
+        result.persona, fallback_description
+    )
+    layers[22] = build_decision_chain_guide(result.persona, normalized_language)
     present.add("decision_discipline")
-    if result.market_regime_summary and receives(result.persona, "market_regime"):
-        present.add("market_regime")
-        layers[2] = (
-            layers[2]
-            + "\n\n"
-            + section_heading("market_regime", normalized_language)
-            + "\n"
-            + json.dumps(
-                result.market_regime_summary,
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
 
 
 def _shape_derivatives_payload(
@@ -167,15 +154,17 @@ def _shape_derivatives_payload(
     if derivatives_context is None or not receives(result.persona, "derivatives_context"):
         return None
     raw = derivatives_context.model_dump(mode="json", exclude={"sentiment_debug"})
-    if receives(result.persona, "sentiment_appendix"):
-        raw = {k: v for k, v in raw.items() if k not in _APPENDIX_OVERLAP_DERIVATIVE_KEYS}
+    if normalized_language == "en-US":
+        raw["sentiment_evidence"] = sentiment_evidence_lines(
+            derivatives_context, normalized_language
+        )
     constraints = (
         "Cross-timeframe positioning & orderflow context (settlement funding, 5m/1h/4h coin & notional OI, "
         "1h x 24 premium, optional 1h spot-vs-perp flow). Use to verify leverage regime or crowding risk; "
         "never treat it as a candle-timeframe trend, support/resistance, or standalone entry trigger."
         if normalized_language == "en-US"
         else "跨周期衍生品与期现订单流背景（结算费率、5m/1h/4h 币本位与名义持仓、1h×24 溢价、同窗期现对照）："
-        "用于校验杠杆象限与拥挤风险；never treat it as a candle-timeframe trend，不得充当 K 线周期支撑阻力或独立入场触发。"
+        "用于校验杠杆象限与拥挤风险；不得当成 K 线周期趋势，不得充当 K 线周期支撑阻力或独立入场触发。"
     )
     return {
         "scope": "cross_timeframe_market_background",
@@ -198,7 +187,7 @@ def populate_data_layers(
         and receives(result.persona, "trading_style")
     ):
         present.add("trading_style")
-        layers[4] = (
+        layers[2] = (
             section_heading("trading_style", normalized_language) + "\n" + trading_style.strip()
         )
 
@@ -213,7 +202,7 @@ def populate_data_layers(
             }
         add_json_layer(
             layers,
-            5,
+            4,
             "market_facts",
             market_dump,
             normalized_language,
@@ -231,7 +220,7 @@ def populate_data_layers(
         )
         add_json_layer(
             layers,
-            5.5,
+            5,
             "canvas_context",
             chart_context_section(
                 request.chart_content,
@@ -260,18 +249,9 @@ def populate_data_layers(
     if receives(result.persona, "structured_levels"):
         add_json_layer(
             layers,
-            8,
+            9,
             "structured_levels",
             result.deterministic_analysis.structured_levels.model_dump(mode="json"),
-            normalized_language,
-            present=present,
-        )
-    if receives(result.persona, "execution_plans"):
-        add_json_layer(
-            layers,
-            9,
-            "execution_plans",
-            result.deterministic_analysis.execution_plans.model_dump(mode="json"),
             normalized_language,
             present=present,
         )
@@ -279,7 +259,7 @@ def populate_data_layers(
     if segment_context is not None and receives(result.persona, "segment_context"):
         add_json_layer(
             layers,
-            9.5,
+            10,
             "segment_context",
             segment_context.model_dump(mode="json"),
             normalized_language,
@@ -292,13 +272,22 @@ def populate_data_layers(
             ),
             present=present,
         )
+    if receives(result.persona, "execution_plans"):
+        add_json_layer(
+            layers,
+            12,
+            "execution_plans",
+            result.deterministic_analysis.execution_plans.model_dump(mode="json"),
+            normalized_language,
+            present=present,
+        )
 
     cross_persona_alerts = result.cross_persona_alerts
     if cross_persona_alerts:
         alert_lines = [section_heading("cross_persona_alerts", normalized_language)]
         for alert in cross_persona_alerts:
             alert_lines.append(f"- {alert}")
-        layers[10] = layers[10] + "\n\n" + "\n".join(alert_lines)
+        layers[22] = layers[22] + "\n\n" + "\n".join(alert_lines)
 
     prior_summaries = (
         prior_summaries_payload(result) if receives(result.persona, "prior_summaries") else []
@@ -307,8 +296,10 @@ def populate_data_layers(
         present.add("prior_summaries")
         lines = [section_heading("prior_summaries", normalized_language)]
         for idx, summary in enumerate(prior_summaries, 1):
-            lines.append(f"[{idx}] " + json.dumps(summary, ensure_ascii=False))
-        layers[11] = "\n".join(lines)
+            lines.append(
+                f"[{idx}] " + json.dumps(summary, ensure_ascii=False, separators=(",", ":"))
+            )
+        layers[26] = "\n".join(lines)
 
 
 def append_technical_assessment_layer(
@@ -324,20 +315,14 @@ def append_technical_assessment_layer(
     )
     if not deterministic_technical_assessment:
         return
-    ta_content = (
-        section_heading("deterministic_technical_assessment", normalized_language)
-        + "\n"
-        + json.dumps(
-            deterministic_technical_assessment,
-            ensure_ascii=False,
-            indent=2,
-        )
+    add_json_layer(
+        layers,
+        7,
+        "deterministic_technical_assessment",
+        deterministic_technical_assessment,
+        normalized_language,
+        present=present,
     )
-    present.add("deterministic_technical_assessment")
-    if 6 in layers:
-        layers[6] = layers[6] + "\n\n" + ta_content
-    else:
-        layers[6] = ta_content
 
 
 def append_sentiment_assessment_layer(
@@ -353,7 +338,7 @@ def append_sentiment_assessment_layer(
     )
     add_json_layer(
         layers,
-        7,
+        8,
         "deterministic_sentiment_assessment",
         deterministic_sentiment_assessment,
         normalized_language,
@@ -362,9 +347,7 @@ def append_sentiment_assessment_layer(
 
 
 def prior_summaries_payload(prompt: PromptBuildResult) -> list[dict[str, Any]]:
-    """紧凑高密度上游摘要：保留核心论点、风险、数据缺口及角色专属结构化判定（含 Judge 裁决与选定方案），
-    剔除与上述字段同义重复的多段 `sections` 和长散文 `narrative`，降低下游小模型注意力稀释。
-    """
+    """紧凑高密度上游摘要：保留核心论点、风险、数据缺口及角色专属结构化判定（含 Judge 裁决、硬伤与选定方案）。"""
     items: list[dict[str, Any]] = []
     for item in prompt.prior_persona_summaries:
         entry: dict[str, Any] = {
@@ -387,5 +370,9 @@ def prior_summaries_payload(prompt: PromptBuildResult) -> list[dict[str, Any]]:
             entry["selected_plan"] = item.selected_plan
             if item.reasoning:
                 entry["reasoning"] = item.reasoning
+            if item.bull_fatal_flaw:
+                entry["bull_fatal_flaw"] = item.bull_fatal_flaw
+            if item.bear_fatal_flaw:
+                entry["bear_fatal_flaw"] = item.bear_fatal_flaw
         items.append(entry)
     return items

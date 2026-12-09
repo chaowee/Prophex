@@ -45,6 +45,8 @@ class DeterministicAnalysisService:
         objective_timeframe: str | None = None,
         chart_content: Sequence[Mapping[str, Any]] = (),
         geometry_readouts: Sequence[Mapping[str, Any]] = (),
+        recognized_structures: Sequence[Mapping[str, object]] = (),
+        output_language: str = "zh-CN",
     ) -> DeterministicAnalysisBundle:
         reference_snapshots = reference_snapshots or []
         reference_technical_facts = reference_technical_facts or []
@@ -64,6 +66,8 @@ class DeterministicAnalysisService:
             reference_snapshots=reference_snapshots,
             chart_content=chart_content,
             geometry_readouts=geometry_readouts,
+            recognized_structures=recognized_structures,
+            output_language=output_language,
         )
         # 默认方案的 TP1/TP2/runner 在结构化价位之前挂上：prompt、报告与仓位读同一份
         # Judge 选了别的方案时，`apply_plan_selection` 会按同一套规则重算。
@@ -77,9 +81,13 @@ class DeterministicAnalysisService:
             objective_snapshot=objective_snapshot,
             objective_technical_facts=objective_technical_facts,
             objective_timeframe=objective_timeframe,
+            recognized_structures=recognized_structures,
         )
         structured_levels = self._structured_levels(
-            technical_facts, execution_plans, trend_bias=technical_assessment.trend_bias
+            technical_facts,
+            execution_plans,
+            trend_bias=technical_assessment.trend_bias,
+            output_language=output_language,
         )
         segment_context = self._segment_context(
             technical_facts=technical_facts,
@@ -128,8 +136,14 @@ class DeterministicAnalysisService:
         execution_plans: ExecutionPlans | None = None,
         *,
         trend_bias: str = "neutral",
+        output_language: str = "zh-CN",
     ) -> StructuredLevels:
-        return structured_levels(technical_facts, execution_plans, trend_bias=trend_bias)
+        return structured_levels(
+            technical_facts,
+            execution_plans,
+            trend_bias=trend_bias,
+            output_language=output_language,
+        )
 
     @staticmethod
     def _segment_context(
@@ -154,6 +168,8 @@ class DeterministicAnalysisService:
         reference_snapshots: list[MarketAnalysisSnapshot] | None = None,
         chart_content: Sequence[Mapping[str, Any]] = (),
         geometry_readouts: Sequence[Mapping[str, Any]] = (),
+        recognized_structures: Sequence[Mapping[str, object]] = (),
+        output_language: str = "zh-CN",
     ) -> ExecutionPlans:
         return execution_plans(
             technical_facts=technical_facts,
@@ -163,4 +179,6 @@ class DeterministicAnalysisService:
             reference_snapshots=reference_snapshots or [],
             chart_content=chart_content,
             geometry_readouts=geometry_readouts,
+            recognized_structures=recognized_structures,
+            output_language=output_language,
         )

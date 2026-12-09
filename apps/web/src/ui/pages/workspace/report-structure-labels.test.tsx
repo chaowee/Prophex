@@ -3,7 +3,14 @@ import { describe, expect, it } from "vitest";
 
 import { ReportDataRail } from "./report-rail-sections";
 import { PersonaViewsRail } from "./report-signal-sections";
-import { formatPlanStructureDowngrade, formatPriceLadderHint } from "./report-structure-labels";
+import {
+  formatMissingSourceLabel,
+  formatPlanStructureDowngrade,
+  formatPositionWatchReason,
+  formatPriceLadderHint,
+  formatReportConfidence,
+  formatRrTag,
+} from "./report-structure-labels";
 import type { ReportExecutionPlans } from "./report-client";
 
 describe("方案结构扣分解析与筹码分布读数", () => {
@@ -24,8 +31,12 @@ describe("方案结构扣分解析与筹码分布读数", () => {
     expect(en).toContain("Stop too wide (3.40 ATR; distant structural invalidation)");
     expect(en).toContain("Target 84,500.00 sits inside resistance band (84,000.00 – 85,000.00)");
     expect(en).toContain("TP1 crosses prominent POC wall at 82,150.00");
-    expect(en).toContain("Recent opposing bullish regular divergence (MACD Hist(12,26,9), 28 bars ago)");
+    expect(en).toContain("Recent opposing bullish regular divergence (MACD histogram(12,26,9), 28 bars ago)");
     expect(en).not.toMatch(/[\u4e00-\u9fff]/);
+
+    const singleBarRaw =
+      "Trend setup. Structure downgrade A->B: technical.divergence_opposes_plan_direction:bullish_regular/rsi/nearest@1bars.";
+    expect(formatPlanStructureDowngrade(singleBarRaw, "en-US")).toContain("(RSI, 1 bar ago)");
 
     const cautionRaw = "Trend setup. Structure caution C: plan.structure.target_crosses_poc:64105.9000.";
     expect(formatPlanStructureDowngrade(cautionRaw, "zh-CN")).toContain(
@@ -128,11 +139,28 @@ describe("方案结构扣分解析与筹码分布读数", () => {
     );
   });
 
-  it("localizes box window codes and timeframe codes in spatial price ladder hints", () => {
+  it("localizes box window codes, system structure hints, missing sources, confidence, R/R, and position watch reasons", () => {
     expect(formatPriceLadderHint("20B", "zh-CN")).toBe("20 根窗口");
     expect(formatPriceLadderHint("20B", "en-US")).toBe("20-bar");
+    expect(formatPriceLadderHint("系统结构", "en-US")).toBe("System structure");
+    expect(formatPriceLadderHint("System structure", "zh-CN")).toBe("系统结构");
     expect(formatPriceLadderHint("1d", "zh-CN")).toBe("1天");
     expect(formatPriceLadderHint("1w", "zh-CN")).toBe("1周");
     expect(formatPriceLadderHint("1w", "en-US")).toBe("1w");
+
+    expect(formatMissingSourceLabel("funding_rate", "en-US")).toBe("Funding rate");
+    expect(formatMissingSourceLabel("oi_stats_4h", "zh-CN")).toBe("持仓量(4h)");
+    expect(formatMissingSourceLabel("custom_feed", "en-US")).toBe("custom_feed");
+
+    expect(formatReportConfidence("未评估", "en-US")).toBe("Not assessed");
+    expect(formatReportConfidence("Not assessed", "zh-CN")).toBe("未评估");
+    expect(formatReportConfidence("78%", "en-US")).toBe("78%");
+
+    expect(formatRrTag("2.35", "en-US")).toBe("R/R 2.35");
+    expect(formatRrTag("2.35", "zh-CN")).toBe("RR 2.35");
+
+    expect(formatPositionWatchReason("no directional bias", "en-US")).toBe(
+      "No directional bias in this ruling; no suggested position size.",
+    );
   });
 });

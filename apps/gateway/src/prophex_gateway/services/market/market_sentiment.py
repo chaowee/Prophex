@@ -44,7 +44,7 @@ def _band(value: float) -> str:
 #: 四状态判定判据（EN），渲染进 Sentiment 角色的英文契约。**数字只在这里出现一次**——
 #: 由上面的阈值常数插值而来；角色描述与角色边界都引用这一份，不再手抄阈值。
 SENTIMENT_STATES_RUBRIC_EN = (
-    "【Sentiment States Classification (your structured judgment, output in sentiment_states)】\n"
+    "[Sentiment States Classification (your structured judgment, output in sentiment_states)]\n"
     'All four states are judged on SELF-RELATIVE evidence: a percentile ("p95") is the current '
     "reading's rank within this symbol's own recent 1h distribution (~20 days), computed by the "
     'system. Judge from the percentiles provided in sentiment_context; output "unknown" whenever '
@@ -63,7 +63,7 @@ SENTIMENT_STATES_RUBRIC_EN = (
     'same bands); when the top-trader lean and the public lean oppose each other → "divergent"; '
     'when top-trader is neutral and the public leans one way → "public_long"/"public_short"; '
     'when the public is neutral and the top-trader leans one way → "top_trader_long"/'
-    '"top_trader_short" (: these two outputs previously had no outlet in this rubric); '
+    '"top_trader_short"; '
     "when both lean the same way → the top-trader label; "
     'when both are neutral → "balanced"; either percentile missing → "unknown".\n'
     f"- flow_state (evidence: taker_buy_sell_ratio_1h window percentile): p >= {_pct(FLOW_HIGH_PCT)} → "

@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import timezone
 from decimal import Decimal, InvalidOperation
 from typing import Final
@@ -28,10 +28,19 @@ from prophex_gateway.models.recognition import (
     RecognitionScale,
     RecognitionState,
 )
-from prophex_gateway.models.technical import MarketSnapshotCandle
+from prophex_gateway.models.technical import IndicatorSpec, MarketSnapshotCandle
 from prophex_gateway.services.deterministic.pivots import Pivot, alternating_chain
 from prophex_gateway.services.infra.number_format import format_adaptive_number
+from prophex_gateway.services.infra.price_metrics import reference_range
+from prophex_gateway.services.market.market_levels import (
+    LevelReadout,
+    VolumeProfileZones,
+    volume_buckets,
+    volume_profile_levels,
+    volume_profile_zones,
+)
 from prophex_gateway.services.market_store.coverage import last_closed_epoch
+from prophex_gateway.services.technical.indicator_semantics import evaluate_indicators
 from prophex_gateway.services.technical.indicators import _atr
 from prophex_gateway.services.technical.swing_window import (
     DEFAULT_WINDOW,
@@ -122,6 +131,47 @@ class RecognitionContext:
     swing_window: int
     chain: tuple[Pivot, ...]
     price_digits: int
+    _div_cache: dict[str, Mapping[str, Sequence[float | None]]] = field(
+        default_factory=dict, repr=False, compare=False, hash=False
+    )
+    _vpvr_cache: list[tuple[float, VolumeProfileZones, list[LevelReadout]]] = field(
+        default_factory=list, repr=False, compare=False, hash=False
+    )
+
+    def divergence_series(
+        self, specs: Sequence[IndicatorSpec]
+    ) -> Mapping[str, Sequence[float | None]]:
+        """同一次扫描内共享指标背离序列计算结果，避免常规与隐性背离重复跑 `evaluate_indicators`。"""
+        key = "|".join(f"{s.type}:{','.join(str(p) for p in s.params)}" for s in specs)
+        cached = self._div_cache.get(key)
+        if cached is not None:
+            return cached
+        _, div_series = evaluate_indicators(
+            specs,
+            opens=list(self.opens),
+            highs=list(self.highs),
+            lows=list(self.lows),
+            closes=list(self.closes),
+            volumes=list(self.volumes),
+            taker_buy_volumes=list(self.taker_buys),
+            atr_series=list(self.atr_series),
+        )
+        self._div_cache[key] = div_series
+        return div_series
+
+    def volume_profile_snapshot(
+        self,
+    ) -> tuple[float, VolumeProfileZones, list[LevelReadout]]:
+        """同一次扫描内共享单次分桶的 VPVR 区域与价值区读数。"""
+        if self._vpvr_cache:
+            return self._vpvr_cache[0]
+        ref_rng = reference_range(self.candles)
+        buckets = volume_buckets(self.candles, ref_rng)
+        vp_zones = volume_profile_zones(self.candles, ref_rng, precomputed_buckets=buckets)
+        vp_levels = volume_profile_levels(self.candles, ref_rng, precomputed_buckets=buckets)
+        result = (ref_rng, vp_zones, vp_levels)
+        self._vpvr_cache.append(result)
+        return result
 
     @property
     def last_idx(self) -> int:

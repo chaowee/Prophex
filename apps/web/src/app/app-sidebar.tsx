@@ -13,7 +13,8 @@ import { InteractiveRow } from "@/ui/primitives/interactive-row";
 import { TextInput } from "@/ui/primitives/text-input";
 import { useFlip } from "@/ui/lib/use-flip";
 
-import { SETTINGS_SECTIONS, type AppMode, type SettingsSectionId } from "./app-mode";
+import { SETTINGS_SECTIONS, type SettingsSectionId } from "@/ui/lib/settings-sections";
+import type { AppMode } from "./app-mode";
 import { SidebarRuntime, SymbolCard } from "./app-sidebar-parts";
 import { useWatchlistReorder } from "./use-watchlist-reorder";
 

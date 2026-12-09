@@ -67,8 +67,10 @@ class TaskService:
         self._queued_task_ids: deque[str] = deque()
         self._cancel_events: dict[str, Event] = {}
         self._worker_threads: dict[str, Thread] = {}
-        self._lock = RLock()  # 可重入锁，避免 _reconcile_locked→_launch_execution 死锁
+        self._lock = RLock()
         self._stop_event = Event()
+        self._shutting_down = Event()
+        self._recent_durations: deque[float] = deque(maxlen=_RUNTIME_TASK_HISTORY_LIMIT)
         self._progress_interval_seconds = progress_interval_seconds
         self._completion_interval_seconds = completion_interval_seconds
         self._monitor_interval_seconds = monitor_interval_seconds
@@ -86,8 +88,10 @@ class TaskService:
             persist_task=self._persist_task_locked,
             log_service=self._log_service,
             now=self._now,
+            on_terminal_duration=self._record_terminal_duration_locked,
         )
         self._lifecycle = TaskLifecycle(self._state)
+        self._seed_recent_durations_from_storage()
         self._monitor_thread: Thread | None = None
         if auto_start_monitor:
             self.start_monitor()
@@ -183,86 +187,95 @@ class TaskService:
         session_id = f"session_{uuid4().hex[:12]}"
         launched_task_id: str | None = None
 
+        error_to_raise: Exception | None = None
+        response: TaskCreateResponse | None = None
         with self._lock:
-            self._reconcile_locked(now)
+            promoted_existing = self._reconcile_locked(now)
             normalized_symbol = _normalize_symbol(payload.symbol)
             if any(
                 task.symbol == normalized_symbol and is_task_in_flight(task)
                 for task in self._tasks.values()
             ):
-                raise TaskAlreadyActiveError(TASK_ALREADY_ACTIVE)
-            if self._running_task_id and self._queued_task_ids:
+                launched_task_id = promoted_existing
+                error_to_raise = TaskAlreadyActiveError(TASK_ALREADY_ACTIVE)
+            elif self._running_task_id and self._queued_task_ids:
                 if self._log_service:
                     self._log_service.warning(
                         "gateway.tasks",
                         "Analysis queue full",
                         symbol=payload.symbol,
                     )
-                raise OverflowError(QUEUE_FULL)
-
-            initial_status = (
-                TaskStatus.running if self._running_task_id is None else TaskStatus.queued
-            )
-            effective_task_risk = (
-                Decimal(payload.position_inputs.risk_per_trade)
-                if payload.position_inputs is not None
-                and payload.position_inputs.risk_per_trade is not None
-                else payload.risk_per_trade
-            )
-            task = Task(
-                task_id=task_id,
-                symbol=payload.symbol,
-                output_language=payload.output_language,
-                status=initial_status,
-                workflow_snapshot=payload.workflow.model_copy(deep=True),
-                created_at=now,
-                updated_at=now,
-                queued_at=now if initial_status is TaskStatus.queued else None,
-                started_at=now if initial_status is TaskStatus.running else None,
-                risk_per_trade=effective_task_risk,
-            )
-            session = Session(
-                session_id=session_id,
-                task_id=task_id,
-                created_at=now,
-                status=initial_status,
-                queued_at=task.queued_at,
-                started_at=task.started_at,
-            )
-            self._tasks[task_id] = task
-            self._sessions[task_id] = session
-            self._task_requests[task_id] = payload
-            self._cancel_events[task_id] = Event()
-
-            if initial_status is TaskStatus.running:
-                self._running_task_id = task_id
-                launched_task_id = task_id
+                launched_task_id = promoted_existing
+                error_to_raise = OverflowError(QUEUE_FULL)
             else:
-                self._queued_task_ids.append(task_id)
-
-            if self._log_service:
-                self._log_service.info(
-                    "gateway.tasks",
-                    "Task created",
+                initial_status = (
+                    TaskStatus.running if self._running_task_id is None else TaskStatus.queued
+                )
+                effective_task_risk = (
+                    Decimal(payload.position_inputs.risk_per_trade)
+                    if payload.position_inputs is not None
+                    and payload.position_inputs.risk_per_trade is not None
+                    else payload.risk_per_trade
+                )
+                task = Task(
                     task_id=task_id,
                     symbol=payload.symbol,
+                    output_language=payload.output_language,
+                    status=initial_status,
+                    workflow_snapshot=payload.workflow.model_copy(deep=True),
+                    created_at=now,
+                    updated_at=now,
+                    queued_at=now if initial_status is TaskStatus.queued else None,
+                    started_at=now if initial_status is TaskStatus.running else None,
+                    risk_per_trade=effective_task_risk,
                 )
+                session = Session(
+                    session_id=session_id,
+                    task_id=task_id,
+                    created_at=now,
+                    status=initial_status,
+                    queued_at=task.queued_at,
+                    started_at=task.started_at,
+                )
+                self._tasks[task_id] = task
+                self._sessions[task_id] = session
+                self._task_requests[task_id] = payload
+                self._cancel_events[task_id] = Event()
 
-            self._persist_task_locked(task_id)
+                if initial_status is TaskStatus.running:
+                    self._running_task_id = task_id
+                    launched_task_id = task_id
+                else:
+                    self._queued_task_ids.append(task_id)
+                    launched_task_id = promoted_existing
 
-            response = TaskCreateResponse(
-                task_id=task_id,
-                output_language=task.output_language,
-                status=task.status,
-                workflow_snapshot=task.workflow_snapshot.model_copy(deep=True),
-            )
+                if self._log_service:
+                    self._log_service.info(
+                        "gateway.tasks",
+                        "Task created",
+                        task_id=task_id,
+                        symbol=payload.symbol,
+                    )
+
+                self._persist_task_locked(task_id)
+
+                response = TaskCreateResponse(
+                    task_id=task_id,
+                    output_language=task.output_language,
+                    status=task.status,
+                    workflow_snapshot=task.workflow_snapshot.model_copy(deep=True),
+                )
         if launched_task_id is not None:
             self._launch_execution(launched_task_id)
+        if error_to_raise is not None:
+            raise error_to_raise
+        assert response is not None
         return response
 
     def get_task(self, task_id: str) -> Task:
+        launched_task_id: str | None = None
         with self._lock:
-            self._reconcile_locked()
+            launched_task_id = self._reconcile_locked()
             task = self._with_live_stage_progress(self._tasks[task_id])
             queue_position = 0 if task_id == self._running_task_id else None
             if task.status is TaskStatus.queued:
@@ -270,7 +283,7 @@ class TaskService:
             wait = None
             if queue_position is not None and queue_position > 0:
                 wait = self._estimate_wait_seconds_locked() * queue_position
-            return task.model_copy(
+            result = task.model_copy(
                 update={
                     "queue_position": queue_position,
                     "queue_capacity": 1,
@@ -278,6 +291,9 @@ class TaskService:
                 },
                 deep=True,
             )
+        if launched_task_id is not None:
+            self._launch_execution(launched_task_id)
+        return result
 
     def get_task_request(self, task_id: str) -> TaskCreateRequest:
         with self._lock:
@@ -302,6 +318,7 @@ class TaskService:
             self._expire_old_tasks_locked()
 
     def restore_unfinished_tasks(self) -> None:
+        self._seed_recent_durations_from_storage()
         with self._lock:
             restored, launched_task_id = restore_unfinished_tasks_locked(self)
         for task_id in restored:
@@ -310,6 +327,25 @@ class TaskService:
             )
         if launched_task_id is not None:
             self._launch_execution(launched_task_id)
+
+    def _seed_recent_durations_from_storage(self) -> None:
+        """在锁外从持久化历史一次性预热耗时缓存，避免请求持锁期间执行 SQLite I/O。"""
+        if self._storage is None or not self._storage.is_connected():
+            return
+        seeded: list[float] = []
+        for row in self._storage.list_recent_runtime_tasks(limit=_RUNTIME_TASK_HISTORY_LIMIT):
+            persisted = parse_persisted_task(row)
+            if persisted is None:
+                continue
+            task, _ = persisted
+            if task.started_at is not None and task.finished_at is not None:
+                seeded.append(max((task.finished_at - task.started_at).total_seconds(), 0.0))
+        with self._lock:
+            self._recent_durations.clear()
+            self._recent_durations.extend(seeded[-_RUNTIME_TASK_HISTORY_LIMIT:])
+
+    def _record_terminal_duration_locked(self, duration_seconds: float) -> None:
+        self._recent_durations.append(max(duration_seconds, 0.0))
 
     def _persist_task_locked(self, task_id: str) -> None:
         if self._storage is None or task_id not in self._tasks:
@@ -330,76 +366,81 @@ class TaskService:
         )
 
     def _estimate_wait_seconds_locked(self) -> int:
-        durations: list[float] = []
-        if self._storage is not None:
-            for row in self._storage.list_recent_runtime_tasks(limit=_RUNTIME_TASK_HISTORY_LIMIT):
-                persisted = parse_persisted_task(row)
-                if persisted is None:
-                    continue
-                task, _ = persisted
-                if task.started_at is not None and task.finished_at is not None:
-                    durations.append(max((task.finished_at - task.started_at).total_seconds(), 0))
-        if durations:
-            return max(1, int(median(durations)))
+        if self._recent_durations:
+            return max(1, int(median(self._recent_durations)))
         if self._settings_service is not None:
             return int(self._settings_service.workflow_defaults().analysis_global_timeout_seconds)
         return _FALLBACK_TIMEOUT_SECONDS
 
     def cancel_task(self, task_id: str) -> Task:
-        launched_task_id: str | None = None
+        to_launch: list[str] = []
         with self._lock:
-            self._reconcile_locked()
+            reconciled = self._reconcile_locked()
+            if reconciled is not None:
+                to_launch.append(reconciled)
             task = self._tasks[task_id]
             session = self._sessions[task_id]
             if task.status in {TaskStatus.completed, TaskStatus.failed, TaskStatus.cancelled}:
-                return task.model_copy(deep=True)
-
-            now = self._now()
-            task.cancel_requested_at = now
-
-            if task_id == self._running_task_id:
-                task.status = TaskStatus.cancelled
-                task.updated_at = now
-                task.active_stage = "cancelling"
-                session.status = TaskStatus.cancelled
-                self._cancel_events[task_id].set()
-                self._event_bus.append(
-                    task_id,
-                    session.session_id,
-                    "workflow_cancelling",
-                    {"task_id": task_id, "reason": "user_requested"},
-                )
+                task_copy = task.model_copy(deep=True)
             else:
-                task.status = TaskStatus.cancelled
-                task.updated_at = now
-                task.finished_at = now
-                task.active_stage = None
-                session.status = TaskStatus.cancelled
-                session.finished_at = now
-                self._queued_task_ids = deque(
-                    item for item in self._queued_task_ids if item != task_id
-                )
-                self._emit_workflow_cancelled(task_id, task, session)
+                now = self._now()
+                task.cancel_requested_at = now
 
-            if self._log_service:
-                self._log_service.info("gateway.tasks", "Task cancelled", task_id=task_id)
-            if task_id != self._running_task_id:
-                launched_task_id = self._promote_next_locked(now)
-            self._persist_task_locked(task_id)
-            task_copy = task.model_copy(deep=True)
-        if launched_task_id is not None:
-            self._launch_execution(launched_task_id)
+                if task_id == self._running_task_id:
+                    task.status = TaskStatus.cancelled
+                    task.updated_at = now
+                    task.active_stage = "cancelling"
+                    session.status = TaskStatus.cancelled
+                    self._cancel_events[task_id].set()
+                    self._event_bus.append(
+                        task_id,
+                        session.session_id,
+                        "workflow_cancelling",
+                        {"task_id": task_id, "reason": "user_requested"},
+                    )
+                else:
+                    task.status = TaskStatus.cancelled
+                    task.updated_at = now
+                    task.finished_at = now
+                    task.active_stage = None
+                    session.status = TaskStatus.cancelled
+                    session.finished_at = now
+                    self._queued_task_ids = deque(
+                        item for item in self._queued_task_ids if item != task_id
+                    )
+                    self._emit_workflow_cancelled(task_id, task, session)
+
+                if self._log_service:
+                    self._log_service.info("gateway.tasks", "Task cancelled", task_id=task_id)
+                if task_id != self._running_task_id:
+                    promoted = self._promote_next_locked(now)
+                    if promoted is not None:
+                        to_launch.append(promoted)
+                self._persist_task_locked(task_id)
+                task_copy = task.model_copy(deep=True)
+        for pending_id in to_launch:
+            self._launch_execution(pending_id)
         return task_copy
 
     def get_session(self, task_id: str) -> Session:
         with self._lock:
-            self._reconcile_locked()
-            return self._sessions[task_id].model_copy(deep=True)
+            launched_task_id = self._reconcile_locked()
+            session_copy = self._sessions[task_id].model_copy(deep=True)
+        if launched_task_id is not None:
+            self._launch_execution(launched_task_id)
+        return session_copy
 
     def get_symbol_status(self, symbol: str) -> str | None:
+        normalized_symbol = _normalize_symbol(symbol)
         with self._lock:
-            self._reconcile_locked()
-            tasks = [task for task in self._tasks.values() if task.symbol == symbol]
+            launched_task_id = self._reconcile_locked()
+            tasks = [
+                task
+                for task in self._tasks.values()
+                if _normalize_symbol(task.symbol) == normalized_symbol
+            ]
+        if launched_task_id is not None:
+            self._launch_execution(launched_task_id)
         if any(is_task_in_flight(task) for task in tasks):
             return "running"
         if any(task.status is TaskStatus.completed for task in tasks):
@@ -408,8 +449,7 @@ class TaskService:
 
     def shutdown(self) -> None:
         self._stop_event.set()
-        for event in self._cancel_events.values():
-            event.set()
+        self._shutting_down.set()
         if self._monitor_thread is not None and self._monitor_thread.is_alive():
             self._monitor_thread.join(timeout=1)
         current_ident = current_thread().ident
@@ -424,12 +464,19 @@ class TaskService:
 
     def try_enqueue(self) -> tuple[Literal["accepted", "queued", "rejected"], str | None]:
         with self._lock:
-            self._reconcile_locked()
+            launched_task_id = self._reconcile_locked()
             if self._running_task_id is None:
-                return ("accepted", None)
-            if not self._queued_task_ids:
-                return ("queued", None)
-            return ("rejected", QUEUE_FULL)
+                outcome: tuple[Literal["accepted", "queued", "rejected"], str | None] = (
+                    "accepted",
+                    None,
+                )
+            elif not self._queued_task_ids:
+                outcome = ("queued", None)
+            else:
+                outcome = ("rejected", QUEUE_FULL)
+        if launched_task_id is not None:
+            self._launch_execution(launched_task_id)
+        return outcome
 
     def check_queue_timeout(self) -> None:
         with self._lock:
@@ -448,18 +495,23 @@ class TaskService:
         event = self._cancel_events.get(task_id)
         return event.is_set() if event is not None else False
 
+    def is_shutting_down(self) -> bool:
+        return self._shutting_down.is_set()
+
     def _monitor_loop(self) -> None:
         while not self._stop_event.wait(timeout=self._monitor_interval_seconds):
             with self._lock:
-                self._reconcile_locked()
+                launched_task_id = self._reconcile_locked()
                 self._expire_old_tasks_locked()
+            if launched_task_id is not None:
+                self._launch_execution(launched_task_id)
             self.check_queue_timeout()
 
-    def _reconcile_locked(self, now: datetime | None = None) -> None:
+    def _reconcile_locked(self, now: datetime | None = None) -> str | None:
+        if self._shutting_down.is_set():
+            return None
         now = now or self._now()
-        launched_task_id = self._promote_next_locked(now)
-        if launched_task_id is not None:
-            self._launch_execution(launched_task_id)
+        return self._promote_next_locked(now)
 
     def _promote_next_locked(self, now: datetime) -> str | None:
         if self._running_task_id is not None:
@@ -584,13 +636,25 @@ class TaskService:
             # `task.error` 是 API 可见的数据字段：语言中立写成，异常文本原样保留。
             self.fail_execution(task_id, f"task execution failed: {type(exc).__name__}: {exc}")
         finally:
+            shutting_down = self.is_shutting_down()
+            launched_task_id: str | None = None
             with self._lock:
                 if self._running_task_id == task_id:
                     task = self._tasks.get(task_id)
-                    if task is not None and task.status in {
-                        TaskStatus.completed,
-                        TaskStatus.failed,
-                        TaskStatus.cancelled,
-                    }:
-                        self._running_task_id = None
-                self._reconcile_locked()
+                    if not shutting_down and task is not None:
+                        if task.status not in {
+                            TaskStatus.completed,
+                            TaskStatus.failed,
+                            TaskStatus.cancelled,
+                        }:
+                            self._lifecycle.fail_execution(
+                                task_id,
+                                "task execution exited without reaching a terminal state",
+                            )
+                        elif task.status is TaskStatus.cancelled and task.finished_at is None:
+                            self._lifecycle.finish_cancelled_without_report(task_id)
+                    self._running_task_id = None
+                if not shutting_down:
+                    launched_task_id = self._reconcile_locked()
+            if launched_task_id is not None:
+                self._launch_execution(launched_task_id)

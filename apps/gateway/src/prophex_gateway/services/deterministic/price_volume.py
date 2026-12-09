@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from datetime import timezone
 from typing import Any, Final
 
+from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.technical import (
     IndicatorDirection,
     MarketAnalysisSnapshot,
@@ -64,7 +65,11 @@ def numeric_values_by_index(values: Sequence[float | None]) -> dict[int, float]:
     return {index: value for index, value in enumerate(values) if value is not None}
 
 
-def build_price_action(snapshot: MarketAnalysisSnapshot) -> dict[str, Any]:
+def build_price_action(
+    snapshot: MarketAnalysisSnapshot,
+    *,
+    output_language: str = "zh-CN",
+) -> dict[str, Any]:
     """Build price_action dict: OHLCV snapshots + relative position + swing points + narrative.
 
     Layer 0 (pure values) + Layer 1 (relative position) + Layer 2 (structure) + Layer 3 (narrative).
@@ -173,23 +178,45 @@ def build_price_action(snapshot: MarketAnalysisSnapshot) -> dict[str, Any]:
 
     # ── Layer 3: narrative ──
     # 缺格的句子**整句省略**：不把 `None` 或编出来的方向念成一句话。
-    direction_word = "上涨" if net_change > 0 else "下跌" if net_change < 0 else "收平"
-    position_clause = (
-        f"当前位于周期区间的 {position_pct}% 分位，" if position_pct is not None else ""
-    )
-    streak_clause = (
-        f"连续{streak}根K线收{'阳' if streak_dir == 'up' else '阴'}。"
-        if streak_dir is not None and streak is not None
-        else ""
-    )
-    narrative = (
-        f"过去{len(valid)}根K线，价格从 {period_open} {direction_word}"
-        f"至 {period_close}（{'+' if net_change > 0 else ''}{net_change}%），"
-        f"期间最高 {period_high}，最低 {period_low}。"
-        f"{position_clause}"
-        f"最近{min(10, len(recent_changes))}根K线中"
-        f"{up_count}涨{down_count}跌。{streak_clause}"
-    )
+    english = normalize_output_language(output_language) == "en-US"
+    if english:
+        dir_en = "rose" if net_change > 0 else "fell" if net_change < 0 else "held flat"
+        pos_en = (
+            f"Currently at {position_pct}% of the period range. "
+            if position_pct is not None
+            else ""
+        )
+        streak_unit = "candle" if streak == 1 else "candles"
+        streak_en = (
+            f" {streak} consecutive {'bullish' if streak_dir == 'up' else 'bearish'} {streak_unit}."
+            if streak_dir is not None and streak is not None
+            else ""
+        )
+        recent_n_en = min(10, len(recent_changes))
+        narrative = (
+            f"Over the past {len(valid)} candles, price {dir_en} from {period_open} to "
+            f"{period_close} ({'+' if net_change > 0 else ''}{net_change}%), "
+            f"high {period_high}, low {period_low}. {pos_en}"
+            f"In the last {recent_n_en} candles: {up_count} up, {down_count} down.{streak_en}"
+        )
+    else:
+        direction_word = "上涨" if net_change > 0 else "下跌" if net_change < 0 else "收平"
+        position_clause = (
+            f"当前位于周期区间的 {position_pct}% 分位，" if position_pct is not None else ""
+        )
+        streak_clause = (
+            f"连续{streak}根K线收{'阳' if streak_dir == 'up' else '阴'}。"
+            if streak_dir is not None and streak is not None
+            else ""
+        )
+        narrative = (
+            f"过去{len(valid)}根K线，价格从 {period_open} {direction_word}"
+            f"至 {period_close}（{'+' if net_change > 0 else ''}{net_change}%），"
+            f"期间最高 {period_high}，最低 {period_low}。"
+            f"{position_clause}"
+            f"最近{min(10, len(recent_changes))}根K线中"
+            f"{up_count}涨{down_count}跌。{streak_clause}"
+        )
 
     return {
         "available": True,

@@ -9,6 +9,7 @@ from typing import TypeVar, cast, get_args
 
 from prophex_gateway._utils import dt_from_iso
 from prophex_gateway.json_types import JSONObject
+from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.prompting import (
     DeterministicAnalysisBundle,
     EvaluatorIssue,
@@ -41,6 +42,9 @@ logger = logging.getLogger(__name__)
 _Truncatable = TypeVar("_Truncatable")
 
 _SUMMARY_SHORT_MAX_CHARS = 120
+_SUMMARY_SHORT_MAX_CHARS_EN = 280
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u9fff]")
+_SENTENCE_END_RE = re.compile(r"[。！？]|[.!?](?=\s|$)")
 MAX_DATA_GAPS = 3
 MAX_KEY_POINTS = 3
 MAX_RISKS = 3
@@ -195,24 +199,53 @@ def normalize_risks(payload: object, degraded_reasons: list[str]) -> list[str]:
     return truncate_to_cap([item for item in payload if isinstance(item, str)], MAX_RISKS, "risks")
 
 
-def _truncate_summary(text: str, limit: int = _SUMMARY_SHORT_MAX_CHARS) -> str:
-    """120 字内优先截到完整句终结符；分号不是句尾，没有完整句时补省略号。"""
+def _truncate_summary(
+    text: str,
+    limit: int | None = None,
+    *,
+    output_language: str | None = None,
+) -> str:
+    """按语种上限优先截到完整句终结符；小数点不作句尾，无完整句时按词边界补省略号。"""
     stripped = text.strip()
-    if len(stripped) <= limit:
+    is_english = (
+        normalize_output_language(output_language) == "en-US"
+        if output_language is not None
+        else not bool(_CJK_CHAR_RE.search(stripped))
+    )
+    resolved_limit = (
+        limit
+        if limit is not None
+        else (_SUMMARY_SHORT_MAX_CHARS_EN if is_english else _SUMMARY_SHORT_MAX_CHARS)
+    )
+    if len(stripped) <= resolved_limit:
         return stripped
-    window = stripped[:limit]
-    cut = max(window.rfind(mark) for mark in "。！？.!?")
-    if cut >= 0:
-        return window[: cut + 1]
+    last_end = -1
+    for match in _SENTENCE_END_RE.finditer(stripped):
+        if match.end() <= resolved_limit:
+            last_end = match.end()
+        else:
+            break
+    if last_end > 0:
+        return stripped[:last_end]
+    window = stripped[:resolved_limit]
+    if is_english and not stripped[resolved_limit].isspace():
+        space_idx = window.rfind(" ")
+        if space_idx >= resolved_limit // 2:
+            window = window[:space_idx]
     return f"{window.rstrip('，、；：,;:. ')}…"
 
 
-def normalize_summary_short(value: object, fallback_text: str) -> str:
+def normalize_summary_short(
+    value: object,
+    fallback_text: str,
+    *,
+    output_language: str | None = None,
+) -> str:
     """摘要短句：模型给了就截断，没给就从主结论或首条要点派生。"""
     if isinstance(value, str) and value.strip():
-        return _truncate_summary(value)
+        return _truncate_summary(value, output_language=output_language)
     fallback = next((line.strip() for line in fallback_text.splitlines() if line.strip()), "")
-    return _truncate_summary(fallback)
+    return _truncate_summary(fallback, output_language=output_language)
 
 
 def normalize_data_gaps(
@@ -386,8 +419,9 @@ def normalize_sentiment_states(
 # ---------------------------------------------------------------------------
 
 EMPHASIS_BOLD_PATTERN = re.compile(r"\*\*([^*\n]+)\*\*")
-#: 三种语义色在单趟非重叠扫描中按从左到右顺序匹配，避免跨标记回退游标与嵌套区间重复切片。
-EMPHASIS_TINT_SCAN_PATTERN = re.compile(r"(\+\+|--|!!)(?!\s*\1)([^\n]+?)\1")
+#: 三种语义色在单趟非重叠扫描中按从左到右顺序匹配，且要求定界符内侧紧贴非空白字符，
+#: 避免英文双连字符破折号（` -- `）误触发空头标红，并与前端解析器保持完全同构。
+EMPHASIS_TINT_SCAN_PATTERN = re.compile(r"(\+\+|--|!!)(?!\s)(?!\1)([^\n]*?\S|\S)\1")
 _TINT_KIND_BY_DELIMITER: dict[str, str] = {
     "++": "bull",
     "--": "bear",
@@ -532,17 +566,27 @@ def normalize_winner(
     return None
 
 
+def _candidate_has_usable_levels(candidate: ExecutionPlan) -> bool:
+    return bool(
+        (candidate.entry_zone or candidate.entry_price_hint)
+        and (candidate.invalidation_level or candidate.stop_loss)
+        and candidate.targets
+        and candidate.trigger_state not in {"failed", "missed"}
+    )
+
+
 def normalize_selected_plan(
     value: object,
     persona: PersonaType,
     candidates: list[ExecutionPlan],
     direction: TradeBias,
     degraded_reasons: list[str],
+    *,
+    winner: TradeBias | None = None,
 ) -> str | None:
-    """Judge 选的方案 id：必须是候选里的那个，且方向与它的 `analysis.direction` 一致。
+    """Judge 选的方案 id：必须是候选中具备完整有效价位且方向与裁决一致的方案。
 
-    不选（None/空）是合法的——默认区间方案会接管；选了不存在的 id 或方向相反才降级。
-    这条校验只认系统给的菜单，模型不能在这里编一个方案名。
+    不选（None/空）是合法的——会进入中性观察态；选了不存在、不可执行/已失效或方向矛盾的候选才降级。
     """
     if persona != "Judge" or value is None:
         return None
@@ -556,5 +600,11 @@ def normalize_selected_plan(
         return None
     if candidate.direction != direction:
         degraded_reasons.append("selected_plan_direction_mismatch")
+        return None
+    if winner is not None and candidate.direction != winner:
+        degraded_reasons.append("selected_plan_winner_mismatch")
+        return None
+    if not _candidate_has_usable_levels(candidate):
+        degraded_reasons.append("selected_plan_unusable")
         return None
     return plan_id

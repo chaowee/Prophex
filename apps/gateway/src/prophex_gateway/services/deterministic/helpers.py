@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.prompting import DeterministicAnalysisBundle
 from prophex_gateway.models.reports import ExecutionPlan, ExecutionPlans, StructuredLevels
 from prophex_gateway.models.technical import (
@@ -155,32 +156,52 @@ def structured_levels(
     execution_plans: ExecutionPlans | None = None,
     *,
     trend_bias: str = "neutral",
+    output_language: str = "zh-CN",
 ) -> StructuredLevels:
     selected_plan = selected_execution_plan(execution_plans)
     if selected_plan is not None:
         return structured_levels_for_plan(technical_facts, selected_plan)
     structure = technical_facts.structure_context
+    english = normalize_output_language(output_language) == "en-US"
     # 无方案时的兜底**按方向取**：恒取 `support.lower` 当失效位、`resistance.lower`
     # 当目标——对多头对、对空头完全反（空头的失效在上方、目标在下方）。同一份提示词里
     # 技术评估那一段按方向取，"关键价位"这一格必须与它同向——各取各的会给出两个相反的失效位。
     if trend_bias == "bearish":
         observation_zone = f"{structure.resistance_zone.lower} - {structure.resistance_zone.upper}"
-        observation_basis = "阻力区来自结构分析中的 resistance_zone 范围"
-        observation_role = "阻力区（价格接近此处时观察是否出现确认信号）"
         invalidation_level = structure.resistance_zone.upper
-        target_level = structure.support_zone.lower
-        invalidation_basis = "失效位来自 structure.resistance_zone.upper（空头：站上即作废）"
-        invalidation_role = "如果价格站上此位，则当前分析结构失效"
-        target_basis = "目标位来自 structure.support_zone.lower（空头：下方支撑）"
+        target_level = structure.support_zone.upper
+        if english:
+            observation_basis = "Resistance zone from structure_context.resistance_zone"
+            observation_role = (
+                "Resistance zone (watch for confirmation signals as price approaches)"
+            )
+            invalidation_basis = "Invalidation level from structure.resistance_zone.upper (bearish: reclaimed above invalidates)"
+            invalidation_role = "A close above this level invalidates the current bearish structure"
+            target_basis = (
+                "Target level from structure.support_zone.upper (bearish: near support edge)"
+            )
+        else:
+            observation_basis = "阻力区来自结构分析中的 resistance_zone 范围"
+            observation_role = "阻力区（价格接近此处时观察是否出现确认信号）"
+            invalidation_basis = "失效位来自 structure.resistance_zone.upper（空头：站上即作废）"
+            invalidation_role = "如果价格站上此位，则当前分析结构失效"
+            target_basis = "目标位来自 structure.support_zone.upper（空头：下方支撑近沿）"
     else:
         observation_zone = f"{structure.support_zone.lower} - {structure.support_zone.upper}"
-        observation_basis = "支撑区来自结构分析中的 support_zone 范围"
-        observation_role = "支撑区（价格接近此处时观察是否出现确认信号）"
         invalidation_level = structure.support_zone.lower
         target_level = structure.resistance_zone.lower
-        invalidation_basis = "失效位来自 structure.support_zone.lower"
-        invalidation_role = "如果价格跌破此位，则当前分析结构失效"
-        target_basis = "目标位来自 structure.resistance_zone.lower"
+        if english:
+            observation_basis = "Support zone from structure_context.support_zone"
+            observation_role = "Support zone (watch for confirmation signals as price approaches)"
+            invalidation_basis = "Invalidation level from structure.support_zone.lower"
+            invalidation_role = "A break below this level invalidates the current structure"
+            target_basis = "Target level from structure.resistance_zone.lower"
+        else:
+            observation_basis = "支撑区来自结构分析中的 support_zone 范围"
+            observation_role = "支撑区（价格接近此处时观察是否出现确认信号）"
+            invalidation_basis = "失效位来自 structure.support_zone.lower"
+            invalidation_role = "如果价格跌破此位，则当前分析结构失效"
+            target_basis = "目标位来自 structure.resistance_zone.lower"
     return StructuredLevels(
         observation_zone=observation_zone,
         invalidation_level=invalidation_level,
@@ -191,9 +212,19 @@ def structured_levels(
         invalidation_level_basis=invalidation_basis,
         invalidation_level_role=invalidation_role,
         target_level_basis=target_basis,
-        target_level_role="如果趋势延续，价格有望到达此区域",
-        entry_hint_basis="入场参考位为当前趋势价格",
-        entry_hint_role="仅供参考的入场价格参考点",
+        target_level_role=(
+            "Zone price may reach if the trend continues"
+            if english
+            else "如果趋势延续，价格有望到达此区域"
+        ),
+        entry_hint_basis=(
+            "Reference entry hint is the current closing price"
+            if english
+            else "入场参考位为当前趋势价格"
+        ),
+        entry_hint_role=(
+            "Reference entry price point only" if english else "仅供参考的入场价格参考点"
+        ),
     )
 
 
@@ -327,17 +358,20 @@ def price_oi_state(context: DerivativeMarketContext) -> str:
 
 
 def flow_confirmation(context: DerivativeMarketContext) -> str:
-    """资金流确认读 taker(1h) 的**自身分位**——与 LLM 判据共用同一组常数。
-
-    按绝对比值 >1/<1 分（无中性带），与分位判据是两套口径；分位 ≥85 →
-    confirmed_buying、≤15 → confirmed_selling、其间 mixed、缺数 unavailable——
-    报告里的"资金流确认"与"flow_state"从此说同一种语言。
-    """
+    """资金流确认优先读 taker(1h) 自身分位（≥30 根）；短历史新币回退固定阈值。"""
     pct_value = to_float(context.taker_buy_sell_ratio_1h_window_percentile)
-    if pct_value is None:
-        return "unavailable"
-    if pct_value >= FLOW_HIGH_PCT:
-        return "confirmed_buying"
-    if pct_value <= FLOW_LOW_PCT:
-        return "confirmed_selling"
-    return "mixed"
+    if pct_value is not None:
+        if pct_value >= FLOW_HIGH_PCT:
+            return "confirmed_buying"
+        if pct_value <= FLOW_LOW_PCT:
+            return "confirmed_selling"
+        return "mixed"
+    if context.crowding_basis == "fixed_threshold_fallback":
+        ratio = to_float(context.taker_buy_sell_ratio_1h)
+        if ratio is not None:
+            if ratio >= 1.25:
+                return "confirmed_buying"
+            if ratio <= 0.80:
+                return "confirmed_selling"
+            return "mixed"
+    return "unavailable"

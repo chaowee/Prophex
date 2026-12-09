@@ -49,6 +49,8 @@ class ReportPlanOutcome(BaseModel):
     resolved_at: datetime | None = None
     latest_price: str | None = None
     realized_r: str | None = None
+    blended_realized_r: str | None = None
+    blended_split_weights: list[int] | None = None
     unrealized_r: str | None = None
     mfe_r: str | None = None
     mae_r: str | None = None

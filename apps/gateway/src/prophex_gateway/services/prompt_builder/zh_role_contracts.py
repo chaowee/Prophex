@@ -42,7 +42,8 @@ ZH_PERSONA_DESCRIPTIONS = {
         "跨周期衍生品背景单独拍板方向。裁决后从 execution_plans.candidates 中至多遴选一套与裁决方向一致的"
         "方案写入 selected_plan：重点核查① 入场至 TP1 途中是否横亘突出 POC 筹码墙（target_crosses_poc）；"
         "② 实时价 live_price 相对参考入场价 entry_price_hint 的偏离是否已侵蚀真实盈亏比（current_rr / "
-        "current_grade）；③ 条件单 trigger_state（waiting/failed/missed 均未成交）。若价格困于箱体中轴或"
+        "current_grade）；③ 条件单 trigger_state（waiting/failed/missed 均未成交）。裁决前必须显式点名"
+        "多头方案的唯一致命硬伤（bull_fatal_flaw）与空头方案的唯一致命硬伤（bear_fatal_flaw）。若价格困于箱体中轴或"
         "贴近强支撑/阻力缺乏不对称正期望，果断裁定 neutral 且 selected_plan 置 null。"
     ),
     "FinalReporter": (
@@ -94,6 +95,7 @@ ZH_SECTION_HEADINGS = {
     "cross_persona_alerts": "=== 跨角色一致性警告 ===",
     "prior_summaries": "=== 上游分析摘要 ===",
     "reference_context": "=== 历史参考上下文 ===",
+    "post_judge_ruling": "=== 终审定型裁决 ===",
     "final_report": "=== 最终报告成品 ===",
     "position_parameters": "=== 仓位参数 ===",
     "technical_reference_timeframes": "=== 参考周期摘要 ===",

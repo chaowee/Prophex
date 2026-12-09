@@ -39,7 +39,7 @@ from prophex_gateway.models.chart_objects import ChartAssetKind
 from prophex_gateway.models.technical import MarketAnalysisSnapshot
 
 from . import box_family, fan_family, line_family, pattern_family
-from .primitives import Reader, bars_from_snapshot, parse_anchors
+from .primitives import PriceScale, Reader, bars_from_snapshot, parse_anchors
 
 BASIS_SOURCE: Final = "analysis_main"
 
@@ -75,14 +75,14 @@ def geometry_readouts_for(
     *,
     snapshot: MarketAnalysisSnapshot | None,
     current_price: str | None = None,
+    price_scale: PriceScale = "linear",
 ) -> list[dict[str, Any]]:
     """图上的手画资产 → 读数列表（顺序跟着 `chart_content` 不变）。
 
     `current_price` 是按下分析那一刻冻结的实时价（快照 `live_price`），喂距现价类
-    字段；线价投影保持末根已收盘 K 基准。取不到时距现价字段省略、条目带
-    `NO_BASIS_PRICE`。
+    字段；线价投影保持末根已收盘 K 基准。`price_scale="log"` 时与图表对数坐标对齐。
     """
-    bars = bars_from_snapshot(snapshot, current_price=current_price)
+    bars = bars_from_snapshot(snapshot, current_price=current_price, price_scale=price_scale)
     if bars is None:
         return []
     basis_block: dict[str, Any] = {
@@ -91,6 +91,8 @@ def geometry_readouts_for(
     }
     if bars.current_price is not None:
         basis_block["price"] = str(bars.current_price)
+    if price_scale == "log":
+        basis_block["price_scale"] = "log"
     readouts: list[dict[str, Any]] = []
     for obj in chart_assets:
         kind = obj.get("kind")

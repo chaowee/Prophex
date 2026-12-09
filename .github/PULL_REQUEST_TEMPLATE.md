@@ -10,6 +10,7 @@
 
 - [ ] 改动所在域的相关测试通过 / Relevant tests pass for the changed area
 - [ ] 涉及前后端契约、模块边界、预算或依赖方向时，已跑完整的 `pnpm check` / Ran full `pnpm check` if contracts, boundaries, budgets, or dependencies changed
+- [ ] 涉及用户可见的功能、体验优化或缺陷修复时，已同步更新当前版本的 `about-content.ts` 与 `en-copy/settings.ts` / Updated `about-content.ts` and `en-copy/settings.ts` for user-visible changes
 - [ ] UI 改动已附截图或短录屏 / Attached screenshots or short recording for UI changes
 - [ ] 没有提交 `.runtime/`、密钥、个人数据或无关大文件 / No `.runtime/`, secrets, personal data, or unrelated large files committed
 - [ ] 已阅读 `AGENTS.md` 的模块边界、代码洁癖与文档规则 / Reviewed module boundaries, code hygiene, and doc rules in `AGENTS.md`
