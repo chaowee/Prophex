@@ -123,6 +123,18 @@ for (const name of [...runtimeRoots, ...devRoots]) {
 const selected = [...selectedMap.values()].sort((a, b) => a.name.localeCompare(b.name));
 
 const checkOnly = process.argv.includes("--check");
+
+// 包内许可文件可能是 CRLF，而本仓 .gitattributes 把文本统一存为 LF。
+// 比较与落盘前只把 CRLF 归一成 LF，其余字节原样保留，保证 Windows 工作区与 CI 检出结论一致。
+function normalizeEol(buffer) {
+  const bytes = [];
+  for (let i = 0; i < buffer.length; i += 1) {
+    if (buffer[i] === 0x0d && buffer[i + 1] === 0x0a) continue;
+    bytes.push(buffer[i]);
+  }
+  return Buffer.from(bytes);
+}
+
 const copied = [];
 const skippedExisting = [];
 const missingText = [];
@@ -146,11 +158,11 @@ for (const pkg of selected) {
     if (checkOnly) {
       if (!fs.existsSync(destPath)) {
         driftedFiles.push(`missing ${path.relative(repoRoot, destPath).replaceAll(path.sep, "/")}`);
-      } else if (!fs.readFileSync(srcPath).equals(fs.readFileSync(destPath))) {
+      } else if (!normalizeEol(fs.readFileSync(srcPath)).equals(normalizeEol(fs.readFileSync(destPath)))) {
         driftedFiles.push(`changed ${path.relative(repoRoot, destPath).replaceAll(path.sep, "/")}`);
       }
     } else {
-      fs.copyFileSync(srcPath, destPath);
+      fs.writeFileSync(destPath, normalizeEol(fs.readFileSync(srcPath)));
     }
   }
   copied.push(pkg);
