@@ -255,7 +255,7 @@ fn apply_windows_rounded_corners(window: &tauri::WebviewWindow) {
         let preference = DWMWCP_ROUND;
         unsafe {
             let _ = DwmSetWindowAttribute(
-                raw_hwnd.0 as *mut std::ffi::c_void,
+                raw_hwnd.0,
                 DWMWA_WINDOW_CORNER_PREFERENCE as u32,
                 &preference as *const _ as *const std::ffi::c_void,
                 std::mem::size_of_val(&preference) as u32,
