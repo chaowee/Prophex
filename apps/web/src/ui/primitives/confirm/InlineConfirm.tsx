@@ -72,7 +72,7 @@ export function InlineConfirm({
           size="dense"
           variant="danger-ghost"
         >
-          {busy ? (busyLabel ?? t("正在删除……")) : confirmLabel}
+          {busy ? (busyLabel ?? t("正在删除…")) : confirmLabel}
         </Button>
       </div>
     </div>

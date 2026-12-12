@@ -21,6 +21,7 @@ from prophex_gateway.models.reports import (
     PlanSetup,
     ReportListItem,
 )
+from prophex_gateway.services.infra.document_serial import allocate_document_no
 
 
 def decode_report_payload(payload: str) -> AnalysisReport:
@@ -72,6 +73,7 @@ def build_report_list_item(report: AnalysisReport) -> ReportListItem:
         report_id=report.report_id,
         task_id=report.task_id,
         symbol=report.symbol,
+        document_no=report.document_no,
         output_language=report.output_language,
         status=report.status,
         created_at=report.created_at,
@@ -99,18 +101,48 @@ def project_report_row_columns(payload_json: str) -> tuple[str | None, str | Non
     return serialize_report_list_item(report), ref_id
 
 
-def read_report_created_at(conn: sqlite3.Connection, report_id: str) -> datetime | None:
-    row = conn.execute(
-        "SELECT created_at FROM reports WHERE report_id = ?",
-        (report_id,),
-    ).fetchone()
+def reports_table_has_document_no(conn: sqlite3.Connection) -> bool:
+    return any(
+        str(row[1]) == "document_no"
+        for row in conn.execute("PRAGMA table_info(reports)").fetchall()
+    )
+
+
+def read_report_identity(
+    conn: sqlite3.Connection, report_id: str
+) -> tuple[datetime | None, str | None]:
+    """同事务读取已有报告的首建时间与归档编号（不存在时双 None）。"""
+    has_doc_no = reports_table_has_document_no(conn)
+    sql = (
+        "SELECT created_at, document_no FROM reports WHERE report_id = ?"
+        if has_doc_no
+        else "SELECT created_at FROM reports WHERE report_id = ?"
+    )
+    row = conn.execute(sql, (report_id,)).fetchone()
     if row is None:
-        return None
+        return None, None
+    created_at: datetime | None = None
     try:
         parsed = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
+        created_at = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
     except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+        created_at = None
+    doc_no = str(row["document_no"]) if has_doc_no and row["document_no"] is not None else None
+    return created_at, doc_no
+
+
+def _inject_document_no_into_payload(payload_json: str, document_no: str) -> str:
+    try:
+        parsed = json.loads(payload_json)
+    except (json.JSONDecodeError, TypeError):
+        return payload_json
+    if not isinstance(parsed, dict):
+        return payload_json
+    target = parsed["report"] if isinstance(parsed.get("report"), dict) else parsed
+    if target.get("document_no") == document_no:
+        return payload_json
+    target["document_no"] = document_no
+    return json.dumps(parsed, ensure_ascii=True)
 
 
 def upsert_report_in_transaction(
@@ -124,46 +156,92 @@ def upsert_report_in_transaction(
     inputs_json: str | None = None,
     summary_json: str | None = None,
     reference_report_id: str | None = None,
+    document_no: str | None = None,
     created_at_iso: str | None = None,
     updated_at_iso: str | None = None,
 ) -> None:
     now = utc_now_iso()
     created_iso = created_at_iso or now
     updated_iso = updated_at_iso or now
+    has_doc_no = reports_table_has_document_no(conn)
+    resolved_doc_no: str | None = None
+    if has_doc_no:
+        _, existing_doc_no = read_report_identity(conn, report_id)
+        if existing_doc_no is not None:
+            resolved_doc_no = existing_doc_no
+        elif document_no:
+            resolved_doc_no = document_no
+        else:
+            resolved_doc_no = allocate_document_no(conn, doc_kind="TA", created_at_iso=created_iso)
+        payload_json = _inject_document_no_into_payload(payload_json, resolved_doc_no)
+        if summary_json is not None:
+            summary_json = _inject_document_no_into_payload(summary_json, resolved_doc_no)
     if summary_json is None or reference_report_id is None:
         projected_summary, projected_ref = project_report_row_columns(payload_json)
         if summary_json is None:
             summary_json = projected_summary
         if reference_report_id is None:
             reference_report_id = projected_ref
-    conn.execute(
-        """
-        INSERT INTO reports (
-            report_id, task_id, symbol, status, payload_json,
-            summary_json, reference_report_id, created_at, updated_at
+    if has_doc_no:
+        conn.execute(
+            """
+            INSERT INTO reports (
+                report_id, task_id, symbol, status, payload_json,
+                summary_json, reference_report_id, document_no, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(report_id) DO UPDATE SET
+              task_id = excluded.task_id,
+              symbol = excluded.symbol,
+              status = excluded.status,
+              payload_json = excluded.payload_json,
+              summary_json = excluded.summary_json,
+              reference_report_id = excluded.reference_report_id,
+              document_no = COALESCE(reports.document_no, excluded.document_no),
+              updated_at = excluded.updated_at
+            """,
+            (
+                report_id,
+                task_id,
+                symbol,
+                status,
+                payload_json,
+                summary_json,
+                reference_report_id,
+                resolved_doc_no,
+                created_iso,
+                updated_iso,
+            ),
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(report_id) DO UPDATE SET
-          task_id = excluded.task_id,
-          symbol = excluded.symbol,
-          status = excluded.status,
-          payload_json = excluded.payload_json,
-          summary_json = excluded.summary_json,
-          reference_report_id = excluded.reference_report_id,
-          updated_at = excluded.updated_at
-        """,
-        (
-            report_id,
-            task_id,
-            symbol,
-            status,
-            payload_json,
-            summary_json,
-            reference_report_id,
-            created_iso,
-            updated_iso,
-        ),
-    )
+    else:
+        conn.execute(
+            """
+            INSERT INTO reports (
+                report_id, task_id, symbol, status, payload_json,
+                summary_json, reference_report_id, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(report_id) DO UPDATE SET
+              task_id = excluded.task_id,
+              symbol = excluded.symbol,
+              status = excluded.status,
+              payload_json = excluded.payload_json,
+              summary_json = excluded.summary_json,
+              reference_report_id = excluded.reference_report_id,
+              updated_at = excluded.updated_at
+            """,
+            (
+                report_id,
+                task_id,
+                symbol,
+                status,
+                payload_json,
+                summary_json,
+                reference_report_id,
+                created_iso,
+                updated_iso,
+            ),
+        )
     if inputs_json is None:
         conn.execute("DELETE FROM report_inputs WHERE report_id = ?", (report_id,))
     else:

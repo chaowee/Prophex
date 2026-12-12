@@ -23,6 +23,7 @@
       "destructiveBorder": "#fecaca",
       "destructiveText": "#b91c1c",
       "warningSubtle": "#fffbeb",
+      "warningBorder": "#fde68a",
       "warningText": "#b45309",
       "radius": "12px",
       "radiusSm": "6px",
@@ -102,7 +103,7 @@
   "radius": { "tag": "4px", "tool": "6px", "input": "8px", "row": "10px", "card": "12px", "dialog": "16px", "pill": "9999px", "panel": "var(--radius-card)", "xl": "var(--radius-dialog)" },
   "space": { "2": "calc(var(--spacing) * 0.5)", "3": "calc(var(--spacing) * 0.75)", "4": "var(--spacing)", "5": "calc(var(--spacing) * 1.25)", "6": "calc(var(--spacing) * 1.5)", "8": "calc(var(--spacing) * 2)", "10": "calc(var(--spacing) * 2.5)", "12": "calc(var(--spacing) * 3)", "14": "calc(var(--spacing) * 3.5)", "16": "calc(var(--spacing) * 4)", "18": "calc(var(--spacing) * 4.5)", "20": "calc(var(--spacing) * 5)", "24": "calc(var(--spacing) * 6)", "28": "calc(var(--spacing) * 7)" },
   "font": {
-    "family": { "sans": "\"Geist Variable\", \"Noto Sans SC Variable\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif", "mono": "\"Geist Mono Variable\", \"Cascadia Mono\", Consolas, \"Noto Sans SC Variable\", monospace" },
+    "family": { "sans": "\"Geist Variable\", \"Noto Sans SC Variable\", \"PingFang SC\", \"Hiragino Sans GB\", \"Noto Sans SC\", \"Noto Sans CJK SC\", \"Source Han Sans SC\", \"Microsoft YaHei UI\", \"Microsoft YaHei\", sans-serif", "mono": "\"Geist Mono Variable\", \"Cascadia Mono\", Consolas, \"Noto Sans SC Variable\", monospace" },
     "size": { "11": "11px", "12": "12px", "13": "13px", "14": "14px", "15": "15px", "16": "16px", "18": "18px", "brand": "25px" },
     "weight": { "regular": "400", "medium": "500", "semibold": "600" },
     "lineHeight": { "tight": "1.2", "snug": "1.35", "normal": "1.5", "relaxed": "1.65" }

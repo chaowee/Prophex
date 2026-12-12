@@ -19,14 +19,20 @@ from prophex_gateway.models.reports import (
     ExecutionPlan,
     ExecutionPlanGrade,
     ExecutionPlanStatus,
+    PlanCurrentPricingState,
     PlanTargetRef,
     TradeSide,
 )
 from prophex_gateway.models.technical import (
+    MarketSnapshotCandle,
     MultiWindowStructure,
     TechnicalFacts,
 )
-from prophex_gateway.services.deterministic.constants import GRADE_RANK, MIN_PLAN_RR
+from prophex_gateway.services.deterministic.constants import (
+    GRADE_RANK,
+    LIVE_STOP_MIN_ATR,
+    MIN_PLAN_RR,
+)
 from prophex_gateway.services.deterministic.plan_quality import (
     PlanStructurePenalty,
     divergence_opposition,
@@ -163,6 +169,7 @@ def build_direction_plan(
     technical_assessment: TechnicalAssessmentBlock,
     sentiment_assessment: SentimentAssessmentBlock,
     current_price: float | None = None,
+    forming_bar: MarketSnapshotCandle | None = None,
     output_language: str = "zh-CN",
 ) -> ExecutionPlan:
     """区间方案：入场/止损/目标按结构窗口定，rr 与评级按参考价口径。
@@ -324,8 +331,25 @@ def build_direction_plan(
             technical_assessment=technical_assessment,
             sentiment_assessment=sentiment_assessment,
             windows=windows,
+            forming_bar=forming_bar,
         )
     return plan
+
+
+def _forming_bar_breached_stop(
+    *,
+    direction: TradeSide,
+    stop: float,
+    forming_bar: MarketSnapshotCandle | None,
+) -> bool:
+    """检查当前主周期未收盘 K 线影线极值是否已触穿方案止损位。"""
+    if forming_bar is None:
+        return False
+    if direction == "long":
+        low = to_float(forming_bar.low)
+        return low is not None and low <= stop
+    high = to_float(forming_bar.high)
+    return high is not None and high >= stop
 
 
 def _with_current_pricing(
@@ -336,13 +360,13 @@ def _with_current_pricing(
     technical_assessment: TechnicalAssessmentBlock,
     sentiment_assessment: SentimentAssessmentBlock,
     windows: Sequence[MultiWindowStructure],
+    forming_bar: MarketSnapshotCandle | None = None,
 ) -> ExecutionPlan:
-    """给可执行方案补现价 rr/评级。
+    """给可执行方案补现价复核读数与主观交易风控状态。
 
-    `price` 是按下分析那一刻冻结的实时价（快照 `live_price`）：现价复核回答
-    "按现在这个价成交，同一组止损与目标还站不站得住"，与 `entry_price_hint`
-    的参考价口径分开。现价取不到（None）时原样返回——现价三格保持空，
-    不拿参考价冒充现价；现价不构成成交时只记 price，不编 0。
+    `price` 是按下分析那一刻冻结的实时价（快照 `live_price`），`forming_bar` 是同周期
+    未收盘形成中 K 线。依次校验：现价破止损、现价已过目标、未收盘影线已触损、现价距
+    止损落入 `< 0.5 ATR` 噪声区；任一触发均不输出虚高 `current_rr`，并写入诚实状态码。
     """
     if price is None or plan.status != "actionable":
         return plan.model_copy(
@@ -350,8 +374,56 @@ def _with_current_pricing(
                 "current_price": None,
                 "current_rr": None,
                 "current_grade": None,
+                "current_pricing_state": None,
             }
         )
+    stop = plan_stop_price(plan)
+    target = plan_target_price(plan)
+    formatted_price = fmt_price(price)
+    if stop is not None:
+        stop_breached = (price <= stop) if plan.direction == "long" else (price >= stop)
+        if stop_breached:
+            return plan.model_copy(
+                update={
+                    "current_price": formatted_price,
+                    "current_rr": None,
+                    "current_grade": None,
+                    "current_pricing_state": "stop_breached",
+                }
+            )
+    if target is not None:
+        target_reached = (price >= target) if plan.direction == "long" else (price <= target)
+        if target_reached:
+            return plan.model_copy(
+                update={
+                    "current_price": formatted_price,
+                    "current_rr": None,
+                    "current_grade": None,
+                    "current_pricing_state": "target_reached",
+                }
+            )
+    if stop is not None and _forming_bar_breached_stop(
+        direction=plan.direction, stop=stop, forming_bar=forming_bar
+    ):
+        return plan.model_copy(
+            update={
+                "current_price": formatted_price,
+                "current_rr": None,
+                "current_grade": "watch",
+                "current_pricing_state": "intrabar_stop_breached",
+            }
+        )
+    atr = plan_atr(technical_facts)
+    if stop is not None and atr is not None and atr > 0:
+        if abs(price - stop) < LIVE_STOP_MIN_ATR * atr:
+            return plan.model_copy(
+                update={
+                    "current_price": formatted_price,
+                    "current_rr": None,
+                    "current_grade": "watch",
+                    "current_pricing_state": "stop_too_close",
+                }
+            )
     alignment, opposite_flow, crowding_high = plan_alignment_flags(
         direction=plan.direction,
         technical_assessment=technical_assessment,
@@ -369,18 +441,21 @@ def _with_current_pricing(
         ).steps,
     )
     if gap is None:
+        state: PlanCurrentPricingState = "outside_risk_band"
         return plan.model_copy(
             update={
-                "current_price": fmt_price(price),
+                "current_price": formatted_price,
                 "current_rr": None,
                 "current_grade": None,
+                "current_pricing_state": state,
             }
         )
     return plan.model_copy(
         update={
-            "current_price": fmt_price(price),
+            "current_price": formatted_price,
             "current_rr": fmt_rr(gap.trigger_rr),
             "current_grade": gap.trigger_grade,
+            "current_pricing_state": "ok",
         }
     )
 

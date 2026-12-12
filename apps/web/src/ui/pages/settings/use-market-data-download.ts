@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { GatewayRequestError, gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { logger } from "@/ui/lib/logger";
+import type { MarketDownloadScope } from "@/ui/lib/market-data-entry";
 import {
   MARKET_DATA_BARS_MAX,
   MARKET_DATA_BARS_MIN,
@@ -11,6 +12,7 @@ import {
   loadActiveMarketDataDownload,
   loadMarketDataCoverage,
   loadMarketDataDownload,
+  resolveCoreWarmupTimeframes,
   startMarketDataDownload,
   type MarketDataCoverageResponse,
   type MarketDataDepth,
@@ -23,6 +25,17 @@ const DOWNLOAD_POLL_INTERVAL_MS = 2_000;
 
 /** 深度选择：三个预设 + 自定义根数。`null` = **没选**，不是"默认值"。 */
 export type DepthSelection = MarketDataDepthPreset | "custom";
+
+/** 周期档位：`core` = 常用大周期快速预热（1h/4h/1d/1w），`all` = 全部周期（含细分钟线）。 */
+export type MarketDownloadTimeframeTier = "core" | "all";
+
+export interface UseMarketDataDownloadOptions {
+  open: boolean;
+  focusSymbol?: string | null;
+  initialScope?: MarketDownloadScope;
+  onJobChange?: (job: MarketDownloadJobResponse | null) => void;
+  onCoverageChange?: (coverage: MarketDataCoverageResponse[] | null) => void;
+}
 
 /**
  * 行情数据的覆盖检查与下载（设置页「行情数据」浮层的状态机）。
@@ -41,10 +54,18 @@ export type DepthSelection = MarketDataDepthPreset | "custom";
  * 那个接回来——这是**发现**，不是接管（那句"本次没有开始新的下载"说的是用户点了「开始下载」
  * 却拿到 409 的情形，用在这里就是一句谎话），所以它只写快照、不写 `adoptedJobId`。
  */
-export function useMarketDataDownload({ open }: { open: boolean }) {
+export function useMarketDataDownload({
+  open,
+  focusSymbol = null,
+  initialScope = "all",
+  onJobChange,
+  onCoverageChange,
+}: UseMarketDataDownloadOptions) {
   const [coverage, setCoverage] = useState<MarketDataCoverageResponse[] | null>(null);
   const [coverageLoading, setCoverageLoading] = useState(false);
   const [coverageError, setCoverageError] = useState<ErrorFact | null>(null);
+  const [scope, setScope] = useState<MarketDownloadScope>(initialScope === "focus" && focusSymbol ? "focus" : "all");
+  const [timeframeTier, setTimeframeTier] = useState<MarketDownloadTimeframeTier>("core");
   const [depthSelection, setDepthSelection] = useState<DepthSelection | null>(null);
   const [customBars, setCustomBars] = useState("");
   const [job, setJob] = useState<MarketDownloadJobResponse | null>(null);
@@ -62,6 +83,10 @@ export function useMarketDataDownload({ open }: { open: boolean }) {
   const activeJobRequestRef = useRef<AbortController | null>(null);
   const openedRef = useRef(false);
   const refreshedJobRef = useRef<string | null>(null);
+  const onJobChangeRef = useRef(onJobChange);
+  const onCoverageChangeRef = useRef(onCoverageChange);
+  onJobChangeRef.current = onJobChange;
+  onCoverageChangeRef.current = onCoverageChange;
 
   const check = useCallback(async () => {
     coverageRequestRef.current?.abort();
@@ -73,6 +98,7 @@ export function useMarketDataDownload({ open }: { open: boolean }) {
       const items = await loadMarketDataCoverage({ signal: request.signal });
       if (coverageRequestRef.current !== request) return;
       setCoverage(items);
+      onCoverageChangeRef.current?.(items);
     } catch (error) {
       if (coverageRequestRef.current !== request) return;
       setCoverageError(gatewayErrorFact(error, "行情数据覆盖情况"));
@@ -115,12 +141,16 @@ export function useMarketDataDownload({ open }: { open: boolean }) {
         if (request.signal.aborted) return;
         // 问到了——答案是"没有在跑的"也是一个结论，它把"问不到"那一格清掉。
         setActiveJobUnknown(false);
-        if (active === null) return;
+        if (active === null) {
+          onJobChangeRef.current?.(null);
+          return;
+        }
         // 函数式更新：这一问在飞的时候用户可能已经自己开了一个下载，**还在跑**的那个不能被旧快照盖掉。
         // 但反过来不成立：手里那个已经到终态的旧任务也不该挡住刚发现的在跑任务——
         // 那样面板明明读到"有下载在跑"，却摆着一张已完成的脸，而"这次没读到"那一格也不会亮
         // （这次问到了，只是被丢了）。
         setJob((current) => (current && !isMarketDownloadFinished(current.status) ? current : active));
+        onJobChangeRef.current?.(active);
         // `active` 按契约只回非终态；这里仍按状态推导，不靠契约决定要不要轮询。
         setPollingActive(!isMarketDownloadFinished(active.status));
       })
@@ -140,9 +170,11 @@ export function useMarketDataDownload({ open }: { open: boolean }) {
     }
     if (openedRef.current) return;
     openedRef.current = true;
+    setScope(initialScope === "focus" && focusSymbol ? "focus" : "all");
+    setTimeframeTier("core");
     askActiveJob();
     void check();
-  }, [askActiveJob, check, open]);
+  }, [askActiveJob, check, focusSymbol, initialScope, open]);
 
   // 「取消只是请求」这句话的在场时间：从点下「取消下载」到任务真的到终态。`cancelling` 只覆盖
   // "请求这一趟"（请求回来时任务往往还在 running），用它当开关会让这句话在最成立的时候消失。
@@ -170,16 +202,28 @@ export function useMarketDataDownload({ open }: { open: boolean }) {
     [customBarsValid, customBarsValue, depthSelection],
   );
 
-  const symbols = useMemo(() => (coverage ?? []).map((item) => item.symbol), [coverage]);
-  const timeframes = useMemo(() => {
+  const allSymbols = useMemo(() => (coverage ?? []).map((item) => item.symbol), [coverage]);
+  const canScopeFocus = Boolean(focusSymbol && allSymbols.length >= 2 && allSymbols.includes(focusSymbol));
+  const effectiveScope: MarketDownloadScope = canScopeFocus ? scope : "all";
+  const symbols = useMemo(
+    () => (effectiveScope === "focus" && focusSymbol ? [focusSymbol] : allSymbols),
+    [allSymbols, effectiveScope, focusSymbol],
+  );
+  const allTimeframes = useMemo(() => {
     const seen: string[] = [];
+    const targetSet = new Set(symbols);
     for (const item of coverage ?? []) {
+      if (targetSet.size > 0 && !targetSet.has(item.symbol)) continue;
       for (const entry of item.timeframes) {
         if (!seen.includes(entry.timeframe)) seen.push(entry.timeframe);
       }
     }
     return seen;
-  }, [coverage]);
+  }, [coverage, symbols]);
+  const coreTimeframes = useMemo(() => resolveCoreWarmupTimeframes(allTimeframes), [allTimeframes]);
+  const hasExtendedTimeframes = allTimeframes.length > coreTimeframes.length;
+  const effectiveTimeframeTier: MarketDownloadTimeframeTier = hasExtendedTimeframes ? timeframeTier : "all";
+  const timeframes = effectiveTimeframeTier === "core" ? coreTimeframes : allTimeframes;
   // 已有任务在跑时不再开新任务：同一时刻只让一个下载在跑，进度才有单一解释。
   // （这是前端的自律；真正的闸门在网关——直接调用方绕不过 409。）
   const jobRunning = job !== null && !isMarketDownloadFinished(job.status);
@@ -201,6 +245,7 @@ export function useMarketDataDownload({ open }: { open: boolean }) {
       const next = await startMarketDataDownload({ symbols, timeframes, depth });
       setAdoptedJobId(null);
       setJob(next);
+      onJobChangeRef.current?.(next);
       setPollingActive(!isMarketDownloadFinished(next.status));
     } catch (error) {
       const runningJobId = downloadConflictJobId(error);
@@ -214,6 +259,7 @@ export function useMarketDataDownload({ open }: { open: boolean }) {
         const running = await loadMarketDataDownload(runningJobId);
         setAdoptedJobId(runningJobId);
         setJob(running);
+        onJobChangeRef.current?.(running);
         setPollingActive(!isMarketDownloadFinished(running.status));
       } catch (adoptError) {
         setActionError(gatewayErrorFact(adoptError, "下载进度"));
@@ -230,6 +276,7 @@ export function useMarketDataDownload({ open }: { open: boolean }) {
     try {
       const next = await loadMarketDataDownload(jobId);
       setJob(next);
+      onJobChangeRef.current?.(next);
       setSyncError(null);
       setPollingActive(!isMarketDownloadFinished(next.status));
     } catch (error) {
@@ -249,6 +296,7 @@ export function useMarketDataDownload({ open }: { open: boolean }) {
       // 直到网关把状态改成 cancelled —— 提前显示"已取消"会是一句谎话。
       const next = await cancelMarketDataDownload(jobId);
       setJob(next);
+      onJobChangeRef.current?.(next);
       // 请求发出去了、任务还没到终态，这段时间界面上要一直说明"取消只是请求"；
       // 如果这一趟回来时网关已经收了工，那就没什么可说明的了。
       setCancelRequested(!isMarketDownloadFinished(next.status));
@@ -274,6 +322,7 @@ export function useMarketDataDownload({ open }: { open: boolean }) {
         .then((next) => {
           if (disposed) return;
           setJob(next);
+          onJobChangeRef.current?.(next);
           setSyncError(null);
           if (isMarketDownloadFinished(next.status)) setPollingActive(false);
         })
@@ -316,6 +365,8 @@ export function useMarketDataDownload({ open }: { open: boolean }) {
     actionError,
     activeJobUnknown,
     adoptedRunningJob,
+    allTimeframeCount: allTimeframes.length,
+    canScopeFocus,
     canStart,
     cancel,
     cancelRequested,
@@ -327,9 +378,13 @@ export function useMarketDataDownload({ open }: { open: boolean }) {
     customBarsValid,
     depth,
     depthSelection,
+    hasExtendedTimeframes,
     job,
     jobRunning,
+    scope: effectiveScope,
     selectDepth,
+    selectScope: setScope,
+    selectTimeframeTier: setTimeframeTier,
     start,
     starting,
     cancelling,
@@ -338,6 +393,7 @@ export function useMarketDataDownload({ open }: { open: boolean }) {
     syncNow,
     syncing,
     timeframeCount: timeframes.length,
+    timeframeTier: effectiveTimeframeTier,
     updateCustomBars: setCustomBars,
   };
 }

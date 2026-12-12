@@ -162,6 +162,7 @@ describe("ChartPanel assets and suggestions", () => {
       <ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} onDeleteAssets={onDeleteAssets} />,
     );
     await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("layer-menu-trigger"));
     fireEvent.click(screen.getByRole("button", { name: "清空画布" }));
     const dialog = await screen.findByRole("dialog", { name: /清空画布/ });
     fireEvent.click(within(dialog).getByRole("button", { name: "清空" }));
@@ -174,6 +175,7 @@ describe("ChartPanel assets and suggestions", () => {
       <ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} onDeleteAssets={onDeleteAssets} />,
     );
     await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("layer-menu-trigger"));
     fireEvent.click(screen.getByRole("button", { name: "清空画布" }));
     const dialog = await screen.findByRole("dialog", { name: /清空画布/ });
     fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
@@ -184,6 +186,7 @@ describe("ChartPanel assets and suggestions", () => {
     const onDeleteAssets = vi.fn();
     render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} onDeleteAssets={onDeleteAssets} />);
     await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("layer-menu-trigger"));
     const clearButton = screen.getByRole("button", { name: "清空画布" });
     expect(clearButton.hasAttribute("disabled")).toBe(true);
     fireEvent.click(clearButton);

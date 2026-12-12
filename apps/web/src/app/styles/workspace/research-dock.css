@@ -54,6 +54,12 @@
   height: 100%;
 }
 
+.workspace-research-dock__panel--analysis {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
 /* 报告页签的面板要成为"确定高度"的容器：`.report-rail` 声明的填满完全失效，
    因为面板高度是 auto，而百分比 min-height 落在 auto 高度的父层上会被当成 auto。
    非空时用纵向 flex 撑开，报告栏再吃掉剩余空间（提示栏保持自身高度）；

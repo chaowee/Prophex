@@ -2,7 +2,7 @@
   @apply type-body-xs;
   margin: 0;
   color: var(--text-3);
-  text-align: center;
+  text-align: right;
 }
 
 .analysis-workbench__task-sync {
@@ -10,7 +10,15 @@
   color: var(--warning-text);
 }
 
+.analysis-workbench__task-error {
+  margin: 0;
+  color: var(--destructive-text);
+}
+
 .workspace-research-dock .analysis-toolbar {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-12);
   padding: 0;
 }
@@ -29,8 +37,8 @@
 .report-rail {
   display: grid;
   align-content: start;
-  gap: var(--space-14);
-  padding: var(--space-16);
+  gap: var(--space-12);
+  padding: var(--space-16) var(--space-8);
 }
 
 .report-rail--empty {
@@ -82,6 +90,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-12);
+  padding-inline: var(--space-8);
 }
 
 .report-rail__count {
@@ -91,7 +100,7 @@
 }
 
 .report-rail__row > span {
-  @apply type-label-md;
+  @apply type-data-xs;
   color: var(--text-3);
 }
 
@@ -101,35 +110,26 @@
    。 */
 .report-rail__fresh {
   @apply type-label-sm;
-  margin-left: var(--space-4);
+  margin-left: var(--space-6);
   padding: 0 var(--space-5);
-  border: 1px solid var(--surface-border-strong);
+  border: 1px solid var(--surface-border);
   border-radius: var(--radius-pill);
-  background: var(--surface-panel);
-  color: var(--text-3);
+  background: var(--surface-subtle);
+  color: var(--text-2);
 }
 
-/* 报告列表：**单列纵向**。横向列流（`grid-auto-flow: column` + 横向滚动）——
-   两份还能并排看，多了就变成一条要左右拖的卡片带，且每张卡里只有三行字。 */
 .report-rail__list {
   display: grid;
-  /* 行距 10 / 行内 4 = 2.5 倍：与信号列表同一条判据（哪几行是一行看得出，全靠这个差）。 */
-  gap: var(--space-10);
+  gap: var(--space-4);
   margin: 0;
   padding-left: 0;
   list-style: none;
 }
 
-/* 报告列表那一行的**形状不在这里**：它整行并入行/卡族那条共用配方——`layout-02.css` 的基配方与
-   选中规则、`ui-baseline.css` 的悬停规则，与侧栏自选卡、设置菜单项逐字同一组声明：
-   静止 = 透明底/透明边 + 主字色，悬停 = 浅灰底 + 强边 `--surface-border-strong`，
-   选中 = 浅灰底 + 标准边 `--surface-border`（左缘那条品牌线是 判过的"另造语言"， 已撤）。
-   样式挂在行自己的类上而不是 `.report-rail__list button`：后者是后代选择器，会把行尾的
-   「打开」「删除」也画成卡片，一行看起来是三个盒子并排。这里只留它作为一行的排布。 */
 .report-rail__list-item {
+  position: relative;
   display: flex;
   align-items: stretch;
-  gap: var(--space-4);
   min-width: 0;
 }
 
@@ -138,21 +138,86 @@
   gap: var(--space-4);
   flex: 1 1 auto;
   min-width: 0;
+  padding: var(--space-10) var(--space-8);
 }
 
-/* 格内每一行**不需要**为选中态准备颜色：`span` 次要、`strong` 主，两种状态下都照旧。 */
+.report-rail__row > span:first-child {
+  padding-right: 76px;
+}
 
 .report-rail__row strong {
   @apply type-label-md;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
   font-weight: var(--weight-semibold);
 }
 
-/* 行尾那两枚（「打开」与「删除」）：样式由基元给，这里只管它们在一行里的位置
-   （贴着卡片、垂直居中）。 */
-.report-rail__list .report-rail__open,
+.report-rail__dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--text-4);
+}
+
+.report-rail__dot--long {
+  background: var(--success-text);
+}
+
+.report-rail__dot--short {
+  background: var(--destructive-text);
+}
+
+.report-rail__dot--neutral {
+  background: var(--text-4);
+}
+
+.report-rail__row-actions {
+  position: absolute;
+  top: var(--space-6);
+  right: var(--space-6);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.report-rail__list .report-rail__open {
+  flex: 0 0 auto;
+}
+
 .report-rail__list .report-rail__delete {
   flex: 0 0 auto;
-  align-self: center;
+  width: 0;
+  margin-left: -2px;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    width var(--motion-duration-hover) var(--motion-easing-hover),
+    margin-left var(--motion-duration-hover) var(--motion-easing-hover),
+    opacity var(--motion-duration-hover) var(--motion-easing-hover),
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.report-rail__list-item:hover .report-rail__delete,
+.report-rail__list-item:focus-within .report-rail__delete,
+.report-rail__list-item.is-selected .report-rail__delete {
+  width: var(--control-height-chip);
+  margin-left: 0;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .report-rail__list .report-rail__delete {
+    width: var(--control-height-chip);
+    margin-left: 0;
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 /* 行内那句小字（「引自谁」）：带上父级选择器——下面那条
@@ -189,7 +254,9 @@
 }
 
 .workspace-research-dock .analysis-workbench {
-  display: grid;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
   margin-top: 0;
   border-top: 0;
   gap: var(--space-14);
@@ -198,10 +265,11 @@
 
 .workspace-research-dock .analysis-workbench__head {
   padding: 0 0 var(--space-10);
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   min-height: var(--control-height-dense);
-  gap: var(--space-10);
-  border-bottom: 1px solid var(--surface-border);
+  gap: var(--space-6);
+  border-bottom: 1px solid var(--surface-border-faint);
 }
 
 .analysis-workbench__head-line {
@@ -224,10 +292,15 @@
 .workspace-research-dock .analysis-toolbar__group {
   display: grid;
   gap: var(--space-10);
-  padding: var(--space-14);
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-card);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
   background: var(--surface-page);
+}
+
+.workspace-research-dock .analysis-toolbar__group + .analysis-toolbar__group {
+  padding-top: var(--space-14);
+  border-top: 1px solid var(--surface-border-faint);
 }
 
 .analysis-toolbar__section-head {
@@ -255,7 +328,7 @@
 
 .analysis-support-row + .analysis-support-row {
   padding-top: var(--space-10);
-  border-top: 1px solid var(--surface-border);
+  border-top: 1px solid var(--surface-border-faint);
 }
 
 .analysis-support-row__copy {
@@ -287,9 +360,10 @@
 }
 
 .workspace-research-dock .analysis-toolbar__footer {
+  margin-top: auto;
   padding-top: var(--space-12);
-  border-top: 1px solid var(--surface-border);
-  /* 粘在面板底部：分析进度行出现时不再把「开始分析」这一行推走。
+  border-top: 1px solid var(--surface-border-faint);
+  /* 粘在面板底部：分析进度行出现时不再把「开始分析」这一行推走；短内容时也贴齐右栏底缘。
      底色必须与 dock 一致（--surface-content），否则滚动内容会从按钮行下面透出来。 */
   position: sticky;
   bottom: 0;
@@ -332,6 +406,12 @@
   @apply type-body-md;
   margin-top: var(--space-4);
   color: var(--text-3);
+}
+
+.workspace-research-empty__action {
+  margin-top: var(--space-10);
+  display: flex;
+  justify-content: center;
 }
 
 .workspace-research-empty .workspace-research-empty__hint {

@@ -41,8 +41,8 @@ export function SignalMeter({ direction, strength }: { direction: string; streng
       data-strength={strength ?? "none"}
       data-testid="report-signal-meter"
     >
-      <span aria-hidden="true" className="report-rail__signal-meter-fill" />
       <span className="report-rail__signal-meter-label">{formatSignalDirectionLabel(direction, language)}</span>
+      <span aria-hidden="true" className="report-rail__signal-meter-fill" />
     </span>
   );
 }

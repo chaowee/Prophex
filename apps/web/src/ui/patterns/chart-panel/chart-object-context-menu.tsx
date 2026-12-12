@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 
 import { useT } from "@/ui/lib/i18n/ui-language";
@@ -46,7 +47,19 @@ export function ChartAssetContextMenu({
 }: Props) {
   const t = useT();
   const { position, ref } = useAnchoredOverlayPosition({ anchor, surfaceSelector: MENU_SURFACE_SELECTOR });
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   const locked = object.style.locked === true;
+
+  useEffect(() => {
+    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const firstAction = ref.current?.querySelector<HTMLButtonElement>(".chart-panel__object-menu-actions button");
+    firstAction?.focus();
+    return () => {
+      if (returnFocusRef.current?.isConnected) {
+        returnFocusRef.current.focus();
+      }
+    };
+  }, [ref]);
   return (
     <div
       ref={ref}

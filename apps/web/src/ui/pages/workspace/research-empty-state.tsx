@@ -7,11 +7,13 @@ export function ResearchEmptyState({
   detail,
   icon = null,
   hint = null,
+  action = null,
 }: {
   title: string;
   detail: string;
   icon?: ReactNode;
   hint?: string | null;
+  action?: ReactNode;
 }) {
   return (
     <div className="workspace-research-empty" role="status">
@@ -22,6 +24,7 @@ export function ResearchEmptyState({
       ) : null}
       <h3>{title}</h3>
       <p>{detail}</p>
+      {action ? <div className="workspace-research-empty__action">{action}</div> : null}
       {hint ? (
         <p className="workspace-research-empty__hint">
           <ChevronLeft size={12} aria-hidden="true" />

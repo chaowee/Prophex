@@ -36,17 +36,22 @@ export const RecognitionCard = memo(function RecognitionCard({
     >
       <button type="button" className="recognition-card__main" aria-pressed={isSelected} onClick={() => onSelect(item)}>
         <div className="recognition-card__head">
-          <span className={`recognition-card__badge recognition-card__badge--${item.direction}`}>{dirLabel}</span>
-          <strong className="recognition-card__title">{item.title}</strong>
-          {item.intrabar_status === "breached" ? (
+          <div className="recognition-card__title-row">
             <span
-              className="recognition-card__badge recognition-card__badge--breached"
-              title={item.intrabar_note ?? undefined}
-            >
-              {t("盘中已击穿")}
-            </span>
-          ) : null}
-          <span className="recognition-card__freshness">{item.freshness_label}</span>
+              className={`recognition-card__dot recognition-card__dot--${item.direction}`}
+              title={dirLabel}
+              aria-label={dirLabel}
+            />
+            <strong className="recognition-card__title">{item.title}</strong>
+          </div>
+          <div className="recognition-card__status-row">
+            <span className="recognition-card__freshness">{item.freshness_label}</span>
+            {item.intrabar_status === "breached" ? (
+              <span className="recognition-card__breached" title={item.intrabar_note ?? undefined}>
+                {t("盘中已击穿")}
+              </span>
+            ) : null}
+          </div>
         </div>
         <p className="recognition-card__evidence">{item.evidence}</p>
         {item.intrabar_status === "breached" && item.intrabar_note ? (
@@ -57,7 +62,7 @@ export const RecognitionCard = memo(function RecognitionCard({
       <div className="recognition-card__actions">
         <Button
           size="dense"
-          variant={isOnCanvas ? "solid" : "quiet"}
+          variant="quiet"
           leadingIcon={isOnCanvas ? <Check size={12} /> : <Plus size={12} />}
           onClick={() => onAdopt(item)}
         >

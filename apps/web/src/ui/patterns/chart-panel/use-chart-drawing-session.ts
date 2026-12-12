@@ -149,7 +149,10 @@ export function useChartDrawingSession({
   const continueAnnotation = useCallback(() => {
     setAnnotationDiscardRequest(null);
     requestAnimationFrame(() => {
-      containerRef.current?.querySelector<HTMLInputElement>(".chart-panel__annotation-input input")?.focus();
+      containerRef.current
+        ?.closest(".chart-panel__stage")
+        ?.querySelector<HTMLInputElement>(".chart-panel__annotation-input input")
+        ?.focus();
     });
   }, [containerRef]);
 

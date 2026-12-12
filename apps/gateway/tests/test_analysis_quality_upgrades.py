@@ -165,7 +165,7 @@ def test_perp_only_contract_spot_400_is_cached_and_leaves_futures_healthy() -> N
     futures_calls: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "api.binance.com":
+        if request.url.host in {"data-api.binance.vision", "api.binance.com"}:
             spot_calls.append(str(request.url))
             return httpx.Response(
                 400,

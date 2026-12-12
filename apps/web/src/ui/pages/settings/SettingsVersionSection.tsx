@@ -39,7 +39,7 @@ export function SettingsVersionSection() {
         ) : (
           <SettingsActionRow
             action={
-              <Button size="compact" variant="ghost" onClick={reload}>
+              <Button size="compact" variant="quiet" onClick={reload}>
                 {t("重试")}
               </Button>
             }

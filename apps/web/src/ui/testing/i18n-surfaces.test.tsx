@@ -13,7 +13,7 @@ describe("English UI surfaces", () => {
     const { container } = renderWithUiLanguage(
       <AnalysisOfflineCard
         cause="Binance live probe request_timeout"
-        causeHint="网络或代理（VPN/CLASH）不通时常见"
+        causeHint="网络或系统代理不通时常见"
         detail="实时行情暂不可用。请检查网关与 Binance 连接后重试。"
         onRetry={vi.fn()}
         title="实时行情暂不可用"
@@ -21,7 +21,7 @@ describe("English UI surfaces", () => {
     );
 
     expect(screen.getByTestId("market-unavailable-cause").textContent).toBe(
-      "Diagnostics: Market probe request timeout, often a network or proxy (VPN/CLASH) issue",
+      "Diagnostics: Market probe request timeout, often a network or system proxy issue",
     );
     expectNoCjk(container);
   });

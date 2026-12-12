@@ -23,6 +23,7 @@ export const ChartGapTrigger = forwardRef<HTMLButtonElement, TriggerProps>(funct
   return (
     <Button
       aria-expanded={open}
+      aria-haspopup="dialog"
       data-testid="chart-gap-trigger"
       leadingIcon={<AlertTriangle aria-hidden="true" className="chart-panel__gap-icon" size={13} />}
       onClick={onToggle}
@@ -41,10 +42,18 @@ type PopoverProps = {
   sourceUnavailable: boolean;
   timezone: string;
   onDismiss: (reason: ChartPopoverDismissReason) => void;
+  onOpenMarketData?: () => void;
   triggerRef: RefObject<HTMLButtonElement | null>;
 };
 
-export function ChartGapPopover({ gaps, sourceUnavailable, timezone, onDismiss, triggerRef }: PopoverProps) {
+export function ChartGapPopover({
+  gaps,
+  sourceUnavailable,
+  timezone,
+  onDismiss,
+  onOpenMarketData,
+  triggerRef,
+}: PopoverProps) {
   const t = useT();
   const language = useUiLanguage();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -99,6 +108,20 @@ export function ChartGapPopover({ gaps, sourceUnavailable, timezone, onDismiss, 
           </ul>
         </div>
       ))}
+      {onOpenMarketData ? (
+        <div className="chart-panel__gap-footer">
+          <Button
+            size="dense"
+            variant="ghost"
+            onClick={() => {
+              onDismiss("outside");
+              onOpenMarketData();
+            }}
+          >
+            {t("管理本地行情数据…")}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

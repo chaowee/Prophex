@@ -166,11 +166,15 @@ export function ChatSessionLibrary({
       event.stopPropagation();
       if (pendingId !== null) return;
       if (renamingId !== null) {
+        const prevId = renamingId;
         setRenamingId(null);
         setRenameDraft("");
+        requestAnimationFrame(() => {
+          libraryRef.current?.querySelector<HTMLButtonElement>(`[data-session-id="${prevId}"] button`)?.focus();
+        });
         return;
       }
-      if (confirmingDeleteId !== null) setConfirmingDeleteId(null);
+      if (confirmingDeleteId !== null) cancelDelete(confirmingDeleteId);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -181,6 +185,8 @@ export function ChatSessionLibrary({
       ? t("已载入 {loaded} / {total}；可加载更早会话。", { loaded: sessions.length, total: sessionsTotal })
       : null;
 
+  const showHead = meta !== null || isStreaming || (listError !== null && sessionsLoaded);
+
   return (
     <section
       ref={libraryRef}
@@ -190,29 +196,31 @@ export function ChatSessionLibrary({
       id="workspace-chat-session-library"
       tabIndex={-1}
     >
-      <div className="chat-session-library__head">
-        {meta !== null ? <p className="chat-session-library__meta">{meta}</p> : null}
-        {isStreaming ? (
-          <div className="chat-session-library__generating" role="status">
-            <span>{t("当前会话正在生成")}</span>
-            {onStop ? (
-              <Button variant="quiet" size="dense" disabled={isStopping} onClick={onStop}>
-                {isStopping ? t("正在停止……") : t("停止")}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-        {listError !== null && sessionsLoaded ? (
-          <div className="chat-session-library__error" role="alert">
-            <span>{formatErrorFact(listError)}</span>
-            {onRetryList ? (
-              <Button variant="quiet" size="dense" onClick={onRetryList}>
-                {t("重试")}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+      {showHead ? (
+        <div className="chat-session-library__head">
+          {meta !== null ? <p className="chat-session-library__meta">{meta}</p> : null}
+          {isStreaming ? (
+            <div className="chat-session-library__generating" role="status">
+              <span>{t("当前会话正在生成")}</span>
+              {onStop ? (
+                <Button variant="quiet" size="dense" disabled={isStopping} onClick={onStop}>
+                  {isStopping ? t("正在停止……") : t("停止")}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          {listError !== null && sessionsLoaded ? (
+            <div className="chat-session-library__error" role="alert">
+              <span>{formatErrorFact(listError)}</span>
+              {onRetryList ? (
+                <Button variant="quiet" size="dense" onClick={onRetryList}>
+                  {t("重试")}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       <div className="chat-session-library__scroll">
         {!sessionsLoaded ? (
           listError !== null ? (

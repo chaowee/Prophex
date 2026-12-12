@@ -176,6 +176,10 @@ export function useSettingsPageData({ activeSection, onError, onRuntimeSync }: U
     } else if (activeSection === "data") {
       void refreshRuntimeStatus();
       void refreshDiagnostics(false);
+    } else if (activeSection === "guide") {
+      abortRequest(runtimeStatusRequestRef);
+      setRuntimeStatusLoading(false);
+      void refreshDiagnostics(false);
     } else {
       abortRequest(diagnosticsRequestRef);
       abortRequest(runtimeStatusRequestRef);

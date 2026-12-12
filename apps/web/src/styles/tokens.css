@@ -22,6 +22,7 @@
   --destructive-border: #fecaca;
   --destructive-text: #b91c1c;
   --warning-subtle: #fffbeb;
+  --warning-border: #fde68a;
   --warning-text: #b45309;
   --color-surface: var(--background-50);
   --color-popover: var(--background-50);
@@ -106,7 +107,7 @@
   --control-height-dense: 28px;
   --control-height-base: 30px;
   --control-height-large: 36px;
-  --font-sans: "Geist Variable", "Noto Sans SC Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-sans: "Geist Variable", "Noto Sans SC Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   --font-mono: "Geist Mono Variable", "Cascadia Mono", Consolas, "Noto Sans SC Variable", monospace;
   --font-11: 11px;
   --font-12: 12px;
@@ -165,4 +166,6 @@
   --btn-danger-text: var(--destructive-text);
   --btn-danger-bg: var(--destructive-subtle);
   --bg-overlay-subtle: var(--background-200);
+  --chart-up: #2f855a;
+  --chart-down: #b84545;
 }

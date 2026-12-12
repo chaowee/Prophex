@@ -253,11 +253,11 @@ test("paints the offline canvas as a white card matching the research dock", () 
   assert.match(empty, /border: 1px solid var\(--surface-border\)/, "白卡边与左右栏同规格");
   assert.match(empty, /border-radius: var\(--radius-panel\)/, "白卡圆角与左右栏同规格");
   assert.match(empty, /overflow: hidden/, "白卡必须裁剪内容，不能画进右栏");
-  assert.match(
-    ruleBlock(layout, ".workspace-canvas {"),
-    /background: transparent/,
-    "正常图表态仍保持透明，工具条 + 图表是两张白卡",
-  );
+  const canvas = ruleBlock(layout, ".workspace-canvas {");
+  assert.match(canvas, /background: var\(--surface-content\)/, "画布与顶栏统一收口在单张白纸外框内");
+  assert.match(canvas, /border: 1px solid var\(--surface-border\)/, "画布白卡边与左右栏同规格");
+  assert.match(canvas, /border-radius: var\(--radius-panel\)/, "画布白卡圆角与左右栏同规格");
+  assert.match(canvas, /gap: 0/, "顶栏与图表区无缝衔接，靠内部发丝线分层");
 
   // 有状态条时：状态条 auto、body 吃满剩余高度；状态条底部发丝线，body 垂直居中。
   assert.match(

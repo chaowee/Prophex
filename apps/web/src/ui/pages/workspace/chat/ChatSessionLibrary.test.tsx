@@ -38,17 +38,19 @@ function renderLibrary(overrides: Partial<Parameters<typeof ChatSessionLibrary>[
 }
 
 describe("ChatSessionLibrary", () => {
-  it("lists every loaded session without a search box", () => {
+  it("lists every loaded session without a search box or empty header bar", () => {
     renderLibrary();
 
     expect(screen.getByRole("button", { name: "会话 A" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "会话 B" })).toBeTruthy();
     expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(document.querySelector(".chat-session-library__head")).toBeNull();
   });
 
   it("states the loaded scope without promising a search", () => {
     renderLibrary({ sessionsTotal: 5, hasMoreSessions: true });
 
+    expect(document.querySelector(".chat-session-library__head")).not.toBeNull();
     expect(screen.getByText(/已载入 2 \/ 5；可加载更早会话。/)).toBeTruthy();
   });
 

@@ -1,1 +1,1 @@
-export type AppMode = "workspace" | "settings" | "report";
+export type AppMode = "workspace" | "research" | "settings" | "report";

@@ -8,14 +8,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useT } from "@/ui/lib/i18n/ui-language";
-import { formatErrorFact, GatewayRequestError } from "@/ui/lib/gateway-client";
-import { Button } from "@/ui/primitives/button";
+import { GatewayRequestError } from "@/ui/lib/gateway-client";
 
 import { clearChatAttachmentUrls } from "./chat-attachment-client";
 import { stopChatTurn } from "./chat-client";
 import { ChatComposer } from "./ChatComposer";
 import { ChatMessageList } from "./ChatMessageList";
+import { ChatPanelBanners } from "./ChatPanelBanners";
 import { ChatReferencePicker } from "./ChatReferencePicker";
 import { ChatSessionLibrary } from "./ChatSessionLibrary";
 import { ChatSessionTabs } from "./ChatSessionTabs";
@@ -56,7 +55,6 @@ export function ChatPanel({
   onPendingReferenceConsumed: () => void;
   onPendingPromptConsumed?: () => void;
 }) {
-  const t = useT();
   const resetUploadedRef = useRef<(tabId: string) => void>(() => {});
   const pruneTabRef = useRef<(tabId: string) => void>(() => {});
   const chat = useChatSession({
@@ -72,11 +70,13 @@ export function ChatPanel({
   const clearEntry = drafts.clearEntry;
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [meterCloseSignal, setMeterCloseSignal] = useState(0);
   const [focusSessionId, setFocusSessionId] = useState<string | null>(null);
   const [scrollToBottomToken, setScrollToBottomToken] = useState(0);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const referenceButtonRef = useRef<HTMLButtonElement | null>(null);
   const references = useChatReferenceCandidates({ isVisible, pickerOpen });
+  const mergedReferencedReports = { ...references.candidateLabels, ...chat.referencedReports };
 
   const closePicker = useCallback(() => {
     setPickerOpen(false);
@@ -109,7 +109,10 @@ export function ChatPanel({
       const panel = panelRef.current;
       if (panel === null || !panel.contains(document.activeElement)) return;
       // 会话库的 rename/confirm 是更深一层；由 library 自己处理，这里不关闭整库。
-      if (panel.querySelector('[data-chat-inner-layer="true"]') !== null) {
+      const hasOpenInnerLayer = Array.from(panel.querySelectorAll('[data-chat-inner-layer="true"]')).some(
+        (node) => !node.closest('[data-state="closed"]'),
+      );
+      if (hasOpenInnerLayer) {
         event.preventDefault();
         return;
       }
@@ -129,7 +132,10 @@ export function ChatPanel({
       const panel = panelRef.current;
       if (panel === null || !panel.contains(document.activeElement)) return;
       // 页签溢出菜单/会话库的内层先消费 Escape，不连带收起整个面板。
-      if (panel.querySelector('[data-chat-inner-layer="true"]') !== null) return;
+      const hasOpenInnerLayer = Array.from(panel.querySelectorAll('[data-chat-inner-layer="true"]')).some(
+        (node) => !node.closest('[data-state="closed"]'),
+      );
+      if (hasOpenInnerLayer) return;
       if (document.querySelector('[role="listbox"]') !== null) return;
       event.preventDefault();
       onClose();
@@ -234,70 +240,26 @@ export function ChatPanel({
         }}
         onCollapse={onClose}
       />
-      {settingsLoadFailed && composerModel.length === 0 ? (
-        <div className="chat-panel__error" role="alert">
-          <span>{t("默认会话模型配置没读到，暂时无法发送。")}</span>
-          {onRetrySettings ? (
-            <Button variant="quiet" size="dense" onClick={onRetrySettings}>
-              {t("重试")}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-      {chat.streamError !== null ? (
-        <div className="chat-panel__error" role="alert">
-          <span>{formatErrorFact(chat.streamError)}</span>
-          <Button variant="quiet" size="dense" onClick={chat.clearStreamError}>
-            {t("知道了")}
-          </Button>
-        </div>
-      ) : null}
-      {chat.streamNotice !== null ? (
-        <div className="chat-panel__notice" role="status">
-          <span>{chat.streamNotice}</span>
-          <Button variant="quiet" size="dense" onClick={chat.clearStreamNotice}>
-            {t("知道了")}
-          </Button>
-        </div>
-      ) : null}
-      {chat.actionError !== null ? (
-        <div className="chat-panel__error" role="alert">
-          <span>{formatErrorFact(chat.actionError)}</span>
-          <Button variant="quiet" size="dense" onClick={chat.clearActionError}>
-            {t("知道了")}
-          </Button>
-        </div>
-      ) : null}
-      {chat.projectionError !== null && chat.items.length > 0 ? (
-        <div className="chat-panel__error" role="alert">
-          <span>{formatErrorFact(chat.projectionError)}</span>
-          <Button variant="quiet" size="dense" onClick={chat.retryProjection}>
-            {t("重试")}
-          </Button>
-        </div>
-      ) : null}
-      {chat.listError !== null && chat.activeTabId !== null && !libraryOpen ? (
-        <div className="chat-panel__error" role="alert">
-          <span>{formatErrorFact(chat.listError)}</span>
-          <Button
-            variant="quiet"
-            size="dense"
-            onClick={() => {
-              void chat.retrySessions();
-            }}
-          >
-            {t("重试")}
-          </Button>
-        </div>
-      ) : null}
-      {chat.streamStatus === "stalled" ? (
-        <div className="chat-panel__stalled" role="status">
-          <span>{t("连接已断开，本轮可能仍在生成。")}</span>
-          <Button variant="quiet" size="dense" onClick={chat.retryConnection}>
-            {t("重新连接")}
-          </Button>
-        </div>
-      ) : null}
+      <ChatPanelBanners
+        activeTabId={chat.activeTabId}
+        composerModelEmpty={composerModel.length === 0}
+        settingsLoadFailed={settingsLoadFailed}
+        libraryOpen={libraryOpen}
+        hasItems={chat.items.length > 0}
+        streamError={chat.streamError}
+        streamNotice={chat.streamNotice}
+        actionError={chat.actionError}
+        projectionError={chat.projectionError}
+        listError={chat.listError}
+        streamStatus={chat.streamStatus}
+        onRetrySettings={onRetrySettings}
+        onClearStreamError={chat.clearStreamError}
+        onClearStreamNotice={chat.clearStreamNotice}
+        onClearActionError={chat.clearActionError}
+        onRetryProjection={chat.retryProjection}
+        onRetrySessions={() => void chat.retrySessions()}
+        onRetryConnection={chat.retryConnection}
+      />
       <div
         aria-labelledby={chat.activeTabId === null ? undefined : `workspace-chat-session-tab-${chat.activeTabId}`}
         className="chat-panel__body"
@@ -314,7 +276,7 @@ export function ChatPanel({
           items={chat.items}
           listError={chat.listError}
           projectionError={chat.projectionError}
-          referencedReports={chat.referencedReports}
+          referencedReports={mergedReferencedReports}
           retryableTurnId={chat.retryableTurnId}
           scrollToBottomToken={scrollToBottomToken}
           sessionsCount={chat.sessions.length}
@@ -339,6 +301,8 @@ export function ChatPanel({
             hasMore={references.hasMore}
             isLoadingMore={references.isLoadingMore}
             loadMoreError={references.loadMoreError}
+            strategicLoadFailed={references.strategicLoadFailed}
+            triggerRef={referenceButtonRef}
             onClose={closePicker}
             onLoadMore={() => {
               void references.loadMore();
@@ -367,7 +331,9 @@ export function ChatPanel({
             pendingReferences={drafts.pendingReferences}
             referenceButtonRef={referenceButtonRef}
             referencePickerOpen={pickerOpen}
-            referencedReports={chat.referencedReports}
+            contextMeterCloseSignal={meterCloseSignal}
+            onContextMeterOpen={() => setPickerOpen(false)}
+            referencedReports={mergedReferencedReports}
             reports={references.candidates}
             workspaceSymbol={workspaceSymbol}
             workspaceTimeframe={workspaceTimeframe}
@@ -424,7 +390,12 @@ export function ChatPanel({
             onStop={() => {
               void chat.stop();
             }}
-            onToggleReferencePicker={() => setPickerOpen((current) => !current)}
+            onToggleReferencePicker={() =>
+              setPickerOpen((current) => {
+                if (!current) setMeterCloseSignal((count) => count + 1);
+                return !current;
+              })
+            }
           />
         </div>
       </div>

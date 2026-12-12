@@ -9,6 +9,7 @@ export const SETTINGS_SECTIONS = [
   { id: "system", title: "系统", editable: true },
   { id: "data", title: "数据", editable: false },
   { id: "diagnostics", title: "诊断", editable: false },
+  { id: "guide", title: "使用说明", editable: false },
   { id: "about", title: "关于", editable: false },
 ] as const;
 

@@ -39,6 +39,8 @@ from prophex_gateway.services.chat.contracts import (
     ChatRecognitionScanner,
     ChatReportOutcomeReader,
     ChatReportReader,
+    ChatResearchDocumentReader,
+    ChatResearchFactsReader,
     ChatTechnicalFactsComputer,
     ChatWatchlistReader,
     ChatWebClient,
@@ -75,6 +77,11 @@ from prophex_gateway.services.chat.tool_limits import (
 )
 from prophex_gateway.services.chat.tool_recognition import scan_chart_recognition_tool
 from prophex_gateway.services.chat.tool_report_outcome import read_report_outcome_tool
+from prophex_gateway.services.chat.tool_research import (
+    build_research_tool_handlers,
+    get_strategic_research_report_tool,
+    load_strategic_research_reference,
+)
 from prophex_gateway.services.chat.tool_schemas import chat_tool_schemas
 from prophex_gateway.services.chat.tool_trading import (
     estimate_position_tool,
@@ -148,6 +155,8 @@ class ChatToolRegistry:
         alert_service: ChatAlertReader | None = None,
         watchlist_service: ChatWatchlistReader | None = None,
         position_service: ChatPositionEstimator | None = None,
+        research_facts_service: ChatResearchFactsReader | None = None,
+        research_document_reader: ChatResearchDocumentReader | None = None,
         chart_indicators_resolver: Callable[[], tuple[IndicatorMode, list[IndicatorSpec]]]
         | None = None,
         language_resolver: Callable[[], str] | None = None,
@@ -165,6 +174,7 @@ class ChatToolRegistry:
         self._position_service = position_service
         self._objective_facts_service = objective_facts_service
         self._technical_analysis_service = technical_analysis_service
+        self._research_document_reader = research_document_reader
         self._web_client = web_client
         self._web_credential_resolver = web_credential_resolver
         self._chart_indicators_resolver = chart_indicators_resolver
@@ -210,6 +220,10 @@ class ChatToolRegistry:
             ),
             "web_search": self._web_search,
             "web_fetch": self._web_fetch,
+            **build_research_tool_handlers(
+                facts=research_facts_service,
+                language_resolver=self._language_resolver,
+            ),
         }
 
     # --- schema 与执行 ---
@@ -489,6 +503,8 @@ class ChatToolRegistry:
         - `report` 是引用时刻的成品，**去掉 `reference` 边**（单跳）；
         - `inputs` 是 快照；没有快照带 `unavailable_reason`
           （`not_captured` / `unreadable`），报告整个不存在是 `missing`。"""
+        if report_id.startswith("res_") and self._research_document_reader is not None:
+            return load_strategic_research_reference(self._research_document_reader, report_id)
         try:
             report = self._report_service.get(report_id)
         except KeyError:
@@ -559,6 +575,8 @@ class ChatToolRegistry:
 
     def _get_report(self, args: JsonDict, _budget: ToolRunBudget | None = None) -> ChatToolOutcome:
         report_id = _require_str(args, "report_id")
+        if report_id.startswith("res_") and self._research_document_reader is not None:
+            return get_strategic_research_report_tool(self._research_document_reader, report_id)
         try:
             report = self._report_service.get(report_id)
         except KeyError:

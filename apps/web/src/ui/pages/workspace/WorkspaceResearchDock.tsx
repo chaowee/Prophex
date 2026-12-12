@@ -1,8 +1,10 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
+import type { OpenMarketDataOptions } from "@/ui/lib/market-data-entry";
 import type { ErrorFact } from "@/ui/lib/gateway-client";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { formatTimestampOrDash } from "@/ui/lib/presentation";
+import { Button } from "@/ui/primitives/button";
 import { Search } from "lucide-react";
 
 import { ReportRailContent } from "./RailContent";
@@ -54,6 +56,7 @@ interface WorkspaceResearchDockProps {
   onChatPendingReferenceConsumed?: () => void;
   isActive?: boolean;
   onWidthTransitionEnd?: () => void;
+  onOpenMarketData?: (options?: OpenMarketDataOptions) => void;
 }
 
 function WorkspaceResearchDockComponent({
@@ -90,6 +93,7 @@ function WorkspaceResearchDockComponent({
   onChatPendingReferenceConsumed,
   isActive = true,
   onWidthTransitionEnd,
+  onOpenMarketData,
 }: WorkspaceResearchDockProps) {
   const t = useT();
   const [uncontrolledTab, setUncontrolledTab] = useState<ResearchTab>(DEFAULT_RESEARCH_TAB);
@@ -195,12 +199,24 @@ function WorkspaceResearchDockComponent({
             timeframe={chartTimeframe ?? analysisProps.analysisTimeframe}
             recognition={recognition}
             onAskInChat={handleAskInChat}
+            onOpenMarketData={onOpenMarketData}
           />
         ) : (
           <ResearchEmptyState
             icon={<Search size={20} strokeWidth={1.8} />}
             title={t("暂无本地 K 线样本")}
             detail={t("待当前交易对的已收盘 K 线载入本地后，自动执行结构扫描。")}
+            action={
+              onOpenMarketData ? (
+                <Button
+                  size="dense"
+                  variant="quiet"
+                  onClick={() => onOpenMarketData({ focusSymbol: analysisProps.symbol, scope: "focus" })}
+                >
+                  {t("下载 {symbol} 历史", { symbol: analysisProps.symbol })}
+                </Button>
+              ) : null
+            }
           />
         )}
       </ResearchPanel>

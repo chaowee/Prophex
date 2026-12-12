@@ -362,7 +362,7 @@ export function ChatMessageList({
             <IconButton
               icon={<RefreshCw />}
               label={t("重新生成")}
-              size="default"
+              size="dense"
               variant="subtle"
               onClick={() => {
                 void onRetryTurn().catch((error: unknown) => {
@@ -373,7 +373,7 @@ export function ChatMessageList({
             <IconButton
               icon={<Pencil />}
               label={t("编辑重发")}
-              size="default"
+              size="dense"
               variant="subtle"
               onClick={() => {
                 const lastUser = [...items].reverse().find((item) => item.kind === "user");

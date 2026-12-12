@@ -15,6 +15,7 @@ import { prefersReducedMotion } from "@/ui/lib/motion";
 import { useFlip } from "@/ui/lib/use-flip";
 import { Button } from "@/ui/primitives/button";
 import { IconButton } from "@/ui/primitives/icon-button";
+import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
 
 import type { ChatTab } from "./use-chat-tabs";
 
@@ -269,49 +270,52 @@ export function ChatSessionTabs({
               variant="subtle"
               onClick={() => setOverflowOpen((current) => !current)}
             />
-            {overflowOpen ? (
-              <div
-                ref={overflowMenuRef}
-                className="chat-session-overflow__menu"
-                role="menu"
-                tabIndex={-1}
-                onKeyDown={(event) => {
-                  const items = Array.from(
-                    overflowMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
-                  );
-                  if (items.length === 0) return;
-                  const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
-                  if (event.key === "ArrowDown") {
-                    event.preventDefault();
-                    items[(currentIndex + 1) % items.length]?.focus();
-                  } else if (event.key === "ArrowUp") {
-                    event.preventDefault();
-                    items[(currentIndex - 1 + items.length) % items.length]?.focus();
-                  } else if (event.key === "Home") {
-                    event.preventDefault();
-                    items[0]?.focus();
-                  } else if (event.key === "End") {
-                    event.preventDefault();
-                    items[items.length - 1]?.focus();
-                  }
-                }}
-              >
-                {tabs.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="menuitem"
-                    className={`chat-session-overflow__item${tab.id === activeTabId ? " is-active" : ""}`}
-                    onClick={() => {
-                      setOverflowOpen(false);
-                      onActivate(tab.id);
-                    }}
-                  >
-                    {tab.title}
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            <OverlayPresence open={overflowOpen}>
+              {overflowOpen ? (
+                <div
+                  ref={overflowMenuRef}
+                  className="chat-session-overflow__menu"
+                  data-overlay-surface=""
+                  role="menu"
+                  tabIndex={-1}
+                  onKeyDown={(event) => {
+                    const items = Array.from(
+                      overflowMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
+                    );
+                    if (items.length === 0) return;
+                    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      items[(currentIndex + 1) % items.length]?.focus();
+                    } else if (event.key === "ArrowUp") {
+                      event.preventDefault();
+                      items[(currentIndex - 1 + items.length) % items.length]?.focus();
+                    } else if (event.key === "Home") {
+                      event.preventDefault();
+                      items[0]?.focus();
+                    } else if (event.key === "End") {
+                      event.preventDefault();
+                      items[items.length - 1]?.focus();
+                    }
+                  }}
+                >
+                  {tabs.map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="menuitem"
+                      className={`chat-session-overflow__item${tab.id === activeTabId ? " is-active" : ""}`}
+                      onClick={() => {
+                        setOverflowOpen(false);
+                        onActivate(tab.id);
+                      }}
+                    >
+                      {tab.title}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </OverlayPresence>
           </div>
         ) : null}
         <IconButton
@@ -327,7 +331,7 @@ export function ChatSessionTabs({
         <Button
           aria-controls="workspace-chat-session-library"
           aria-expanded={libraryOpen}
-          variant="quiet"
+          variant={libraryOpen ? "solid" : "quiet"}
           size="dense"
           onClick={onToggleLibrary}
         >

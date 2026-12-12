@@ -1,0 +1,77 @@
+/* 战术报告与战略研报共用的轻量导出菜单：遵循行/卡族悬停墨色与 linger 退场动效。 */
+
+.document-export-menu {
+  position: relative;
+}
+
+.document-export-menu__trigger.is-open {
+  background: var(--ink-active);
+  color: var(--text);
+}
+
+.document-export-menu__chevron {
+  transition: transform var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.document-export-menu__trigger.is-open .document-export-menu__chevron {
+  transform: rotate(180deg);
+}
+
+.document-export-menu__panel {
+  position: absolute;
+  top: calc(100% + var(--space-6));
+  right: 0;
+  z-index: 30;
+  min-width: 248px;
+  max-width: calc(100vw - var(--space-24));
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-6);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--color-popover);
+  box-shadow: var(--shadow-lg);
+  transform-origin: top right;
+  animation:
+    pop-drop var(--motion-duration-press) var(--motion-easing-press) backwards,
+    veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+.document-export-menu__panel--align-left {
+  left: 0;
+  right: auto;
+  transform-origin: top left;
+}
+
+.document-export-menu__item {
+  display: grid;
+  gap: var(--space-2);
+  text-align: left;
+  padding: var(--space-8) var(--space-10);
+  border: 0;
+  border-radius: var(--radius-row);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.document-export-menu__item:hover,
+.document-export-menu__item:focus-visible {
+  background: var(--ink-hover);
+}
+
+.document-export-menu__item strong {
+  @apply type-label-md;
+  color: var(--text);
+}
+
+.document-export-menu__item span {
+  @apply type-body-xs;
+  color: var(--text-3);
+}
+
+.document-export-menu__divider {
+  height: 1px;
+  margin: var(--space-4) var(--space-6);
+  background: var(--surface-border-faint);
+}

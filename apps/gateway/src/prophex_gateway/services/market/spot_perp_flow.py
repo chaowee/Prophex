@@ -1,7 +1,7 @@
 """Binance 公开现货 K 线与永续合约同窗口主动流及成交额轻量对照。
 
 只服务单标的分析采集阶段（不在自选后台预热中批量探测）：
-- 免 API Key 读取 `https://api.binance.com/api/v3/klines`；
+- 免 API Key 读取公开现货 K 线（优先 `https://data-api.binance.vision/api/v3/klines`，失败单次回退主站）；
 - 按已收盘 K 线开盘时间戳精确对齐现货与永续窗口，计算主动买占比剪刀差与现期成交额比；
 - 若该永续合约无对应现货交易对（HTTP 400）或请求超时/失败，诚实返回 `spot_available=False`，
   不阻塞分析主流程，也不计入衍生品情绪源缺失率。

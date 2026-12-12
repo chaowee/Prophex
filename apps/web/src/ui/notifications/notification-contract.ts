@@ -3,7 +3,7 @@ import { createContext, useContext } from "react";
 import type { ErrorFact } from "@/ui/lib/gateway-client";
 
 export type NotificationTone = "success" | "error";
-export type NotificationScope = "global" | "workspace" | "settings";
+export type NotificationScope = "global" | "workspace" | "research" | "settings";
 
 export type NotificationOptions = {
   /** 同一个 key 的提示互相替换，不叠加。 */
@@ -52,6 +52,10 @@ export function useNotify(): NotificationApi {
   const api = useContext(NotificationApiContext);
   if (!api) throw new Error("useNotify must be used inside NotificationProvider");
   return api;
+}
+
+export function useOptionalNotify(): NotificationApi | null {
+  return useContext(NotificationApiContext);
 }
 
 export function useNotificationState(): NotificationState {

@@ -129,3 +129,7 @@ class ReportInputProvenance(BaseModel):
     canvas_evidence: ReportCanvasEvidence = Field(default_factory=ReportCanvasEvidence)
     #: 主周期确定性引擎扫描注入的结构与共振带；旧报告未记录时为 None，空列表表示本次未扫出高置信度结构。
     recognized_structures: list[ReportRecognizedStructureEntry] | None = None
+    #: 本次分析是否注入了生效中的战略基线卡，或在启动瞬间触线自动停用。
+    strategic_anchor_id: str | None = None
+    strategic_anchor_title: str | None = None
+    strategic_anchor_invalidated_reason: str | None = None

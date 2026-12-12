@@ -157,7 +157,9 @@ describe("WorkspaceRecognitionPanel", () => {
     fireEvent.click(onCanvasBtn);
     expect(group.adoptItem).toHaveBeenCalledWith(SAMPLE_DIVERGENCE);
 
-    // 切换预览本组与大结构尺度
+    // 「预览本组」位于列表顶部轻量工具条，与头部 5 项分类标签分离
+    const toolbar = screen.getByTestId("recognition-toolbar");
+    expect(toolbar.textContent).toContain("共 2 项结构");
     fireEvent.click(screen.getByRole("button", { name: "预览本组" }));
     expect(group.togglePreviewGroup).toHaveBeenCalledTimes(1);
 
@@ -205,6 +207,36 @@ describe("WorkspaceRecognitionPanel", () => {
     expect(screen.getByRole("button", { name: "Add to chart" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Ask assistant" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Preview group" })).toBeTruthy();
+    expect(screen.getByTestId("recognition-toolbar").textContent).toContain("1 structure");
     expect(/[\u4e00-\u9fff]/.test(container.textContent ?? "")).toBe(false);
+  });
+
+  it("offers a direct symbol-scoped market data action when closed bars are insufficient", () => {
+    const onOpenMarketData = vi.fn();
+    const group = makeGroup({
+      filteredItems: [],
+      scan: {
+        symbol: "ETHUSDT",
+        timeframe: "1d",
+        scale: "macro",
+        status: "insufficient_bars",
+        as_of: null,
+        bars_scanned: 12,
+        min_bars_required: 60,
+        items: [],
+      },
+    });
+
+    render(
+      <WorkspaceRecognitionPanel
+        symbol="ETHUSDT"
+        timeframe="1d"
+        recognition={group}
+        onOpenMarketData={onOpenMarketData}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "下载 ETHUSDT 历史" }));
+    expect(onOpenMarketData).toHaveBeenCalledWith({ focusSymbol: "ETHUSDT", scope: "focus" });
   });
 });

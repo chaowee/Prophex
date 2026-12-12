@@ -112,6 +112,21 @@ def _retry_after_seconds(response: httpx.Response) -> float | None:
         return None
 
 
+def _kline_point_from_row(item: list[Any]) -> dict[str, Any]:
+    return {
+        "ts": datetime.fromtimestamp(item[0] / 1000, tz=timezone.utc).isoformat(),
+        "open": str(item[1]),
+        "high": str(item[2]),
+        "low": str(item[3]),
+        "close": str(item[4]),
+        "volume": str(item[5]),
+        "quote_volume": str(item[7]) if len(item) > 7 else None,
+        "trade_count": int(item[8]) if len(item) > 8 else None,
+        "taker_buy_base_volume": str(item[9]) if len(item) > 9 else None,
+        "taker_buy_quote_volume": str(item[10]) if len(item) > 10 else None,
+    }
+
+
 class BinanceClient:
     MAX_RETRIES = 3
     RETRY_BACKOFF_BASE = 1.0
@@ -126,7 +141,8 @@ class BinanceClient:
         self,
         base_url: str = "https://fapi.binance.com",
         *,
-        spot_base_url: str = "https://api.binance.com",
+        spot_base_url: str = "https://data-api.binance.vision",
+        spot_fallback_base_url: str | None = "https://api.binance.com",
         request_weight_budget_per_minute: int = REQUEST_WEIGHT_BUDGET_PER_MINUTE,
         proxy_runtime: ProxyRuntime | None = None,
         client_factory: Callable[[], httpx.Client] | None = None,
@@ -136,6 +152,10 @@ class BinanceClient:
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._spot_base_url = spot_base_url.rstrip("/")
+        fallback = spot_fallback_base_url.rstrip("/") if spot_fallback_base_url else None
+        self._spot_fallback_base_url = (
+            fallback if fallback and fallback != self._spot_base_url else None
+        )
         self._unsupported_spot_symbols: set[str] = set()
         self._spot_symbols_lock = threading.Lock()
         self._request_budget = request_budget or BinanceRequestBudget(
@@ -344,6 +364,8 @@ class BinanceClient:
     def _request_weight(path: str, params: dict[str, Any] | None) -> int:
         if path == "/fapi/v1/ticker/24hr":
             return 1 if params and params.get("symbol") else 40
+        if path == "/fapi/v1/premiumIndex":
+            return 1 if params and params.get("symbol") else 10
         if path in {"/fapi/v1/klines", "/fapi/v1/premiumIndexKlines"}:
             limit = int(params.get("limit", 0)) if params else 0
             if limit < 100:
@@ -459,20 +481,7 @@ class BinanceClient:
                 and int(item[6]) > server_ceiling_ms
             ):
                 continue
-            points.append(
-                {
-                    "ts": datetime.fromtimestamp(item[0] / 1000, tz=timezone.utc).isoformat(),
-                    "open": str(item[1]),
-                    "high": str(item[2]),
-                    "low": str(item[3]),
-                    "close": str(item[4]),
-                    "volume": str(item[5]),
-                    "quote_volume": str(item[7]) if len(item) > 7 else None,
-                    "trade_count": int(item[8]) if len(item) > 8 else None,
-                    "taker_buy_base_volume": str(item[9]) if len(item) > 9 else None,
-                    "taker_buy_quote_volume": str(item[10]) if len(item) > 10 else None,
-                }
-            )
+            points.append(_kline_point_from_row(item))
         return points
 
     def get_spot_klines(
@@ -481,7 +490,7 @@ class BinanceClient:
         interval: str = "1h",
         limit: int = 14,
     ) -> list[dict[str, Any]]:
-        """轻量读取 Binance 公开现货 K 线（单次尝试、短超时；无对应现货交易对时缓存跳过）。"""
+        """轻量读取 Binance 公开现货 K 线：优先免 451 行情镜像，失败单次回退主站；无现货对时缓存跳过。"""
         with self._spot_symbols_lock:
             if symbol in self._unsupported_spot_symbols:
                 return []
@@ -498,46 +507,47 @@ class BinanceClient:
                 "local_rate_budget_exhausted", "spot_klines", egress_fingerprint=egress
             )
         query = urlencode({"symbol": symbol, "interval": interval, "limit": str(limit)})
-        url = f"{self._spot_base_url}/api/v3/klines?{query}"
-        try:
-            with self._pool.lease() as client:
-                response = client.get(url, timeout=httpx.Timeout(5.0, read=8.0))
-        except httpx.HTTPError as exc:
-            raise BinanceClientError(
-                "spot_network_error", redact_proxy_credentials(str(exc)), egress_fingerprint=egress
-            ) from exc
-        if response.status_code == 400:
-            with self._spot_symbols_lock:
-                if len(self._unsupported_spot_symbols) < 512:
-                    self._unsupported_spot_symbols.add(symbol)
-            return []
-        if not response.is_success:
-            raise BinanceClientError(f"spot_http_{response.status_code}", egress_fingerprint=egress)
+        candidates = [self._spot_base_url]
+        if self._spot_fallback_base_url is not None:
+            candidates.append(self._spot_fallback_base_url)
+        response: httpx.Response | None = None
+        last_error: BinanceClientError | None = None
+        for host in candidates:
+            url = f"{host}/api/v3/klines?{query}"
+            try:
+                with self._pool.lease() as client:
+                    candidate_response = client.get(url, timeout=httpx.Timeout(5.0, read=8.0))
+            except httpx.HTTPError as exc:
+                last_error = BinanceClientError(
+                    "spot_network_error",
+                    redact_proxy_credentials(str(exc)),
+                    egress_fingerprint=egress,
+                )
+                continue
+            if candidate_response.status_code == 400:
+                with self._spot_symbols_lock:
+                    if len(self._unsupported_spot_symbols) < 512:
+                        self._unsupported_spot_symbols.add(symbol)
+                return []
+            if candidate_response.is_success:
+                response = candidate_response
+                break
+            last_error = BinanceClientError(
+                f"spot_http_{candidate_response.status_code}", egress_fingerprint=egress
+            )
+        if response is None:
+            raise last_error or BinanceClientError("spot_network_error", egress_fingerprint=egress)
         try:
             data = response.json()
         except json.JSONDecodeError as exc:
             raise BinanceClientError("invalid_spot_klines_json") from exc
         if not isinstance(data, list):
             raise BinanceClientError("invalid_spot_klines_payload")
-        points: list[dict[str, Any]] = []
-        for item in data:
-            if not isinstance(item, list) or len(item) < 6:
-                continue
-            points.append(
-                {
-                    "ts": datetime.fromtimestamp(item[0] / 1000, tz=timezone.utc).isoformat(),
-                    "open": str(item[1]),
-                    "high": str(item[2]),
-                    "low": str(item[3]),
-                    "close": str(item[4]),
-                    "volume": str(item[5]),
-                    "quote_volume": str(item[7]) if len(item) > 7 else None,
-                    "trade_count": int(item[8]) if len(item) > 8 else None,
-                    "taker_buy_base_volume": str(item[9]) if len(item) > 9 else None,
-                    "taker_buy_quote_volume": str(item[10]) if len(item) > 10 else None,
-                }
-            )
-        return points
+        return [
+            _kline_point_from_row(item)
+            for item in data
+            if isinstance(item, list) and len(item) >= 6
+        ]
 
     def get_funding_rate(self, symbol: str) -> str:
         data = self._request_with_retry("/fapi/v1/fundingRate", {"symbol": symbol, "limit": "1"})
@@ -633,6 +643,25 @@ class BinanceClient:
         )
         rows = _ratio_rows(data, "invalid_taker_buy_sell_ratio_payload")
         return _sorted_by_timestamp(_taker_ratio_items(rows))
+
+    def get_all_premium_index(self) -> dict[str, dict[str, str]]:
+        """全市场实时资金费率与标记/指数价（1 次请求，权重 10；供全市场选美一级粗筛）。"""
+        data = self._request_with_retry("/fapi/v1/premiumIndex", attempts=1)
+        if not isinstance(data, list):
+            raise BinanceClientError("invalid_all_premium_index_payload")
+        result: dict[str, dict[str, str]] = {}
+        for row in data:
+            if not isinstance(row, dict):
+                continue
+            sym = str(row.get("symbol") or "").upper()
+            if not sym:
+                continue
+            result[sym] = {
+                "markPrice": str(row.get("markPrice", "0")),
+                "indexPrice": str(row.get("indexPrice", "0")),
+                "lastFundingRate": str(row.get("lastFundingRate", "0")),
+            }
+        return result
 
     def get_premium_index(self, symbol: str) -> dict[str, str]:
         data = self._request_with_retry("/fapi/v1/premiumIndex", {"symbol": symbol})

@@ -10,7 +10,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import Protocol
+from typing import Literal, Protocol
 
 from prophex_gateway.json_types import JSONObject
 from prophex_gateway.models.alerts import PriceAlertResponse, PriceAlertStatus
@@ -25,6 +25,20 @@ from prophex_gateway.models.recognition import RecognitionScale, RecognitionScan
 from prophex_gateway.models.report_inputs import ReportInputsResponse
 from prophex_gateway.models.report_outcome import ReportPlanOutcome
 from prophex_gateway.models.reports import AnalysisReport, PositionResult, ReportListItem
+from prophex_gateway.models.research import (
+    AnalogPresetId,
+    DeribitOptionWallSnapshot,
+    HistoricalAnalogSummary,
+    MacroRegimeSnapshot,
+    MarketBreadthSummary,
+    PositionActionKind,
+    PositionActionSimulation,
+    ReportOutcomeAggregate,
+    ReportToNowDiff,
+    ResearchDocument,
+    SessionFlowSummary,
+    VolumeProfileSummary,
+)
 from prophex_gateway.models.technical import (
     IndicatorMode,
     IndicatorSpec,
@@ -324,3 +338,65 @@ class ChatWebClient(Protocol):
     ) -> JSONObject: ...
 
     def fetch(self, *, base_url: str, api_key: str, url: str) -> JSONObject: ...
+
+
+class ChatResearchFactsReader(Protocol):
+    """研究确定性算子与持仓推演只读面（纯计算/本地缓存，绝不写业务库或行情库）。"""
+
+    def diff_report_to_now(self, report_id: str, *, language: str = "zh-CN") -> ReportToNowDiff: ...
+
+    def simulate_position_action(
+        self,
+        *,
+        symbol: str,
+        direction: Literal["long", "short"],
+        action: PositionActionKind,
+        entry_price: object,
+        position_size: object,
+        new_stop_loss: object,
+        current_price: object = None,
+        initial_stop_loss: object = None,
+        target_price: object = None,
+        reduce_pct: object = None,
+        reduce_price: object = None,
+        add_size: object = None,
+        add_price: object = None,
+        account_capital: object = None,
+        max_risk_pct: object = None,
+        language: str = "zh-CN",
+    ) -> PositionActionSimulation: ...
+
+    def volume_profile(
+        self, symbol: str, *, lookback_days: int = 180, bucket_count: int = 32
+    ) -> VolumeProfileSummary: ...
+
+    def session_flow(
+        self, symbol: str, *, lookback_days: int = 30, language: str = "zh-CN"
+    ) -> SessionFlowSummary: ...
+
+    def historical_analogs(
+        self,
+        symbol: str,
+        *,
+        preset: AnalogPresetId = "extreme_oversold_volume",
+        threshold: float | None = None,
+        language: str = "zh-CN",
+    ) -> HistoricalAnalogSummary: ...
+
+    def market_breadth(
+        self, *, top_n: int = 50, force: bool = False, language: str = "zh-CN"
+    ) -> MarketBreadthSummary: ...
+
+    def macro_regime(self, *, language: str = "zh-CN") -> MacroRegimeSnapshot: ...
+
+    def option_wall(self, symbol_or_currency: str = "BTC") -> DeribitOptionWallSnapshot: ...
+
+    def report_review_aggregate(
+        self, *, symbol: str | None = None, limit: int = 40
+    ) -> ReportOutcomeAggregate: ...
+
+
+class ChatResearchDocumentReader(Protocol):
+    """战略研究备忘录只读面（供会话引用 `res_...` 研报时加载正文与精简物证）。"""
+
+    def get_document(self, research_id: str) -> ResearchDocument: ...

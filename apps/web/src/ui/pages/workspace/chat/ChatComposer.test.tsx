@@ -282,4 +282,50 @@ describe("ChatComposer", () => {
     pending.release?.();
     await waitFor(() => expect(screen.getByRole("button", { name: "发送" })).toBeTruthy());
   });
+
+  it("renders a readable strategic research label for res_ reference chips", () => {
+    render(
+      <ChatComposer
+        availableModels={["deepseek-flash"]}
+        visionModels={["deepseek-flash"]}
+        attachments={[]}
+        attachmentError={null}
+        attachmentHint={null}
+        attachmentsEnabled={true}
+        canRetryFailed={true}
+        context={null}
+        disabled={false}
+        isStreaming={false}
+        isStopping={false}
+        pendingReferences={["res_macro_1"]}
+        onAddAttachments={vi.fn()}
+        onRemoveAttachment={vi.fn()}
+        onRetryFailedAttachments={vi.fn()}
+        referencedReports={{}}
+        sessionModel="deepseek-flash"
+        sessionWebEnabled={false}
+        referencePickerOpen={false}
+        value=""
+        onValueChange={vi.fn()}
+        onRemoveReference={vi.fn()}
+        onSend={vi.fn(async () => undefined)}
+        onSessionModelChange={vi.fn()}
+        onSessionWebEnabledChange={vi.fn()}
+        onStop={vi.fn()}
+        onToggleReferencePicker={vi.fn()}
+        reports={[
+          {
+            report_id: "res_macro_1",
+            kind: "strategic_research",
+            title: "全维战略：宏观紧缩与真空带",
+            symbol: "BTCUSDT",
+            status: "completed",
+            updated_at: "2026-12-10T01:00:00Z",
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("战略研报 · 全维战略：宏观紧缩与真空带")).toBeTruthy();
+  });
 });

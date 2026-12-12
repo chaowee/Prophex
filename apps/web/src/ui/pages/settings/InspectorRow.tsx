@@ -8,7 +8,7 @@ export function InspectorRow({ label, value }: { label: string; value: ReactNode
   return (
     <div className="settings-inspector-row">
       <strong>{t(label)}</strong>
-      <span>{typeof value === "string" ? t(value) : value}</span>
+      <span className="settings-inspector-row__value">{typeof value === "string" ? t(value) : value}</span>
     </div>
   );
 }

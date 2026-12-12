@@ -17,6 +17,7 @@ from prophex_gateway.local_runtime_core import (
 )
 from prophex_gateway.models.common import StatusCode
 from prophex_gateway.models.recognition import RecognitionScale, RecognitionScanResponse
+from prophex_gateway.models.settings import DeepSeekModelSettings
 from prophex_gateway.models.system import (
     DiscoveryRecord,
     NetworkReconnectResponse,
@@ -24,6 +25,7 @@ from prophex_gateway.models.system import (
     RuntimeStatus,
 )
 from prophex_gateway.models.technical import IndicatorMode, IndicatorSpec
+from prophex_gateway.runtime_research import ResearchSubsystem, build_research_subsystem
 from prophex_gateway.services.alerts.alert_service import AlertService
 from prophex_gateway.services.alerts.crossing import ClosedCandleSample
 from prophex_gateway.services.analysis.analysis_orchestrator_service import (
@@ -53,6 +55,7 @@ from prophex_gateway.services.infra.proxy import ProxyRuntime
 from prophex_gateway.services.infra.storage import SQLiteStorage
 from prophex_gateway.services.infra.ui_preferences_service import UiPreferenceService
 from prophex_gateway.services.market.binance_client import BinanceClient
+from prophex_gateway.services.market.binance_vision_archive import BinanceVisionArchiveClient
 from prophex_gateway.services.market.derivatives_warmup import DerivativesWarmupService
 from prophex_gateway.services.market.market_download_service import MarketDownloadService
 from prophex_gateway.services.market.market_service import MarketService
@@ -122,6 +125,7 @@ class GatewayRuntime:
         self.report_service = ReportService(self.storage)
         self.binance_client = BinanceClient(
             base_url=settings.binance_base_url,
+            spot_base_url=settings.binance_spot_base_url,
             request_weight_budget_per_minute=settings.binance_request_weight_budget_per_minute,
             proxy_runtime=self.proxy_runtime,
         )
@@ -131,6 +135,13 @@ class GatewayRuntime:
             max_pages_per_request=settings.candle_cache_max_pages_per_request,
             auto_fill_limit=settings.candle_auto_fill_limit,
             log_service=self.log_service,
+        )
+        self.binance_vision_archive = BinanceVisionArchiveClient(
+            self.market_data_store,
+            base_url=settings.binance_archive_base_url,
+            proxy_runtime=self.proxy_runtime,
+            log_service=self.log_service,
+            now_ms=lambda: self.market_data_store.now(),
         )
         self.derivative_data_store = DerivativeDataStore(self.market_data_store.database)
         self.market_service = MarketService(
@@ -171,7 +182,6 @@ class GatewayRuntime:
             on_deleted=self.alert_service.soft_delete_by_asset,
             on_restored=self.alert_service.restore_by_asset_paused,
         )
-        self.report_service.set_on_deleted(self.alert_service.on_report_deleted)
         self.market_stream_service.set_frame_listener(self.alert_service.handle_stream_event)
         self.market_stream_service.set_reconnect_gap_listener(
             lambda symbol: (
@@ -194,6 +204,7 @@ class GatewayRuntime:
             market_source_state=self.market_service.current_live_source,
             market_error_reason=self.market_service.last_refresh_error,
             derivatives_warmer=self.derivatives_warmup_service.warm_symbol,
+            archive_prefetcher=self.binance_vision_archive,
             log_service=self.log_service,
         )
         # 行情库的容量读数与显式清理：与下载服务分开（取数/闸门/文件删除是三类职责）。
@@ -213,6 +224,23 @@ class GatewayRuntime:
             ),
             now_ms=lambda: self.market_data_store.now(),
         )
+        # Chat：不依赖设置的件在装配期就位；依赖设置的（工具注册表的
+        # 凭据解析、agent loop 的参数源）在 startup 里 settings_service 就绪后接上。
+        self.chat_attachments = ChatAttachmentService(self.storage, self.settings.paths.state_dir)
+        self.chat_store = ChatSessionStore(
+            self.storage, attachment_data_urls=self.chat_attachments.data_urls
+        )
+        self.chat_turn_registry = ChatTurnRegistry()
+        self.chat_event_broker = ChatEventBroker()
+        self.chat_provider_client = DeepSeekChatClient(proxy_runtime=self.proxy_runtime)
+        self.chat_web_client = DeepSeekWebClient(proxy_runtime=self.proxy_runtime)
+        self.chat_prompt_source = ChatPromptSource()
+        self.research: ResearchSubsystem = build_research_subsystem(
+            self, model_resolver=self._research_model_settings
+        )
+        self.research_repository = self.research.repository
+        self.report_service.set_decision_reader(self.research_repository)
+        self.report_service.set_on_deleted(self._on_report_deleted)
         self.analysis_orchestrator_service = AnalysisOrchestratorService(
             market_service=self.market_service,
             technical_analysis_service=self.technical_analysis_service,
@@ -227,20 +255,10 @@ class GatewayRuntime:
             report_service=self.report_service,
             report_outcome_service=self.report_outcome_service,
             recognition_service=self.recognition_service,
+            strategic_anchor_service=self.research.anchor_service,
             log_service=self.log_service,
         )
         self.task_service.set_orchestrator(self.analysis_orchestrator_service)
-        # Chat：不依赖设置的件在装配期就位；依赖设置的（工具注册表的
-        # 凭据解析、agent loop 的参数源）在 startup 里 settings_service 就绪后接上。
-        self.chat_attachments = ChatAttachmentService(self.storage, self.settings.paths.state_dir)
-        self.chat_store = ChatSessionStore(
-            self.storage, attachment_data_urls=self.chat_attachments.data_urls
-        )
-        self.chat_turn_registry = ChatTurnRegistry()
-        self.chat_event_broker = ChatEventBroker()
-        self.chat_provider_client = DeepSeekChatClient(proxy_runtime=self.proxy_runtime)
-        self.chat_web_client = DeepSeekWebClient(proxy_runtime=self.proxy_runtime)
-        self.chat_prompt_source = ChatPromptSource()
         self.chat_tool_registry: ChatToolRegistry | None = None
         self.chat_agent_loop: ChatAgentLoop | None = None
         self._background_threads: list[Thread] = []
@@ -262,6 +280,7 @@ class GatewayRuntime:
         # 先向在途 SSE / 行情流发送收口哨兵，打破 Uvicorn 等待 HTTP 流结束才能进 lifespan 的环形死锁。
         self.chat_turn_registry.cancel_all()
         self.chat_event_broker.close_all()
+        self.research.shutdown()
         self.market_stream_service.stop()
         self.alert_service.shutdown()
         self._server_exit_trigger()
@@ -284,6 +303,7 @@ class GatewayRuntime:
         # 首次运行的判据必须在 SQLite 建文件之前取：之后的 startup 都会看到文件存在。
         fresh_workspace = not database_file.exists() or database_file.stat().st_size == 0
         self.storage.initialize()
+        self.research.initialize()
         self.task_service.start_monitor()
         self.watchlist_service.initialize(fresh_workspace)
         migration_state = self.storage.get_migration_state()
@@ -347,6 +367,8 @@ class GatewayRuntime:
             position_service=self.position_service,
             objective_facts_service=self.objective_facts_service,
             technical_analysis_service=self.technical_analysis_service,
+            research_facts_service=self.research.facts_service,
+            research_document_reader=self.research.research_service,
             web_client=self.chat_web_client,
             web_credential_resolver=self._chat_web_credentials,
             chart_indicators_resolver=self._resolve_chat_indicators,
@@ -530,6 +552,13 @@ class GatewayRuntime:
         vwap_val = values.get("vwap_price") if isinstance(values, dict) else None
         return str(vwap_val) if isinstance(vwap_val, str) and vwap_val else None
 
+    def _research_model_settings(self) -> DeepSeekModelSettings | None:
+        return None if self.settings_service is None else self.settings_service.get_internal().model
+
+    def _on_report_deleted(self, report_id: str) -> None:
+        self.alert_service.on_report_deleted(report_id)
+        self.research_repository.delete_report_decision(report_id)
+
     def _chat_web_credentials(self) -> tuple[str, str] | None:
         """Search/Fetch 与摘要共用的凭据解析：分析模型的 key/base_url（chat 不单独配置）。"""
         settings_service = self.settings_service
@@ -578,11 +607,13 @@ class GatewayRuntime:
             self.readiness_service.shutdown()
         self.chat_turn_registry.cancel_all()
         self.chat_event_broker.close_all()
+        self.research.shutdown()
         self.market_stream_service.stop()
         self.alert_service.shutdown()
         # 2. 立即关闭上游 HTTP 连接池，使阻塞在网络读上的分析/会话工作线程快速中断返回。
         if self.binance_client is not None:
             self.binance_client.shutdown()
+        self.binance_vision_archive.shutdown()
         self.provider_registry_service.shutdown()
         self.chat_provider_client.close()
         self.chat_web_client.close()

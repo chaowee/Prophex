@@ -19,6 +19,7 @@ export const RESPONSE_SCHEMA_SPECS = [
     exportName: "ReportRecognizedStructureEntry",
     optionalFields: ["bars_ago"],
   },
+  { schemaName: "ReportUserDecision", exportName: "ReportUserDecisionResponse" },
 ];
 
 const SCHEMA_EXPORT_BY_NAME = Object.fromEntries(

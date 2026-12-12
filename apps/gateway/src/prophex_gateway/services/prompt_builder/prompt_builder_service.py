@@ -23,10 +23,14 @@ from prophex_gateway.services.prompt_builder.sections import (
     format_post_judge_ruling_note,
     format_reference_context_note,
     format_sentiment_appendix_note,
+    format_strategic_anchor_note,
+    format_strategic_boundaries_note,
     format_technical_appendix_note,
     section_heading,
     shape_final_report_payload,
     shape_history_reference_payload,
+    shape_strategic_anchor_payload,
+    shape_strategic_boundaries_payload,
 )
 from prophex_gateway.services.prompt_builder.templates import _DEFAULT_USER_INSTRUCTION
 
@@ -108,6 +112,12 @@ class PromptBuilderService:
             final_position_result=request.final_position_result if has_final_report else None,
             post_judge_ruling=request.post_judge_ruling
             if receives(request.persona, "post_judge_ruling")
+            else None,
+            strategic_anchor=request.strategic_anchor
+            if (
+                receives(request.persona, "strategic_boundaries")
+                or receives(request.persona, "strategic_anchor")
+            )
             else None,
             metadata=metadata,
             market_regime_summary=request.market_regime_summary,
@@ -194,6 +204,17 @@ class PromptBuilderService:
                 present=present,
             )
 
+        if result.strategic_anchor is not None and receives(result.persona, "strategic_boundaries"):
+            layers.add_json_layer(
+                layers_map,
+                22.5,
+                "strategic_boundaries",
+                shape_strategic_boundaries_payload(result.strategic_anchor.model_dump(mode="json")),
+                normalized_language,
+                note=format_strategic_boundaries_note(normalized_language),
+                present=present,
+            )
+
         reference_timeframe_summaries = (
             result.reference_timeframe_summaries
             if receives(result.persona, "technical_reference_timeframes")
@@ -231,6 +252,16 @@ class PromptBuilderService:
             note=format_sentiment_appendix_note(normalized_language),
             present=present,
         )
+        if result.strategic_anchor is not None and receives(result.persona, "strategic_anchor"):
+            layers.add_json_layer(
+                layers_map,
+                26.5,
+                "strategic_anchor",
+                shape_strategic_anchor_payload(result.strategic_anchor.model_dump(mode="json")),
+                normalized_language,
+                note=format_strategic_anchor_note(normalized_language),
+                present=present,
+            )
         if result.post_judge_ruling is not None and receives(result.persona, "post_judge_ruling"):
             layers.add_json_layer(
                 layers_map,

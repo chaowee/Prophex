@@ -9,18 +9,21 @@ from pydantic import ValidationError
 
 from prophex_gateway.models.report_inputs import ReportInputSnapshot, ReportInputsResponse
 from prophex_gateway.models.reports import AnalysisReport, ReportListItem
+from prophex_gateway.services.infra.document_serial import allocate_document_no
+from prophex_gateway.services.infra.protocols import ReportDecisionReader
 from prophex_gateway.services.infra.storage import SQLiteStorage
 from prophex_gateway.services.infra.storage_reports import (
     build_report_list_item,
     decode_report_payload,
-    read_report_created_at,
+    read_report_identity,
+    reports_table_has_document_no,
     serialize_report_list_item,
     upsert_report_in_transaction,
 )
 from prophex_gateway.services.report.report_read_sanitizer import sanitize_loaded_report
 
 logger = logging.getLogger(__name__)
-_TRANSIENT_REPORT_FIELDS: set[str] = {"older_report_id", "newer_report_id"}
+_TRANSIENT_REPORT_FIELDS: set[str] = {"older_report_id", "newer_report_id", "user_decision"}
 
 
 class ReportService:
@@ -31,12 +34,17 @@ class ReportService:
         storage: SQLiteStorage,
         *,
         on_deleted: Callable[[str], None] | None = None,
+        decision_reader: ReportDecisionReader | None = None,
     ) -> None:
         self._storage = storage
         self._on_deleted = on_deleted
+        self._decision_reader = decision_reader
 
     def set_on_deleted(self, callback: Callable[[str], None] | None) -> None:
         self._on_deleted = callback
+
+    def set_decision_reader(self, reader: ReportDecisionReader | None) -> None:
+        self._decision_reader = reader
 
     def save(
         self,
@@ -44,11 +52,25 @@ class ReportService:
         *,
         inputs: ReportInputSnapshot | None = None,
     ) -> AnalysisReport:
-        """保存报告与输入快照于同一事务，终稿覆盖检查点时保留首建时间。"""
+        """保存报告与输入快照于同一事务，终稿覆盖检查点时保留首建时间与原归档编号。"""
         with self._storage.write_connection() as conn:
-            existing_created_at = read_report_created_at(conn, report.report_id)
+            existing_created_at, existing_doc_no = read_report_identity(conn, report.report_id)
+            updates: dict[str, object] = {}
             if existing_created_at is not None and report.created_at != existing_created_at:
-                report = report.model_copy(update={"created_at": existing_created_at})
+                updates["created_at"] = existing_created_at
+            effective_created_at = existing_created_at or report.created_at
+            if reports_table_has_document_no(conn):
+                resolved_doc_no = existing_doc_no or report.document_no
+                if resolved_doc_no is None:
+                    resolved_doc_no = allocate_document_no(
+                        conn,
+                        doc_kind="TA",
+                        created_at_iso=effective_created_at.isoformat(),
+                    )
+                if report.document_no != resolved_doc_no:
+                    updates["document_no"] = resolved_doc_no
+            if updates:
+                report = report.model_copy(update=updates)
             inputs_json = (
                 json.dumps(inputs.model_dump(mode="json"), ensure_ascii=True)
                 if inputs is not None
@@ -69,6 +91,7 @@ class ReportService:
                 reference_report_id=(
                     report.reference.report_id if report.reference is not None else None
                 ),
+                document_no=report.document_no,
                 created_at_iso=report.created_at.isoformat(),
                 updated_at_iso=report.updated_at.isoformat(),
             )
@@ -114,7 +137,18 @@ class ReportService:
         except (json.JSONDecodeError, TypeError, ValueError, ValidationError) as exc:
             logger.warning("unreadable report payload for report_id=%s: %s", report_id, exc)
             raise KeyError(report_id) from exc
-        return report.model_copy(update={"older_report_id": older_id, "newer_report_id": newer_id})
+        user_decision = (
+            self._decision_reader.get_report_decision(report_id)
+            if self._decision_reader is not None
+            else None
+        )
+        return report.model_copy(
+            update={
+                "older_report_id": older_id,
+                "newer_report_id": newer_id,
+                "user_decision": user_decision,
+            }
+        )
 
     def delete(self, report_id: str) -> None:
         """原子检查存在性与接力引用并删除报告及其输入快照与关联提醒。"""
@@ -154,6 +188,16 @@ class ReportService:
                         decode_exc,
                     )
                     adjusted_total = max(0, adjusted_total - 1)
+        if self._decision_reader is not None and items:
+            decisions = self._decision_reader.list_report_decisions(
+                [item.report_id for item in items]
+            )
+            items = [
+                item.model_copy(update={"user_decision_status": decisions[item.report_id].status})
+                if item.report_id in decisions
+                else item
+                for item in items
+            ]
         return items, adjusted_total
 
     def latest_for_symbol(

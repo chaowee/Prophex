@@ -12,6 +12,7 @@ from prophex_gateway.models.market_store import (
     StoreFileUsage,
     WindowGap,
 )
+from prophex_gateway.models.research import ReportUserDecision, StrategicAnchorCard
 from prophex_gateway.models.system import MigrationState, StreamDelivery
 from prophex_gateway.models.tasks import Task, TaskCreateRequest
 
@@ -503,3 +504,52 @@ class DerivativeStoreBackend(Protocol):
     ) -> None: ...
 
     def read_snapshot(self, symbol: str) -> tuple[JSONObject, str] | None: ...
+
+
+class StrategicAnchorContextProvider(Protocol):
+    """战略基线卡读取与机械红线实时核查契约（编排层消费，避免服务包循环依赖）。"""
+
+    def get_effective_anchor(
+        self, symbol: str | None = None
+    ) -> tuple[StrategicAnchorCard | None, StrategicAnchorCard | None]: ...
+
+
+class ReportDecisionReader(Protocol):
+    """报告主观决定印章只读契约（报告列表与详情读路径注入，保持 AI 报告正文不可变）。"""
+
+    def get_report_decision(self, report_id: str) -> ReportUserDecision | None: ...
+
+    def list_report_decisions(
+        self, report_ids: list[str] | None = None
+    ) -> dict[str, ReportUserDecision]: ...
+
+
+class ArchivePrefetchStoreBackend(Protocol):
+    """静态历史归档预取消费的最小行情库契约：查台账与幂等写区间。"""
+
+    def coverage(self, symbol: str, timeframe: str) -> CoverageRecord | None: ...
+
+    def write_range(
+        self,
+        symbol: str,
+        timeframe: str,
+        start_epoch: int,
+        end_epoch: int,
+        klines: Sequence[Mapping[str, object]],
+    ) -> None: ...
+
+
+class MarketArchivePrefetcher(Protocol):
+    """显式历史下载可选前置加速器（如 Binance Vision 月度归档）。"""
+
+    def prefetch_range(
+        self,
+        symbol: str,
+        timeframe: str,
+        start_epoch: int,
+        end_epoch: int,
+        *,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> int: ...
+
+    def shutdown(self) -> None: ...

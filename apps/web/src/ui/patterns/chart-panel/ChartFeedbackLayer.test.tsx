@@ -38,6 +38,7 @@ describe("ChartFeedbackLayer", () => {
   });
 
   it("closes the queued list on Escape, and marks it so the chart's own Escape stands down", () => {
+    vi.useFakeTimers();
     // 队列只有一个出口（再点 +N），而开着它按 Esc 会去取消背后的绘制/批量选择。
     render(
       <ChartFeedbackLayer
@@ -56,6 +57,8 @@ describe("ChartFeedbackLayer", () => {
     expect(queue.getAttribute("data-chart-popover")).toBe("");
 
     fireEvent.keyDown(document, { key: "Escape" });
+    expect(queue.closest("[data-overlay-presence]")?.getAttribute("data-state")).toBe("closed");
+    act(() => vi.advanceTimersByTime(200));
     expect(screen.queryByTestId("chart-feedback-queue")).toBeNull();
   });
 
@@ -176,5 +179,22 @@ describe("ChartFeedbackLayer", () => {
     fireEvent.click(screen.getByRole("button", { name: "关闭通知" }));
     expect(screen.queryByTestId("chart-feedback-layer")).toBeNull();
     expect(onDismiss).toHaveBeenCalledWith("notice-manual");
+  });
+
+  it("promotes the next queued item when the primary banner is dismissed", () => {
+    render(
+      <ChartFeedbackLayer
+        feedback={feedback({
+          items: [
+            { id: "first", message: "First banner", tone: "info", priority: 20, placement: "bottom" },
+            { id: "second", message: "Second banner", tone: "warning", priority: 10, placement: "bottom" },
+          ],
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId("chart-feedback-primary").textContent).toContain("First banner");
+    fireEvent.click(screen.getByRole("button", { name: "关闭通知" }));
+    expect(screen.getByTestId("chart-feedback-primary").textContent).toContain("Second banner");
   });
 });

@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import type { OpenMarketDataOptions } from "@/ui/lib/market-data-entry";
 import { formatErrorFact } from "@/ui/lib/gateway-client";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { ChartPanel } from "@/ui/patterns/chart-panel";
@@ -64,6 +65,8 @@ interface WorkspacePageProps {
   /** Chat：报告页「在会话中提问」预置的引用 id；消费（抽屉打开并带上）后由这里清空。 */
   chatPendingReference?: string | null;
   onChatPendingReferenceConsumed?: () => void;
+  /** 打开全站单一「行情数据」浮层，供识别空态与缺口浮层就地直达。 */
+  onOpenMarketData?: (options?: OpenMarketDataOptions) => void;
 }
 
 function WorkspacePageComponent({
@@ -83,6 +86,7 @@ function WorkspacePageComponent({
   onRetryGatewayConnection,
   retryInFlight = false,
   onFocusSymbolSearch,
+  onOpenMarketData,
 }: WorkspacePageProps) {
   const t = useT();
   const uiLanguage = useUiLanguage();
@@ -117,6 +121,9 @@ function WorkspacePageComponent({
   const handleIndicatorsChange = useCallback((next: ChartIndicatorInstance[]) => {
     writeIndicatorPreference(dedupeIndicatorInstances(next));
   }, []);
+  const handleOpenFocusedMarketData = useCallback(() => {
+    onOpenMarketData?.({ focusSymbol: selectedSymbolId, scope: "focus" });
+  }, [onOpenMarketData, selectedSymbolId]);
   // 同一理由（右栏列表是 memo 的）：这两枚只做转发，身份不该跟着 tick 换。
   const { selectReport, openReportFromChart } = reports;
   useEffect(() => {
@@ -386,6 +393,7 @@ function WorkspacePageComponent({
               windowGaps={market.windowCoverage.holes}
               gapSourceUnavailable={marketUnavailable === true || marketLiveStatus === "attention"}
               suppressPersistentSourceBadge
+              onOpenMarketData={onOpenMarketData ? handleOpenFocusedMarketData : undefined}
             />
           </>
         </section>
@@ -427,6 +435,7 @@ function WorkspacePageComponent({
         onOpenReport={handleOpenReport}
         onDeleteReport={reports.deleteReport}
         analysisProps={researchAnalysisProps}
+        onOpenMarketData={onOpenMarketData}
       />
 
       <WorkspaceLazyModals

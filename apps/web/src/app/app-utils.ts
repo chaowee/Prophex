@@ -3,29 +3,14 @@ import type { DiagnosticsSummaryResponse } from "@/ui/pages/settings/settings-cl
 import {
   diagnosticsModelCheck,
   modelRuntimeStateFromCheck,
-  type ModelRuntimeState,
+  SIDEBAR_MODEL_RUNTIME_LABELS,
 } from "@/ui/pages/settings/settings-page-utils";
 import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
 
-const DEFAULT_PROVIDER_RUNTIME_LABEL = "模型待配置";
 /** 首次拿到诊断数据之前的占位：不冒充结论（"待配置"只是初值，不代表已探测）。 */
-export const PENDING_PROVIDER_RUNTIME_LABEL = "模型检测中";
+export const PENDING_PROVIDER_RUNTIME_LABEL = SIDEBAR_MODEL_RUNTIME_LABELS.probing;
 /** 网关不可达时模型状态无从得知，此时不该声称"待配置"。 */
-export const UNKNOWN_PROVIDER_RUNTIME_LABEL = "模型状态未知";
-/** 探测过且失败——与"没配密钥"是两件事，处置也不同（后者去设置页，前者看诊断原文）。 */
-const FAILED_PROVIDER_RUNTIME_LABEL = "模型连接失败";
-
-/**
- * 侧栏的措辞表：状态由 `settings-page-utils.modelRuntimeStateFromCheck` 判定，这里只负责怎么说。
- * 五档一一对齐，缺档就编译不过——"新增一种状态却忘了给侧栏措辞"不能靠运行时兜。
- */
-const PROVIDER_RUNTIME_LABEL_BY_STATE: Record<ModelRuntimeState, string> = {
-  connected: "DeepSeek 可用",
-  probing: PENDING_PROVIDER_RUNTIME_LABEL,
-  unconfigured: DEFAULT_PROVIDER_RUNTIME_LABEL,
-  failed: FAILED_PROVIDER_RUNTIME_LABEL,
-  unknown: UNKNOWN_PROVIDER_RUNTIME_LABEL,
-};
+export const UNKNOWN_PROVIDER_RUNTIME_LABEL = SIDEBAR_MODEL_RUNTIME_LABELS.unknown;
 
 function formatConclusionTime(value: string | null): string {
   if (!value) return "--";
@@ -48,7 +33,14 @@ function findDiagnosticCheck(summary: DiagnosticsSummaryResponse | null, checkId
 }
 
 function buildModelRuntimeLabel(summary: DiagnosticsSummaryResponse | null): string {
-  return PROVIDER_RUNTIME_LABEL_BY_STATE[modelRuntimeStateFromCheck(diagnosticsModelCheck(summary))];
+  return SIDEBAR_MODEL_RUNTIME_LABELS[modelRuntimeStateFromCheck(diagnosticsModelCheck(summary))];
+}
+
+function modelRuntimeDotTone(label: string): "ok" | "warn" | "error" | "muted" {
+  if (label === SIDEBAR_MODEL_RUNTIME_LABELS.connected) return "ok";
+  if (label === SIDEBAR_MODEL_RUNTIME_LABELS.failed) return "error";
+  if (label === SIDEBAR_MODEL_RUNTIME_LABELS.unconfigured) return "warn";
+  return "muted";
 }
 
 /**
@@ -94,6 +86,7 @@ export {
   buildSidebarSummary,
   findDiagnosticCheck,
   buildModelRuntimeLabel,
+  modelRuntimeDotTone,
   buildCriticalAlert,
   isMarketSourceFailure,
   resolveSelectedSymbol,

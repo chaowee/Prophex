@@ -1,0 +1,168 @@
+/* 唯一左栏的研究模式面样式：与 watchlist-cards.css 共享行/卡族配方。 */
+
+.sidebar-research__nav {
+  display: grid;
+  flex: 0 0 auto;
+}
+
+.sidebar-research__nav > .sidebar-research__nav-item {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.sidebar-research__nav-item strong {
+  @apply type-title-sm;
+  color: var(--text);
+}
+
+.sidebar-research__anchor {
+  display: grid;
+  gap: var(--space-4);
+  flex: 0 0 auto;
+  width: 100%;
+  padding: var(--space-10) var(--space-14);
+  border: 1px solid var(--surface-border-faint);
+  border-radius: var(--radius-row);
+  background: var(--surface-subtle);
+  text-align: left;
+  transition:
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    border-color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.sidebar-research__anchor:hover {
+  border-color: var(--surface-border-strong);
+  background: var(--ink-active);
+}
+
+.sidebar-research__anchor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+}
+
+.sidebar-research__anchor-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.sidebar-research__anchor-arrow {
+  color: var(--text-3);
+  flex: 0 0 auto;
+  transition:
+    transform var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.sidebar-research__anchor:hover .sidebar-research__anchor-arrow {
+  transform: translate(2px, -2px);
+  color: var(--text);
+}
+
+.sidebar-research__label {
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+.sidebar-research__anchor-title {
+  @apply type-label-md;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-research__list {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--space-8) 0 var(--space-18);
+  border-top: 1px solid var(--surface-border-faint);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.sidebar-research__list > .sidebar-research__row {
+  padding: var(--space-12) var(--space-14);
+}
+
+.sidebar-research__main {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0 var(--space-24) 0 0;
+  text-align: left;
+  display: grid;
+  gap: var(--space-4);
+}
+
+.sidebar-research__title-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.sidebar-research__dot {
+  width: 6px;
+  height: 6px;
+  margin-top: var(--space-6);
+  border-radius: var(--radius-pill);
+  flex: none;
+}
+
+.sidebar-research__dot--active {
+  background: var(--color-primary);
+}
+
+.sidebar-research__dot--warn {
+  background: var(--warn);
+}
+
+.sidebar-research__row-title {
+  @apply type-label-md;
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+
+.sidebar-research__meta {
+  @apply type-data-xs;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-research__row .sidebar-research__remove {
+  position: absolute;
+  top: var(--space-8);
+  right: var(--space-8);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--motion-duration-hover) var(--motion-easing-hover),
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover),
+    transform var(--motion-duration-press) var(--motion-easing-press);
+}
+
+.sidebar-research__row:hover .sidebar-research__remove,
+.sidebar-research__row:focus-within .sidebar-research__remove,
+.sidebar-research__row.is-active .sidebar-research__remove {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .sidebar-research__row .sidebar-research__remove {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

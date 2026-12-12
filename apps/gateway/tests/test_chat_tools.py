@@ -693,6 +693,11 @@ _OFFLINE_TOOLS = {
     "list_alerts",
     "get_watchlist",
     "estimate_position",
+    "diff_report_to_now",
+    "simulate_position_action",
+    "get_symbol_research_stats",
+    "scan_market_breadth",
+    "get_macro_and_review_summary",
 }
 
 

@@ -13,7 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
-from prophex_gateway.models.settings import DeepSeekModelSettings, SettingsData
+from prophex_gateway.localization import OutputLanguage
+from prophex_gateway.models.settings import DeepSeekModelSettings, SettingsData, SystemSettings
 from prophex_gateway.models.system import DiagnosticCheck, MigrationState, StreamDelivery
 from prophex_gateway.services.infra.protocols import StreamDeliveryProvider
 from prophex_gateway.services.infra.proxy import ProxyPlan, ProxyRuntime
@@ -49,8 +50,15 @@ def test_no_timestamped_check_yields_none() -> None:
 
 
 class _Settings:
+    def __init__(self, language: OutputLanguage = "zh-CN") -> None:
+        self._language: OutputLanguage = language
+
     def get_internal(self) -> SettingsData:
-        return SettingsData(model=DeepSeekModelSettings(), prompt_templates=[])
+        return SettingsData(
+            model=DeepSeekModelSettings(),
+            prompt_templates=[],
+            system=SystemSettings(language=self._language),
+        )
 
 
 class _Readiness:
@@ -90,9 +98,10 @@ def _service(
     tmp_path: Path,
     proxy: object = None,
     market_error_source: Callable[[], str | None] | None = None,
+    language: OutputLanguage = "zh-CN",
 ) -> DiagnosticsService:
     return DiagnosticsService(
-        settings_service=cast(SettingsService, _Settings()),
+        settings_service=cast(SettingsService, _Settings(language=language)),
         readiness_service=cast(ReadinessService, _Readiness()),
         state_dir=str(tmp_path / "state"),
         migration_state=cast(MigrationState, SimpleNamespace(status="applied", version=1)),
@@ -169,7 +178,7 @@ def test_summary_exposes_structured_proxy_egress_and_marks_timeout_attention(
     assert proxied_summary.market_egress.mode == "proxy"
     assert proxied_summary.market_egress.proxy_url == "http://127.0.0.1:7890"
     assert proxied_check.status == "attention"
-    assert "Clash" in proxied_check.detail
+    assert "代理节点" in proxied_check.detail
 
     direct_summary = _service(
         tmp_path,
@@ -177,4 +186,38 @@ def test_summary_exposes_structured_proxy_egress_and_marks_timeout_attention(
     ).build_summary()
     direct_check = next(item for item in direct_summary.checks if item.check_id == "market_network")
     assert direct_check.status == "attention"
-    assert "开启 Clash 系统代理" in direct_check.detail
+    assert "HTTP / 混合端口" in direct_check.detail
+
+
+class _SocksProxy(_Proxy):
+    def current(self) -> ProxyPlan:
+        return ProxyPlan(
+            source="system",
+            url=None,
+            display="socks5://127.0.0.1:1080",
+            egress_fingerprint="direct",
+            unsupported_scheme="socks5",
+        )
+
+
+def test_market_network_reports_actionable_451_and_socks5_guidance(tmp_path: Path) -> None:
+    zh_451 = _service(
+        tmp_path, proxy=_ProxiedProxy(), market_error_source=lambda: "http_451", language="zh-CN"
+    ).build_summary()
+    zh_check = next(item for item in zh_451.checks if item.check_id == "market_network")
+    assert zh_check.status == "attention"
+    assert "HTTP 451" in zh_check.detail
+    assert "台湾" in zh_check.detail
+
+    en_451 = _service(
+        tmp_path, proxy=_ProxiedProxy(), market_error_source=lambda: "http_451", language="en-US"
+    ).build_summary()
+    en_check = next(item for item in en_451.checks if item.check_id == "market_network")
+    assert en_check.status == "attention"
+    assert "Taiwan" in en_check.detail
+
+    socks_zh = _service(tmp_path, proxy=_SocksProxy(), language="zh-CN").build_summary()
+    socks_check = next(item for item in socks_zh.checks if item.check_id == "market_network")
+    assert socks_check.status == "attention"
+    assert socks_check.reason == "unsupported_proxy_scheme"
+    assert "混合端口" in socks_check.detail

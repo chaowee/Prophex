@@ -192,3 +192,47 @@ def test_egress_fingerprint_follows_the_proxy_plan() -> None:
     runtime.refresh()
     assert client.egress_fingerprint == "127.0.0.1:7890"
     client.shutdown()
+
+
+def test_get_spot_klines_prefers_data_api_vision_and_falls_back_on_451() -> None:
+    """现货 K 线默认优先免 451 的 data-api.binance.vision，遇 451/网络错时单次回退 api.binance.com。"""
+    hosts: list[str] = []
+    sample = [
+        [1_700_000_000_000, "100", "105", "95", "102", "50", 0, "5100", 40, "26", "2652", "0"]
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        if request.url.host == "data-api.binance.vision":
+            return httpx.Response(451, text="restricted")
+        return httpx.Response(200, content=json.dumps(sample).encode())
+
+    client = BinanceClient(
+        client_factory=lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    try:
+        rows = client.get_spot_klines("BTCUSDT", interval="1h", limit=5)
+        assert len(rows) == 1
+        assert rows[0]["taker_buy_quote_volume"] == "2652"
+        assert hosts == ["data-api.binance.vision", "api.binance.com"]
+    finally:
+        client.shutdown()
+
+
+def test_get_spot_klines_caches_400_without_calling_fallback() -> None:
+    """现货不存在（HTTP 400）立即缓存跳过，不再向回退主站重复探测。"""
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return httpx.Response(400, content=json.dumps({"code": -1121}).encode())
+
+    client = BinanceClient(
+        client_factory=lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    try:
+        assert client.get_spot_klines("1000BONKUSDT", interval="1h", limit=5) == []
+        assert client.get_spot_klines("1000BONKUSDT", interval="1h", limit=5) == []
+        assert hosts == ["data-api.binance.vision"]
+    finally:
+        client.shutdown()

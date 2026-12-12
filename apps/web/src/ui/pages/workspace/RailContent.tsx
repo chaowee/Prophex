@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
+import { Trash2 } from "lucide-react";
 
 import { formatErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
@@ -9,6 +10,7 @@ import { reportRowConclusionLabel, reportRowPlanLabel } from "./report-row-meta"
 import { formatTimeframeLabel, formatTimestampOrDash } from "@/ui/lib/presentation";
 import { useFlip } from "@/ui/lib/use-flip";
 import { Button } from "@/ui/primitives/button/Button";
+import { IconButton } from "@/ui/primitives/icon-button";
 
 /**
  * 右栏「报告」页签：**只列这个交易对的报告**。
@@ -132,8 +134,14 @@ export const ReportRailContent = memo(function ReportRailContent({
           const referenced = item.reference_report_id
             ? reports.find((candidate) => candidate.report_id === item.reference_report_id)
             : undefined;
+          const directionTone =
+            item.summary?.direction === "long" ? "long" : item.summary?.direction === "short" ? "short" : "neutral";
           return (
-            <li key={item.report_id} className="report-rail__list-item" data-report-id={item.report_id}>
+            <li
+              key={item.report_id}
+              className={isSelected ? "report-rail__list-item is-selected" : "report-rail__list-item"}
+              data-report-id={item.report_id}
+            >
               <button
                 type="button"
                 aria-current={isSelected ? "true" : undefined}
@@ -153,7 +161,10 @@ export const ReportRailContent = memo(function ReportRailContent({
                     </span>
                   ) : null}
                 </span>
-                <strong>{reportRowConclusionLabel(item, language)}</strong>
+                <strong>
+                  <span aria-hidden="true" className={`report-rail__dot report-rail__dot--${directionTone}`} />
+                  <span>{reportRowConclusionLabel(item, language)}</span>
+                </strong>
                 {planLabel ? (
                   <span className="report-rail__list-reference" data-testid="report-row-plan">
                     {planLabel}
@@ -169,34 +180,35 @@ export const ReportRailContent = memo(function ReportRailContent({
                   </span>
                 ) : null}
               </button>
-              {onOpenReport ? (
-                <Button
-                  className="report-rail__open"
-                  // 进整页之前先选中：回来时右栏那一栏（建议）已经是这一份的，
-                  // 不会出现"读到的是 B、右栏还写着 A"。
-                  onClick={() => {
-                    onSelectReport(item.report_id);
-                    onOpenReport(item.report_id);
-                  }}
-                  size="dense"
-                  variant="quiet"
-                >
-                  {t("打开")}
-                </Button>
-              ) : null}
-              {onDeleteReport ? (
-                <Button
-                  aria-label={deleteLabel}
-                  className="report-rail__delete"
-                  onClick={(event) => {
-                    deleteButtonRef.current = event.currentTarget;
-                    setPendingDeleteId(item.report_id);
-                  }}
-                  size="dense"
-                  variant="danger-ghost"
-                >
-                  {t("删除")}
-                </Button>
+              {onOpenReport || onDeleteReport ? (
+                <div className="report-rail__row-actions">
+                  {onOpenReport ? (
+                    <Button
+                      className="report-rail__open"
+                      onClick={() => {
+                        onSelectReport(item.report_id);
+                        onOpenReport(item.report_id);
+                      }}
+                      size="dense"
+                      variant="quiet"
+                    >
+                      {t("打开")}
+                    </Button>
+                  ) : null}
+                  {onDeleteReport ? (
+                    <IconButton
+                      className="report-rail__delete"
+                      icon={<Trash2 size={13} strokeWidth={1.8} />}
+                      label={deleteLabel}
+                      onClick={(event) => {
+                        deleteButtonRef.current = event.currentTarget;
+                        setPendingDeleteId(item.report_id);
+                      }}
+                      size="chip"
+                      variant="subtle"
+                    />
+                  ) : null}
+                </div>
               ) : null}
             </li>
           );

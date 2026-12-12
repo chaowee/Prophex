@@ -5,7 +5,6 @@ import { renderWithNotifications as render } from "@/ui/notifications/notificati
 import { NotificationTestWrapper } from "@/ui/notifications/notification-test-wrapper";
 import {
   clientActions as actions,
-  marketDataActions as marketData,
   stubCoreActions,
   stubDiagnosticsActions,
   stubModelActions,
@@ -440,17 +439,15 @@ describe("SettingsPage", () => {
     expect(await screen.findByText("连接失败")).not.toBeNull();
   });
 
-  it("opens the market data dialog from the data area entry", async () => {
+  it("delegates the data area entry to the global market data dialog handler", async () => {
     stubDiagnosticsActions();
-    marketData.loadMarketDataCoverage.mockResolvedValue([]);
-    render(<SettingsPage activeSection="data" onRuntimeSync={vi.fn()} />);
+    const onOpenMarketData = vi.fn();
+    render(<SettingsPage activeSection="data" onOpenMarketData={onOpenMarketData} onRuntimeSync={vi.fn()} />);
     await screen.findByRole("heading", { name: "数据" });
 
-    expect(screen.queryByRole("dialog", { name: "行情数据" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "检查与下载" }));
 
-    expect(await screen.findByRole("dialog", { name: "行情数据" })).not.toBeNull();
-    await waitFor(() => expect(marketData.loadMarketDataCoverage).toHaveBeenCalled());
+    expect(onOpenMarketData).toHaveBeenCalledTimes(1);
   });
 
   // 网关以默认值跑起来时，这一页的每一格都长得像"用户配过的值"。不说破就是假护栏。

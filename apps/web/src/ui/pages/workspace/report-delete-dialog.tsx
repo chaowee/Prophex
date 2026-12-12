@@ -44,7 +44,7 @@ export function ReportDeleteDialog({ report, onClose, onDelete, returnFocusRef, 
   return (
     <ConfirmDialog
       busy={deleting}
-      busyLabel={t("正在删除")}
+      busyLabel={t("正在删除…")}
       cancelLabel={t("取消")}
       confirmLabel={t("确认删除")}
       description={t("此操作不可撤销。")}

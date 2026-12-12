@@ -110,18 +110,17 @@ export function AnalysisRunSection({
         {indicatorMode === "preset" ? (
           <div className="analysis-preset-grid" role="group" aria-label={t("流派预设")}>
             {ANALYSIS_PRESET_OPTIONS.map((option) => (
-              <Button
+              <button
                 key={option.id}
                 aria-pressed={indicatorPreset === option.id}
+                className={`analysis-preset-option${indicatorPreset === option.id ? " is-active" : ""}`}
                 data-testid={`analysis-preset-${option.id}`}
                 disabled={disabled}
                 onClick={() => onIndicatorPresetChange?.(option.id)}
-                size="dense"
                 type="button"
-                variant={indicatorPreset === option.id ? "solid" : "ghost"}
               >
                 {t(option.label)}
-              </Button>
+              </button>
             ))}
           </div>
         ) : null}
@@ -133,53 +132,57 @@ export function AnalysisRunSection({
       <div className="analysis-run-section__divider" />
 
       <div className="analysis-run-section__block">
-        <div className="analysis-run-section__group">
+        <div className="analysis-run-section__group-row">
           <span className="analysis-run-section__group-title">{t("仓位计算")}</span>
+          {position.accountCapital.trim() !== "" ? (
+            <Button disabled={disabled} onClick={position.clear} size="dense" variant="quiet">
+              {t("清除本金")}
+            </Button>
+          ) : null}
         </div>
 
-        <div className="analysis-run-field">
-          <div className="analysis-run-field__meta">
-            <span className="analysis-run-field__label type-label-sm">{t("本次本金")}</span>
+        <div className="analysis-run-fields-grid">
+          <div className="analysis-run-field">
+            <div className="analysis-run-field__meta">
+              <span className="analysis-run-field__label type-label-sm">{t("本次本金")}</span>
+            </div>
+            <div className="analysis-run-field__control">
+              <TextInput
+                aria-label={t("本次本金")}
+                className="analysis-run-field__input type-data-md"
+                disabled={disabled}
+                inputMode="decimal"
+                onChange={(event) => position.setAccountCapital(event.target.value)}
+                placeholder={t("例如 10,000")}
+                size="dense"
+                type="text"
+                value={position.accountCapital}
+              />
+              <span className="analysis-run-field__unit type-data-xs" aria-hidden="true">
+                USDT
+              </span>
+            </div>
           </div>
-          <div className="analysis-run-field__control">
-            <TextInput
-              aria-label={t("本次本金")}
-              className="analysis-run-field__input type-data-md"
-              disabled={disabled}
-              inputMode="decimal"
-              onChange={(event) => position.setAccountCapital(event.target.value)}
-              placeholder={t("例如 10,000")}
-              type="text"
-              value={position.accountCapital}
-            />
-            <span className="analysis-run-field__unit type-data-md" aria-hidden="true">
-              USDT
-            </span>
-            {position.accountCapital.trim() !== "" ? (
-              <Button disabled={disabled} onClick={position.clear} size="dense" variant="quiet">
-                {t("清除本金")}
-              </Button>
-            ) : null}
-          </div>
-        </div>
 
-        <div className="analysis-run-field">
-          <div className="analysis-run-field__meta">
-            <span className="analysis-run-field__label type-label-sm">{t("本次单笔风险")}</span>
-          </div>
-          <div className="analysis-run-field__control">
-            <TextInput
-              aria-label={t("本次单笔风险百分数")}
-              className="analysis-run-field__input type-data-md"
-              disabled={disabled}
-              inputMode="decimal"
-              onChange={(event) => position.setRiskPerTrade(event.target.value)}
-              type="text"
-              value={position.riskPerTrade}
-            />
-            <span className="analysis-run-field__unit type-data-md" aria-hidden="true">
-              %
-            </span>
+          <div className="analysis-run-field">
+            <div className="analysis-run-field__meta">
+              <span className="analysis-run-field__label type-label-sm">{t("本次单笔风险")}</span>
+            </div>
+            <div className="analysis-run-field__control">
+              <TextInput
+                aria-label={t("本次单笔风险百分数")}
+                className="analysis-run-field__input type-data-md"
+                disabled={disabled}
+                inputMode="decimal"
+                onChange={(event) => position.setRiskPerTrade(event.target.value)}
+                size="dense"
+                type="text"
+                value={position.riskPerTrade}
+              />
+              <span className="analysis-run-field__unit type-data-xs" aria-hidden="true">
+                %
+              </span>
+            </div>
           </div>
         </div>
 

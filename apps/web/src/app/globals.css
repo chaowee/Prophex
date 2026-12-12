@@ -9,10 +9,15 @@
 @import "./styles/chat-panel.css";
 @import "./styles/chat-attachments.css";
 @import "./styles/settings.css";
+@import "./styles/research.css";
+@import "./styles/research-memo.css";
+@import "./styles/research-shared.css";
 @import "./styles/debug.css";
 @import "./styles/ui-baseline.css";
+@import "./styles/document-export-menu.css";
 @import "./styles/confirm.css";
 @import "./styles/notifications.css";
+@import "./styles/print.css";
 
 @tailwind components;
 @tailwind utilities;

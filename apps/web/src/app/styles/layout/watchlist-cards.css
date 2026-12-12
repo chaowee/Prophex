@@ -2,20 +2,25 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: var(--space-10) 0 var(--space-18);
+  padding: var(--space-4) 0 var(--space-16);
+  border-top: 1px solid var(--surface-border-faint);
   display: flex;
   flex-direction: column;
-  gap: var(--space-10);
+  gap: var(--space-4);
 }
 
 .settings-menu {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: var(--space-28) var(--space-2) var(--space-12);
+  padding: var(--space-4) 0 var(--space-12);
   display: flex;
   flex-direction: column;
-  gap: var(--space-10);
+  gap: var(--space-4);
+}
+
+.settings-menu > .settings-menu__item {
+  padding: var(--space-8) var(--space-12);
 }
 
 /* 空态与侧栏运行提示走事件行语法：无卡片外框、无底色填充。 */
@@ -41,9 +46,18 @@
   text-align: center;
 }
 
-/* 行/卡族共用配方：自选交易对卡、设置菜单项、报告列表行与基元 interactive-row。 */
+.sidebar__runtime .sidebar-empty span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 行/卡族共用配方：自选交易对卡、设置菜单项、研究侧栏项、报告列表行与基元 interactive-row。 */
 .symbol-card,
 .settings-menu__item,
+.sidebar-research__nav-item,
+.sidebar-research__row,
 .report-rail__row,
 .interactive-row {
   position: relative;
@@ -67,6 +81,8 @@
 
 .symbol-card:hover,
 .settings-menu__item:hover,
+.sidebar-research__nav-item:hover,
+.sidebar-research__row:hover,
 .report-rail__row:hover {
   background: var(--ink-hover);
 }
@@ -76,6 +92,10 @@
 .symbol-card.is-active:hover,
 .settings-menu__item.is-active,
 .settings-menu__item.is-active:hover,
+.sidebar-research__nav-item.is-active,
+.sidebar-research__nav-item.is-active:hover,
+.sidebar-research__row.is-active,
+.sidebar-research__row.is-active:hover,
 .report-rail__row.is-selected,
 .report-rail__row.is-selected:hover {
   background: var(--ink-active);
@@ -91,21 +111,20 @@
   width: 100%;
   border: 0;
   background: transparent;
-  padding: 0 var(--space-24) 0 0;
+  padding: 0;
   text-align: left;
   display: grid;
-  gap: var(--space-8);
+  gap: var(--space-6);
 }
 
 /* 移除键常态隐藏且关闭点击热区；悬停、键盘聚焦或选中时显露，触屏设备常驻可见。 */
-.symbol-card__remove {
+.symbol-card .symbol-card__remove {
   position: absolute;
-  top: 50%;
-  right: var(--space-10);
-  transform: translateY(-50%);
+  top: var(--space-8);
+  right: var(--space-8);
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--bg-overlay-subtle);
+  background: transparent;
   color: var(--text-3);
   display: inline-flex;
   align-items: center;
@@ -115,7 +134,8 @@
   transition:
     opacity var(--motion-duration-hover) var(--motion-easing-hover),
     background-color var(--motion-duration-hover) var(--motion-easing-hover),
-    color var(--motion-duration-hover) var(--motion-easing-hover);
+    color var(--motion-duration-hover) var(--motion-easing-hover),
+    transform var(--motion-duration-press) var(--motion-easing-press);
 }
 
 .symbol-card:hover .symbol-card__remove,
@@ -125,13 +145,13 @@
   pointer-events: auto;
 }
 
-.symbol-card__remove:hover {
+.symbol-card .symbol-card__remove:hover {
   background: var(--ink-hover);
   color: var(--text);
 }
 
 @media (hover: none) {
-  .symbol-card__remove {
+  .symbol-card .symbol-card__remove {
     opacity: 1;
     pointer-events: auto;
   }
@@ -177,7 +197,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-right: var(--space-28);
+  padding-right: var(--space-24);
 }
 
 .symbol-card__name {

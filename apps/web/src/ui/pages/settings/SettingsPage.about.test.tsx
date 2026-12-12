@@ -34,23 +34,24 @@ describe("SettingsPage · 关于", () => {
 
     await waitFor(() => expect(actions.loadMigrations).toHaveBeenCalled());
     const versionRow = screen.getByText("当前版本").closest(".settings-action-row");
-    expect(within(versionRow as HTMLElement).getByText("0.3.0")).toBeTruthy();
+    expect(within(versionRow as HTMLElement).getByText("0.4.0")).toBeTruthy();
 
     expect(screen.getByText("版本迭代说明")).toBeTruthy();
+    expect(screen.getByText("v0.4.0")).toBeTruthy();
     expect(screen.getByText("v0.3.0")).toBeTruthy();
     expect(screen.getByText("v0.2.0")).toBeTruthy();
     expect(screen.getByText("v0.1.0")).toBeTruthy();
     expect(screen.getAllByText("新增功能").length).toBeGreaterThan(0);
     expect(screen.getByText(/多空论证管线/)).toBeTruthy();
 
-    // 两个版本都没有可查证的发布日期：时间轴只渲染版本 pill，不编日期。
+    // 各版本都没有可查证的发布日期：时间轴只渲染版本 pill，不编日期。
     expect(container.querySelector(".settings-release-notes__date")).toBeNull();
 
     // 当前版本展开，旧版本默认收起：新增版本不会把下方赞助区一路推走。
     const history = container.querySelector<HTMLDetailsElement>(".settings-release-notes__history");
     expect(history?.open).toBe(false);
-    expect(within(history as HTMLElement).getByText("v0.2.0")).toBeTruthy();
-    fireEvent.click(within(history as HTMLElement).getByText("历史版本（2）"));
+    expect(within(history as HTMLElement).getByText("v0.3.0")).toBeTruthy();
+    fireEvent.click(within(history as HTMLElement).getByText("历史版本（3）"));
     expect(history?.open).toBe(true);
 
     // 只读页不放保存/全局重置：它们在这里没有对象，重置还会顺手覆盖别处的设置。

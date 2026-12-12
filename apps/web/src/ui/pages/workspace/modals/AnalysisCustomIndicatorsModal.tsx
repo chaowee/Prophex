@@ -153,6 +153,14 @@ export function AnalysisCustomIndicatorsModal({
               </section>
             );
           })}
+          {INDICATOR_GROUPS.every(
+            (group) =>
+              !(Object.keys(INDICATOR_CONFIG) as ChartIndicatorKey[]).some(
+                (key) => INDICATOR_CONFIG[key].group === group.id && matchesQuery(key, query, t),
+              ),
+          ) ? (
+            <p className="chart-panel__indicator-empty">{t("没有匹配的指标")}</p>
+          ) : null}
         </section>
 
         <section aria-label={t("已选分析指标")} className="analysis-custom-modal__selected">
@@ -198,7 +206,7 @@ export function AnalysisCustomIndicatorsModal({
           </div>
 
           {capNotice ? (
-            <p className="type-label-sm" role="status">
+            <p className="chart-panel__indicator-notice" role="status">
               {capNotice}
             </p>
           ) : null}

@@ -23,5 +23,5 @@ it("rejects clearing params when the catalog requires at least one", () => {
   fireEvent.blur(input);
 
   expect(onCommit).not.toHaveBeenCalled();
-  expect(screen.getByRole("status").textContent).toContain("参数不能为空");
+  expect(screen.getByRole("alert").textContent).toContain("参数不能为空");
 });

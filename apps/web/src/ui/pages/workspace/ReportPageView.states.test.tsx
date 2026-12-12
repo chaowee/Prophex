@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { loadReportDetail, loadReportOutcome, loadReports } = vi.hoisted(() => ({
@@ -120,6 +120,7 @@ describe("四状态与正文强调", () => {
   it("offers an export that downloads the live preview without the action buttons", async () => {
     loadReportDetail.mockResolvedValue(
       reportRecord("r1", {
+        document_no: "PX-TA-20260913-001",
         summary: { direction: "long", confidence: "80%", thesis: "结构保持上行。" },
         derivatives_context: derivatives,
         sentiment_states: {
@@ -144,16 +145,32 @@ describe("四状态与正文强调", () => {
       return node;
     });
 
-    renderPage("r1");
-    fireEvent.click(await screen.findByRole("button", { name: "导出" }));
+    document.title = "Prophex";
+    const printSpy = vi.spyOn(window, "print").mockImplementation(() => {
+      expect(document.title).toBe("Prophex_PX-TA-20260913-001_BTCUSDT");
+    });
 
-    expect(downloads).toEqual(["BTCUSDT_2026-09-13_r1.html"]);
+    renderPage("r1");
+    expect(await screen.findByText(/编号 PX-TA-20260913-001/)).not.toBeNull();
+    expect(screen.getByTestId("report-doc-no-stamp").textContent).toBe("PX-TA-20260913-001");
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /HTML 独立文档/ }));
+
+    expect(downloads).toEqual(["Prophex_PX-TA-20260913-001_BTCUSDT.html"]);
     expect(createObjectURL).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /打印 \/ 存为 PDF/ }));
+    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
+    window.dispatchEvent(new Event("afterprint"));
+    expect(document.title).toBe("Prophex");
+
     // 内容断言不走 Blob（jsdom 的 Blob 没有 .text()）：同一构建函数的字符串就是下载件内容。
     // 断言词来自 fixture 本身（杠杆=窗口分歧），不借别的用例的词。
     const html = buildReportExportHtml("BTCUSDT 报告") ?? "";
     expect(html).toContain("结构保持上行。");
     expect(html).toContain("窗口分歧");
+    expect(html).toContain('data-testid="report-doc-no-stamp"');
     expect(html).not.toContain("page-head__actions");
   });
 });

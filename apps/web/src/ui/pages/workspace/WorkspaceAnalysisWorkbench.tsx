@@ -15,6 +15,8 @@ import { AnalysisCustomIndicatorsModal } from "./modals/AnalysisCustomIndicators
 import { AnalysisTimeframeModal } from "./modals/AnalysisTimeframeModal";
 import { AnalysisProgressPanel } from "./AnalysisProgressPanel";
 import { AnalysisRunSection } from "./AnalysisRunSection";
+import { listActiveStrategicAnchors } from "../research/research-client";
+import type { StrategicAnchorCard } from "../research/research-types";
 import type { ReportRecordResponse } from "./report-client";
 import type { SymbolReadiness } from "./symbol-readiness";
 import type { RuntimeEventResponse, TaskResponse } from "./task-client";
@@ -89,7 +91,27 @@ export function WorkspaceAnalysisWorkbench({
 }: WorkspaceAnalysisWorkbenchProps) {
   const [isTimeframeModalOpen, setIsTimeframeModalOpen] = useState(false);
   const [isCustomIndicatorsOpen, setIsCustomIndicatorsOpen] = useState(false);
+  const [activeAnchor, setActiveAnchor] = useState<StrategicAnchorCard | null>(null);
   const language = useUiLanguage();
+  useEffect(() => {
+    if (!symbol) {
+      setActiveAnchor(null);
+      return;
+    }
+    let cancelled = false;
+    const loadAnchor = async () => {
+      try {
+        const items = await listActiveStrategicAnchors(symbol);
+        if (!cancelled) setActiveAnchor(items[0] ?? null);
+      } catch {
+        if (!cancelled) setActiveAnchor(null);
+      }
+    };
+    void loadAnchor();
+    return () => {
+      cancelled = true;
+    };
+  }, [symbol]);
   const {
     running,
     cancellationPending,
@@ -136,6 +158,20 @@ export function WorkspaceAnalysisWorkbench({
             {t(readiness.statusLabel)}
           </span>
         </div>
+        {activeAnchor ? (
+          <p className="analysis-workbench__anchor-bar" data-testid="analysis-strategic-anchor-bar">
+            <span
+              aria-hidden="true"
+              className={`research-dot research-dot--${activeAnchor.strategic_bias === "bullish" ? "bull" : activeAnchor.strategic_bias === "bearish" ? "bear" : "neutral"}`}
+            />
+            <span>
+              {t("已挂载战略基线：{title}（{bias}）", {
+                title: activeAnchor.title,
+                bias: activeAnchor.strategic_bias,
+              })}
+            </span>
+          </p>
+        ) : null}
       </div>
 
       <div className="analysis-toolbar">

@@ -596,6 +596,7 @@ class AnalysisPersonaExecutor:
                 recognized_structures=context.recognized_structures,
                 shared_inputs=shared_inputs,
                 post_judge_ruling=context.post_judge_ruling,
+                strategic_anchor=context.strategic_anchor,
                 prior_persona_summaries=filtered_summaries,
                 reference_card=context.reference_card,
                 final_report_summary=context.final_report_summary,

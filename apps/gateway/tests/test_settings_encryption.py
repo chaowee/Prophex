@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import base64
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
 from prophex_gateway.models.settings import DeepSeekModelSettings
+from prophex_gateway.services.infra import encryption as encryption_module
 from prophex_gateway.services.infra.encryption import (
     ENCRYPTED_KEY_PREFIX,
     decrypt_api_key,
@@ -89,6 +93,43 @@ def test_load_encryption_key_rejects_empty_or_invalid_utf8_key_file(
     key_file.write_bytes(b"\xff\xfe\xfd")
     with pytest.raises(RuntimeError, match="UTF-8"):
         load_encryption_key(tmp_path)
+
+
+def test_load_encryption_key_reports_permission_error_honestly_instead_of_invalid_utf8(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PROPHEX_ENCRYPTION_KEY", raising=False)
+    key_file = tmp_path / "encryption.key"
+    key_file.write_text(base64.b64encode(_key()).decode(), encoding="utf-8")
+
+    def deny_read(self: Path, *_args: object, **_kwargs: object) -> str:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "read_text", deny_read)
+    monkeypatch.setattr(encryption_module, "ensure_owner_can_replace", lambda _path: False)
+
+    with pytest.raises(RuntimeError, match="Failed to read encryption.key") as exc_info:
+        load_encryption_key(tmp_path)
+    assert "UTF-8" not in str(exc_info.value)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 坏 ACL 自愈依赖 icacls")
+def test_load_encryption_key_self_heals_locked_out_acl_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PROPHEX_ENCRYPTION_KEY", raising=False)
+    key = _key()
+    key_file = tmp_path / "encryption.key"
+    key_file.write_text(base64.b64encode(key).decode(), encoding="utf-8")
+    completed = subprocess.run(
+        ["icacls", str(key_file), "/inheritance:r"], capture_output=True, check=False
+    )
+    assert completed.returncode == 0
+    with pytest.raises(PermissionError):
+        key_file.read_text(encoding="utf-8")
+
+    assert load_encryption_key(tmp_path) == key
+    assert key_file.read_text(encoding="utf-8").strip() == base64.b64encode(key).decode()
 
 
 def test_has_stored_deepseek_api_key_detects_existing_key() -> None:

@@ -23,6 +23,7 @@
 .workspace-page-layer:not(.workspace-page-layer--workbench).is-active {
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-gutter: stable;
 }
 
 /* 页层入场：display 切换重现时重播纵向入场与淡入。 */
@@ -43,6 +44,8 @@
    `min-height: 100%` 保证内容短时白色也盖满整层。 */
 .report-page-layer {
   min-height: 100%;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-panel);
   background: var(--surface-page);
 }
 
@@ -53,11 +56,11 @@
   min-height: 0;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: var(--space-10);
-  overflow: visible;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-content);
   box-shadow: none;
 }
 
@@ -67,8 +70,9 @@
   min-height: 0;
   padding: 0;
   background-color: var(--surface-content);
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-card);
+  border: 0;
+  border-bottom: 1px solid var(--surface-border-faint);
+  border-radius: 0;
   overflow: visible;
 }
 
@@ -102,11 +106,31 @@
 
 .market-toolbar__identity h3 {
   margin: 0;
-  @apply type-title-sm;
+  @apply type-title-md;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.market-toolbar__freshness-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--text-4);
+}
+
+.market-toolbar__freshness-dot--live {
+  background: var(--chart-up);
+}
+
+.market-toolbar__freshness-dot--warn {
+  background: var(--warn);
+}
+
+.market-toolbar__freshness-dot--neutral {
+  background: var(--text-4);
 }
 
 .market-toolbar__freshness {
@@ -182,7 +206,7 @@
   padding-left: var(--space-12);
   display: grid;
   gap: 1px;
-  border-left: 1px solid var(--surface-border);
+  border-left: 1px solid var(--surface-border-faint);
 }
 
 .market-toolbar__quote strong {
@@ -198,12 +222,12 @@
 .chart-panel__control-bar {
   flex: 0 0 auto;
   min-height: 38px;
-  padding: var(--space-6) var(--space-8);
+  padding: var(--space-4) var(--space-8);
   display: flex;
   justify-content: space-between;
-  gap: var(--space-8);
-  border-bottom: 1px solid var(--surface-border);
-  background: var(--surface-control);
+  gap: var(--space-6);
+  border-bottom: 1px solid var(--surface-border-faint);
+  background: var(--surface-content);
 }
 
 /* 命令条按职责分区，为横向细滚动条预留底部带子而不压住胶囊底边。 */
@@ -211,16 +235,16 @@
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-2);
   overflow-x: auto;
   scrollbar-width: thin;
   padding-bottom: var(--space-2);
 }
 
 .chart-panel__command-group + .chart-panel__command-group {
-  margin-left: var(--space-8);
-  padding-left: var(--space-8);
-  border-left: 1px solid var(--surface-border);
+  margin-left: var(--space-4);
+  padding-left: var(--space-6);
+  border-left: 1px solid var(--surface-border-faint);
 }
 
 .chart-panel__command-group--end {
@@ -263,7 +287,7 @@
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-6) var(--space-4);
-  border-right: 1px solid var(--surface-border);
+  border-right: 1px solid var(--surface-border-faint);
   background: var(--surface-content);
   overflow-y: auto;
   /* `overflow-y: auto` 会把同一元素上的 `overflow-x: visible` 计算成 auto（规范如此）：
@@ -302,9 +326,9 @@
 
 .chart-panel__tool-rail .chart-panel__tool-group-start {
   display: inline-flex;
-  margin-top: 5px;
-  padding-top: 5px;
-  border-top: 1px solid var(--color-border-strong);
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--surface-border-faint);
 }
 
 .chart-panel__tool-rail .chart-panel__tool-group-start:first-child {
@@ -313,7 +337,7 @@
   border-top: 0;
 }
 
-/* 抽屉：可展开必画指示符（AGENTS §6）——右向小三角标在按钮右缘，currentColor 跟手。 */
+/* 抽屉：可展开必画指示符（AGENTS §6）——右下角 4px 斜角楔标，完全避开居中 16px 图标。 */
 .chart-panel__tool-rail .chart-panel__tool-drawer-trigger {
   position: relative;
 }
@@ -321,14 +345,14 @@
 .chart-panel__tool-rail .chart-panel__tool-drawer-trigger::after {
   content: "";
   position: absolute;
-  right: 4px;
-  top: 50%;
+  right: 2px;
+  bottom: 2px;
+  top: auto;
   width: 0;
   height: 0;
-  transform: translateY(-50%);
-  border-top: 3px solid transparent;
-  border-bottom: 3px solid transparent;
-  border-left: 4px solid currentColor;
+  transform: none;
+  border-left: 4px solid transparent;
+  border-bottom: 4px solid currentColor;
 }
 
 .chart-panel__tool-rail button[aria-expanded="true"] {
@@ -400,22 +424,33 @@
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(184px, 1fr));
   gap: var(--space-6);
+}
+
+.chart-panel__indicator-catalog > li {
+  min-width: 0;
 }
 
 /* 目录条目是 Button 基元（ghost / 选中时 solid），所以这里只负责"排成一行、
    名称靠左、参数靠右"的布局；颜色、悬停、选中全部由基元承担——这就是"只有一套语言"的落点。 */
 .chart-panel__indicator-catalog button {
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   justify-content: flex-start;
-  gap: var(--space-8);
+  gap: var(--space-6);
 }
 
 .chart-panel__indicator-params {
   @apply type-control-sm;
+  flex: 0 1 auto;
+  min-width: 0;
   margin-left: auto;
+  overflow: hidden;
   color: var(--text-4);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 主图 / 副图标记：说清"点下去图会怎么变"（叠在主图上，还是多占一块高度）。
@@ -426,16 +461,22 @@
   color: var(--text-4);
 }
 
-/* 已启用列表：只有"名称 + 参数"两列——移除统一由目录的切换承担，不在这里再放一个入口。 */
+/* 已启用列表：只有"名称 + 参数"两列，采用极细发丝线分隔，不做盒中盒描边。 */
 .chart-panel__indicator-instance {
   display: grid;
   grid-template-columns: minmax(110px, auto) minmax(0, 1fr);
   align-items: center;
   gap: var(--space-10);
-  padding: var(--space-8) var(--space-10);
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-tool);
-  background: var(--surface-page);
+  padding: var(--space-8) 0;
+  border: 0;
+  border-bottom: 1px solid var(--surface-border-faint);
+  border-radius: 0;
+  background: transparent;
+}
+
+.chart-panel__indicator-instance:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .chart-panel__indicator-instance-head {

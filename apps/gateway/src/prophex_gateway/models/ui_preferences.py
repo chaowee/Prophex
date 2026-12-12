@@ -15,6 +15,7 @@ UiPreferenceKey = Literal[
     "chart_layer_view",
     "chart_right_margin",
     "chat_tabs",
+    "market_data_onboarding",
     "workspace_view",
 ]
 

@@ -71,7 +71,10 @@ export function SettingsModelPanel(props: Props) {
               <h4>DeepSeek</h4>
             </div>
             <div className="model-card__head-meta">
-              <span className={`status-pill status-pill--${pill.tone}`}>{t(pill.label)}</span>
+              <span className="settings-status-tag">
+                <span aria-hidden="true" className={`settings-status-dot settings-status-dot--${pill.tone}`} />
+                <span>{t(pill.label)}</span>
+              </span>
               <span className="model-card__probe">
                 {t("{state} · 最近探测 {time}", {
                   state: model.api_key_present ? t("密钥已配置") : t("密钥未配置"),
@@ -111,8 +114,8 @@ export function SettingsModelPanel(props: Props) {
           </div>
 
           <div className="model-card__split-layout">
-            <section className="model-card__split-pane model-card__split-pane--basic">
-              <span className="settings-field__label">{t("分析模型")}</span>
+            <section className="model-card__split-pane">
+              <span className="model-card__pane-title">{t("分析模型")}</span>
               {availableModels.length > 0 && !availableModels.includes(model.model) ? (
                 <p className="settings-field__field-error" role="alert">
                   {t("当前分析模型 {model} 未在 /models 返回，请重选；保存不会阻止，但分析启动会被阻止。", {
@@ -121,7 +124,7 @@ export function SettingsModelPanel(props: Props) {
                 </p>
               ) : null}
               <div className="model-card__field-grid">
-                <div className="settings-field settings-field--full">
+                <div className="settings-field">
                   <span className="settings-field__label">{t("模型")}</span>
                   <Select
                     ariaLabel={t("DeepSeek 模型")}
@@ -137,7 +140,7 @@ export function SettingsModelPanel(props: Props) {
                     }))}
                   />
                 </div>
-                <div className="settings-field settings-field--full">
+                <div className="settings-field">
                   <span className="settings-field__label">{t("思考等级")}</span>
                   <Select
                     ariaLabel={t("分析模型思考等级")}
@@ -165,17 +168,6 @@ export function SettingsModelPanel(props: Props) {
 
           <div className="model-card__footer">
             <div className="model-card__actions">
-              <Button size="compact" onClick={() => void modelAction("test")} disabled={busyAction !== null}>
-                {busyAction === "test" ? t("测试中…") : t("测试连接")}
-              </Button>
-              <Button
-                size="compact"
-                variant="quiet"
-                onClick={() => void modelAction("models")}
-                disabled={busyAction !== null}
-              >
-                {busyAction === "models" ? t("刷新中…") : t("刷新模型")}
-              </Button>
               <Button
                 size="compact"
                 variant="danger-ghost"
@@ -184,6 +176,24 @@ export function SettingsModelPanel(props: Props) {
               >
                 {busyAction === "clear" ? t("清除中…") : t("清除密钥")}
               </Button>
+              <div className="model-card__actions-end">
+                <Button
+                  size="compact"
+                  variant="quiet"
+                  onClick={() => void modelAction("models")}
+                  disabled={busyAction !== null}
+                >
+                  {busyAction === "models" ? t("刷新中…") : t("刷新模型")}
+                </Button>
+                <Button
+                  size="compact"
+                  variant="quiet"
+                  onClick={() => void modelAction("test")}
+                  disabled={busyAction !== null}
+                >
+                  {busyAction === "test" ? t("测试中…") : t("测试连接")}
+                </Button>
+              </div>
             </div>
           </div>
         </section>

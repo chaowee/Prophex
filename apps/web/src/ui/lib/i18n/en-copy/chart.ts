@@ -151,6 +151,8 @@ export const EN_COPY_CHART: Record<string, string> = {
   "+N 条通知": "+N notifications",
   数据完整性: "Data integrity",
   "K 线缺口明细": "Candle gap details",
+  "下载 {symbol} 历史": "Download {symbol} history",
+  "管理本地行情数据…": "Manage local market data…",
   "缺 {segments} 段 · {count} 根": "{segments} gaps · {count} bars",
   待实时行情恢复后自动补齐: "Filled automatically once live market data recovers",
   "正在自动回补，补齐后会自动接回": "Auto-filling now; joins back automatically once filled",
@@ -436,4 +438,9 @@ export const EN_COPY_CHART: Record<string, string> = {
   已设防图层触价提醒: "Layer price alert armed",
   "当前图层在可见窗口内尚无有效价位，无法设防提醒。":
     "This layer has no valid price in the visible window yet; cannot arm an alert.",
+  没有匹配的指标: "No matching indicators",
+  "删除这条触价提醒？此操作不可撤销。": "Delete this price alert? This cannot be undone.",
+  "已锁定，点击解锁": "Locked; click to unlock",
+  "未锁定，点击锁定": "Unlocked; click to lock",
+  排队通知列表: "Queued notifications",
 };

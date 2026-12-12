@@ -62,6 +62,8 @@ export function ChatComposer({
   reports,
   referencePickerOpen,
   referenceButtonRef,
+  contextMeterCloseSignal = 0,
+  onContextMeterOpen,
   workspaceSymbol,
   workspaceTimeframe,
 }: {
@@ -85,6 +87,8 @@ export function ChatComposer({
   sessionWebEnabled: boolean;
   referencePickerOpen: boolean;
   referenceButtonRef?: RefObject<HTMLButtonElement | null>;
+  contextMeterCloseSignal?: number;
+  onContextMeterOpen?: () => void;
   /** 草稿由会话面板按页签保存；这里只受控显示并上报。 */
   value: string;
   onValueChange: (value: string) => void;
@@ -256,17 +260,22 @@ export function ChatComposer({
         <ul className="chat-composer__chips" aria-label={t("待引用报告")}>
           {pendingReferences.map((reportId) => {
             const report = reports.find((item) => item.report_id === reportId);
+            const isStrategic = report?.kind === "strategic_research" || reportId.startsWith("res_");
             const chipLabel = report
-              ? formatReportCompactSummary(
-                  report as Pick<
-                    ReportRecordResponse,
-                    "symbol" | "status" | "summary" | "ruling_state" | "selected_plan_setup" | "selected_plan_grade"
-                  >,
-                  {
-                    includeSymbol: true,
-                    language,
-                  },
-                )
+              ? isStrategic
+                ? t("战略研报 · {title}", {
+                    title: (report.title || report.symbol || reportId).slice(0, 26),
+                  })
+                : formatReportCompactSummary(
+                    report as Pick<
+                      ReportRecordResponse,
+                      "symbol" | "status" | "summary" | "ruling_state" | "selected_plan_setup" | "selected_plan_grade"
+                    >,
+                    {
+                      includeSymbol: true,
+                      language,
+                    },
+                  )
               : referencedReports[reportId] || reportId;
             return (
               <li key={reportId} className="chat-composer__chip" data-report-id={reportId}>
@@ -283,6 +292,13 @@ export function ChatComposer({
             );
           })}
         </ul>
+      ) : null}
+      {workspaceSymbol ? (
+        <div className="chat-composer__context-bar" data-testid="chat-workspace-context">
+          {workspaceTimeframe
+            ? `${workspaceSymbol} · ${formatTimeframeLabel(workspaceTimeframe, language)}`
+            : workspaceSymbol}
+        </div>
       ) : null}
       <Textarea
         aria-label={t("聊天输入")}
@@ -303,17 +319,6 @@ export function ChatComposer({
         disabled={disabled}
       />
       <div className="chat-composer__controls">
-        <Button
-          aria-pressed={sessionWebEnabled}
-          className="chat-composer__web-toggle gap-1"
-          disabled={disabled}
-          leadingIcon={<Globe aria-hidden="true" size={13} />}
-          size="dense"
-          variant={sessionWebEnabled ? "solid" : "quiet"}
-          onClick={() => onSessionWebEnabledChange(!sessionWebEnabled)}
-        >
-          {t("联网")}
-        </Button>
         <Select
           ariaLabel={t("本会话模型")}
           size="dense"
@@ -331,60 +336,71 @@ export function ChatComposer({
           ]}
           onValueChange={onSessionModelChange}
         />
-        <ChatContextMeter context={context} model={sessionModel} />
-        {workspaceSymbol ? (
-          <span className="type-label-sm text-text-tertiary" data-testid="chat-workspace-context">
-            {workspaceTimeframe
-              ? `${workspaceSymbol} · ${formatTimeframeLabel(workspaceTimeframe, language)}`
-              : workspaceSymbol}
-          </span>
-        ) : null}
         <Button
-          aria-label={t("添加图片")}
-          className="chat-composer__attach w-7 px-0"
-          disabled={disabled || !attachmentsEnabled || attachments.length >= MAX_CHAT_ATTACHMENTS}
-          leadingIcon={<ImagePlus aria-hidden="true" size={14} />}
-          size="dense"
-          title={attachmentHint ? undefined : t("添加图片（PNG/JPEG/WebP，最多 4 张）")}
-          variant="quiet"
-          onClick={() => fileInputRef.current?.click()}
-        />
-        <Button
-          ref={referenceButtonRef}
-          aria-controls="chat-reference-picker"
-          aria-expanded={referencePickerOpen}
-          className="chat-composer__reference gap-1"
-          variant="quiet"
-          size="dense"
-          leadingIcon={<FileText aria-hidden="true" size={13} />}
-          onClick={onToggleReferencePicker}
+          aria-pressed={sessionWebEnabled}
+          className="chat-composer__web-toggle gap-1"
           disabled={disabled}
+          leadingIcon={<Globe aria-hidden="true" size={13} />}
+          size="dense"
+          variant={sessionWebEnabled ? "solid" : "quiet"}
+          onClick={() => onSessionWebEnabledChange(!sessionWebEnabled)}
         >
-          {t("引用报告")}
+          {t("联网")}
         </Button>
-        {isStreaming ? (
-          <Button
-            aria-busy={isStopping || undefined}
-            aria-label={isStopping ? t("正在停止") : t("停止")}
-            className="chat-composer__send w-7 px-0"
-            disabled={isStopping}
-            leadingIcon={<Square aria-hidden="true" fill="currentColor" size={12} />}
-            size="dense"
-            variant="solid"
-            onClick={onStop}
+        <div className="chat-composer__controls-end">
+          <ChatContextMeter
+            context={context}
+            model={sessionModel}
+            forceCloseSignal={contextMeterCloseSignal}
+            onOpen={onContextMeterOpen}
           />
-        ) : (
           <Button
-            aria-busy={sending || undefined}
-            aria-label={sending ? t("发送中") : t("发送")}
-            className="chat-composer__send w-7 px-0"
-            disabled={disabled || sending || !hasDraftContent || attachmentBlocksSend || !canSendAttachments}
-            leadingIcon={<ArrowUp aria-hidden="true" size={14} />}
+            aria-label={t("添加图片")}
+            className="chat-composer__attach w-7 px-0"
+            disabled={disabled || !attachmentsEnabled || attachments.length >= MAX_CHAT_ATTACHMENTS}
+            leadingIcon={<ImagePlus aria-hidden="true" size={14} />}
             size="dense"
-            type="submit"
-            variant={hasDraft ? "solid" : "quiet"}
+            title={attachmentHint ? undefined : t("添加图片（PNG/JPEG/WebP，最多 4 张）")}
+            variant="quiet"
+            onClick={() => fileInputRef.current?.click()}
           />
-        )}
+          <Button
+            ref={referenceButtonRef}
+            aria-controls="chat-reference-picker"
+            aria-expanded={referencePickerOpen}
+            className="chat-composer__reference gap-1"
+            variant={referencePickerOpen ? "solid" : "quiet"}
+            size="dense"
+            leadingIcon={<FileText aria-hidden="true" size={13} />}
+            onClick={onToggleReferencePicker}
+            disabled={disabled}
+          >
+            {t("引用报告")}
+          </Button>
+          {isStreaming ? (
+            <Button
+              aria-busy={isStopping || undefined}
+              aria-label={isStopping ? t("正在停止") : t("停止")}
+              className="chat-composer__send w-7 px-0"
+              disabled={isStopping}
+              leadingIcon={<Square aria-hidden="true" fill="currentColor" size={12} />}
+              size="dense"
+              variant="solid"
+              onClick={onStop}
+            />
+          ) : (
+            <Button
+              aria-busy={sending || undefined}
+              aria-label={sending ? t("发送中") : t("发送")}
+              className="chat-composer__send w-7 px-0"
+              disabled={disabled || sending || !hasDraftContent || attachmentBlocksSend || !canSendAttachments}
+              leadingIcon={<ArrowUp aria-hidden="true" size={14} />}
+              size="dense"
+              type="submit"
+              variant={hasDraft ? "solid" : "quiet"}
+            />
+          )}
+        </div>
       </div>
     </form>
   );

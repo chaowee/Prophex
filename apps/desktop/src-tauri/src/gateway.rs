@@ -194,7 +194,13 @@ impl GatewayManager {
             return Err("本地网关已启动，但前端页面未能正常返回。请检查 app/web 资源完整性。".to_string());
         }
 
-        let token = read_token_file(&self.paths.data_dir)?;
+        let token = match read_token_file(&self.paths.data_dir) {
+            Ok(token) => token,
+            Err(err) => {
+                self.kill_child_now();
+                return Err(err);
+            }
+        };
         let conn = GatewayConnection {
             port,
             base_url,
@@ -212,6 +218,7 @@ impl GatewayManager {
     }
 
     fn spawn_child(&self, port: u16) -> Result<(), String> {
+        self.kill_child_now();
         let log_path = self.paths.data_dir.join("gateway-stdout.log");
         rotate_log_if_needed(&log_path);
         let stdout_file = OpenOptions::new()

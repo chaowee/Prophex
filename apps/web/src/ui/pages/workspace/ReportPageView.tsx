@@ -6,6 +6,7 @@ import { formatDataQualityLabel, formatDirectionLabel, formatTimeframeLabel } fr
 import { Button } from "@/ui/primitives/button/Button";
 
 import { HeroCoordinateStrip, ReportMasthead } from "./ReportMasthead";
+import { ReportDecisionStamp } from "./ReportDecisionStamp";
 import { ReportNarrative } from "./report-page-sections";
 import { ReportOutcomeSection, type OutcomeLoadState } from "./ReportOutcomeSection";
 import { SelectedPlanBlock } from "./report-plan-block";
@@ -18,7 +19,11 @@ import { ReportBackground } from "./report-background";
 import { ReportDetails } from "./ReportDetails";
 import { EmphasisText } from "./report-emphasis";
 import { loadReportDetail, loadReportOutcome, type ReportRecordResponse } from "./report-client";
-import { formatMissingSourceLabel, formatReportConfidence } from "./report-structure-labels";
+import {
+  formatDegradedStagesNotice,
+  formatMissingSourceLabel,
+  formatReportConfidence,
+} from "./report-structure-labels";
 
 /**
  * 买方战术作战单整页视图（1260px 三层架构）：
@@ -142,7 +147,7 @@ export const ReportPageView = memo(function ReportPageView({
 
       {state.kind === "loading" ? (
         <p className="report-page__status" role="status">
-          {t("正在读取报告…")}
+          <span className="shimmer-text">{t("正在读取报告…")}</span>
         </p>
       ) : null}
       {state.kind === "missing" ? (
@@ -206,6 +211,7 @@ function ReportBody({
   const hasPlans = Boolean(plans && (plans.long_plan || plans.short_plan || plans.candidates?.length));
   const hasLevels = Boolean(report.structured_levels?.observation_zone || report.structured_levels?.invalidation_level);
   const rulingState = plans ? resolveExecutionRulingState(plans) : null;
+  const degradedCopy = formatDegradedStagesNotice(report, language);
   const hasTicket = hasPlans || hasLevels || Boolean(report.position_result);
 
   const dataGapNode = dataGap ? (
@@ -310,8 +316,19 @@ function ReportBody({
           </p>
           <div className="report-page__hero-bottom">
             <HeroCoordinateStrip report={report} />
+            {degradedCopy ? (
+              <p className="report-page__degraded" data-testid="report-degraded">
+                {degradedCopy}
+              </p>
+            ) : null}
+            {report.strategic_tension ? (
+              <p className="report-page__strategic-tension" data-testid="report-strategic-tension">
+                {report.strategic_tension}
+              </p>
+            ) : null}
             <div className="report-page__verdict-footer">
               <ReportOutcomeSection onRetry={onRetryOutcome} state={outcomeState} variant="inline" />
+              <ReportDecisionStamp reportId={report.report_id} initialDecision={report.user_decision} />
               {report.summary ? (
                 <p className="report-page__note">
                   {t("置信度是模型自评的把握度，不是概率；与「数据明细」里各方的自评不可横向比较。")}
@@ -326,9 +343,11 @@ function ReportBody({
             className="report-page__hero-ticket"
             aria-label={hasPlans ? t("执行方案") : hasLevels ? t("关键价位") : t("仓位换算")}
           >
-            <h3 className="report-page__ticket-title">
-              {hasPlans ? t("执行方案") : hasLevels ? t("关键价位") : t("仓位换算")}
-            </h3>
+            <div className="report-page__hero-head">
+              <h3 className="report-page__ticket-title">
+                {hasPlans ? t("执行方案") : hasLevels ? t("关键价位") : t("仓位换算")}
+              </h3>
+            </div>
             {hasPlans && plans ? (
               <SelectedPlanBlock
                 levels={report.structured_levels}

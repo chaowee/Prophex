@@ -279,6 +279,7 @@ export function App() {
               watchlistFeedback={watchlist.watchlistFeedback}
               watchlistPending={watchlistPending}
               watchlistCount={watchlist.symbols?.length ?? 0}
+              watchlistSymbols={watchlist.watchlistSymbols}
             />
           </TaskStatusContext.Provider>
         </MarketStreamProvider>

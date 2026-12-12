@@ -62,7 +62,14 @@ export type PlanSetup =
   | "failure_reversal"
   | "canvas_level";
 export type PlanRulingState = "actionable_selected" | "resting_watch" | "standby";
-export type PlanTriggerState = "waiting" | "triggered" | "failed" | "missed";
+export type PlanTriggerState = "waiting" | "triggered" | "failed" | "missed" | "awaiting_retest";
+export type PlanCurrentPricingState =
+  | "ok"
+  | "outside_risk_band"
+  | "target_reached"
+  | "stop_breached"
+  | "intrabar_stop_breached"
+  | "stop_too_close";
 export type PlanTargetSource =
   | "wide_structure"
   | "reference_timeframe"
@@ -145,6 +152,35 @@ export type RecognitionScanStatus = "ok" | "insufficient_bars" | "no_data";
 export type RecognitionIntrabarStatus = "intact" | "breached" | "unknown";
 export type HarmonicRatioKey = "ab_xa" | "bc_ab" | "cd_bc" | "ad_xa" | "cd_xc";
 export type HarmonicFamily = "gartley" | "bat" | "butterfly" | "crab" | "deep_crab" | "shark" | "five_o" | "cypher";
+export type ResearchLensId =
+  | "panoramic_macro"
+  | "macro_regime"
+  | "structure_base_rate"
+  | "market_rotation"
+  | "report_review"
+  | "custom_deep_dive";
+export type ResearchDocumentStatus = "draft" | "finalized";
+export type ResearchPulsePillar = "macro" | "structure" | "analogs" | "breadth";
+export type StrategicGuardrailStatus = "active" | "inactive" | "price_invalidated" | "macro_invalidated" | "expired";
+export type ReportUserDecisionStatus = "adopted" | "adjusted" | "skipped";
+export type MacroRegimeLabel =
+  | "crypto_independent"
+  | "equity_risk_sync"
+  | "gold_hedge_sync"
+  | "cross_asset_drain"
+  | "insufficient";
+export type MacroPressureLabel = "tailwind" | "tightening" | "credit_stress" | "unknown";
+export type ResearchUpstreamSource = "binance" | "deribit" | "fred" | "yahoo";
+export type ResearchSourceHealth = "ok" | "cached" | "region_restricted" | "rate_limited" | "error" | "never_synced";
+export type AnalogPresetId =
+  | "extreme_oversold_volume"
+  | "extreme_overbought_volume"
+  | "deep_drawdown"
+  | "volatility_squeeze"
+  | "ma200_breakdown";
+export type PositionActionKind = "move_stop" | "partial_take_profit" | "scale_in";
+export type NarrativeVerificationStatus = "confirmed" | "divergent" | "unverified";
+export type EvidenceAlertSeverity = "info" | "warning" | "alert";
 
 export const ANALYSIS_TIMEFRAMES = ["15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w"] as const;
 export type AnalysisTimeframe = (typeof ANALYSIS_TIMEFRAMES)[number];

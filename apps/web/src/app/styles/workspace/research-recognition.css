@@ -19,9 +19,9 @@
 .recognition-panel__header {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-10);
+  gap: var(--space-8);
   min-width: 0;
-  padding: var(--space-12) var(--space-14);
+  padding: var(--space-12) var(--space-16);
   border-bottom: 1px solid var(--surface-border-faint);
 }
 
@@ -51,40 +51,68 @@
   min-width: 0;
 }
 
-.recognition-panel__filter-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-8);
-  min-width: 0;
-}
-
 .recognition-panel__categories {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: var(--space-4);
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-.recognition-panel__preview-bar {
+.recognition-panel__cat-tab {
+  @apply type-control-sm;
+  flex: 0 0 auto;
+  min-height: var(--control-height-dense);
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.recognition-panel__toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-6) var(--space-8);
-  min-width: 0;
-  padding-top: var(--space-2);
+  gap: var(--space-8);
+  padding: var(--space-6) var(--space-16);
+  border-bottom: 1px solid var(--surface-border-faint);
 }
 
-.recognition-panel__hint {
-  @apply type-body-xs;
-  flex: 1 1 120px;
-  min-width: 0;
+.recognition-panel__count {
+  @apply type-data-xs;
+  color: var(--text-3);
+}
+
+.recognition-panel__cat-tab:hover {
+  background: var(--ink-hover);
+  color: var(--text);
+}
+
+.recognition-panel__cat-tab.is-active,
+.recognition-panel__cat-tab.is-active:hover {
+  background: var(--ink-active);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.recognition-panel__cat-count {
+  @apply type-data-xs;
   color: var(--text-3);
 }
 
 .recognition-panel__error {
   @apply type-body-2xs;
-  margin: var(--space-12) var(--space-14);
+  margin: var(--space-12) var(--space-16);
   padding: var(--space-10) var(--space-12);
   border-radius: var(--radius-row);
   background: var(--destructive-subtle);
@@ -105,16 +133,17 @@
 .recognition-panel__list {
   list-style: none;
   margin: 0;
-  padding: var(--space-10) var(--space-10) var(--space-16);
+  padding: 0 0 var(--space-16);
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: 0;
 }
 
 .recognition-card {
-  border-radius: var(--radius-row);
+  border-radius: 0;
+  border-bottom: 1px solid var(--surface-border-faint);
   background: transparent;
-  padding: var(--space-10) var(--space-12);
+  padding: var(--space-12) var(--space-16);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-8);
@@ -146,36 +175,51 @@
 }
 
 .recognition-card__head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.recognition-card__title-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-6);
   min-width: 0;
 }
 
-.recognition-card__badge {
+.recognition-card__status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  padding-left: var(--space-12);
+}
+
+.recognition-card__dot {
+  width: 6px;
+  height: 6px;
+  margin-top: var(--space-6);
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--text-4);
+}
+
+.recognition-card__dot--bullish {
+  background: var(--success-text);
+}
+
+.recognition-card__dot--bearish {
+  background: var(--destructive-text);
+}
+
+.recognition-card__dot--neutral {
+  background: var(--text-4);
+}
+
+.recognition-card__breached {
   @apply type-label-sm;
   flex: 0 0 auto;
-  padding: var(--space-2) var(--space-6);
-  border-radius: var(--radius-tag);
-}
-
-.recognition-card__badge--bullish {
-  background: var(--success-subtle);
-  color: var(--success-text);
-}
-
-.recognition-card__badge--bearish {
-  background: var(--destructive-subtle);
-  color: var(--destructive-text);
-}
-
-.recognition-card__badge--neutral {
-  background: var(--accent-brand-soft);
-  color: var(--text-2);
-}
-
-.recognition-card__badge--breached {
-  background: var(--warning-subtle);
   color: var(--warning-text);
 }
 
@@ -183,9 +227,7 @@
   @apply type-title-sm;
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--text);
 }
 

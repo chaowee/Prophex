@@ -24,6 +24,7 @@ from prophex_gateway.models.reports import (
     TimeframeAlignment,
     TradeBias,
 )
+from prophex_gateway.models.research import StrategicAnchorCard
 from prophex_gateway.models.tasks import PositionInputs, TaskCreateRequest
 from prophex_gateway.models.technical import (
     DerivativeMarketContext,
@@ -537,6 +538,7 @@ class PromptBuildRequest(BaseModel):
     recognized_structures: list[dict[str, Any]] = Field(default_factory=list)
     shared_inputs: SharedPromptInputs | None = Field(default=None, exclude=True, repr=False)
     post_judge_ruling: PostJudgeRulingBlock | None = None
+    strategic_anchor: StrategicAnchorCard | None = None
     trading_style_template: str | None = None
     user_instruction: str | None = None
     # 本次分析使用的单笔风险（有效值：本次覆盖或设置默认），FinalReporter 仓位参数层读取它。
@@ -564,6 +566,7 @@ class PromptBuildResult(BaseModel):
     final_report_structured_levels: StructuredLevels | None = None
     final_position_result: PositionResult | None = None
     post_judge_ruling: PostJudgeRulingBlock | None = None
+    strategic_anchor: StrategicAnchorCard | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     market_regime_summary: dict[str, Any] | None = None
     cross_persona_alerts: list[str] | None = None
@@ -629,6 +632,10 @@ class AnalysisExecutionContext(BaseModel):
     prompt_input_bundle: SharedPromptInputs | None = Field(default=None, exclude=True, repr=False)
     # Judge 裁决后的定型增量块：独立下发至 FinalReporter/Evaluator 尾缀，不回改共享前缀。
     post_judge_ruling: PostJudgeRulingBlock | None = None
+    # 生效中的战略基线卡（按角色权限隔离投影：Long/Short 仅看无偏边界，Judge/FinalReporter/Evaluator 看完整战略卡）。
+    strategic_anchor: StrategicAnchorCard | None = None
+    # 本次分析启动瞬间若刚触线自动失效，记录失效原因供溯源展示。
+    strategic_anchor_invalidated_reason: str | None = None
 
     _normalize_output_language = output_language_validator()
 

@@ -23,7 +23,7 @@ from prophex_gateway.models.reports import (
     PlanTargetSource,
     TradeSide,
 )
-from prophex_gateway.models.technical import TechnicalFacts
+from prophex_gateway.models.technical import MarketSnapshotCandle, TechnicalFacts
 from prophex_gateway.services.deterministic.plans import (
     _with_current_pricing,
     apply_structure_penalty,
@@ -199,6 +199,7 @@ def build_canvas_plans(
     ladder: Sequence[TargetCandidate] = (),
     atr: float | None = None,
     current_price: float | None = None,
+    forming_bar: MarketSnapshotCandle | None = None,
     output_language: str = "zh-CN",
 ) -> list[ExecutionPlan]:
     """从当前可见手绘资产生成 `long_canvas` / `short_canvas` 候选（无符合条件图层时返回空表）。"""
@@ -433,6 +434,7 @@ def build_canvas_plans(
                 technical_assessment=technical_assessment,
                 sentiment_assessment=sentiment_assessment,
                 windows=technical_facts.multi_window_structure,
+                forming_bar=forming_bar,
             )
         results.append(plan)
 

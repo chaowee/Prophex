@@ -1,0 +1,201 @@
+/* 统一纸面打印样式：默认纵向 A4 与出版级页边距，隐藏应用壳、侧栏与交互控件，解除桌面壳定高与滚动槽，并保留圆点/信号条/语义色块。 */
+@page {
+  size: A4 portrait;
+  margin: 16mm 15mm;
+}
+
+@media print {
+  html,
+  body {
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+    background: var(--surface-page);
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .sidebar,
+  .desktop-window-bar,
+  .notification-viewport,
+  .research-notice,
+  .research-run-banner,
+  .page-head .document-export-menu,
+  .page-head .page-head__actions,
+  .research-memo__head .page-head__actions,
+  .report-page .report-plan-block__actions,
+  .report-page .report-decision-stamp,
+  .report-page .report-page__quality-fold,
+  .report-page__meta-doc-no,
+  .research-memo .research-anchor-ticket__actions,
+  .research-memo .research-ticket-ledger__alert-btn,
+  .research-memo .research-ticket-ledger__screen-only,
+  .workspace-page-layer:not(.is-active),
+  [data-outcome-loading="true"],
+  .report-page [data-testid="retry-report-outcome"] {
+    display: none;
+  }
+
+  .research-memo .research-ticket-ledger__print-only {
+    display: block;
+  }
+
+  .report-fold-summary__print-hint {
+    display: inline;
+  }
+
+  .report-page__doc-no-stamp {
+    display: inline-flex;
+  }
+
+  .app-shell,
+  .app-shell.is-desktop-shell,
+  .workspace,
+  .app-shell.is-desktop-shell .workspace,
+  .workspace-page-stack,
+  .workspace-page-layer.is-active,
+  .workspace-page-layer:not(.workspace-page-layer--workbench).is-active,
+  .report-page-layer,
+  .research-page-layer,
+  .research-studio,
+  .research-studio__main {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+    scrollbar-gutter: auto;
+    background: var(--surface-page);
+  }
+
+  .report-page {
+    max-width: none;
+    padding: 0;
+    gap: var(--space-10);
+    overflow: visible;
+  }
+
+  .research-studio__canvas {
+    max-width: none;
+    padding: 0;
+    overflow: visible;
+  }
+
+  .research-memo {
+    gap: var(--space-10);
+  }
+
+  .report-page__sheet,
+  .research-memo__sheet {
+    overflow: visible;
+    border: 0;
+    border-top: 1px solid var(--surface-border-strong);
+    border-radius: 0;
+  }
+
+  .report-page__hero-verdict,
+  .report-page__main,
+  .research-memo__hero-verdict,
+  .research-memo__main {
+    padding: var(--space-14) 0;
+  }
+
+  .report-page__hero-ticket,
+  .report-page__data,
+  .research-memo__hero-ticket,
+  .research-memo__rail {
+    padding: var(--space-14) 0;
+    border-left: 0;
+    border-top: 1px solid var(--surface-border);
+  }
+
+  .report-page summary.report-page__details-summary,
+  .research-memo__details-summary {
+    padding: var(--space-10) 0;
+  }
+
+  .research-memo__details-rail {
+    border-left: 0;
+    border-top: 1px solid var(--surface-border);
+    break-inside: avoid;
+  }
+
+  .research-memo .research-chart__svg {
+    max-width: 460px;
+  }
+
+  .research-ticket-ledger input {
+    border: 0;
+    padding: 0;
+    height: auto;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .report-page__hero,
+  .report-page__body,
+  .research-memo__hero,
+  .research-memo__body,
+  .research-memo__details-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .report-page__readings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-14) var(--space-24);
+    align-items: start;
+  }
+
+  .report-page__readings-grid > :nth-child(even) {
+    padding-left: var(--space-16);
+    border-left: 1px solid var(--surface-border-faint);
+  }
+
+  .report-page__readings-grid .report-page__rail-group--divided {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .report-page__rail-table thead th:last-child,
+  .report-page__rail-table tbody td:last-child {
+    text-align: right;
+  }
+
+  .research-memo h2,
+  .research-memo h3,
+  .report-page h2,
+  .report-page h3,
+  .report-page h4,
+  .report-narrative__chapter-head,
+  .research-memo__chapter-bar,
+  .report-page__rail-group h5,
+  .report-background__group h4 {
+    break-after: avoid;
+  }
+
+  .report-narrative__points li,
+  .research-memo__para,
+  .report-page__coord-strip,
+  .report-ticket-ledger,
+  .research-ticket-ledger,
+  .report-plan-block__target-table,
+  .report-background__group,
+  .research-anchor-zones,
+  .research-anchor-events,
+  .report-page__rail-group,
+  .report-price-ladder,
+  .report-page__quality-summary,
+  .report-page__details,
+  .research-memo__details,
+  .research-memo__details-main,
+  .research-evidence-rail__item,
+  .research-memo__table-wrap {
+    break-inside: avoid;
+  }
+}

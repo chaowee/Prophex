@@ -96,6 +96,8 @@ ZH_SECTION_HEADINGS = {
     "prior_summaries": "=== 上游分析摘要 ===",
     "reference_context": "=== 历史参考上下文 ===",
     "post_judge_ruling": "=== 终审定型裁决 ===",
+    "strategic_boundaries": "=== 战略结构边界（无方向偏置） ===",
+    "strategic_anchor": "=== 生效中的战略基线卡 ===",
     "final_report": "=== 最终报告成品 ===",
     "position_parameters": "=== 仓位参数 ===",
     "technical_reference_timeframes": "=== 参考周期摘要 ===",

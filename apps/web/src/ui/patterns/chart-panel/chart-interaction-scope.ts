@@ -35,7 +35,10 @@ const CHART_POPOVER_SELECTOR = `[${CHART_POPOVER_MARKER}]`;
  */
 export function hasOpenChartPopover(containerRef: RefObject<HTMLDivElement | null>) {
   const panel = containerRef.current?.closest(".chart-panel");
-  return Boolean(panel?.querySelector(CHART_POPOVER_SELECTOR));
+  if (!panel) return false;
+  return Array.from(panel.querySelectorAll(CHART_POPOVER_SELECTOR)).some(
+    (node) => !node.closest('[data-state="closed"]'),
+  );
 }
 
 /** 容器是否仍挂载在图表区（Esc 取消只在自己这一块在场时才动作）。 */

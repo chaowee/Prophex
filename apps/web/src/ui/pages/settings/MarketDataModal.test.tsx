@@ -278,4 +278,65 @@ describe("MarketDataModal", () => {
     await flush();
     expect(actions.loadMarketDataCoverage).toHaveBeenCalledTimes(2);
   });
+
+  it("supports single-symbol scope and defaults extended timeframes to core warmup tier", async () => {
+    const tf = (timeframe: string) => ({
+      timeframe,
+      covered_from: null,
+      covered_to: null,
+      missing_bars: null,
+      upstream_empty_bars: null,
+      earliest_known_epoch: null,
+      window_depth: null,
+    });
+    const fullTimeframes = ["15m", "30m", "1h", "4h", "1d", "1w"].map(tf);
+    actions.loadMarketDataCoverage.mockResolvedValue([
+      coverage({ symbol: "BTCUSDT", timeframes: fullTimeframes }),
+      coverage({ symbol: "ETHUSDT", timeframes: fullTimeframes }),
+    ]);
+
+    render(<MarketDataModal open onOpenChange={vi.fn()} focusSymbol="ETHUSDT" initialScope="focus" />);
+    await screen.findByText("ETHUSDT");
+
+    expect(screen.getByRole("radio", { name: "仅 ETHUSDT" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: "常用大周期" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("将仅对 ETHUSDT × 4 个周期（共 4 段）下载所选深度。")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("radio", { name: "1 年" }));
+    fireEvent.click(startButton());
+    expect(actions.startMarketDataDownload).toHaveBeenCalledWith({
+      symbols: ["ETHUSDT"],
+      timeframes: ["1h", "4h", "1d", "1w"],
+      depth: { preset: "1y" },
+    });
+    await flush();
+  });
+
+  it("switches to all timeframes when requested on extended coverage", async () => {
+    const tf = (timeframe: string) => ({
+      timeframe,
+      covered_from: null,
+      covered_to: null,
+      missing_bars: null,
+      upstream_empty_bars: null,
+      earliest_known_epoch: null,
+      window_depth: null,
+    });
+    actions.loadMarketDataCoverage.mockResolvedValue([
+      coverage({ symbol: "BTCUSDT", timeframes: ["15m", "1h", "4h", "1d"].map(tf) }),
+    ]);
+
+    renderModal();
+    await screen.findByText("BTCUSDT");
+
+    fireEvent.click(screen.getByRole("radio", { name: "全部周期" }));
+    fireEvent.click(screen.getByRole("radio", { name: "1 年" }));
+    fireEvent.click(startButton());
+    expect(actions.startMarketDataDownload).toHaveBeenCalledWith({
+      symbols: ["BTCUSDT"],
+      timeframes: ["15m", "1h", "4h", "1d"],
+      depth: { preset: "1y" },
+    });
+    await flush();
+  });
 });

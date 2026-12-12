@@ -8,6 +8,7 @@ const APP_COMMANDS: &[&str] = &[
     "desktop_window_hide_to_tray",
     "desktop_open_data_dir",
     "desktop_sync_state",
+    "desktop_export_pdf",
     "desktop_quit",
 ];
 

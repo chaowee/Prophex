@@ -237,7 +237,7 @@ class DiagnosticsService:
                     check_id="market_network",
                     status="attention",
                     detail=resolve_error_message(
-                        "market_network_blocked", language, egress=egress_label, reason="HTTP 451"
+                        "market_network_blocked_451", language, egress=egress_label
                     ),
                 )
             if "http_403" in lowered or "http 403" in lowered:

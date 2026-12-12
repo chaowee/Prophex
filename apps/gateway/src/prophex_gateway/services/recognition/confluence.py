@@ -75,7 +75,10 @@ def deduplicate_and_annotate_confluence(
             if len(matched_zh) >= 2:
                 break
         if matched_zh:
-            cand.confluence_zh = f"与{'、'.join(matched_zh)}价格带重合"
+            joined_zh = "、".join(matched_zh)
+            lead_sep = " " if joined_zh and joined_zh[0].isascii() else ""
+            tail_sep = " " if joined_zh and joined_zh[-1].isascii() else ""
+            cand.confluence_zh = f"与{lead_sep}{joined_zh}{tail_sep}价格带重合"
             cand.confluence_en = f"Aligns with {', '.join(matched_en)}"
             cand.score += 8.0 * len(matched_zh)
 

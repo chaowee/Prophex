@@ -3,6 +3,7 @@ import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/ui/pages/settings", () => ({ SettingsPage: () => <div data-testid="settings-page" /> }));
+vi.mock("@/ui/pages/research", () => ({ ResearchPage: () => <div data-testid="research-page" /> }));
 vi.mock("@/ui/pages/workspace", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/ui/pages/workspace")>();
   return {
@@ -382,7 +383,100 @@ describe("AppShellView", () => {
     rerender(<AppShellView {...props} runtimeAlert="SQLite 数据库无法访问" runtimeAlertKind="database_storage" />);
     expect(screen.getByRole("alert").textContent).toContain("数据库存储：SQLite 数据库无法访问");
 
-    rerender(<AppShellView {...props} mode="settings" />);
-    expect(screen.getByText("市场数据：不可用")).toBeTruthy();
+    rerender(<AppShellView {...props} mode="research" runtimeAlert="unavailable" runtimeAlertKind="market_live" />);
+    expect(screen.queryByText("市场数据：不可用")).toBeNull();
+
+    rerender(<AppShellView {...props} mode="report" runtimeAlert="unavailable" runtimeAlertKind="market_live" />);
+    expect(screen.queryByText("市场数据：不可用")).toBeNull();
+
+    rerender(<AppShellView {...props} mode="settings" runtimeAlert="unavailable" runtimeAlertKind="market_live" />);
+    expect(screen.queryByText("市场数据：不可用")).toBeNull();
+
+    rerender(
+      <AppShellView
+        {...props}
+        mode="settings"
+        runtimeAlert="SQLite 数据库无法访问"
+        runtimeAlertKind="database_storage"
+      />,
+    );
+    expect(screen.getByRole("alert").textContent).toContain("数据库存储：SQLite 数据库无法访问");
+  });
+
+  it("exposes Research in sidebar utility navigation and renders ResearchPage in research mode", async () => {
+    const setMode = vi.fn();
+    render(
+      <AppShellView
+        appShellClassName="app-shell"
+        retryInFlight={false}
+        activeSettingsSection="models"
+        filteredSymbols={[]}
+        gatewayConnected
+        isAdding={false}
+        mode="research"
+        onAddSymbol={vi.fn()}
+        onRemoveSymbol={vi.fn()}
+        onRetryGatewayConnection={vi.fn()}
+        onSearchQueryChange={vi.fn()}
+        onSelectSymbol={vi.fn()}
+        providerRuntimeLabel="DeepSeek"
+        removingSymbols={new Set()}
+        runtimeAlert={null}
+        searchQuery=""
+        selectedSymbolId="BTCUSDT"
+        setActiveSettingsSection={vi.fn()}
+        setMode={setMode}
+        setProviderRuntimeLabel={vi.fn()}
+        marketSourceUnavailable={false}
+        watchlistFeedback={null}
+      />,
+    );
+
+    const researchBtn = screen.getByRole("button", { name: "研究" });
+    fireEvent.click(researchBtn);
+    expect(setMode).toHaveBeenCalledWith("research");
+    expect(await screen.findByTestId("research-page")).toBeTruthy();
+    // 唯一左栏切到研究面：首项为行/卡族「研究态势舱」并自带选中态，隐藏自选列表且不再出现第二根左栏
+    const cockpitNav = screen.getByRole("button", { name: /研究态势舱/ });
+    expect(cockpitNav.className).toContain("sidebar-research__nav-item");
+    expect(cockpitNav.className).toContain("is-active");
+    expect(document.querySelector(".sidebar__workspace.is-hidden")).toBeTruthy();
+    expect(document.querySelector(".sidebar__research:not(.is-hidden)")).toBeTruthy();
+  });
+
+  it("renders research sidebar history rows with shared row-family active state and localized lens label", async () => {
+    const { ResearchSidebarSection } = await import("./app-sidebar-research");
+    const onSelect = vi.fn();
+    const onDelete = vi.fn();
+    render(
+      <ResearchSidebarSection
+        documents={[
+          {
+            research_id: "res_a",
+            lens: "panoramic_macro",
+            symbol: null,
+            title: "全球美元抽水下的筹码真空",
+            status: "finalized",
+            anchor_active: true,
+            guardrail_status: "active",
+            updated_at: "2026-12-09T16:25:00Z",
+          },
+        ]}
+        activeDocId="res_a"
+        activeAnchor={null}
+        onNewResearch={vi.fn()}
+        onSelectDocument={onSelect}
+        onDeleteDocument={onDelete}
+      />,
+    );
+
+    const row = screen.getByTestId("sidebar-research-row-res_a");
+    expect(row.className).toContain("is-active");
+    expect(row.textContent).toContain("全维战略");
+    expect(row.textContent).not.toContain("panoramic_macro");
+
+    fireEvent.click(screen.getByRole("button", { name: "删除研报 全球美元抽水下的筹码真空" }));
+    expect(onDelete).toHaveBeenCalledWith("res_a");
+    expect(onSelect).not.toHaveBeenCalled();
   });
 });

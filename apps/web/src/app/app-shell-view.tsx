@@ -5,17 +5,31 @@ import type { MessageFact } from "@/ui/lib/gateway-client";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import type { MarketEgressSnapshot } from "@/ui/lib/market-diagnostics";
 import { resolveMarketSourceState, type MarketLiveStatus } from "@/ui/lib/market-source-state";
+import { useOptionalNotify } from "@/ui/notifications/notification-contract";
 import { WorkspaceNoSymbol, WorkspacePage } from "@/ui/pages/workspace";
+import type { ResearchDocumentSummaryItem, StrategicAnchorCard } from "@/ui/pages/research/research-types";
+import type { ResearchSidebarSyncPayload } from "@/ui/pages/research/use-research-controller";
 import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
 import type { SymbolReadinessSeed } from "@/ui/pages/workspace/symbol-readiness";
 import { AppSidebar } from "./app-sidebar";
 import { DesktopWindowBar } from "./desktop-window-bar";
 import type { SettingsSectionId } from "@/ui/lib/settings-sections";
 import type { AppMode } from "./app-mode";
+import { useGlobalMarketData } from "./use-global-market-data";
 
 const LazySettingsPage = lazy(async () => {
   const mod = await import("@/ui/pages/settings");
   return { default: mod.SettingsPage };
+});
+
+const LazyMarketDataModal = lazy(async () => {
+  const mod = await import("@/ui/pages/settings/MarketDataModal");
+  return { default: mod.MarketDataModal };
+});
+
+const LazyResearchPage = lazy(async () => {
+  const mod = await import("@/ui/pages/research");
+  return { default: mod.ResearchPage };
 });
 
 const LazyReportPageView = lazy(async () => {
@@ -88,6 +102,8 @@ type AppShellViewProps = {
   watchlistPending?: boolean;
   /** 自选里已读到的条数：无交易对时区分“自选为空”与“有项但未选”。 */
   watchlistCount?: number;
+  /** 未经搜索过滤的完整自选交易对列表，供全局行情库监控与一键预热使用。 */
+  watchlistSymbols?: readonly string[];
 };
 
 export function AppShellView(props: AppShellViewProps) {
@@ -135,23 +151,107 @@ export function AppShellView(props: AppShellViewProps) {
     watchlistFeedback,
     watchlistPending = false,
     watchlistCount = 0,
+    watchlistSymbols,
   } = props;
   const t = useT();
+  const notify = useOptionalNotify();
   const workspaceActive = mode === "workspace";
+  const allWatchlistSymbols = watchlistSymbols ?? [];
+  const globalMarketData = useGlobalMarketData({
+    gatewayConnected,
+    marketLiveReady: marketSourceLiveStatus === "ok",
+    watchlistSymbols: allWatchlistSymbols,
+    selectedSymbolId,
+  });
+  const [marketDataModalMounted, setMarketDataModalMounted] = useState(false);
+  const openGlobalMarketData = useCallback(
+    (options?: Parameters<typeof globalMarketData.openModal>[0]) => {
+      setMarketDataModalMounted(true);
+      globalMarketData.openModal(options);
+    },
+    [globalMarketData],
+  );
+  const sidebarMarketDataStatus = {
+    coverageChecked: globalMarketData.coverage !== null,
+    isColdWatchlist: globalMarketData.readiness.isColdWatchlist,
+    hasUnwarmedSymbols: globalMarketData.readiness.hasUnwarmedSymbols,
+    coldCount: globalMarketData.readiness.coldSymbols.length,
+    jobRunning: globalMarketData.readiness.jobRunning,
+    doneSegments: globalMarketData.readiness.doneSegments,
+    totalSegments: globalMarketData.readiness.totalSegments,
+    runningSegment: globalMarketData.readiness.runningSegment,
+  };
   // Chat：报告页「在会话中提问」的预置引用。状态在外壳（报告页与工作台
   // 是它的两个子层），工作台消费后清空。
   const [chatReferenceRequest, setChatReferenceRequest] = useState<string | null>(null);
+  const [researchDocuments, setResearchDocuments] = useState<ResearchDocumentSummaryItem[]>([]);
+  const [selectedResearchId, setSelectedResearchId] = useState<string | null>(null);
+  const [researchActiveAnchor, setResearchActiveAnchor] = useState<StrategicAnchorCard | null>(null);
+  const researchDeleteRef = useRef<((researchId: string) => void) | undefined>(undefined);
   const handleChatReferenceConsumed = useCallback(() => setChatReferenceRequest(null), []);
   // 中栏空态的动作必须真的落到左栏搜索框：一个只写“去搜索”的按钮是界面在承诺它做不到的事。
   const symbolSearchRef = useRef<HTMLInputElement>(null);
   const focusSymbolSearch = useCallback(() => symbolSearchRef.current?.focus(), []);
-  // 会话面板只在工作台；报告页「在会话中提问」先切回工作台，再让研究坞切页签。
+  // 会话面板只在工作台；报告页与战略研报页「在会话中提问」先切回工作台，再让研究坞切页签。
   const handleAskInChat = useCallback(
     (reportId: string) => {
       setChatReferenceRequest(reportId);
       setMode("workspace");
     },
     [setMode],
+  );
+  const handleAskResearchInChat = useCallback(
+    (researchId: string, symbol: string | null) => {
+      const targetSym = symbol ?? (selectedSymbolId || filteredSymbols[0]?.symbol || null);
+      if (!targetSym && searchQuery.trim()) {
+        onSearchQueryChange("");
+      }
+      if (!targetSym && (watchlistCount ?? 0) === 0 && filteredSymbols.length === 0) {
+        notify?.error(t("请先在左栏添加一个自选交易对后再在会话中提问。"), { key: "research-ask-chat" });
+        setMode("workspace");
+        window.requestAnimationFrame(() => symbolSearchRef.current?.focus());
+        return;
+      }
+      if (targetSym && targetSym !== selectedSymbolId) handleSelectSymbol(targetSym);
+      setChatReferenceRequest(researchId);
+      setMode("workspace");
+    },
+    [
+      filteredSymbols,
+      handleSelectSymbol,
+      notify,
+      onSearchQueryChange,
+      searchQuery,
+      selectedSymbolId,
+      setMode,
+      t,
+      watchlistCount,
+    ],
+  );
+  const handleResearchSidebarSync = useCallback((payload: ResearchSidebarSyncPayload) => {
+    setResearchDocuments(payload.documents);
+    setSelectedResearchId(payload.activeDocId);
+    setResearchActiveAnchor(payload.activeAnchor);
+    researchDeleteRef.current = payload.onDeleteDocument;
+  }, []);
+  const handleDeleteResearchDocument = useCallback((researchId: string) => {
+    researchDeleteRef.current?.(researchId);
+  }, []);
+  const handleNewResearch = useCallback(() => setSelectedResearchId(null), []);
+  const handleAddAndInspectSymbol = useCallback(
+    (sym: string) => {
+      onAddCandidate(sym);
+      handleSelectSymbol(sym);
+      setMode("workspace");
+    },
+    [handleSelectSymbol, onAddCandidate, setMode],
+  );
+  const handleInspectResearchSymbol = useCallback(
+    (sym: string) => {
+      handleSelectSymbol(sym);
+      setMode("workspace");
+    },
+    [handleSelectSymbol, setMode],
   );
   // 换标的动效只落在**信息变化的最小承载者**上：K 图由图表区自己淡入、自选由选中卡名称
   // 播 label-in。页层（工具条 / 右栏 / 画布容器）不重放整层入场——那一层里大部分
@@ -213,7 +313,6 @@ export function AppShellView(props: AppShellViewProps) {
           removingSymbols={removingSymbols}
           runtimeAlert={runtimeAlert}
           runtimeAlertKind={runtimeAlertKind}
-          suppressMarketRuntimeAlert={mode === "workspace"}
           searchInputRef={symbolSearchRef}
           searchQuery={searchQuery}
           selectedSymbolId={selectedSymbolId}
@@ -221,6 +320,20 @@ export function AppShellView(props: AppShellViewProps) {
           setMode={setMode}
           watchlistFeedback={watchlistFeedback}
           watchlistPending={watchlistPending}
+          researchSidebar={{
+            documents: researchDocuments,
+            activeDocId: selectedResearchId,
+            activeAnchor: researchActiveAnchor,
+            onNewResearch: handleNewResearch,
+            onSelectDocument: setSelectedResearchId,
+            onDeleteDocument: handleDeleteResearchDocument,
+          }}
+          marketDataStatus={sidebarMarketDataStatus}
+          showWarmupCard={globalMarketData.showOnboardingStrip}
+          startingQuickWarmup={globalMarketData.startingQuickWarmup}
+          onQuickWarmup={() => void globalMarketData.startQuickWarmup()}
+          onDismissWarmup={globalMarketData.dismissOnboarding}
+          onOpenMarketData={() => openGlobalMarketData()}
         />
 
         <main id="main-content" className="workspace">
@@ -249,6 +362,7 @@ export function AppShellView(props: AppShellViewProps) {
                       onRetryGatewayConnection={handleRetryGatewayConnection}
                       retryInFlight={retryInFlight}
                       onFocusSymbolSearch={focusSymbolSearch}
+                      onOpenMarketData={openGlobalMarketData}
                     />
                   ) : (
                     <WorkspaceNoSymbol
@@ -263,8 +377,34 @@ export function AppShellView(props: AppShellViewProps) {
                 </ErrorBoundary>
               </div>
             ) : null}
+            {mode === "research" ? (
+              <div className="workspace-page-layer is-active research-page-layer">
+                <ErrorBoundary compact resetKey="research">
+                  <Suspense fallback={null}>
+                    <LazyResearchPage
+                      watchlistSymbols={filteredSymbols.map((item) => item.symbol)}
+                      selectedResearchId={selectedResearchId}
+                      marketRuntimeAlert={runtimeAlert}
+                      marketLiveReady={marketSourceLiveStatus === "ok"}
+                      marketDataVersion={globalMarketData.marketDataVersion}
+                      showColdWarmupStrip={globalMarketData.showOnboardingStrip}
+                      coldSymbols={globalMarketData.readiness.coldSymbols}
+                      marketDataJobRunning={globalMarketData.readiness.jobRunning}
+                      startingQuickWarmup={globalMarketData.startingQuickWarmup}
+                      onQuickWarmup={(symbols) => void globalMarketData.startQuickWarmup(symbols)}
+                      onDismissWarmup={globalMarketData.dismissOnboarding}
+                      onOpenMarketData={openGlobalMarketData}
+                      onSidebarSync={handleResearchSidebarSync}
+                      onAddAndInspectSymbol={handleAddAndInspectSymbol}
+                      onInspectSymbol={handleInspectResearchSymbol}
+                      onAskInChat={handleAskResearchInChat}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
+              </div>
+            ) : null}
             {mode === "settings" ? (
-              <div className="workspace-page-layer is-active">
+              <div className="workspace-page-layer is-active settings-page-layer">
                 <ErrorBoundary compact resetKey={`settings:${activeSettingsSection}`}>
                   <Suspense fallback={null}>
                     <LazySettingsPage
@@ -272,6 +412,9 @@ export function AppShellView(props: AppShellViewProps) {
                       onRuntimeSync={handleRuntimeSync}
                       onUnsavedChange={onSettingsUnsavedChange}
                       onMutatingChange={onSettingsMutatingChange}
+                      onNavigateMode={setMode}
+                      onSelectSection={setActiveSettingsSection}
+                      onOpenMarketData={() => openGlobalMarketData()}
                     />
                   </Suspense>
                 </ErrorBoundary>
@@ -299,6 +442,18 @@ export function AppShellView(props: AppShellViewProps) {
             ) : null}
           </div>
         </main>
+        {marketDataModalMounted || globalMarketData.modalOpen ? (
+          <Suspense fallback={null}>
+            <LazyMarketDataModal
+              open={globalMarketData.modalOpen}
+              onOpenChange={globalMarketData.setModalOpen}
+              focusSymbol={globalMarketData.modalFocusSymbol}
+              initialScope={globalMarketData.modalInitialScope}
+              onJobChange={globalMarketData.handleModalJobChange}
+              onCoverageChange={globalMarketData.handleModalCoverageChange}
+            />
+          </Suspense>
+        ) : null}
       </div>
     </ErrorBoundary>
   );

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, Redo2, Undo2 } from "lucide-react";
 
 import { subscribeOpenChartAlertsPopover } from "@/ui/lib/alerts-client";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button/Button";
 import { ConfirmDialog } from "@/ui/primitives/confirm";
+import { IconButton } from "@/ui/primitives/icon-button";
 import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
 
 import { ChartFeedbackLayer } from "./ChartFeedbackLayer";
@@ -46,9 +47,10 @@ export function ChartPanelView(props: ChartPanelViewProps) {
       setIndicatorsOpen(false);
       setGapsOpen(false);
       setLayersOpen(false);
+      onClearContext();
       setAlertsOpen(true);
     });
-  }, []);
+  }, [onClearContext]);
   const indicatorTriggerRef = useRef<HTMLButtonElement>(null);
   const gapTriggerRef = useRef<HTMLButtonElement>(null);
   const layerTriggerRef = useRef<HTMLButtonElement>(null);
@@ -162,18 +164,32 @@ export function ChartPanelView(props: ChartPanelViewProps) {
           >
             {t("批量选择")}
           </Button>
-          <Button disabled={!selection.hasSelection} onClick={selection.onDeleteSelected} size="dense" variant="ghost">
-            {t("删除所选")}
-          </Button>
-          <Button disabled={!layers.hasAssets} onClick={() => setClearCanvasOpen(true)} size="dense" variant="ghost">
-            {t("清空画布")}
-          </Button>
-          <Button disabled={!canvas.canUndo} onClick={canvas.onUndo} size="dense" variant="ghost">
-            {t("撤销")}
-          </Button>
-          <Button disabled={!canvas.canRedo} onClick={canvas.onRedo} size="dense" variant="ghost">
-            {t("重做")}
-          </Button>
+          {selection.selectionMode || selection.hasSelection ? (
+            <Button
+              disabled={!selection.hasSelection}
+              onClick={selection.onDeleteSelected}
+              size="dense"
+              variant="ghost"
+            >
+              {t("删除所选")}
+            </Button>
+          ) : null}
+          <IconButton
+            disabled={!canvas.canUndo}
+            icon={<Undo2 aria-hidden="true" />}
+            label={t("撤销")}
+            onClick={canvas.onUndo}
+            size="dense"
+            variant="subtle"
+          />
+          <IconButton
+            disabled={!canvas.canRedo}
+            icon={<Redo2 aria-hidden="true" />}
+            label={t("重做")}
+            onClick={canvas.onRedo}
+            size="dense"
+            variant="subtle"
+          />
         </div>
       </div>
       <OverlayPresence open={indicatorsOpen}>
@@ -191,6 +207,7 @@ export function ChartPanelView(props: ChartPanelViewProps) {
           <ChartGapPopover
             gaps={market.windowGaps}
             onDismiss={closeGapPopover}
+            onOpenMarketData={market.onOpenMarketData}
             sourceUnavailable={market.gapSourceUnavailable}
             timezone={market.timezone}
             triggerRef={gapTriggerRef}
@@ -214,11 +231,16 @@ export function ChartPanelView(props: ChartPanelViewProps) {
         {layersOpen ? (
           <ChartLayerPopover
             assets={layers.assets}
+            hasAssets={layers.hasAssets}
             selectedAssetId={selectedAsset.asset?.asset_id ?? null}
             timeframe={market.timeframe}
             onLocate={(asset) => {
               layers.onLocateAsset(asset);
               setLayersOpen(false);
+            }}
+            onRequestClearCanvas={() => {
+              setLayersOpen(false);
+              setClearCanvasOpen(true);
             }}
             onToggleHidden={layers.onToggleAssetHidden}
             onToggleLock={layers.onToggleAssetLock}
@@ -241,20 +263,22 @@ export function ChartPanelView(props: ChartPanelViewProps) {
         <ChartStage {...props} />
       </div>
       <ChartFeedbackLayer feedback={feedback.model} onDismiss={feedback.onDismiss} />
-      {selectedAsset.asset ? (
-        <ChartAssetToolbar
-          asset={selectedAsset.asset}
-          saveState={selectedAsset.saveState}
-          alertArmed={selectedAsset.alertArmed}
-          onToggleAlert={selectedAsset.onToggleAlert}
-          onDuplicate={selectedAsset.onDuplicate}
-          onToggleLock={selectedAsset.onToggleLock}
-          onToggleTimeframeScope={selectedAsset.onToggleTimeframeScope}
-          onDelete={selectedAsset.onDelete}
-          onOpenEditor={selectedAsset.onOpenEditor}
-          anchor={selectedAsset.toolbarAnchor}
-        />
-      ) : null}
+      <OverlayPresence open={Boolean(selectedAsset.asset)}>
+        {selectedAsset.asset ? (
+          <ChartAssetToolbar
+            asset={selectedAsset.asset}
+            saveState={selectedAsset.saveState}
+            alertArmed={selectedAsset.alertArmed}
+            onToggleAlert={selectedAsset.onToggleAlert}
+            onDuplicate={selectedAsset.onDuplicate}
+            onToggleLock={selectedAsset.onToggleLock}
+            onToggleTimeframeScope={selectedAsset.onToggleTimeframeScope}
+            onDelete={selectedAsset.onDelete}
+            onOpenEditor={selectedAsset.onOpenEditor}
+            anchor={selectedAsset.toolbarAnchor}
+          />
+        ) : null}
+      </OverlayPresence>
       <OverlayPresence open={Boolean(selectedAsset.menuAnchor && selectedAsset.asset)}>
         {selectedAsset.menuAnchor && selectedAsset.asset ? (
           <ChartAssetContextMenu

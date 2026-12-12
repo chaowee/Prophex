@@ -106,7 +106,7 @@
 }
 
 .history-reference__row > span:first-child {
-  @apply type-label-sm;
+  @apply type-data-xs;
   color: var(--text-3);
   white-space: nowrap;
 }

@@ -9,6 +9,7 @@ import type {
   PriceAlertTriggerMode,
   PriceLadderRole,
   ReportOutcomeStatus,
+  ReportUserDecisionStatus,
   SignalCategory,
   SignalDirection,
   SignalStrength,
@@ -159,4 +160,11 @@ export interface ReportRecognizedStructureEntry {
   score?: number | null;
   reference_price?: string | null;
   confluence_note?: string | null;
+}
+
+export interface ReportUserDecisionResponse {
+  report_id: string;
+  status: ReportUserDecisionStatus;
+  note?: string | null;
+  updated_at: string;
 }

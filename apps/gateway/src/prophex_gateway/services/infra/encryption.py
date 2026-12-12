@@ -12,7 +12,7 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from prophex_gateway.local_runtime_permissions import restrict_to_owner
+from prophex_gateway.local_runtime_permissions import ensure_owner_can_replace, restrict_to_owner
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import StorageBackend
 
@@ -139,6 +139,16 @@ def _decode_encryption_key(value: str, source: str) -> bytes:
     return key
 
 
+def _read_key_file_text(key_file: Path) -> str:
+    """读取 encryption.key；遇权限受阻时先恢复属主 modify 权限再单次重试，避免无损密钥被误判损坏。"""
+    try:
+        return key_file.read_text(encoding="utf-8")
+    except PermissionError:
+        if not ensure_owner_can_replace(key_file):
+            raise
+        return key_file.read_text(encoding="utf-8")
+
+
 def load_encryption_key(state_dir: Path) -> bytes | None:
     """读**当前**生效的加密钥：env 优先，其次 `<state_dir>/encryption.key`；都没有 → None。
 
@@ -153,11 +163,13 @@ def load_encryption_key(state_dir: Path) -> bytes | None:
     key_file = state_dir / "encryption.key"
     if key_file.exists():
         try:
-            key_b64 = key_file.read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeDecodeError) as exc:
+            key_b64 = _read_key_file_text(key_file).strip()
+        except UnicodeDecodeError as exc:
             raise RuntimeError(
                 f"encryption.key file at {key_file} could not be read as valid UTF-8."
             ) from exc
+        except OSError as exc:
+            raise RuntimeError(f"Failed to read encryption.key file at {key_file}: {exc}") from exc
         if not key_b64:
             raise RuntimeError(f"encryption.key file at {key_file} is empty.")
         return _decode_encryption_key(key_b64, f"encryption.key file at {key_file}")

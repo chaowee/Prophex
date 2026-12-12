@@ -75,7 +75,7 @@ export function SettingsDiagnosticsSection({
                 </span>
                 <Button
                   size="compact"
-                  variant="ghost"
+                  variant="quiet"
                   aria-busy={isRefreshingDiagnostics || undefined}
                   onClick={() => void refreshDiagnostics(true)}
                   disabled={busyAction !== null || isRefreshingDiagnostics}
@@ -112,8 +112,12 @@ export function SettingsDiagnosticsSection({
                           ? (formatMarketDiagnosticDetail(check.detail, language) ?? t(check.detail))
                           : t(check.detail)}
                       </em>
-                      <span className={`status-pill status-pill--${statusTone(check.status)}`}>
-                        {formatDiagnosticsStatusWord(check.status)}
+                      <span className="settings-status-tag">
+                        <span
+                          aria-hidden="true"
+                          className={`settings-status-dot settings-status-dot--${statusTone(check.status)}`}
+                        />
+                        <span>{formatDiagnosticsStatusWord(check.status)}</span>
                       </span>
                     </li>
                   ))}
@@ -129,7 +133,7 @@ export function SettingsDiagnosticsSection({
             </div>
             <Button
               size="compact"
-              variant="ghost"
+              variant="quiet"
               aria-busy={isRefreshingDiagnostics || undefined}
               onClick={() => void refreshDiagnostics(true)}
               disabled={busyAction !== null || isRefreshingDiagnostics}
@@ -147,7 +151,7 @@ export function SettingsDiagnosticsSection({
         )}
         <SettingsActionRow
           action={
-            <Button size="compact" variant="ghost" onClick={() => void openLogs()} disabled={busyAction !== null}>
+            <Button size="compact" variant="quiet" onClick={() => void openLogs()} disabled={busyAction !== null}>
               {busyAction === "logs" ? t("加载中…") : t("查看日志")}
             </Button>
           }
@@ -157,7 +161,7 @@ export function SettingsDiagnosticsSection({
           action={
             <Button
               size="compact"
-              variant="ghost"
+              variant="quiet"
               onClick={() => void exportDiagnostics()}
               disabled={busyAction !== null}
             >

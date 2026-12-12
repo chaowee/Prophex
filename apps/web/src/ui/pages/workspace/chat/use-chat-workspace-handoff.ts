@@ -26,7 +26,7 @@ export function useChatWorkspaceHandoff({
   pendingPromptFromWorkspace: string | null;
   openDraftTab: () => string;
   addPendingReference: (reportId: string, key?: string) => void;
-  setDraft: (value: string) => void;
+  setDraft: (value: string, key?: string) => void;
   onPendingReferenceConsumed: () => void;
   onPendingPromptConsumed?: () => void;
   panelRef: RefObject<HTMLDivElement | null>;
@@ -64,8 +64,8 @@ export function useChatWorkspaceHandoff({
     if (activeTabId === null) return;
     consumedPromptRef.current = pendingPromptFromWorkspace;
     if (isStreamingRef.current) {
-      openDraftTab();
-      setDraft(pendingPromptFromWorkspace);
+      const nextDraftId = openDraftTab();
+      setDraft(pendingPromptFromWorkspace, nextDraftId);
     } else {
       const nextText = currentDraft.trim()
         ? `${currentDraft.trim()}\n\n${pendingPromptFromWorkspace}`

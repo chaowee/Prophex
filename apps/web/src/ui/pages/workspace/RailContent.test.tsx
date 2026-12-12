@@ -288,7 +288,7 @@ describe("renderRailContent", () => {
     fireEvent.click(screen.getByRole("button", { name: /删除/ }));
     fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
 
-    const busy = screen.getByRole("button", { name: "正在删除" }) as HTMLButtonElement;
+    const busy = screen.getByRole("button", { name: "正在删除…" }) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
     expect(busy.getAttribute("aria-busy")).toBe("true");
     // 取消这时也按住：框不该在这一次请求落地前被关掉。

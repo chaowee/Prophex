@@ -48,7 +48,7 @@ export const EN_COPY_SHELL: Record<string, string> = {
   模型检测中: "Model probing",
   模型状态未知: "Model status unknown",
   模型连接失败: "Model connection failed",
-  "DeepSeek 可用": "DeepSeek available",
+  模型状态可用: "Model available",
   // --- 错误边界 ---
   页面出错: "This page failed",
   出错了: "Something went wrong",
@@ -83,8 +83,8 @@ export const EN_COPY_SHELL: Record<string, string> = {
   行情探测网络错误: "Market probe network error",
   行情探测请求超时: "Market probe request timeout",
   "本机请求配额已耗尽，请稍后重试": "Local request rate budget exhausted; retry shortly",
-  "当前网络出口地区受 Binance 限制（HTTP 451），请将代理切换至非受限地区后重试":
-    "Binance restricts the current egress region (HTTP 451); switch your proxy to an unrestricted region and retry",
+  "当前网络出口地区受 Binance 限制（HTTP 451）；美/加/英/荷/新/港/日出口常受限制，建议切至台湾或非受限欧洲节点后重试":
+    "Binance restricts the current egress region (HTTP 451); US/CA/UK/NL/SG/HK/JP nodes are commonly restricted—switch to Taiwan or an unrestricted European node and retry",
   "当前网络出口被 Binance 拒绝访问（HTTP 403），请更换代理节点后重试":
     "Binance denied access from the current egress (HTTP 403); switch proxy nodes and retry",
   "Binance 上游服务响应不可用（HTTP {code}）": "Binance upstream returned HTTP {code}",
@@ -110,74 +110,75 @@ export const EN_COPY_SHELL: Record<string, string> = {
   "系统代理 {proxy}": "System proxy {proxy}",
   系统代理: "System proxy",
   "当前出口地区受 Binance 限制（HTTP 451）": "Binance restricts the current egress region (HTTP 451)",
-  "请将 Clash / 代理节点切换至非受限地区后点击下方重试。":
-    "Switch your Clash / proxy node to an unrestricted region, then retry below.",
-  "当前代理出口地区受限（HTTP 451），切换 Clash 节点地区并重试后即可启动分析":
-    "The current proxy egress region is restricted (HTTP 451); switch your Clash node region and retry to start analysis",
-  "当前代理出口被 Binance 拒绝访问（HTTP 403）": "Binance denied access from the current proxy egress (HTTP 403)",
-  "请更换 Clash / 代理节点后点击下方重试。": "Switch to another Clash / proxy node, then retry below.",
-  "当前代理节点访问受限（HTTP 403），更换 Clash 节点并重试后即可启动分析":
-    "The current proxy node was denied access (HTTP 403); switch Clash nodes and retry to start analysis",
-  "当前出口触发上游访问频率限制，等待冷却结束或切换代理节点后重试。":
-    "The current egress hit upstream rate limits; wait for cooldown or switch proxy nodes and retry.",
-  "当前出口触发限流，冷却结束或切换代理节点后即可启动分析":
-    "The current egress is rate-limited; wait for cooldown or switch proxy nodes to start analysis",
+  "美/加/英/荷/新/港/日出口常受限制，建议将代理节点切换至台湾或非受限欧洲节点后点击下方重试。":
+    "US/CA/UK/NL/SG/HK/JP nodes are commonly restricted; switch to Taiwan or an unrestricted European node, then retry below.",
+  "当前出口地区受限（HTTP 451），切换至台湾或非受限欧洲节点并重试后即可启动分析":
+    "The current egress region is restricted (HTTP 451); switch to Taiwan or an unrestricted European node and retry to start analysis",
+  "当前网络出口被 Binance 拒绝访问（HTTP 403）": "Binance denied access from the current egress (HTTP 403)",
+  "当前出口 IP 被上游拒绝，请更换代理节点后点击下方重试。":
+    "The current egress IP was denied upstream; switch proxy nodes, then retry below.",
+  "当前出口访问受限（HTTP 403），更换代理节点并重试后即可启动分析":
+    "Access was denied on the current egress (HTTP 403); switch proxy nodes and retry to start analysis",
+  "当前出口触发上游访问频率限制（热门共享节点常见），等待冷却结束或切换代理节点后点击下方重试。":
+    "The current egress hit upstream rate limits (common on crowded shared nodes); wait for cooldown or switch proxy nodes, then retry below.",
+  "当前出口触发限流，等待冷却或切换代理节点后重试即可启动分析":
+    "The current egress is rate-limited; wait for cooldown or switch proxy nodes and retry to start analysis",
   "Binance 上游服务暂时不可用，请稍后重试。": "Binance upstream service is temporarily unavailable; retry shortly.",
   "Binance 上游响应不可用，恢复后即可启动分析":
     "Binance upstream is temporarily unavailable; analysis can start once it recovers",
-  "系统代理 {proxy} 未响应，请检查 Clash 是否正在运行后重试":
-    "System proxy {proxy} is not responding; check that Clash is running and retry",
-  "系统代理未响应，请检查 Clash 是否正在运行后重试":
-    "System proxy is not responding; check that Clash is running and retry",
+  "系统代理 {proxy} 未响应，请检查代理软件是否正在运行后重试":
+    "System proxy {proxy} is not responding; check that your proxy client is running and retry",
+  "系统代理未响应，请检查代理软件是否正在运行后重试":
+    "System proxy is not responding; check that your proxy client is running and retry",
   "本机系统代理 {proxy} 未响应": "Local system proxy {proxy} is not responding",
   本机系统代理未响应: "Local system proxy is not responding",
-  "系统代理端口无法连通（Clash 已退出但残留系统代理或端口不匹配时常见），请检查 Clash 运行状态后重试。":
-    "The system proxy port could not be reached (common when Clash exited while leaving the system proxy set, or on a port mismatch); check Clash and retry.",
-  "本地系统代理未响应，检查 Clash 运行状态并重试后即可启动分析":
-    "The local system proxy is not responding; check that Clash is running and retry to start analysis",
+  "系统代理端口无法连通（常见于代理软件已退出但残留系统代理，或监听端口不匹配），请检查代理软件运行状态后点击下方重试。":
+    "The system proxy port could not be reached (common when a proxy client exited while leaving the system proxy set, or on a port mismatch); check your proxy client and retry below.",
+  "本机系统代理未响应，检查代理软件运行状态并重试后即可启动分析":
+    "The local system proxy is not responding; check that your proxy client is running and retry to start analysis",
   本机系统代理无法连通: "Cannot reach the local system proxy",
-  "请检查 Clash / 代理软件是否正在运行，确认后点击下方重试。":
-    "Check that Clash / your proxy client is running, then retry below.",
-  "当前未开启系统代理（直连超时），请开启 Clash 系统代理后重试":
-    "No system proxy is active (direct connection timed out); enable your Clash system proxy and retry",
+  "请检查代理软件是否正在运行且监听端口一致，确认后点击下方重试。":
+    "Check that your proxy client is running and listening on the configured port, then retry below.",
+  "当前未开启系统代理（直连超时），请开启系统代理的 HTTP / 混合端口后重试":
+    "No system proxy is active (direct connection timed out); enable your system proxy HTTP / Mixed Port and retry",
   "未检测到系统代理，直连连接超时": "No system proxy detected; direct connection timed out",
-  "当前处于直连模式，无法直接访问 Binance；请开启 Clash / VPN 系统代理后点击下方重试。":
-    "Currently in direct mode and unable to reach Binance; enable your Clash / VPN system proxy, then retry below.",
-  "未检测到系统代理，开启 Clash 并重试后即可启动分析":
-    "No system proxy detected; enable Clash and retry to start analysis",
-  "已走系统代理 {proxy} 但连接超时，请检查 Clash 当前节点或分流规则后重试":
-    "Routing via system proxy {proxy} timed out; check your active Clash node or routing rules and retry",
-  "经系统代理连接超时，请检查 Clash 当前节点或分流规则后重试":
-    "Routing via the system proxy timed out; check your active Clash node or routing rules and retry",
+  "当前处于直连模式，无法直接访问 Binance；请开启系统代理（HTTP / 混合端口）后点击下方重试。":
+    "Currently in direct mode and unable to reach Binance; enable your system proxy (HTTP / Mixed Port), then retry below.",
+  "未检测到系统代理，开启系统代理并重试后即可启动分析":
+    "No system proxy detected; enable your system proxy and retry to start analysis",
+  "已走系统代理 {proxy} 但连接超时，请检查当前代理节点或分流规则后重试":
+    "Routing via system proxy {proxy} timed out; check your active proxy node or routing rules and retry",
+  "经系统代理连接超时，请检查当前代理节点或分流规则后重试":
+    "Routing via the system proxy timed out; check your active proxy node or routing rules and retry",
   "经系统代理 {proxy} 连接 Binance 超时": "Timed out reaching Binance via system proxy {proxy}",
   "经系统代理连接 Binance 超时": "Timed out reaching Binance via the system proxy",
-  "系统代理已开启但未能连通 Binance，请检查 Clash 当前节点可用性、订阅状态或分流规则后重试。":
-    "The system proxy is enabled but could not reach Binance; check your Clash node health, subscription, or routing rules and retry.",
-  "当前代理节点连接超时，切换 Clash 节点并重试后即可启动分析":
-    "The current proxy node timed out; switch Clash nodes and retry to start analysis",
+  "系统代理已开启但未能连通 Binance，请检查当前代理节点可用性、订阅状态或分流规则后点击下方重试。":
+    "The system proxy is enabled but could not reach Binance; check your proxy node health, subscription, or routing rules, then retry below.",
+  "当前代理节点连接超时，切换代理节点并重试后即可启动分析":
+    "The current proxy node timed out; switch proxy nodes and retry to start analysis",
   "连接 Binance 行情源超时": "Timed out connecting to Binance market data",
-  "请检查 Clash / VPN 系统代理是否已开启且节点可用，确认后点击下方重试。":
-    "Check that your Clash / VPN system proxy is enabled with a working node, then retry below.",
-  "实时行情连接超时，检查 Clash 代理与节点后重试即可启动分析":
-    "Live market connection timed out; check your Clash proxy and node, then retry to start analysis",
-  "当前未开启系统代理（直连不通），请开启 Clash 系统代理后重试":
-    "No system proxy is active (direct connection unreachable); enable your Clash system proxy and retry",
+  "请检查系统代理（HTTP / 混合端口）是否已开启且节点可用，确认后点击下方重试。":
+    "Check that your system proxy (HTTP / Mixed Port) is enabled with a working node, then retry below.",
+  "实时行情连接超时，检查系统代理与节点后重试即可启动分析":
+    "Live market connection timed out; check your system proxy and node, then retry to start analysis",
+  "当前未开启系统代理（直连不通），请开启系统代理的 HTTP / 混合端口后重试":
+    "No system proxy is active (direct connection unreachable); enable your system proxy HTTP / Mixed Port and retry",
   "未检测到系统代理，直连无法连通 Binance": "No system proxy detected; direct connection cannot reach Binance",
-  "经系统代理 {proxy} 连接中断，请检查或更换 Clash 节点后重试":
-    "Connection via system proxy {proxy} was interrupted; check or switch your Clash node and retry",
-  "经系统代理连接中断，请检查或更换 Clash 节点后重试":
-    "Connection via the system proxy was interrupted; check or switch your Clash node and retry",
+  "经系统代理 {proxy} 连接中断，请检查或更换代理节点后重试":
+    "Connection via system proxy {proxy} was interrupted; check or switch your proxy node and retry",
+  "经系统代理连接中断，请检查或更换代理节点后重试":
+    "Connection via the system proxy was interrupted; check or switch your proxy node and retry",
   "经系统代理 {proxy} 连接 Binance 中断": "Connection to Binance via system proxy {proxy} was interrupted",
   "经系统代理连接 Binance 中断": "Connection to Binance via the system proxy was interrupted",
-  "流量已进入系统代理但连接被重置或中断，请检查 Clash 当前节点或更换节点后重试。":
-    "Traffic entered the system proxy but the connection was reset or interrupted; check or switch your Clash node and retry.",
-  "当前代理节点连接不通，更换 Clash 节点并重试后即可启动分析":
-    "The current proxy node could not connect; switch Clash nodes and retry to start analysis",
+  "流量已进入系统代理但连接被重置或中断，请检查当前代理节点或更换节点后点击下方重试。":
+    "Traffic entered the system proxy but the connection was reset or interrupted; check or switch your proxy node, then retry below.",
+  "当前代理节点连接不通，更换代理节点并重试后即可启动分析":
+    "The current proxy node could not connect; switch proxy nodes and retry to start analysis",
   "无法连通 Binance 行情源": "Cannot reach Binance market data",
-  "请检查本机网络以及 Clash / VPN 系统代理状态后重试。":
-    "Check your local network and Clash / VPN system proxy status, then retry.",
-  "实时行情连接不通，检查网络与 Clash 代理后重试即可启动分析":
-    "Live market connection is unreachable; check your network and Clash proxy, then retry to start analysis",
+  "请检查本机网络与系统代理（HTTP / 混合端口）状态后点击下方重试。":
+    "Check your local network and system proxy (HTTP / Mixed Port) status, then retry below.",
+  "实时行情连接不通，检查网络与系统代理后重试即可启动分析":
+    "Live market connection is unreachable; check your network and system proxy, then retry to start analysis",
   // --- 机器标签：阶段名 ---
   等待分配: "Waiting to be assigned",
   "第{n}轮裁决": "Ruling round {n}",
@@ -267,4 +268,6 @@ export const EN_COPY_SHELL: Record<string, string> = {
   最大化: "Maximize",
   还原窗口: "Restore window",
   隐藏到系统托盘: "Hide to system tray",
+  "请先在左栏添加一个自选交易对后再在会话中提问。": "Add a watchlist symbol in the left sidebar before asking in chat.",
+  "已将 {symbol} 移出自选": "Removed {symbol} from watchlist",
 };

@@ -311,7 +311,7 @@ describe("WorkspacePage canvas gate and snapshot states", () => {
     expect(await screen.findByTestId("chart-data")).toBeTruthy();
     const freshness = screen.getByTestId("market-freshness");
     expect(freshness.textContent).toBe("最近快照 · 出口地区受限 (HTTP 451)");
-    expect(freshness.getAttribute("title")).toContain("非受限地区");
+    expect(freshness.getAttribute("title")).toContain("台湾或非受限欧洲节点");
     expect(screen.queryByTestId("chart-notice")).toBeNull();
 
     fireEvent.click(screen.getByTestId("retry-market"));

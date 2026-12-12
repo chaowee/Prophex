@@ -4,13 +4,15 @@
  * 从 `ChatPanel` 拆出以保持面板壳层行数充裕，并如实维护已载入条数、服务端总数与「加载更早的」分页状态。
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
+import { useT } from "@/ui/lib/i18n/ui-language";
 import { listChatReferenceCandidates } from "./chat-client";
 import type { ChatReferenceCandidate } from "./chat-types";
 
 export function useChatReferenceCandidates({ isVisible, pickerOpen }: { isVisible: boolean; pickerOpen: boolean }) {
+  const t = useT();
   const [candidates, setCandidates] = useState<ChatReferenceCandidate[]>([]);
   const [total, setTotal] = useState(0);
   const [hasMore, setHasMore] = useState(false);
@@ -18,16 +20,21 @@ export function useChatReferenceCandidates({ isVisible, pickerOpen }: { isVisibl
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<ErrorFact | null>(null);
   const [loadMoreError, setLoadMoreError] = useState<ErrorFact | null>(null);
+  const [strategicLoadFailed, setStrategicLoadFailed] = useState(false);
   const nextOffsetRef = useRef(0);
+  const strategicCountRef = useRef(0);
   const loadingMoreRef = useRef(false);
 
   const reload = useCallback(async () => {
     setIsLoading(true);
     setLoadError(null);
     setLoadMoreError(null);
+    setStrategicLoadFailed(false);
     try {
       const page = await listChatReferenceCandidates(0);
       nextOffsetRef.current = page.nextOffset;
+      strategicCountRef.current = page.strategicCount ?? 0;
+      setStrategicLoadFailed(Boolean(page.strategicLoadFailed));
       setCandidates(page.items);
       setTotal(page.total);
       setHasMore(page.hasMore);
@@ -50,7 +57,7 @@ export function useChatReferenceCandidates({ isVisible, pickerOpen }: { isVisibl
         const seen = new Set(current.map((item) => item.report_id));
         const appended = page.items.filter((item) => !seen.has(item.report_id));
         const merged = [...current, ...appended];
-        setTotal(page.hasMore ? Math.max(page.total, merged.length) : merged.length);
+        setTotal(page.hasMore ? Math.max(page.total + strategicCountRef.current, merged.length) : merged.length);
         return merged;
       });
       setHasMore(page.hasMore);
@@ -72,14 +79,32 @@ export function useChatReferenceCandidates({ isVisible, pickerOpen }: { isVisibl
     void reload();
   }, [isVisible, pickerOpen, reload]);
 
+  const candidateLabels = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const item of candidates) {
+      if (item.kind === "strategic_research" || item.report_id.startsWith("res_")) {
+        map[item.report_id] = t("战略研报 · {title}", {
+          title: (item.title || item.symbol || item.report_id).slice(0, 26),
+        });
+      } else {
+        map[item.report_id] = item.summary?.primary_timeframe
+          ? `${item.symbol} ${item.summary.primary_timeframe}`
+          : item.symbol;
+      }
+    }
+    return map;
+  }, [candidates, t]);
+
   return {
     candidates,
+    candidateLabels,
     total,
     hasMore,
     isLoading,
     isLoadingMore,
     loadError,
     loadMoreError,
+    strategicLoadFailed,
     reload,
     loadMore,
   };

@@ -81,3 +81,10 @@ SEGMENT_MIN_BOX_ATR = 1.0
 #: TP1/TP2/runner 之间至少隔这么多 ATR。小于它的两档只是同一个结构位；
 #: 与宽阶梯去重用的 0.1 ATR 是同一把尺，避免"去重时算一档、换角色时又算两档"。
 PLAN_MAP_MIN_GAP_ATR = 0.1
+#: 未触发条件单选 TP1 时的最小结构距离（×ATR），过滤 0.25 ATR 级噪声近端位。
+AWAITING_TP1_MIN_ATR = 1.0
+#: 现价复核时距止损的最小噪声下限（×ATR），低于此值禁止输出分母坍缩制造的虚高现价赔率。
+LIVE_STOP_MIN_ATR = 0.5
+#: 已收盘突破但未回抽时，若价格已沿突破方向跑飞超过此距离（×ATR 或相对百分比）则判错过回抽。
+RETEST_RUNAWAY_ATR = 1.5
+RETEST_RUNAWAY_PCT = 0.08

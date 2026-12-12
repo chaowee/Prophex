@@ -98,17 +98,17 @@ describe("WorkspacePage proxy & Clash diagnostics over cached candles", () => {
     expect(trigger.textContent).toBe("最近快照 · 未开系统代理");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
-    // 右栏「开始分析」禁用态直接点明开启 Clash，而非泛泛的等待文案
+    // 右栏「开始分析」禁用态直接点明开启系统代理，而非泛泛的等待文案
     const startButton = await screen.findByRole("button", { name: "开始分析" });
     expect((startButton as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("未检测到系统代理，开启 Clash 并重试后即可启动分析")).toBeTruthy();
+    expect(screen.getByText("未检测到系统代理，开启系统代理并重试后即可启动分析")).toBeTruthy();
 
     // 点击顶栏警告态读数展开排障浮层
     fireEvent.click(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     const popover = screen.getByTestId("market-freshness-popover");
     expect(popover.textContent).toContain("直连（未检测到系统代理）");
-    expect(popover.textContent).toContain("Clash");
+    expect(popover.textContent).toContain("HTTP / 混合端口");
 
     // 按 Escape 关闭浮层并将焦点归还触发按钮
     fireEvent.keyDown(document, { key: "Escape" });
@@ -137,7 +137,7 @@ describe("WorkspacePage proxy & Clash diagnostics over cached candles", () => {
 
     expect(await screen.findByTestId("chart-data")).toBeTruthy();
     expect(screen.getByTestId("market-freshness").textContent).toBe("最近快照 · 本地代理未响应");
-    expect(await screen.findByText("本地系统代理未响应，检查 Clash 运行状态并重试后即可启动分析")).toBeTruthy();
+    expect(await screen.findByText("本机系统代理未响应，检查代理软件运行状态并重试后即可启动分析")).toBeTruthy();
 
     view.rerender(
       <WorkspacePage
@@ -150,6 +150,6 @@ describe("WorkspacePage proxy & Clash diagnostics over cached candles", () => {
     );
 
     expect(screen.getByTestId("market-freshness").textContent).toBe("最近快照 · 代理节点超时");
-    expect(screen.getByText("当前代理节点连接超时，切换 Clash 节点并重试后即可启动分析")).toBeTruthy();
+    expect(screen.getByText("当前代理节点连接超时，切换代理节点并重试后即可启动分析")).toBeTruthy();
   });
 });

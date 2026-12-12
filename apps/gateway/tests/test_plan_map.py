@@ -296,3 +296,37 @@ def test_the_default_plan_gets_the_map_and_tp1_as_its_execution_target() -> None
     runner = updated.plan_map.target_for("runner")
     assert runner is not None
     assert float(runner.price) > float(tp1.price)
+
+
+def test_awaiting_conditional_rejects_sub_one_atr_noise_target_as_tp1() -> None:
+    noisy_breakout = ExecutionPlan(
+        direction="short",
+        plan_id="short_breakout_retest",
+        setup="breakout_retest",
+        entry_zone="1549.08",
+        entry_price_hint="1549.08",
+        stop_loss="2756.66",
+        invalidation_level="2756.66",
+        targets=["1477.28", "878.04"],
+        rr=None,
+        grade="watch",
+        status="watch_only",
+        trigger_state="waiting",
+    )
+    facts = _facts().model_copy(
+        update={
+            "price": "1431.57",
+            "atr": _facts().atr.model_copy(update={"value": "292.0"}),
+        }
+    )
+    plan_map = build_plan_map(
+        plan=noisy_breakout,
+        technical_facts=facts,
+        ladder=[],
+        objective_timeframe=None,
+        objective_technical_facts=None,
+    )
+    tp1 = plan_map.target_for("tp1")
+    assert tp1 is not None
+    assert tp1.price == "878.0400"
+    assert tp1.rr is None

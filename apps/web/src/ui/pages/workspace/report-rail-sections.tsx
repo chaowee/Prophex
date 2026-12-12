@@ -142,7 +142,7 @@ function ReadingsBlock({
   if (signalBlock) groups.push({ title: t("技术读数"), node: signalBlock });
   if (groups.length === 0) return null;
   return (
-    <>
+    <div className="report-page__readings-grid">
       {groups.map((group, index) => (
         <div
           key={group.title}
@@ -154,7 +154,7 @@ function ReadingsBlock({
           {group.node}
         </div>
       ))}
-    </>
+    </div>
   );
 }
 

@@ -75,3 +75,16 @@ export function stripEmphasis(text: string): string {
     .map((segment) => segment.text)
     .join("");
 }
+
+export function wrapMarkdownStrong(text: string): string {
+  const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
+  if (!match || !match[2]) return text;
+  return `${match[1]}**${match[2]}**${match[3]}`;
+}
+
+/** 将四种闭合内联强调统一转换为标准 CommonMark 加粗语法，供 Markdown 导出共用。 */
+export function cleanEmphasisToMarkdown(text: string): string {
+  return parseEmphasis(text)
+    .map((segment) => (segment.kind === "plain" ? segment.text : wrapMarkdownStrong(segment.text)))
+    .join("");
+}

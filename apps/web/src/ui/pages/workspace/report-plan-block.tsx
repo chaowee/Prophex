@@ -28,6 +28,7 @@ import type { ReportPositionResult } from "@/generated/gateway-response-contract
 import type { ReportExecutionPlan, ReportExecutionPlans, ReportPlanMap } from "./report-client";
 import { formatReportNumber, formatReportRange, parseReportPriceRange } from "./report-numbers";
 import {
+  formatCurrentPricingState,
   formatPlanGrade,
   formatPlanMapAlignment,
   formatPlanMapNote,
@@ -41,7 +42,16 @@ import { formatPlanStructureDowngrade, formatRrTag } from "./report-structure-la
 
 type LevelRow = { label: string; value: string };
 
-function reportTimeValue(plan: ReportExecutionPlan, language: OutputLanguage): string | null {
+function reportTimeValue(
+  plan: ReportExecutionPlan,
+  language: OutputLanguage,
+  { isRestingMode, isConditionalAwaiting }: { isRestingMode: boolean; isConditionalAwaiting: boolean },
+): string | null {
+  if (isConditionalAwaiting) return null;
+  const pricingAlert = formatCurrentPricingState(plan.current_pricing_state, language);
+  if (pricingAlert) return pricingAlert;
+  // 右侧观察模式下终审已否决按现价市价成交：绝不展示幽灵现价 RR。
+  if (isRestingMode) return null;
   if (plan.current_grade) {
     const grade = formatPlanGrade(plan.current_grade, language);
     return plan.current_rr ? `${grade} · ${formatRrTag(plan.current_rr, language)}` : grade;
@@ -153,9 +163,9 @@ export function SelectedPlanBlock({
     );
   }
 
-  const awaitingTrigger = isRestingMode || isPlanAwaitingTrigger(activePlan, activeMap);
+  const isConditionalAwaiting = isPlanAwaitingTrigger(activePlan, activeMap);
   const setup = formatPlanSetup(activePlan.setup, language);
-  const reportTime = awaitingTrigger ? null : reportTimeValue(activePlan, language);
+  const reportTime = reportTimeValue(activePlan, language, { isRestingMode, isConditionalAwaiting });
   const downgradeCopy = formatPlanStructureDowngrade(activePlan.rationale, language);
   const resolvedStop = activeMap?.stop_loss ?? planStopLevel(activePlan);
   const entryBounds = parseReportPriceRange(activePlan.entry_zone, activePlan.entry_price_hint);
@@ -221,11 +231,13 @@ export function SelectedPlanBlock({
 
       <div className="report-ticket-ledger">
         <div className="report-ticket-ledger__cell">
-          <span className="report-ticket-ledger__label">{awaitingTrigger ? t("观察区") : t("入场区")}</span>
+          <span className="report-ticket-ledger__label">
+            {isRestingMode || isConditionalAwaiting ? t("观察区") : t("入场区")}
+          </span>
           <span className="report-ticket-ledger__value">{formatReportRange(activePlan.entry_zone)}</span>
         </div>
         <div className="report-ticket-ledger__cell report-ticket-ledger__cell--stop">
-          <span className="report-ticket-ledger__label">{awaitingTrigger ? t("暂定失效位") : t("止损")}</span>
+          <span className="report-ticket-ledger__label">{isConditionalAwaiting ? t("暂定失效位") : t("止损")}</span>
           <span className="report-ticket-ledger__value">{formatReportNumber(resolvedStop)}</span>
         </div>
       </div>
@@ -309,7 +321,7 @@ export function SelectedPlanBlock({
         ) : null}
       </dl>
       {activeMap ? (
-        <PlanTargetLadderTable awaitingTrigger={awaitingTrigger} language={language} planMap={activeMap} />
+        <PlanTargetLadderTable awaitingTrigger={isConditionalAwaiting} language={language} planMap={activeMap} />
       ) : null}
       {downgradeCopy ? (
         <p className="report-page__note" data-testid="report-plan-downgrade">
@@ -324,6 +336,22 @@ export function SelectedPlanBlock({
       {activePlan.status !== "actionable" && activePlan.watch_only_reason ? (
         <p className="report-plan-block__watch">{formatWatchReason(activePlan.watch_only_reason, language)}</p>
       ) : null}
+      {structured.length ? (
+        <div className="report-page__rail-group report-page__rail-group--divided">
+          <h5>{t("结构价位")}</h5>
+          <p className="report-page__note">
+            {isRestingMode ? t("系统独立结构边界，与上方预案不同源。") : t("系统独立结构边界，与上方方案不同源。")}
+          </p>
+          <LevelRows rows={structured} />
+        </div>
+      ) : null}
+      <CandidateMenuDetails language={language} plans={plans} />
+      {position ? (
+        <div className="report-page__rail-group report-page__rail-group--divided">
+          <h5>{t("仓位换算")}</h5>
+          <ReportPositionSection position={position} />
+        </div>
+      ) : null}
       {canArmPlan ? (
         <div className="report-plan-block__actions">
           <Button
@@ -332,7 +360,7 @@ export function SelectedPlanBlock({
             leadingIcon={planArmed ? <Check aria-hidden="true" size={13} /> : <Bell aria-hidden="true" size={13} />}
             onClick={() => void handleArmPlan()}
             size="dense"
-            variant="ghost"
+            variant="quiet"
           >
             {planArmed
               ? isRestingMode
@@ -355,22 +383,6 @@ export function SelectedPlanBlock({
               {armError}
             </p>
           ) : null}
-        </div>
-      ) : null}
-      {structured.length ? (
-        <div className="report-page__rail-group report-page__rail-group--divided">
-          <h5>{t("结构价位")}</h5>
-          <p className="report-page__note">
-            {isRestingMode ? t("系统独立结构边界，与上方预案不同源。") : t("系统独立结构边界，与上方方案不同源。")}
-          </p>
-          <LevelRows rows={structured} />
-        </div>
-      ) : null}
-      <CandidateMenuDetails language={language} plans={plans} />
-      {position ? (
-        <div className="report-page__rail-group report-page__rail-group--divided">
-          <h5>{t("仓位换算")}</h5>
-          <ReportPositionSection position={position} />
         </div>
       ) : null}
     </div>

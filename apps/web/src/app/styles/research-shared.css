@@ -1,0 +1,404 @@
+/* 研究模块共享子件：同框展开详情板、四柱微比例条、报告主观决定印章、图表与外部导入弹窗。 */
+
+/* 同框展开详情板：使用 --surface-subtle 浅灰沉降层，内嵌单张白底双栏。 */
+.research-detail {
+  display: grid;
+  gap: var(--space-14);
+  padding: var(--space-16) var(--space-18);
+  border-top: 1px solid var(--surface-border);
+  background: var(--surface-subtle);
+  animation: veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
+}
+
+.research-detail__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.research-detail__head h2 {
+  @apply type-title-md;
+  margin: 0;
+  color: var(--text);
+}
+
+.research-detail__sub {
+  @apply type-data-xs;
+  margin: var(--space-4) 0 0;
+  color: var(--text-3);
+}
+
+.research-detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.research-detail__split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-page);
+  overflow: hidden;
+}
+
+.research-detail__pane {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  align-content: stretch;
+  gap: var(--space-10);
+  padding: var(--space-14) var(--space-16);
+}
+
+.research-detail__pane + .research-detail__pane {
+  border-left: 1px solid var(--surface-border-faint);
+}
+
+.research-detail__pane h3 {
+  @apply type-title-sm;
+  margin: 0;
+  color: var(--text);
+}
+
+.research-detail__pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-height: var(--control-height-tool);
+}
+
+.research-detail__single-pane {
+  padding: var(--space-14) var(--space-16);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-page);
+}
+
+.research-preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+
+/* 四柱脉搏卡底行单色微比例条：固定 3px 轨道高度与 50% 中线刻度，四列绝对齐平。 */
+.research-pulse-meter {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 3px;
+  margin-top: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface-border-faint);
+  overflow: hidden;
+}
+
+.research-pulse-meter__mid {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--line);
+}
+
+.research-pulse-meter__fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: var(--radius-pill);
+  background: var(--brand-600);
+}
+
+.research-pulse-meter__fill--bull {
+  background: var(--chart-up);
+}
+
+.research-pulse-meter__fill--bear {
+  background: var(--chart-down);
+}
+
+.research-pulse-meter__fill--warn {
+  background: var(--warn);
+}
+
+.research-pulse-meter__fill--neutral {
+  background: var(--brand-600);
+}
+
+/* 报告页主客观决定印章与战略基线联动条。 */
+.report-decision-stamp {
+  display: grid;
+  gap: var(--space-8);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.report-decision-stamp__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.report-decision-stamp__label {
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+.report-decision-stamp__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.report-decision-stamp__note-row {
+  display: flex;
+  gap: var(--space-8);
+  align-items: center;
+}
+
+.report-decision-stamp__error {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--destructive-text);
+}
+
+.report-page__strategic-tension {
+  @apply type-body-xs;
+  margin: 0;
+  padding: var(--space-6) var(--space-10);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-tag);
+  background: var(--surface-subtle);
+  color: var(--warning-text);
+}
+
+.analysis-workbench__anchor-bar {
+  @apply type-body-xs;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  margin: var(--space-4) 0 0;
+  color: var(--text-3);
+}
+
+/* 共享徽章、图表、键值、选美列表与外部导入弹窗样式。 */
+.research-card__hint {
+  @apply type-body-2xs;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.research-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-2) var(--space-8);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  @apply type-label-sm;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.research-pill--warn {
+  background: var(--warning-subtle);
+  border-color: var(--warning-border);
+  color: var(--warning-text);
+}
+
+.research-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.research-chart__svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.research-chart__empty {
+  @apply type-body-xs;
+  margin: var(--space-8) 0;
+  color: var(--text-3);
+}
+
+.research-chart__axis {
+  @apply type-data-xs;
+  fill: var(--text-3);
+}
+
+.research-chart__legend {
+  @apply type-data-xs;
+  fill: var(--text-2);
+}
+
+.research-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-10);
+  margin: 0;
+}
+
+.research-kv-grid dt {
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+.research-kv-grid dd {
+  @apply type-data-md;
+  margin: var(--space-2) 0 0;
+  color: var(--text);
+}
+
+.research-breadth-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-10) var(--space-16);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.research-breadth-list__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--surface-border-faint);
+}
+
+.research-breadth-list__meta {
+  @apply type-data-xs;
+  display: block;
+  color: var(--text-3);
+}
+
+.research-import-modal__body {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.research-import-modal__path {
+  @apply type-body-xs;
+  margin: 0;
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-row);
+  background: var(--surface-subtle);
+  color: var(--text-2);
+  word-break: break-all;
+}
+
+.research-import-modal__label {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.research-import-modal__label span {
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+.research-import-modal__check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  @apply type-body-2xs;
+  color: var(--text-2);
+}
+
+.research-import-modal__check input[type="checkbox"] {
+  accent-color: var(--accent-brand);
+}
+
+.research-import-modal__footer {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.research-import-modal__footer-right {
+  display: flex;
+  gap: var(--space-12);
+}
+
+.research-anchor-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-10) var(--space-14);
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-row);
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+  @apply type-body-2xs;
+}
+
+.research-popover-trigger.is-open {
+  background: var(--ink-active);
+  color: var(--text);
+}
+
+.research-popover-trigger__chevron {
+  transition: transform var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.research-popover-trigger.is-open .research-popover-trigger__chevron {
+  transform: rotate(180deg);
+}
+
+.research-popover__alert {
+  @apply type-body-xs;
+  margin: var(--space-4) var(--space-8) 0;
+  padding: var(--space-6) var(--space-8);
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-tool);
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+}
+
+.research-warmup-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-10);
+  padding: var(--space-10) var(--space-14);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-page);
+  color: var(--text-2);
+  @apply type-body-xs;
+}
+
+.research-warmup-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+  flex-shrink: 0;
+}
+
+@media (max-width: 1080px) {
+  .research-detail__split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .research-detail__pane + .research-detail__pane {
+    border-left: 0;
+    border-top: 1px solid var(--surface-border-faint);
+  }
+}

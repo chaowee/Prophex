@@ -304,6 +304,8 @@ export interface ChartPanelProps {
   gapSourceUnavailable?: boolean;
   /** 外层已渲染常驻市场状态读数（如 `WorkspaceMarketToolbar`）时，不再在画布内重复渲染常驻来源徽章。 */
   suppressPersistentSourceBadge?: boolean;
+  /** 从缺口明细浮层底部就地打开本地行情库管理弹窗。 */
+  onOpenMarketData?: () => void;
 }
 export interface ParsedChartPoint {
   ts: string;

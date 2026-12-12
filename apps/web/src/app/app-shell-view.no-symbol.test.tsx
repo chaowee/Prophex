@@ -102,7 +102,7 @@ describe("主内容区那一格（没有选中标的时）", () => {
     );
     // 诊断原文之后那句是**可能性**，不是网关的结论（见 `MARKET_SOURCE_CAUSE_HINT`）；用逗号接，不用破折号。
     expect(screen.getByTestId("market-unavailable-cause").textContent).toBe(
-      "诊断：行情探测请求超时，网络或代理（VPN/CLASH）不通时常见",
+      "诊断：行情探测请求超时，网络或系统代理不通时常见",
     );
 
     fireEvent.click(screen.getByTestId("retry-connection"));

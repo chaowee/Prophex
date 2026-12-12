@@ -116,7 +116,7 @@ describe("useGatewayStatusController", () => {
 
   it("takes the model label back to unknown when a later round has no diagnostics answer", async () => {
     // 同一条路径上行情那一格回到了未知，模型标签却留着上一轮的结论——
-    // 诊断连着失败期间侧栏可以一直挂着「DeepSeek 可用」，而没有任何一次探测还支持它。
+    // 诊断连着失败期间侧栏可以一直挂着「模型状态可用」，而没有任何一次探测还支持它。
     const { result } = renderController(requestWithFailingDiagnostics());
 
     await waitFor(() => expect(result.current.marketUnavailable).toBe(true));
@@ -282,7 +282,7 @@ describe("useGatewayStatusController", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(result.current.gatewayConnected).toBe(true);
-    expect(result.current.providerRuntimeLabel).toBe("DeepSeek 可用");
+    expect(result.current.providerRuntimeLabel).toBe("模型状态可用");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000);

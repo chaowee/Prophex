@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { ChartCandlestick, FileText, Search } from "lucide-react";
 
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
-import { formatTimestampOrDash } from "@/ui/lib/presentation";
+import { formatTimeframeLabel, formatTimestampOrDash } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button/Button";
 
 import type { ReportRecordResponse } from "./report-client";
@@ -53,7 +53,7 @@ export function WorkspaceOfflineCenter({
       <div className="workspace-canvas__body">
         <WorkspaceEmptyBody
           icon={<ChartCandlestick size={22} strokeWidth={1.8} />}
-          context={`${symbol} · ${timeframe}`}
+          context={`${symbol} · ${formatTimeframeLabel(timeframe, language)}`}
           title={t("行情恢复后会在这里显示 K 线")}
           detail={
             latestReport

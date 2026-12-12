@@ -157,7 +157,7 @@ export function ToolRail({
           );
         })}
       </nav>
-      <OverlayPresence open={openDrawerEntry !== null}>
+      <OverlayPresence open={openDrawerEntry !== undefined}>
         {openDrawerEntry ? (
           <div
             aria-label={t(openDrawerEntry.label)}

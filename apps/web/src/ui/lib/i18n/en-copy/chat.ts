@@ -169,4 +169,8 @@ export const EN_COPY_CHAT: Record<string, string> = {
   " · 共 {count} 项": " · {count} in total",
   保存并重发: "Save & resend",
   "关闭页签「{title}」，不会删除会话": 'Close the "{title}" tab (the session stays)',
+  战略研报: "Strategic memo",
+  战术报告: "Tactical report",
+  "搜索交易对、研报标题、周期或结论": "Search symbol, memo title, timeframe, or verdict",
+  "战略研报列表未能载入，当前仅显示战术报告。": "Strategic memos failed to load; showing tactical reports only.",
 };

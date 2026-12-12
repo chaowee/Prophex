@@ -31,6 +31,7 @@ from prophex_gateway.models.reports import (
     StructuredLevels,
     parse_report_digest,
 )
+from prophex_gateway.models.research import StrategicAnchorCard
 from prophex_gateway.models.technical import (
     DerivativeMarketContext,
     SentimentStates,
@@ -124,6 +125,8 @@ class ReportAssemblerService:
         provenance: ReportInputProvenance | None = None,
         live_price: str | None = None,
         live_price_at: datetime | None = None,
+        strategic_anchor: StrategicAnchorCard | None = None,
+        strategic_anchor_invalidated_reason: str | None = None,
     ) -> AnalysisReport:
         now = datetime.now(timezone.utc)
         final = next(
@@ -191,6 +194,12 @@ class ReportAssemblerService:
             output_language=output_language,
         )
         normalized_lang = normalize_output_language(output_language)
+        strategic_tension = self._strategic_tension(
+            strategic_anchor=strategic_anchor,
+            invalidated_reason=strategic_anchor_invalidated_reason,
+            tactical_direction=summary.direction if summary is not None else "neutral",
+            language=normalized_lang,
+        )
         localized_derivatives = (
             derivatives_context.model_copy(
                 update={
@@ -235,6 +244,14 @@ class ReportAssemblerService:
             provenance=provenance,
             live_price=live_price,
             live_price_at=live_price_at,
+            strategic_anchor_id=strategic_anchor.anchor_id
+            if strategic_anchor is not None
+            else None,
+            strategic_anchor_title=strategic_anchor.title if strategic_anchor is not None else None,
+            strategic_anchor_bias=(
+                strategic_anchor.strategic_bias if strategic_anchor is not None else None
+            ),
+            strategic_tension=strategic_tension,
         )
 
     @staticmethod
@@ -447,4 +464,58 @@ class ReportAssemblerService:
             status=status,
             completeness=derivatives_context.sentiment_data_completeness,
             missing_sources=deduped,
+        )
+
+    @staticmethod
+    def _strategic_tension(
+        *,
+        strategic_anchor: StrategicAnchorCard | None,
+        invalidated_reason: str | None,
+        tactical_direction: str,
+        language: str,
+    ) -> str | None:
+        english = normalize_output_language(language) == "en-US"
+        if strategic_anchor is None:
+            if invalidated_reason:
+                return (
+                    f"Strategic anchor auto-invalidated before this run ({invalidated_reason}); "
+                    "tactical analysis proceeded purely on chart structure."
+                    if english
+                    else f"生效中的战略基线卡在本次分析启动时已触线自动停用（{invalidated_reason}），"
+                    "本次战术分析已完全按纯盘面独立完成。"
+                )
+            return None
+        bias = strategic_anchor.strategic_bias
+        tactical = tactical_direction.lower()
+        bias_zh = {"bullish": "偏多", "bearish": "偏空", "neutral": "中性"}.get(bias, bias)
+        tactical_zh = {"long": "偏多", "short": "偏空", "neutral": "观察"}.get(tactical, tactical)
+        opposing = (bias == "bullish" and tactical == "short") or (
+            bias == "bearish" and tactical == "long"
+        )
+        aligned = (bias == "bullish" and tactical == "long") or (
+            bias == "bearish" and tactical == "short"
+        )
+        if opposing:
+            return (
+                f"Strategic-tactical conflict: active anchor「{strategic_anchor.title}」is {bias}, "
+                f"whereas tactical chart verdict is {tactical}. Treat as counter-trend tactical play "
+                "with tighter sizing and strict invalidation."
+                if english
+                else f"战略-战术方向冲突：当前生效战略基线卡「{strategic_anchor.title}」偏置为"
+                f"「{bias_zh}」，而本次战术盘面裁决为「{tactical_zh}」；请按逆大周期战术博弈处理，严格收紧仓位与止损。"
+            )
+        if aligned:
+            return (
+                f"Strategic-tactical alignment: tactical {tactical} aligns with active anchor "
+                f"「{strategic_anchor.title}」({bias})."
+                if english
+                else f"战略-战术同向共振：本次战术方向「{tactical_zh}」与生效战略基线卡"
+                f"「{strategic_anchor.title}」（{bias_zh}）保持一致。"
+            )
+        return (
+            f"Active strategic anchor「{strategic_anchor.title}」({bias}) was referenced while "
+            f"tactical ruling is {tactical}."
+            if english
+            else f"本次分析参考了生效战略基线卡「{strategic_anchor.title}」（{bias_zh}），"
+            f"当前战术裁决为「{tactical_zh}」。"
         )

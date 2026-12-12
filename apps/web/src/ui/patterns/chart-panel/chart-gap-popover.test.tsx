@@ -169,4 +169,25 @@ describe("chart-gap-popover", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onDismiss).toHaveBeenCalledWith("escape");
   });
+
+  it("opens local market data management from the gap popover footer and dismisses the popover", () => {
+    const triggerRef = createRef<HTMLButtonElement>();
+    const onDismiss = vi.fn();
+    const onOpenMarketData = vi.fn();
+
+    render(
+      <ChartGapPopover
+        gaps={TWO_PENDING_GAPS}
+        onDismiss={onDismiss}
+        onOpenMarketData={onOpenMarketData}
+        sourceUnavailable={false}
+        timezone="Asia/Shanghai"
+        triggerRef={triggerRef}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "管理本地行情数据…" }));
+    expect(onDismiss).toHaveBeenCalledWith("outside");
+    expect(onOpenMarketData).toHaveBeenCalledTimes(1);
+  });
 });

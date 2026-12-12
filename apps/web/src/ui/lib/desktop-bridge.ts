@@ -8,6 +8,12 @@ export interface DesktopFocusAlertPayload {
   open_popover: boolean;
 }
 
+export interface DesktopPdfExportResult {
+  saved: boolean;
+  cancelled: boolean;
+  path: string | null;
+}
+
 interface TauriGlobal {
   core?: {
     invoke?: <T = unknown>(command: string, args?: Record<string, unknown>) => Promise<T>;
@@ -92,6 +98,18 @@ export function hideDesktopWindowToTray(): void {
 export function notifyDesktopStateChanged(): void {
   if (!isDesktopHost()) return;
   void invokeDesktop("desktop_sync_state");
+}
+
+/** 当前宿主是否支持通过 Tauri IPC 直接调用 WebView2 原生 PDF 导出。 */
+export function canExportDesktopPdf(): boolean {
+  return typeof getTauriGlobal()?.core?.invoke === "function";
+}
+
+/** 在桌面壳中弹出原生保存框并调用 WebView2 `PrintToPdf` 导出纵向 A4 PDF。 */
+export async function exportDesktopPdf(suggestedFileName: string): Promise<DesktopPdfExportResult | null> {
+  const invoke = getTauriGlobal()?.core?.invoke;
+  if (typeof invoke !== "function") return null;
+  return invoke<DesktopPdfExportResult>("desktop_export_pdf", { suggestedFileName });
 }
 
 function subscribeDesktopEvent<T>(eventName: string, handler: (payload: T) => void): () => void {

@@ -2,6 +2,7 @@ mod alerts_watch;
 mod gateway;
 mod notify;
 mod paths;
+mod pdf_export;
 mod sound;
 mod tray;
 
@@ -137,6 +138,14 @@ fn desktop_open_data_dir(state: State<'_, Arc<AppState>>) {
 #[tauri::command]
 fn desktop_sync_state(state: State<'_, Arc<AppState>>) {
     state.refresh_notify.notify_one();
+}
+
+#[tauri::command]
+async fn desktop_export_pdf(
+    app: AppHandle,
+    suggested_file_name: String,
+) -> Result<pdf_export::PdfExportResult, String> {
+    pdf_export::export_current_page_to_pdf(app, suggested_file_name).await
 }
 
 #[tauri::command]
@@ -461,6 +470,7 @@ pub fn run() {
             desktop_window_hide_to_tray,
             desktop_open_data_dir,
             desktop_sync_state,
+            desktop_export_pdf,
             desktop_quit,
         ])
         .run(tauri::generate_context!())

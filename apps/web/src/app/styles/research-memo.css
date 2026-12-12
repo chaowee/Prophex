@@ -1,0 +1,584 @@
+/* 战略研报阅读页（1260px 单张十字发丝线双栏账本）、七档字阶与右侧双态物证轨样式。 */
+
+.research-memo {
+  container-type: inline-size;
+  container-name: research-memo;
+  display: grid;
+  gap: var(--space-14);
+}
+
+.research-memo__head {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-10) var(--space-16);
+  min-height: 0;
+  padding-bottom: var(--space-2);
+  border-bottom: 0;
+}
+
+.research-memo__intro {
+  flex: 1 1 380px;
+  max-width: none;
+}
+
+.research-memo__title {
+  @apply type-page-title;
+  margin: 0;
+  color: var(--text);
+}
+
+.research-memo__meta {
+  @apply type-data-xs;
+  margin: var(--space-4) 0 0;
+  color: var(--text-3);
+}
+
+.research-memo__actions {
+  gap: var(--space-6);
+}
+
+/* 唯一外框 + 全页同轴 minmax(0, 1fr) 416px 十字发丝线，与战术报告 .report-page__sheet 严格同宗。 */
+.research-memo__sheet {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-page);
+  overflow: hidden;
+}
+
+.research-memo__hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 416px;
+  min-width: 0;
+}
+
+.research-memo__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 416px;
+  min-width: 0;
+  border-top: 1px solid var(--surface-border);
+}
+
+.research-memo__hero--single,
+.research-memo__body--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.research-memo__hero-verdict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-18) var(--space-20);
+  min-width: 0;
+}
+
+.research-memo__verdict-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-10);
+}
+
+.research-memo__verdict-head h2 {
+  @apply type-title-lg;
+  margin: 0;
+  color: var(--text);
+}
+
+.research-dir-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  font-weight: var(--weight-semibold);
+}
+
+.research-dir-stamp--bull {
+  color: var(--success-text);
+}
+
+.research-dir-stamp--bear {
+  color: var(--destructive-text);
+}
+
+.research-dir-stamp--warn {
+  color: var(--warning-text);
+}
+
+.research-dir-stamp--neutral {
+  color: var(--text);
+}
+
+.research-memo__summary-text {
+  @apply type-reading;
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+
+.research-memo__hero-bottom {
+  display: grid;
+  gap: var(--space-10);
+  margin-top: auto;
+  padding-top: var(--space-4);
+}
+
+.research-memo__warnings {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-tag);
+  background: var(--surface-subtle);
+  color: var(--warning-text);
+  @apply type-body-2xs;
+}
+
+.research-memo__warnings p {
+  margin: 0;
+}
+
+/* 战略基线票据（右 416px）：票据头 16/600、基线标题 13/600，拉开清晰层级。 */
+.research-memo__hero-ticket {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+  padding: var(--space-18) var(--space-20);
+  border-left: 1px solid var(--surface-border);
+  min-width: 0;
+}
+
+.research-anchor-ticket__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.research-anchor-ticket__head h2 {
+  @apply type-title-lg;
+  margin: 0;
+  color: var(--text);
+}
+
+.research-anchor-ticket__title {
+  @apply type-title-sm;
+  margin: 0;
+  color: var(--text);
+}
+
+.research-anchor-ticket__thesis {
+  @apply type-body-md;
+  margin: 0;
+  color: var(--text-2);
+}
+
+.research-anchor-zones {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.research-zone-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.research-zone-list__row {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-6) 0;
+  border-bottom: 1px solid var(--surface-border-faint);
+}
+
+.research-zone-list__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.research-zone-list__role {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  @apply type-label-sm;
+  color: var(--text-2);
+}
+
+.research-zone-list__range {
+  @apply type-data-xs;
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.research-zone-list__label {
+  @apply type-body-xs;
+  color: var(--text-3);
+}
+
+.research-anchor-events {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.research-anchor-events ul {
+  margin: 0;
+  padding-left: var(--space-14);
+  display: grid;
+  gap: var(--space-2);
+  @apply type-body-xs;
+  color: var(--text-3);
+}
+
+.research-anchor-ticket__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  white-space: nowrap;
+}
+
+/* 1px 贯通双格账本：复用战术报告 .report-ticket-ledger 浅灰底 + 发丝中缝配方。 */
+.research-ticket-ledger {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 1px;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-input);
+  background: var(--surface-border);
+  overflow: hidden;
+}
+
+.research-ticket-ledger__cell {
+  display: grid;
+  align-content: space-between;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-10) var(--space-12);
+  background: var(--surface-subtle);
+}
+
+@media (max-width: 640px) {
+  .research-ticket-ledger {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.research-ticket-ledger__label {
+  @apply type-label-sm;
+  color: var(--text-3);
+}
+
+.research-ticket-ledger__value {
+  @apply type-data-md;
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.research-ticket-ledger__print-only {
+  display: none;
+}
+
+.research-anchor-ticket__rule {
+  @apply type-body-2xs;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.research-anchor-ticket__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-6);
+  margin-top: auto;
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.research-memo__main {
+  display: grid;
+  align-content: start;
+  gap: var(--space-20);
+  padding: var(--space-18) var(--space-20);
+  min-width: 0;
+}
+
+.research-memo__chapter-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-10);
+}
+
+.research-memo__chapter-body {
+  display: grid;
+  gap: var(--space-10);
+}
+
+/* 长文战略研报正文与要点统一 14/400/1.65（type-reading），与顶部结论一脉相承。 */
+.research-memo__para {
+  @apply type-reading;
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+
+.research-memo__summary-text:lang(en),
+.research-memo__para:lang(en),
+.research-memo__points li:lang(en) {
+  max-width: 74ch;
+}
+
+.research-memo__points li {
+  @apply type-reading;
+  color: var(--text);
+}
+
+.research-memo__point-lead {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.research-memo__rail {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-18) var(--space-20);
+  border-left: 1px solid var(--surface-border);
+  min-width: 0;
+}
+
+.research-memo__rail-title {
+  @apply type-title-md;
+  margin: 0 0 var(--space-12);
+  padding-bottom: var(--space-10);
+  border-bottom: 1px solid var(--surface-border-faint);
+  color: var(--text);
+}
+
+.research-evidence-rail {
+  display: grid;
+  align-content: start;
+  gap: var(--space-16);
+}
+
+.research-evidence-rail__gap {
+  @apply type-body-xs;
+  margin: 0;
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--surface-border-faint);
+  color: var(--text-3);
+}
+
+.research-evidence-rail__item {
+  display: grid;
+  gap: var(--space-8);
+  padding-top: var(--space-14);
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.research-evidence-rail__item:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.research-evidence-rail__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.research-evidence-rail__head h4 {
+  @apply type-title-sm;
+  margin: 0;
+  color: var(--text);
+}
+
+.research-evidence-rail__summary {
+  @apply type-body-2xs;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.research-fact-list {
+  @apply type-body-md;
+  margin: 0;
+  padding-left: var(--space-14);
+  color: var(--text-2);
+  display: grid;
+  gap: var(--space-4);
+}
+
+.research-memo__table-wrap {
+  display: grid;
+  gap: var(--space-10);
+  padding-top: var(--space-16);
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.research-memo__table-wrap h3 {
+  @apply type-title-lg;
+  margin: 0;
+  color: var(--text);
+}
+
+.research-table {
+  width: 100%;
+  border-collapse: collapse;
+  @apply type-body-md;
+}
+
+.research-table th {
+  text-align: left;
+  padding: var(--space-8) var(--space-10);
+  border-bottom: 1px solid var(--surface-border);
+  @apply type-label-sm;
+  font-weight: var(--weight-regular);
+  color: var(--text-3);
+}
+
+.research-table td {
+  text-align: left;
+  padding: var(--space-8) var(--space-10);
+  border-bottom: 1px solid var(--surface-border-faint);
+  color: var(--text-2);
+}
+
+.research-table th:first-child,
+.research-table td:first-child {
+  min-width: 96px;
+  width: 15%;
+  padding-left: 0;
+}
+
+.research-table th:last-child,
+.research-table td:last-child {
+  padding-right: 0;
+}
+
+.research-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.research-table__levels {
+  @apply type-data-md;
+  color: var(--text);
+}
+
+/* 底层全宽折叠审计抽屉：对齐战术报告 .report-page__details-summary（16/600）。 */
+.research-memo__details {
+  border-top: 1px solid var(--surface-border);
+  background: var(--surface-page);
+}
+
+.research-memo__details-summary {
+  padding: var(--space-14) var(--space-20);
+  @apply type-title-lg;
+  color: var(--text);
+}
+
+.research-memo__details-summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.research-memo__details-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 416px;
+  border-top: 1px solid var(--surface-border);
+}
+
+.research-memo__details-main {
+  display: grid;
+  align-content: start;
+  gap: var(--space-10);
+  padding: var(--space-18) var(--space-20);
+}
+
+.research-memo__details-main .research-memo__points li {
+  @apply type-body-2xs;
+  line-height: var(--leading-normal);
+  color: var(--text-2);
+}
+
+.research-memo__details-rail {
+  display: grid;
+  align-content: start;
+  gap: var(--space-10);
+  padding: var(--space-18) var(--space-20);
+  border-left: 1px solid var(--surface-border);
+}
+
+.research-memo__details-main h3,
+.research-memo__details-rail h3 {
+  @apply type-title-sm;
+  margin: 0;
+  color: var(--text);
+}
+
+.research-provenance__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-8);
+}
+
+.research-provenance__list li {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.research-provenance__kind {
+  @apply type-label-sm;
+  color: var(--text-2);
+}
+
+.research-provenance__label {
+  @apply type-body-2xs;
+  color: var(--text-3);
+}
+
+.research-provenance__link {
+  color: var(--text-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.research-provenance__link:hover {
+  color: var(--text);
+}
+
+@media (max-width: 1080px) {
+  .research-memo__hero,
+  .research-memo__body,
+  .research-memo__details-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .research-memo__hero-ticket,
+  .research-memo__rail,
+  .research-memo__details-rail {
+    border-left: 0;
+    border-top: 1px solid var(--surface-border);
+  }
+}
+
+@container research-memo (max-width: 820px) {
+  .research-memo__hero,
+  .research-memo__body,
+  .research-memo__details-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .research-memo__hero-ticket,
+  .research-memo__rail,
+  .research-memo__details-rail {
+    border-left: 0;
+    border-top: 1px solid var(--surface-border);
+  }
+}

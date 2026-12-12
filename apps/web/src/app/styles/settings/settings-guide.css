@@ -1,0 +1,433 @@
+/* 设置页「使用说明」：单色发丝线双轨拓扑蓝图、交易情境高亮与精炼节点卡，全量引用设计令牌。 */
+
+.guide-panel__lead {
+  @apply type-body-xs;
+  margin: var(--space-4) 0 0;
+  color: var(--light-text-3);
+}
+
+.guide-topology {
+  display: grid;
+  gap: var(--space-14);
+  padding: var(--space-14);
+}
+
+.guide-topology__controls {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.guide-topology__scenarios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+
+.guide-topology__scenario-summary {
+  @apply type-body-md;
+  margin: 0;
+  color: var(--light-text-2);
+}
+
+.guide-topology__blueprint {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-14);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-subtle);
+}
+
+.guide-rail {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.guide-rail__label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+}
+
+.guide-rail__label span {
+  @apply type-label-sm;
+  color: var(--light-text);
+}
+
+.guide-rail__label em {
+  @apply type-body-xs;
+  font-style: normal;
+  color: var(--light-text-3);
+}
+
+.guide-rail__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-14);
+  align-items: stretch;
+}
+
+.guide-rail__slot {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.guide-rail__slot--meta {
+  align-items: center;
+}
+
+.guide-rail__horizon-note {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-10) var(--space-12);
+  border: 1px dashed var(--surface-border);
+  border-radius: var(--radius-input);
+  color: var(--light-text-3);
+}
+
+.guide-rail__horizon-note span {
+  @apply type-label-sm;
+  color: var(--light-text-2);
+}
+
+.guide-rail__horizon-note em {
+  @apply type-body-xs;
+  font-style: normal;
+  color: var(--light-text-3);
+}
+
+.guide-conduit {
+  position: absolute;
+  top: 50%;
+  right: calc(var(--space-14) * -1);
+  width: var(--space-14);
+  height: 1px;
+  background: var(--surface-border-strong);
+  transition: background-color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.guide-conduit::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: -3px;
+  width: 0;
+  height: 0;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  border-left: 5px solid var(--surface-border-strong);
+}
+
+.guide-conduit.is-active {
+  background: var(--text);
+}
+
+.guide-conduit.is-active::after {
+  border-left-color: var(--text);
+}
+
+.guide-node {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-input);
+  background: var(--surface-page);
+  text-align: left;
+  transition:
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    border-color var(--motion-duration-hover) var(--motion-easing-hover),
+    opacity var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.guide-node:hover {
+  background: var(--ink-hover);
+  border-color: var(--surface-border-strong);
+}
+
+.guide-node.is-selected,
+.guide-node.is-selected:hover {
+  background: var(--ink-active);
+  border-color: var(--text);
+}
+
+.guide-node.is-dimmed {
+  opacity: 0.42;
+}
+
+.guide-node.is-dimmed:hover {
+  opacity: 0.85;
+}
+
+.guide-node__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+}
+
+.guide-node__marker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.guide-node__glyph {
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--text-3);
+  border-radius: var(--radius-pill);
+  flex: none;
+}
+
+.guide-node__glyph--diamond {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+
+.guide-node.is-selected .guide-node__glyph {
+  border-color: var(--text);
+  background: var(--text);
+}
+
+.guide-node__step {
+  @apply type-data-xs;
+  padding: 0 var(--space-5);
+  border-radius: var(--radius-pill);
+  background: var(--btn-solid-bg);
+  color: var(--white);
+}
+
+.guide-node__cost {
+  @apply type-data-xs;
+  color: var(--light-text-3);
+}
+
+.guide-node__dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--text-4);
+}
+
+.guide-node__dot--ok {
+  background: var(--success-text);
+}
+
+.guide-node__dot--warn {
+  background: var(--warn);
+}
+
+.guide-node__dot--muted {
+  background: var(--text-4);
+}
+
+.guide-node__title {
+  @apply type-title-sm;
+  color: var(--light-text);
+}
+
+.guide-node__sub {
+  @apply type-body-xs;
+  color: var(--light-text-3);
+}
+
+.guide-bridge {
+  position: relative;
+  height: 40px;
+  display: grid;
+  place-items: center;
+}
+
+.guide-bridge__svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.guide-bridge__path {
+  stroke: var(--surface-border-strong);
+  stroke-width: 1.25;
+  stroke-dasharray: 4 3;
+}
+
+.guide-bridge__arrow {
+  fill: var(--surface-border-strong);
+}
+
+.guide-bridge.is-active .guide-bridge__path {
+  stroke: var(--text);
+}
+
+.guide-bridge.is-active .guide-bridge__arrow {
+  fill: var(--text);
+}
+
+.guide-bridge__tag {
+  position: relative;
+  z-index: 1;
+  @apply type-label-sm;
+  padding: var(--space-2) var(--space-8);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-page);
+  color: var(--light-text-3);
+}
+
+.guide-bridge.is-active .guide-bridge__tag {
+  border-color: var(--text);
+  color: var(--light-text);
+}
+
+.guide-readiness {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8) var(--space-14);
+  padding-top: var(--space-10);
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.guide-readiness__items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6) var(--space-14);
+}
+
+.guide-readiness__item {
+  @apply type-body-xs;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  color: var(--light-text-2);
+}
+
+.guide-readiness__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+
+.guide-detail__head-copy {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.guide-detail__rail-tag {
+  @apply type-data-xs;
+  color: var(--light-text-3);
+}
+
+.guide-detail__pager {
+  display: inline-flex;
+  gap: var(--space-6);
+}
+
+.guide-detail__body {
+  display: grid;
+  gap: var(--space-12);
+  padding: var(--space-14);
+}
+
+.guide-detail__summary {
+  @apply type-body-lg;
+  margin: 0;
+  color: var(--light-text);
+}
+
+.guide-detail__steps {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0;
+  padding-left: var(--space-18);
+  @apply type-body-md;
+  color: var(--light-text-2);
+}
+
+.guide-detail__faq {
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+.guide-detail__faq-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-10) 0;
+  list-style: none;
+  cursor: pointer;
+  @apply type-label-sm;
+  color: var(--light-text-3);
+}
+
+.guide-detail__faq-summary::-webkit-details-marker {
+  display: none;
+}
+
+.guide-detail__faq-summary:hover {
+  color: var(--light-text);
+}
+
+.guide-detail__faq-summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.guide-detail__faq-list {
+  display: grid;
+  gap: var(--space-10);
+  margin: 0;
+  padding-bottom: var(--space-4);
+}
+
+.guide-detail__faq-list > div {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.guide-detail__faq-list dt {
+  @apply type-label-md;
+  color: var(--light-text);
+}
+
+.guide-detail__faq-list dd {
+  @apply type-body-md;
+  margin: 0;
+  color: var(--light-text-2);
+}
+
+.guide-detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--surface-border-faint);
+}
+
+@media (max-width: 820px) {
+  .guide-rail__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .guide-conduit {
+    display: none;
+  }
+
+  .guide-bridge {
+    height: auto;
+    padding: var(--space-4) 0;
+  }
+
+  .guide-bridge__svg {
+    display: none;
+  }
+}

@@ -68,7 +68,7 @@ export function AnalysisOfflineCard({
           data-testid="retry-connection"
           leadingIcon={<RefreshCcw size={12} />}
         >
-          {isRetrying ? <span className="shimmer-text">{t(COPY.retrying)}</span> : t(COPY.retry)}
+          {isRetrying ? t(COPY.retrying) : t(COPY.retry)}
         </Button>
       ) : null}
     </section>

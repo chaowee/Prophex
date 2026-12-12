@@ -76,6 +76,37 @@ def test_breakout_retest_is_missed_when_the_window_passes_without_a_touch() -> N
     assert result.bars_since == 10
 
 
+def test_breakout_retest_distinguishes_awaiting_retest_and_marks_runaway_missed() -> None:
+    candles = [
+        _candle(101.2, 100.5, 101.0, 0),
+        _candle(102.0, 100.4, 101.5, 1),
+    ]
+    result = evaluate_breakout_retest(candles, direction="long", edge=100.0, atr=2.0)
+    assert result.state == "awaiting_retest"
+    assert result.bars_since == 1
+
+    technical, sentiment = _assessments()
+    facts = _facts()
+    runaway_snapshot = _snapshot(
+        [
+            _candle(111.5, 110.2, 111.0, 0),
+            _candle(115.0, 111.5, 114.2, 1),
+        ]
+    )
+    plan = build_breakout_retest_plan(
+        direction="long",
+        technical_facts=facts,
+        technical_assessment=technical,
+        sentiment_assessment=sentiment,
+        ladder=[TargetCandidate(130.0, "wide_structure", "high", "1d")],
+        atr=2.0,
+        snapshot=runaway_snapshot,
+        current_price=125.0,
+    )
+    assert plan.trigger_state == "missed"
+    assert plan.watch_only_reason == "breakout_retest_missed"
+
+
 def test_breakout_retest_is_mirrored_for_shorts() -> None:
     candles = [
         _candle(99.5, 98.8, 99.0, 0),

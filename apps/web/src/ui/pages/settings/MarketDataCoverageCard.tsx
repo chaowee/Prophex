@@ -173,13 +173,11 @@ export function CoverageCard({
   const t = useT();
   if (item.timeframes.length === 0) {
     return (
-      <div className="settings-inspector-panel">
-        <div className="settings-inspector-row">
-          <strong>{item.symbol}</strong>
-          <span className="settings-inspector-row__value">
-            {t("{facts} · 网关没有给出任何周期。", { facts: fileBytesCopy(item.file_bytes) })}
-          </span>
-        </div>
+      <div className="settings-inspector-row">
+        <strong>{item.symbol}</strong>
+        <span className="settings-inspector-row__value">
+          {t("{facts} · 网关没有给出任何周期。", { facts: fileBytesCopy(item.file_bytes) })}
+        </span>
       </div>
     );
   }
@@ -203,7 +201,7 @@ export function CoverageCard({
   );
   const probeCopy = probeResultCopy(batch, item.symbol);
   return (
-    <details className="settings-inspector-panel settings-coverage-card settings-collapse">
+    <details className="settings-coverage-card settings-collapse">
       {/* 没有 `settings-coverage-card__summary` 这个类名：摘要行的样式只在 `> summary` 上写了一次
 。 */}
       <summary>
@@ -269,7 +267,7 @@ export function CoverageCard({
                 )
               }
               size="compact"
-              variant="ghost"
+              variant="quiet"
             >
               {batch.running && batch.symbol === item.symbol
                 ? t("正在问上游 {done}/{total}", { done: batch.done, total: batch.total })

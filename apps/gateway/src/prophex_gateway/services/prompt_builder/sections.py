@@ -72,6 +72,69 @@ def format_post_judge_ruling_note(language: str) -> str:
     )
 
 
+def shape_strategic_boundaries_payload(anchor: dict[str, Any]) -> dict[str, Any]:
+    """发给 Long/Short 的方向中立战略结构边界：严格剥离 strategic_bias 与 thesis，防止污染红蓝对抗。"""
+    return {
+        "anchor_id": anchor.get("anchor_id"),
+        "symbol": anchor.get("symbol"),
+        "title": anchor.get("title"),
+        "regime_label": anchor.get("regime_label"),
+        "key_zones": anchor.get("key_zones") or [],
+        "upcoming_risk_events": anchor.get("upcoming_risk_events") or [],
+        "updated_at": anchor.get("updated_at"),
+    }
+
+
+def shape_strategic_anchor_payload(anchor: dict[str, Any]) -> dict[str, Any]:
+    """发给 Judge/FinalReporter/Evaluator 的完整战略基线卡：仅在战术分歧时揭示战略-战术张力。"""
+    return {
+        "anchor_id": anchor.get("anchor_id"),
+        "research_id": anchor.get("research_id"),
+        "symbol": anchor.get("symbol"),
+        "title": anchor.get("title"),
+        "regime_label": anchor.get("regime_label"),
+        "strategic_bias": anchor.get("strategic_bias"),
+        "thesis": anchor.get("thesis"),
+        "key_zones": anchor.get("key_zones") or [],
+        "upcoming_risk_events": anchor.get("upcoming_risk_events") or [],
+        "invalidation_price": anchor.get("invalidation_price"),
+        "invalidation_direction": anchor.get("invalidation_direction"),
+        "invalidation_macro_rule": anchor.get("invalidation_macro_rule"),
+        "invalidation_summary": anchor.get("invalidation_summary"),
+        "expires_at": anchor.get("expires_at"),
+        "updated_at": anchor.get("updated_at"),
+    }
+
+
+def format_strategic_boundaries_note(language: str) -> str:
+    if normalize_output_language(language) == "en-US":
+        return (
+            "strategic_boundaries provides objective macro regime labels, higher-timeframe strategic "
+            "zones, and scheduled risk events from the active research anchor without directional bias. "
+            "Use them strictly as risk/location boundaries; construct your tactical thesis solely from "
+            "chart structure, orderflow, and execution_plans."
+        )
+    return (
+        "strategic_boundaries 提供生效中战略研究沉淀的客观环境标签、大周期战略价位带与日程风险事件"
+        "（已严格剥离方向偏好）。仅将其用作位置与事件风控边界，你的多空论点仍必须完全基于盘面结构、量流与候选方案独立论证。"
+    )
+
+
+def format_strategic_anchor_note(language: str) -> str:
+    if normalize_output_language(language) == "en-US":
+        return (
+            "strategic_anchor is the user's active higher-timeframe strategic baseline. Tactical chart "
+            "structure and live R/R remain authoritative for execution — never force the tactical ruling "
+            "to match strategic_bias. Whenever tactical direction conflicts with strategic_bias, explicitly "
+            "surface the strategic-vs-tactical tension, tighter sizing discipline, and invalidation boundary."
+        )
+    return (
+        "strategic_anchor 是用户当前生效的大周期战略基线卡。战术盘面结构与实时盈亏比仍是执行裁决的第一准则，"
+        "严禁为迎合 strategic_bias 强行扭曲战术方向；当战术结论与战略偏置相冲突时，必须在终审裁决与风控章节中"
+        "明确点出「战略-战术张力」、逆风轻仓纪律与战略证伪界线。"
+    )
+
+
 def shape_final_report_payload(final_report: dict[str, Any]) -> dict[str, Any]:
     """终稿报告成品那一段的形状：交付给评估器审计的四个核心槽位。"""
     return {

@@ -91,7 +91,7 @@ export function IndicatorParamsInput({
         }}
       />
       {rejectedReason ? (
-        <p className="type-label-sm" role="status">
+        <p className="chart-panel__indicator-error" role="alert">
           {rejectedReason}
         </p>
       ) : null}

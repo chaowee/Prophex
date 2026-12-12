@@ -38,7 +38,11 @@ from prophex_gateway.models.technical import (
     MultiWindowStructure,
     TechnicalFacts,
 )
-from prophex_gateway.services.deterministic.constants import MIN_PLAN_RR, PLAN_MAP_MIN_GAP_ATR
+from prophex_gateway.services.deterministic.constants import (
+    AWAITING_TP1_MIN_ATR,
+    MIN_PLAN_RR,
+    PLAN_MAP_MIN_GAP_ATR,
+)
 from prophex_gateway.services.deterministic.helpers import (
     facts_trend_topology,
     selected_execution_plan,
@@ -126,6 +130,7 @@ def build_plan_map(
         ladder=ladder,
         management=management,
         gap=gap,
+        atr=atr,
         awaiting_trigger=awaiting_trigger,
     )
     if tp1 is None:
@@ -242,6 +247,7 @@ def attach_default_plan_map(
             technical_assessment=technical_assessment,
             sentiment_assessment=sentiment_assessment,
             current_price=live_price,
+            forming_bar=snapshot.forming_bar_candle,
         )
         if recomputed.direction == "long":
             plans.long_plan = recomputed
@@ -298,17 +304,14 @@ def _tp1(
     ladder: Sequence[TargetCandidate],
     management: str,
     gap: float,
+    atr: float | None,
     awaiting_trigger: bool,
 ) -> PlanMapTarget | None:
     """第一止盈：突破/失败反转先看方案自己的目标，其余先看管理周期最近结构。
 
-    突破回抽的入场就在被突破的带沿上：若仍从管理周期阻力带里取 TP1，取到的会是
-    "刚突破的那条边"本身（可能只隔 0.5 ATR），那不是止盈位。所以这两类先用方案
-    已经给出的目标，再退管理周期结构。
-
-    未触发的条件单没有成交价，暂定失效位不是交易止损；这里只按结构取最近目标，
-    不拿这个假 RR 过滤——否则会把结构目标筛掉，或者留下一个看起来过线的假读数。
+    未触发条件单仍过滤 `< AWAITING_TP1_MIN_ATR` 的近端噪声位，防止极近回踩边冒充第一目标。
     """
+    effective_gap = max(gap, (atr or 0.0) * AWAITING_TP1_MIN_ATR) if awaiting_trigger else gap
     if not awaiting_trigger and stop is not None:
         filtered = _resolve_tp1_with_min_rr(
             plan,
@@ -317,7 +320,7 @@ def _tp1(
             primary=primary,
             ladder=ladder,
             management=management,
-            gap=gap,
+            gap=effective_gap,
             min_rr=MIN_PLAN_RR,
         )
         if filtered is not None:
@@ -329,7 +332,7 @@ def _tp1(
         primary=primary,
         ladder=ladder,
         management=management,
-        gap=gap,
+        gap=effective_gap,
         min_rr=None,
     )
 

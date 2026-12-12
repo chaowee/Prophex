@@ -32,6 +32,7 @@ from prophex_gateway.api.routers import (
     network,
     recognition,
     reports,
+    research,
     settings,
     system,
     tasks,
@@ -154,7 +155,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._trust_forwarded_for = trust_forwarded_for
         self._rules: list[dict[str, Any]] = [
             {
-                "path_prefixes": {"/api/v1/tasks"},
+                "path_prefixes": {"/api/v1/tasks", "/api/v1/research/run"},
                 "methods": {"POST"},
                 "window_seconds": window_seconds,
                 "max_requests": max_requests,
@@ -464,6 +465,7 @@ def create_app(app_settings: AppSettings | None = None) -> FastAPI:
     app.include_router(recognition.router)
     app.include_router(watchlist.router)
     app.include_router(reports.router)
+    app.include_router(research.router)
     app.include_router(chat.router)
     app.include_router(settings.router)
     app.include_router(ui_preferences.router)

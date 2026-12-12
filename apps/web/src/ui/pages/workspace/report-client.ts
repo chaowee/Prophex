@@ -2,10 +2,12 @@ import type {
   IndicatorMode,
   IndicatorPresetId,
   OutputLanguage,
+  PlanCurrentPricingState,
   PlanMapAlignment,
   PlanRulingState,
   PlanTargetRole,
   ReportStatus,
+  ReportUserDecisionStatus,
 } from "@/generated/gateway-contracts";
 import type {
   PersonaViewResponse,
@@ -16,6 +18,7 @@ import type {
   ReportPlanOutcomeResponse,
   ReportPositionResult,
   ReportRecognizedStructureEntry,
+  ReportUserDecisionResponse,
   SignalEventResponse,
 } from "@/generated/gateway-response-contracts";
 import { fetchGatewayJson } from "@/ui/lib/gateway-client";
@@ -53,6 +56,7 @@ export interface ReportExecutionPlan {
   current_price?: string | null;
   current_rr?: string | null;
   current_grade?: string | null;
+  current_pricing_state?: PlanCurrentPricingState | null;
   rationale?: string | null;
   watch_only_reason?: string | null;
 }
@@ -165,12 +169,16 @@ export interface ReportInputProvenance {
   canvas_evidence?: ReportCanvasEvidence | null;
   /** 主周期确定性引擎扫描注入的结构与共振带；旧报告未记录时为 null/undefined。 */
   recognized_structures?: ReportRecognizedStructureEntry[] | null;
+  strategic_anchor_id?: string | null;
+  strategic_anchor_title?: string | null;
+  strategic_anchor_invalidated_reason?: string | null;
 }
 
 export interface ReportRecordResponse {
   report_id: string;
   task_id: string;
   symbol: string;
+  document_no?: string | null;
   status: ReportStatus;
   output_language: OutputLanguage;
   /** 报告内容边界：current_only = facts/thesis 按契约只写本次分析；缺失/null = 未知。 */
@@ -297,6 +305,12 @@ export interface ReportRecordResponse {
   /** 同交易对相邻报告 id（按 updated_at DESC, report_id DESC 实时解析）。 */
   older_report_id?: string | null;
   newer_report_id?: string | null;
+  strategic_anchor_id?: string | null;
+  strategic_anchor_title?: string | null;
+  strategic_anchor_bias?: string | null;
+  strategic_tension?: string | null;
+  user_decision?: ReportUserDecisionResponse | null;
+  user_decision_status?: ReportUserDecisionStatus | null;
 }
 
 interface ReportListOptions {
@@ -346,6 +360,28 @@ export async function loadReportOutcome(
 export async function deleteReport(reportId: string): Promise<void> {
   await fetchGatewayJson<{ data: { report_id: string; deleted: boolean } }>(
     `/api/v1/reports/${encodeURIComponent(reportId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function upsertReportDecision(
+  reportId: string,
+  payload: { status: ReportUserDecisionStatus; note?: string | null },
+): Promise<ReportUserDecisionResponse> {
+  const response = await fetchGatewayJson<{ data: ReportUserDecisionResponse }>(
+    `/api/v1/reports/${encodeURIComponent(reportId)}/decision`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  return response.data;
+}
+
+export async function deleteReportDecision(reportId: string): Promise<void> {
+  await fetchGatewayJson<{ data: { report_id: string; deleted: boolean } }>(
+    `/api/v1/reports/${encodeURIComponent(reportId)}/decision`,
     { method: "DELETE" },
   );
 }

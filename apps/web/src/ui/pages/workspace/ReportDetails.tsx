@@ -56,6 +56,7 @@ export function ReportDetails({
 }) {
   const t = useT();
   const language = useUiLanguage();
+
   const issueList = issues ?? [];
   const hasDimensions = Boolean(quality && Object.keys(quality.dimensions).length > 0);
   const hasQualityBlock = Boolean(quality) || issueList.length > 0;
@@ -70,6 +71,7 @@ export function ReportDetails({
       <summary className="report-fold-summary report-page__details-summary">
         <ChevronRight aria-hidden="true" className="report-fold-chevron" size={14} strokeWidth={2} />
         <span>{detailSummary(report, hasQualityBlock, t)}</span>
+        <span className="report-fold-summary__print-hint">{t("含完整明细，可在应用或 HTML 中查看")}</span>
       </summary>
       <div
         className={

@@ -12,7 +12,7 @@
   display: grid;
   min-width: 0;
   max-width: 100%;
-  justify-self: center;
+  justify-self: end;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -23,7 +23,7 @@
   /* 单行不换行：换行过的第二行既与第一行左边缘不对齐，也不按时间顺序接续，
      读起来既不成列也不成序。低频周期走浮层。 */
   flex-wrap: nowrap;
-  justify-content: center;
+  justify-content: flex-end;
 }
 
 /* ── 周期浮层（更多） ───────────────────────────────────────────── */
@@ -150,8 +150,7 @@
     veil-in var(--motion-duration-veilIn) var(--motion-easing-veilIn) backwards;
 }
 
-.chart-panel__indicator-menu-catalog,
-.chart-panel__indicator-menu-settings {
+.chart-panel__indicator-menu-catalog {
   min-height: 0;
   overflow-y: auto;
   display: grid;
@@ -161,9 +160,20 @@
   padding-right: var(--space-4);
 }
 
+.chart-panel__indicator-menu-settings {
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: var(--space-12);
+  padding-left: var(--space-12);
+  padding-right: var(--space-4);
+  border-left: 1px solid var(--surface-border-faint);
+}
+
 .chart-panel__indicator-enabled {
   display: grid;
-  gap: var(--space-6);
+  gap: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -249,6 +259,14 @@ button[aria-expanded="true"] .chart-panel__gap-icon {
   flex: none;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
+}
+
+.chart-panel__gap-footer {
+  margin-top: var(--space-8);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--surface-border-faint);
+  display: flex;
+  justify-content: flex-end;
 }
 
 /* ── 顶栏新鲜度排障浮层（挂在 `.market-panel--terminal` 下，不占顶栏高度与画布常驻面积） ── */
@@ -426,10 +444,16 @@ button[aria-expanded="true"] .chart-panel__gap-icon {
 .chart-panel__layer-badge {
   @apply type-label-sm;
   flex: none;
-  padding: 1px var(--space-4);
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-tag);
+  padding: 0;
   color: var(--text-3);
+}
+
+.chart-panel__alert-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--warn);
 }
 
 .chart-panel__layer-locate-icon {
@@ -485,20 +509,25 @@ button[aria-expanded="true"] .chart-panel__gap-icon {
   gap: var(--space-6);
 }
 
-.chart-panel__alert-input {
-  @apply type-label-md;
-  flex: 1 1 auto;
-  min-width: 0;
-  height: var(--control-height-dense);
-  padding: 0 var(--space-8);
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-input);
-  background: var(--bg-input);
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
+.chart-panel__alert-error {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--destructive-text);
 }
 
-.chart-panel__alert-input:focus-visible {
-  outline: none;
-  border-color: var(--border-accent);
+.chart-panel__indicator-notice {
+  @apply type-label-sm;
+  margin: 0;
+  color: var(--warning-text);
+}
+
+.chart-panel__indicator-error {
+  @apply type-label-sm;
+  margin: 0;
+  color: var(--destructive-text);
+}
+
+.chart-panel__alert-row-wrap {
+  display: grid;
+  gap: var(--space-4);
 }

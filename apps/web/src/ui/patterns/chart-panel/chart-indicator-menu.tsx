@@ -68,6 +68,7 @@ export const ChartIndicatorTrigger = forwardRef<HTMLButtonElement, TriggerProps>
   return (
     <Button
       aria-expanded={open}
+      aria-haspopup="dialog"
       data-testid="indicator-menu-trigger"
       onClick={onToggle}
       ref={ref}
@@ -192,11 +193,19 @@ export function ChartIndicatorMenu({ instances, onCommit, onDismiss, triggerRef 
             </section>
           );
         })}
+        {INDICATOR_GROUPS.every(
+          (group) =>
+            !(Object.keys(INDICATOR_CONFIG) as ChartIndicatorKey[]).some(
+              (key) => INDICATOR_CONFIG[key].group === group.id && matchesIndicatorQuery(key, query),
+            ),
+        ) ? (
+          <p className="chart-panel__indicator-empty">{t("没有匹配的指标")}</p>
+        ) : null}
       </section>
       <section aria-label={t("已启用指标")} className="chart-panel__indicator-menu-settings">
         <h4 className="chart-panel__indicator-group-title">{enabledHeading(instances)}</h4>
         {paneCapNotice ? (
-          <p className="type-label-sm" role="status">
+          <p className="chart-panel__indicator-notice" role="status">
             {paneCapNotice}
           </p>
         ) : null}

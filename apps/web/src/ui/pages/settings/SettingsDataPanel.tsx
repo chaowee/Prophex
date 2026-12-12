@@ -98,7 +98,7 @@ export function SettingsDataPanel({
           <SettingsActionRow action={<span className="type-data-md">Binance</span>} title={zhKey("数据源")} />
           <SettingsActionRow
             action={
-              <Button size="compact" variant="ghost" onClick={openMarketData}>
+              <Button size="compact" variant="quiet" onClick={openMarketData}>
                 {t("检查与下载")}
               </Button>
             }
@@ -121,11 +121,11 @@ export function SettingsDataPanel({
           <SettingsActionRow
             action={
               stateDir ? (
-                <Button size="compact" variant="ghost" onClick={() => void copyStateDir()}>
+                <Button size="compact" variant="quiet" onClick={() => void copyStateDir()}>
                   {copyState === "copied" ? t("已复制") : copyState === "failed" ? t("复制失败") : t("复制路径")}
                 </Button>
               ) : runtimeStatusError && refreshDataStatus ? (
-                <Button size="compact" variant="ghost" onClick={refreshDataStatus}>
+                <Button size="compact" variant="quiet" onClick={refreshDataStatus}>
                   {t("重试")}
                 </Button>
               ) : null
@@ -136,7 +136,7 @@ export function SettingsDataPanel({
           <SettingsActionRow
             action={
               diagnosticsError && !databaseCheck && refreshDataStatus ? (
-                <Button size="compact" variant="ghost" onClick={refreshDataStatus}>
+                <Button size="compact" variant="quiet" onClick={refreshDataStatus}>
                   {t("重试")}
                 </Button>
               ) : (
@@ -148,7 +148,7 @@ export function SettingsDataPanel({
           />
           <SettingsActionRow
             action={
-              <Button size="compact" variant="ghost" onClick={() => setInspector(INSPECTORS.key)}>
+              <Button size="compact" variant="quiet" onClick={() => setInspector(INSPECTORS.key)}>
                 {t("查看说明")}
               </Button>
             }
@@ -156,7 +156,7 @@ export function SettingsDataPanel({
           />
           <SettingsActionRow
             action={
-              <Button size="compact" variant="ghost" onClick={() => setInspector(INSPECTORS.data)}>
+              <Button size="compact" variant="quiet" onClick={() => setInspector(INSPECTORS.data)}>
                 {t("查看说明")}
               </Button>
             }

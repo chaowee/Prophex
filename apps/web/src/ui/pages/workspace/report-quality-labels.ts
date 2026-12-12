@@ -10,6 +10,7 @@ import type {
   AlignmentVsMain,
   EmaTopology,
   OutputLanguage,
+  PlanCurrentPricingState,
   PlanMapAlignment,
   PlanRulingState,
   PlanSetup,
@@ -223,6 +224,7 @@ export function formatAlignmentVsMain(
 /** 条件单触发状态：由网关的 `PlanTriggerState` 写死；未知值原样透出。 */
 const PLAN_TRIGGER_STATE_LABELS: Record<PlanTriggerState, string> = {
   waiting: "等待触发",
+  awaiting_retest: "已突破待回抽",
   triggered: "已触发",
   failed: "前提已破",
   missed: "错过回抽",
@@ -234,6 +236,22 @@ export function formatPlanTriggerState(
 ): string | null {
   if (!value) return null;
   return translate(PLAN_TRIGGER_STATE_LABELS[value as PlanTriggerState] ?? value, language);
+}
+
+const CURRENT_PRICING_STATE_LABELS: Record<Exclude<PlanCurrentPricingState, "ok">, string> = {
+  outside_risk_band: "不在风险带内",
+  target_reached: "现价已过目标",
+  stop_breached: "现价已破止损",
+  intrabar_stop_breached: "盘中影线已触损（待收盘确认）",
+  stop_too_close: "距止损过近（噪声区）",
+};
+
+export function formatCurrentPricingState(
+  value: PlanCurrentPricingState | string | null | undefined,
+  language: OutputLanguage = currentUiLanguage(),
+): string | null {
+  if (!value || value === "ok") return null;
+  return translate(CURRENT_PRICING_STATE_LABELS[value as Exclude<PlanCurrentPricingState, "ok">] ?? value, language);
 }
 
 /** 执行方案里的字段路径（Evaluator 的 location 会走到这一层）。 */
@@ -351,6 +369,7 @@ const WATCH_REASON_LABELS: Record<string, string> = {
   "no opposite range edge": "对侧区间边界不成立，反转目标无法定义。",
   "ATR unavailable": "ATR 缺失，条件方案无法定义。",
   await_breakout_retest: "等待收盘越过边界，并在回抽时不收回。",
+  await_retest_hold: "已收盘突破边界，等待回抽确认守住。",
   await_failure_reversal: "等待离开失败、价格收回原区间。",
   breakout_retest_failed: "突破已跌回区间，回抽失败。",
   breakout_retest_missed: "突破后未在观察窗内回抽。",

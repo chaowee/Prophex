@@ -193,4 +193,13 @@ export const EN_COPY_REPORT: Record<string, string> = {
   画布图层: "Canvas layer",
   使用指标: "Indicators used",
   "纯裸 K（无技术指标）": "Price action only (no indicators)",
+  部分完成原因: "Partial completion reason",
+  战略基线张力提示: "Strategic anchor tension",
+  个人执行决定: "Personal execution decision",
+  "已导出 HTML 独立文档": "Exported standalone HTML document",
+  "HTML 导出失败，请稍后重试。": "HTML export failed; please retry shortly.",
+  "已导出 Markdown 文档": "Exported Markdown document",
+  "Markdown 导出失败，请稍后重试。": "Markdown export failed; please retry shortly.",
+  "已导出 PDF 文档": "Exported PDF document",
+  "PDF 导出失败，请稍后重试。": "PDF export failed; please retry shortly.",
 };

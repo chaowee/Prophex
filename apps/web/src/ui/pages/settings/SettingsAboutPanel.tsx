@@ -140,7 +140,7 @@ export function SettingsAboutPanel() {
               migrations ? (
                 <span className="type-data-md">{migrations.app_version}</span>
               ) : loading ? null : (
-                <Button size="compact" variant="ghost" onClick={reload}>
+                <Button size="compact" variant="quiet" onClick={reload}>
                   {t("重试")}
                 </Button>
               )
@@ -201,7 +201,7 @@ export function SettingsAboutPanel() {
                 {channel.id === "bsc" ? (
                   <div className="settings-sponsor__address">
                     <code className="settings-sponsor__address-text">{SPONSOR_BSC_ADDRESS}</code>
-                    <Button size="compact" variant="ghost" onClick={copyAddress}>
+                    <Button size="compact" variant="quiet" onClick={copyAddress}>
                       {copyState === "copied" ? t("已复制") : copyState === "failed" ? t("复制失败") : t("复制地址")}
                     </Button>
                   </div>

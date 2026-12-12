@@ -210,6 +210,13 @@ export function formatTimestampOrDash(value: string | number | Date | null | und
   return `${date} ${time}`;
 }
 
+export function formatShortTimestampOrDash(value: string | number | Date | null | undefined): string {
+  if (value === null || value === undefined) return "--";
+  const parsed = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "--";
+  return `${pad2(parsed.getMonth() + 1)}-${pad2(parsed.getDate())} ${pad2(parsed.getHours())}:${pad2(parsed.getMinutes())}`;
+}
+
 /**
  * 钟点（时分秒）的共用读法：一律 24 小时制。
  *

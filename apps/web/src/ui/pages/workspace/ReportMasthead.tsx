@@ -1,5 +1,8 @@
+import { useEffect, useRef } from "react";
+
 import type { OutputLanguage } from "@/generated/gateway-contracts";
-import { joinList, useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
+import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
+import { normalizeOutputLanguage } from "@/ui/lib/output-language";
 import {
   formatReportStatusLabel,
   formatStageLabel,
@@ -7,11 +10,18 @@ import {
   formatTimestampOrDash,
 } from "@/ui/lib/presentation";
 import { formatAnalysisPresetLabel } from "@/ui/patterns/chart-panel/analysis-indicator-preferences";
+import { DocumentExportMenu } from "@/ui/patterns/document-export-menu";
 import { Button } from "@/ui/primitives/button/Button";
 
 import type { OutcomeLoadState } from "./ReportOutcomeSection";
 import type { ReportRecordResponse } from "./report-client";
-import { exportReportFile } from "./report-export";
+import {
+  exportReportFile,
+  printWithCollapsedDetails,
+  registerPrintLifecycle,
+  reportExportBaseName,
+  REPORT_PRINT_COLLAPSE_SELECTOR,
+} from "./report-export";
 import { exportReportMarkdownFile } from "./report-markdown-export";
 import { formatReportNumber, formatReportRange } from "./report-numbers";
 import { formatReferenceAlignment, formatSegmentLocation } from "./report-quality-labels";
@@ -35,26 +45,9 @@ function partialReasonCopy(report: ReportRecordResponse, t: ReportTranslator, la
   return null;
 }
 
-function degradedStagesCopy(
-  report: ReportRecordResponse,
-  t: ReportTranslator,
-  language: OutputLanguage,
-): string | null {
-  const stages = report.degraded_stages ?? [];
-  if (stages.length === 0) return null;
-  const labels = stages.map((stage) => formatStageLabel(stage, language));
-  return t(
-    "本次有 {count} 个内容阶段降级（{stages}）：它们的内容是降级结果，结论可信度请按此打折。",
-    {
-      count: stages.length,
-      stages: joinList(language, labels),
-    },
-    stages.length === 1 ? "report.degraded_stages.one" : undefined,
-  );
-}
-
 function buildSnapshotMetaParts(report: ReportRecordResponse, t: ReportTranslator, language: OutputLanguage): string[] {
-  const parts: string[] = [formatTimestampOrDash(report.updated_at)];
+  const parts: string[] = [];
+  parts.push(formatTimestampOrDash(report.updated_at));
   if (report.status !== "completed") {
     parts.push(formatReportStatusLabel(report.status, language));
   }
@@ -107,79 +100,85 @@ export function ReportMasthead({
 }) {
   const t = useT();
   const language = useUiLanguage();
+  const headerRef = useRef<HTMLElement | null>(null);
   const partialCopy = report ? partialReasonCopy(report, t, language) : null;
-  const degradedCopy = report ? degradedStagesCopy(report, t, language) : null;
   const metaParts = report ? buildSnapshotMetaParts(report, t, language) : [];
+  const printBaseName = report ? reportExportBaseName(report) : null;
+
+  useEffect(() => {
+    if (!printBaseName) return;
+    return registerPrintLifecycle(REPORT_PRINT_COLLAPSE_SELECTOR, printBaseName, () => headerRef.current);
+  }, [printBaseName]);
 
   return (
-    <div className="page-head">
+    <header className="page-head" ref={headerRef}>
       <div className="page-head__intro">
         <h1 className="report-page__title">{t("{symbol} 报告", { symbol: titleSymbol }, "report.title")}</h1>
-        {metaParts.length > 0 ? <p className="report-page__meta">{metaParts.join(" · ")}</p> : null}
+        {report?.document_no || metaParts.length > 0 ? (
+          <p className="report-page__meta">
+            {report?.document_no ? (
+              <span className="report-page__meta-doc-no">
+                {metaParts.length > 0
+                  ? `${t("编号 {no}", { no: report.document_no })} · `
+                  : t("编号 {no}", { no: report.document_no })}
+              </span>
+            ) : null}
+            {metaParts.join(" · ")}
+          </p>
+        ) : null}
         {partialCopy ? (
           <p className="report-page__partial-reason" data-testid="report-partial-reason">
             {partialCopy}
           </p>
         ) : null}
-        {degradedCopy ? (
-          <p className="report-page__degraded" data-testid="report-degraded">
-            {degradedCopy}
-          </p>
-        ) : null}
       </div>
+      {report?.document_no ? (
+        <span className="report-page__doc-no-stamp" data-testid="report-doc-no-stamp">
+          {report.document_no}
+        </span>
+      ) : null}
       <div className="page-head__actions">
         {report && onAskInChat ? (
-          <Button size="compact" variant="ghost" onClick={() => onAskInChat(report.report_id)}>
+          <Button size="compact" variant="quiet" onClick={() => onAskInChat(report.report_id)}>
             {t("在会话中提问")}
           </Button>
         ) : null}
         {report ? (
-          <>
-            <Button
-              size="compact"
-              variant="ghost"
-              onClick={() => {
-                const day = report.updated_at.slice(0, 10);
-                exportReportMarkdownFile({
-                  fileName: `${report.symbol}_${day}_${report.report_id}.md`,
-                  outcomeState,
-                  report,
-                });
-              }}
-            >
-              {t("导出 Markdown")}
-            </Button>
-            <Button
-              size="compact"
-              variant="ghost"
-              onClick={() => {
-                const day = report.updated_at.slice(0, 10);
-                exportReportFile({
-                  fileName: `${report.symbol}_${day}_${report.report_id}.html`,
-                  language,
-                  title: t("{symbol} 报告", { symbol: report.symbol }, "report.title"),
-                });
-              }}
-            >
-              {t("导出")}
-            </Button>
-          </>
+          <DocumentExportMenu
+            menuLabel={t("导出报告")}
+            onExportHtml={() => {
+              const reportLang = normalizeOutputLanguage(report.output_language);
+              return exportReportFile({
+                fileName: `${reportExportBaseName(report)}.html`,
+                language: reportLang,
+                title: t("{symbol} 报告", { symbol: report.symbol }, "report.title"),
+              });
+            }}
+            onExportMarkdown={() =>
+              exportReportMarkdownFile({
+                fileName: `${reportExportBaseName(report)}.md`,
+                outcomeState,
+                report,
+              })
+            }
+            onPrint={() => printWithCollapsedDetails(REPORT_PRINT_COLLAPSE_SELECTOR, reportExportBaseName(report))}
+          />
         ) : null}
         {olderId ? (
-          <Button size="compact" variant="ghost" onClick={() => onOpenReport(olderId)}>
+          <Button size="compact" variant="quiet" onClick={() => onOpenReport(olderId)}>
             {t("更早一份")}
           </Button>
         ) : null}
         {newerId ? (
-          <Button size="compact" variant="ghost" onClick={() => onOpenReport(newerId)}>
+          <Button size="compact" variant="quiet" onClick={() => onOpenReport(newerId)}>
             {t("更新一份")}
           </Button>
         ) : null}
-        <Button size="compact" onClick={onBack}>
+        <Button size="compact" variant="quiet" onClick={onBack}>
           {t("返回工作台")}
         </Button>
       </div>
-    </div>
+    </header>
   );
 }
 

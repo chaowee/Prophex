@@ -597,5 +597,31 @@
         "cd_xc": [0.786, 0.786]
       }
     }
+  },
+  "research": {
+    "lenses": [
+      "panoramic_macro",
+      "macro_regime",
+      "structure_base_rate",
+      "market_rotation",
+      "report_review",
+      "custom_deep_dive"
+    ],
+    "guardrail_statuses": [
+      "active",
+      "inactive",
+      "price_invalidated",
+      "macro_invalidated",
+      "expired"
+    ],
+    "decision_statuses": ["adopted", "adjusted", "skipped"],
+    "analog_presets": [
+      "extreme_oversold_volume",
+      "extreme_overbought_volume",
+      "deep_drawdown",
+      "volatility_squeeze",
+      "ma200_breakdown"
+    ],
+    "upstream_sources": ["binance", "deribit", "fred", "yahoo"]
   }
 }

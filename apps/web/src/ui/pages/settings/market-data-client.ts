@@ -15,6 +15,17 @@ import { GatewayRequestError, fetchGatewayJson } from "@/ui/lib/gateway-client";
 /** 深度预设，与网关 `DOWNLOAD_DEPTH_PRESETS` 同一组取值（`all` = 能取多深取多深）。 */
 export type MarketDataDepthPreset = "1y" | "3y" | "all";
 
+/**
+ * 常用大周期快速预热子集：覆盖研究态势舱（长周期筹码 / 历史基率 / MA200）与主力多周期分析，
+ * 段数与 K 线体量远小于 15m/30m 分钟线，冷启动可在数十秒内就绪。
+ */
+export const CORE_WARMUP_TIMEFRAMES = ["1h", "4h", "1d", "1w"] as const;
+
+export function resolveCoreWarmupTimeframes(available: readonly string[]): string[] {
+  const matched = available.filter((tf) => (CORE_WARMUP_TIMEFRAMES as readonly string[]).includes(tf));
+  return matched.length > 0 ? matched : [...available];
+}
+
 /** 单个 `(交易对, 周期)` 段的状态。取消是任务级概念，段只有跑没跑完。 */
 type MarketDownloadEntryStatus = "pending" | "running" | "done" | "failed";
 

@@ -8,7 +8,13 @@ import { repoRoot } from "./gate-contract-support.mjs";
 
 const DECISION_ID =
   /\b(?:D|AQ|DQ|FE|NEW|P\d|A|V)-\d+(?:-[A-Za-z0-9]+)*[A-Za-z]?\b|\bV-\*|\b[A-Z]\d+ #\S*|\b[A-Z]{2}-[A-Z]{1,2}-\d{2,}\b|\b[A-Z]{2}-\d{2,}\b|\bopt-\d+\b/;
+// Prophex 对外公开的只读报告归档编号（固定 PX-TA/SR + 8 位 UTC 日期 + 3 位以上单调序号），不属于内部决策编号。
+const REPORT_SERIAL_NO = /(?<![A-Za-z0-9])PX-(?:TA|SR)-\d{8}-\d{3,}(?![A-Za-z0-9])/g;
 const DEAD_DOC_PATH = /docs\/decisions\.md|decisions\.md|docs\/wiki|wiki\/\d+|docs\/guides/;
+
+function hasDecisionId(line) {
+  return DECISION_ID.test(line.replace(REPORT_SERIAL_NO, ""));
+}
 
 const SOURCE_ROOTS = ["apps/gateway/src", "apps/gateway/tests", "apps/web/src", "apps/web/scripts", "scripts"];
 
@@ -42,7 +48,7 @@ function offendingLines(file) {
   const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
   return lines
     .map((line, index) => ({ line, number: index + 1 }))
-    .filter(({ line }) => DECISION_ID.test(line) || DEAD_DOC_PATH.test(line))
+    .filter(({ line }) => hasDecisionId(line) || DEAD_DOC_PATH.test(line))
     .map(({ line, number }) => `${path.relative(repoRoot, file).split(path.sep).join("/")}:${number}: ${line.trim()}`);
 }
 
@@ -74,13 +80,16 @@ const ID_SAMPLES_CLEAR = [
   "# noqa: F401",
   "M3.6 12h11",
   'const H1 = "2026-07-19T00:00:00Z";',
+  "PX-TA-20261211-001",
+  "PX-SR-20261211-001",
+  "Prophex_PX-TA-20261211-001_BTCUSDT.html",
 ];
 
 test("the decision-id pattern keeps flagging id families and passing legit tokens", () => {
-  const misses = ID_SAMPLES_FLAGGED.filter(([sample]) => !DECISION_ID.test(sample)).map(
+  const misses = ID_SAMPLES_FLAGGED.filter(([sample]) => !hasDecisionId(sample)).map(
     ([sample, why]) => `漏: ${sample}（${why}）`,
   );
-  const falsePositives = ID_SAMPLES_CLEAR.filter((sample) => DECISION_ID.test(sample)).map((sample) => `误: ${sample}`);
+  const falsePositives = ID_SAMPLES_CLEAR.filter((sample) => hasDecisionId(sample)).map((sample) => `误: ${sample}`);
   assert.deepEqual(
     [...misses, ...falsePositives],
     [],

@@ -42,7 +42,7 @@ describe("WorkspaceOfflineCenter", () => {
 
     const center = screen.getByRole("region", { name: "主观交易画布（图表）" });
     expect(center.querySelector(".workspace-canvas__status-bar")?.textContent).toContain("行情连接状态");
-    expect(screen.getByText("BTCUSDT · 1d")).toBeTruthy();
+    expect(screen.getByText("BTCUSDT · 1天")).toBeTruthy();
     expect(screen.getByText("行情恢复后会在这里显示 K 线")).toBeTruthy();
     expect(screen.getByText(/最近报告：偏空 · 42%/)).toBeTruthy();
 

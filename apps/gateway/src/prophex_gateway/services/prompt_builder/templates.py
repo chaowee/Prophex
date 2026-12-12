@@ -184,6 +184,8 @@ _SECTION_HEADINGS: dict[str, dict[str, str]] = {
         "prior_summaries": "=== PRIOR ANALYSIS SUMMARIES ===",
         "reference_context": "=== REFERENCE CONTEXT ===",
         "post_judge_ruling": "=== POST-JUDGE RULING ===",
+        "strategic_boundaries": "=== STRATEGIC STRUCTURAL BOUNDARIES (DIRECTION-NEUTRAL) ===",
+        "strategic_anchor": "=== ACTIVE STRATEGIC ANCHOR ===",
         "final_report": "=== FINAL REPORT ===",
         "position_parameters": "=== POSITION PARAMETERS ===",
         "technical_reference_timeframes": "=== TECHNICAL APPENDIX: REFERENCE TIMEFRAMES ===",

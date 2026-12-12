@@ -28,6 +28,7 @@ ${ramp("background", minimal.primitive.background)}
   --destructive-border: ${minimal.semantic.destructiveBorder};
   --destructive-text: ${minimal.semantic.destructiveText};
   --warning-subtle: ${minimal.semantic.warningSubtle};
+  --warning-border: ${minimal.semantic.warningBorder};
   --warning-text: ${minimal.semantic.warningText};
   --color-surface: ${minimal.semantic.surface};
   --color-popover: ${minimal.semantic.popover};
@@ -134,9 +135,12 @@ ${Object.entries(motion.easing)
   --btn-danger-text: ${semantic.btnDangerText};
   --btn-danger-bg: ${semantic.btnDangerBg};
   --bg-overlay-subtle: ${surface.subtle};
+  --chart-up: ${tokens.color.chart.up};
+  --chart-down: ${tokens.color.chart.down};
 }`;
 
-// 图表方向色（涨/跌/平）不进 CSS：它们由 TS 直读 JSON 交给画布（klinecharts 需要具体色值）。
+// 其余画布细项色（均线组、网格等）不进 CSS，由 TS 直读 JSON 交给 klinecharts；
+// 涨跌两色同步输出为 `--chart-up` / `--chart-down`，供研究图台原生 SVG 与微比例条与画布保持同源。
 const content = `/* Generated from src/ui/tokens/design-tokens.json. Do not edit directly. */\n${specLayer}\n${appLayer}\n`;
 
 if (process.argv.includes("--check")) {

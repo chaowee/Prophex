@@ -22,8 +22,8 @@
 
 .debug-panel__error {
   padding: var(--space-20) 0;
-  @apply type-title-sm;
-  color: var(--warn);
+  @apply type-body-md;
+  color: var(--destructive-text);
   display: grid;
   justify-items: start;
   gap: var(--space-10);
@@ -31,7 +31,7 @@
 
 .debug-panel__error p {
   margin: 0;
-  @apply type-title-sm;
+  @apply type-body-md;
 }
 
 .scroll-area {

@@ -19,8 +19,11 @@ import {
   usePriceAlerts,
 } from "@/ui/lib/alerts-client";
 import { isDesktopHost } from "@/ui/lib/desktop-bridge";
-import { useT } from "@/ui/lib/i18n/ui-language";
+import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
+import { formatTimeframeLabel } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button";
+import { InlineConfirm } from "@/ui/primitives/confirm";
+import { TextInput } from "@/ui/primitives/text-input";
 
 import type { ChartPopoverDismissReason } from "./chart-panel-view-types";
 import type { ChartAsset } from "./chart-types";
@@ -39,20 +42,18 @@ export const ChartAlertTrigger = forwardRef<HTMLButtonElement, { open: boolean; 
     return (
       <Button
         aria-expanded={open}
+        aria-haspopup="dialog"
         data-testid="alert-menu-trigger"
         leadingIcon={
-          unreadCount > 0 ? (
-            <BellRing aria-hidden="true" className="chart-panel__alert-ring" size={13} />
-          ) : (
-            <Bell aria-hidden="true" size={13} />
-          )
+          unreadCount > 0 ? <BellRing aria-hidden="true" size={13} /> : <Bell aria-hidden="true" size={13} />
         }
         onClick={onToggle}
         ref={ref}
         size="dense"
         trailingIcon={<ChevronDown aria-hidden="true" size={13} />}
-        variant={open || unreadCount > 0 ? "solid" : "ghost"}
+        variant={open ? "solid" : "ghost"}
       >
+        {unreadCount > 0 ? <span aria-hidden="true" className="chart-panel__alert-dot" /> : null}
         {t("提醒 {count}", { count: displayCount })}
       </Button>
     );
@@ -81,12 +82,15 @@ export function ChartAlertPopover({
   triggerRef: RefObject<HTMLButtonElement | null>;
 }) {
   const t = useT();
+  const language = useUiLanguage();
   const rootRef = useRef<HTMLDivElement>(null);
   const alerts = usePriceAlerts();
   const soundMuted = useAlertSoundMuted();
   const [priceInput, setPriceInput] = useState("");
   const [triggerMode, setTriggerMode] = useState<PriceAlertTriggerMode>("touch");
   const [submitting, setSubmitting] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [notifPerm, setNotifPerm] = useState(() => desktopNotificationPermission());
 
@@ -189,11 +193,13 @@ export function ChartAlertPopover({
       </div>
 
       <form className="chart-panel__alert-form" onSubmit={(e) => void handleCreateManual(e)}>
-        <input
+        <TextInput
           aria-label={t("提醒触发价格")}
-          className="chart-panel__alert-input"
+          className="type-data-md flex-1 min-w-0"
           data-testid="alert-manual-price-input"
+          inputMode="decimal"
           placeholder={t("输入 {symbol} 提醒价位…", { symbol })}
+          size="dense"
           value={priceInput}
           onChange={(e) => setPriceInput(e.target.value)}
         />
@@ -201,7 +207,7 @@ export function ChartAlertPopover({
           aria-pressed={triggerMode === "close"}
           size="dense"
           type="button"
-          variant={triggerMode === "close" ? "solid" : "ghost"}
+          variant={triggerMode === "close" ? "solid" : "quiet"}
           onClick={() => setTriggerMode((m) => (m === "touch" ? "close" : "touch"))}
           title={triggerMode === "close" ? t("按当前周期收盘确认触发") : t("盘中触价立即触发")}
         >
@@ -212,7 +218,7 @@ export function ChartAlertPopover({
         </Button>
       </form>
       {errorMsg ? (
-        <p className="chart-panel__indicator-empty" role="alert">
+        <p className="chart-panel__alert-error" role="alert">
           {errorMsg}
         </p>
       ) : null}
@@ -243,7 +249,9 @@ export function ChartAlertPopover({
                     ? t("离线已越界")
                     : t("已触发");
             const modeText =
-              item.trigger_mode === "close" ? t("{timeframe} 收盘", { timeframe: item.timeframe }) : t("触价");
+              item.trigger_mode === "close"
+                ? t("{timeframe} 收盘", { timeframe: formatTimeframeLabel(item.timeframe, language) })
+                : t("触价");
             const isInteractive = isUnread || Boolean(boundAsset);
             const rowContent = (
               <>
@@ -259,73 +267,95 @@ export function ChartAlertPopover({
               </>
             );
             return (
-              <li key={item.alert_id} className={`chart-panel__layer-row${isUnread ? " is-selected" : ""}`}>
-                {isInteractive ? (
-                  <button
-                    type="button"
-                    className="chart-panel__layer-locate"
-                    onClick={() => {
-                      if (isUnread) {
-                        void acknowledgePriceAlert(item.alert_id).catch(() => {
-                          setErrorMsg(t("提醒操作失败，请稍后重试。"));
-                        });
-                      }
-                      if (boundAsset) {
-                        onLocateAsset(boundAsset);
-                        onDismiss("outside");
-                      }
-                    }}
-                  >
-                    {rowContent}
-                  </button>
-                ) : (
-                  <div className="chart-panel__layer-locate chart-panel__layer-locate--static">{rowContent}</div>
-                )}
-                <div className="chart-panel__layer-actions">
-                  {isUnread ? (
+              <li key={item.alert_id} className="chart-panel__alert-row-wrap">
+                <div className={`chart-panel__layer-row${isUnread ? " is-selected" : ""}`}>
+                  {isInteractive ? (
                     <button
                       type="button"
-                      className="chart-panel__layer-icon-btn"
-                      aria-label={t("标记提醒已读")}
-                      title={t("标为已读")}
-                      onClick={() =>
-                        void acknowledgePriceAlert(item.alert_id).catch(() => {
-                          setErrorMsg(t("提醒操作失败，请稍后重试。"));
-                        })
-                      }
+                      className="chart-panel__layer-locate"
+                      onClick={() => {
+                        if (isUnread) {
+                          void acknowledgePriceAlert(item.alert_id).catch(() => {
+                            setErrorMsg(t("提醒操作失败，请稍后重试。"));
+                          });
+                        }
+                        if (boundAsset) {
+                          onLocateAsset(boundAsset);
+                          onDismiss("outside");
+                        }
+                      }}
                     >
-                      <Check aria-hidden="true" size={13} />
+                      {rowContent}
                     </button>
-                  ) : null}
-                  {item.status !== "armed" ? (
+                  ) : (
+                    <div className="chart-panel__layer-locate chart-panel__layer-locate--static">{rowContent}</div>
+                  )}
+                  <div className="chart-panel__layer-actions">
+                    {isUnread ? (
+                      <button
+                        type="button"
+                        className="chart-panel__layer-icon-btn"
+                        aria-label={t("标记提醒已读")}
+                        title={t("标为已读")}
+                        onClick={() =>
+                          void acknowledgePriceAlert(item.alert_id).catch(() => {
+                            setErrorMsg(t("提醒操作失败，请稍后重试。"));
+                          })
+                        }
+                      >
+                        <Check aria-hidden="true" size={13} />
+                      </button>
+                    ) : null}
+                    {item.status !== "armed" ? (
+                      <button
+                        type="button"
+                        className="chart-panel__layer-icon-btn"
+                        aria-label={item.status === "paused" ? t("重新启用提醒") : t("重新设防提醒")}
+                        title={item.status === "paused" ? t("重新启用") : t("重新设防")}
+                        onClick={() =>
+                          void rearmPriceAlert(item.alert_id).catch(() => {
+                            setErrorMsg(t("提醒操作失败，请稍后重试。"));
+                          })
+                        }
+                      >
+                        <RotateCcw aria-hidden="true" size={13} />
+                      </button>
+                    ) : null}
                     <button
                       type="button"
-                      className="chart-panel__layer-icon-btn"
-                      aria-label={item.status === "paused" ? t("重新启用提醒") : t("重新设防提醒")}
-                      title={item.status === "paused" ? t("重新启用") : t("重新设防")}
+                      className="chart-panel__layer-icon-btn chart-panel__layer-delete"
+                      aria-label={t("删除提醒")}
+                      aria-expanded={confirmDeleteId === item.alert_id}
+                      title={t("删除")}
                       onClick={() =>
-                        void rearmPriceAlert(item.alert_id).catch(() => {
-                          setErrorMsg(t("提醒操作失败，请稍后重试。"));
-                        })
+                        setConfirmDeleteId((current) => (current === item.alert_id ? null : item.alert_id))
                       }
                     >
-                      <RotateCcw aria-hidden="true" size={13} />
+                      <Trash2 aria-hidden="true" size={13} />
                     </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="chart-panel__layer-icon-btn chart-panel__layer-delete"
-                    aria-label={t("删除提醒")}
-                    title={t("删除")}
-                    onClick={() =>
-                      void deletePriceAlert(item.alert_id).catch(() => {
-                        setErrorMsg(t("提醒操作失败，请稍后重试。"));
-                      })
-                    }
-                  >
-                    <Trash2 aria-hidden="true" size={13} />
-                  </button>
+                  </div>
                 </div>
+                {confirmDeleteId === item.alert_id ? (
+                  <InlineConfirm
+                    busy={deletingId === item.alert_id}
+                    confirmLabel={t("确认删除")}
+                    message={t("删除这条触价提醒？此操作不可撤销。")}
+                    onCancel={() => setConfirmDeleteId(null)}
+                    onConfirm={() => {
+                      setDeletingId(item.alert_id);
+                      void deletePriceAlert(item.alert_id)
+                        .then(() => {
+                          setConfirmDeleteId(null);
+                        })
+                        .catch(() => {
+                          setErrorMsg(t("提醒操作失败，请稍后重试。"));
+                        })
+                        .finally(() => {
+                          setDeletingId(null);
+                        });
+                    }}
+                  />
+                ) : null}
               </li>
             );
           })}

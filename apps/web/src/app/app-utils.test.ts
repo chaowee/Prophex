@@ -5,6 +5,7 @@ import {
   buildModelRuntimeLabel,
   buildSidebarSummary,
   isMarketSourceFailure,
+  modelRuntimeDotTone,
   shouldCloseReportOnSymbolRemoval,
 } from "./app-utils";
 import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
@@ -126,7 +127,7 @@ describe("buildModelRuntimeLabel", () => {
   }
 
   it("claims availability only on a currently-ok live check", () => {
-    expect(buildModelRuntimeLabel(diagnostics("ok"))).toBe("DeepSeek 可用");
+    expect(buildModelRuntimeLabel(diagnostics("ok"))).toBe("模型状态可用");
   });
 
   it("shows a pending label instead of a verdict while the probe has not run", () => {
@@ -151,6 +152,14 @@ describe("buildModelRuntimeLabel", () => {
     // 摘要里没这一项 ≠ 配置有问题；"待配置"是一个关于用户设置的结论，这里没资格下。
     expect(buildModelRuntimeLabel(diagnostics(null))).toBe("模型状态未知");
     expect(buildModelRuntimeLabel(null)).toBe("模型状态未知");
+  });
+
+  it("maps unified sidebar model runtime labels to accurate dot tones", () => {
+    expect(modelRuntimeDotTone("模型状态可用")).toBe("ok");
+    expect(modelRuntimeDotTone("模型连接失败")).toBe("error");
+    expect(modelRuntimeDotTone("模型待配置")).toBe("warn");
+    expect(modelRuntimeDotTone("模型检测中")).toBe("muted");
+    expect(modelRuntimeDotTone("模型状态未知")).toBe("muted");
   });
 });
 

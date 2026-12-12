@@ -115,7 +115,7 @@ def evaluate_breakout_retest(
 
     bars_since = len(candles) - 1 - breakout_index
     return TriggerEvaluation(
-        state="missed" if bars_since >= max_bars else "waiting",
+        state="missed" if bars_since >= max_bars else "awaiting_retest",
         trigger_price=trigger,
         bars_since=bars_since,
     )

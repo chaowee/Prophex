@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from prophex_gateway.services.chat.tool_schemas import chat_tool_schemas
 from prophex_gateway.services.settings.chat_prompt import ChatPromptSource
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -85,3 +86,20 @@ def test_web_toggle_changes_the_web_paragraph_not_the_contracts() -> None:
     assert "不要假装搜过或读过任何网页" in off
     base_contract = "## 不可越过"
     assert base_contract in on and base_contract in off
+
+
+def test_every_exposed_chat_tool_is_named_in_both_prompt_languages() -> None:
+    """暴露给模型的每个工具都必须在系统提示词里有名有姓，防止新增工具被提示词漏列。"""
+    source = ChatPromptSource()
+    for web_enabled in (False, True):
+        tool_names: list[str] = []
+        for schema in chat_tool_schemas(web_enabled=web_enabled):
+            fn = schema.get("function")
+            assert isinstance(fn, dict)
+            name = fn.get("name")
+            assert isinstance(name, str)
+            tool_names.append(name)
+        for language in ("zh-CN", "en-US"):
+            prompt = source.system_prompt(web_enabled=web_enabled, language=language)
+            missing = [name for name in tool_names if f"`{name}`" not in prompt]
+            assert not missing, f"language={language} web={web_enabled} missing tools: {missing}"

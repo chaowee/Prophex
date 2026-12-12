@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, Query
 
 from prophex_gateway.api.deps import get_output_language, get_runtime, require_local_token
@@ -12,6 +14,10 @@ from prophex_gateway.models.reports import (
     ReportDeleteResponse,
     ReportDetailResponse,
     ReportListItem,
+)
+from prophex_gateway.models.research import (
+    ReportUserDecision,
+    ReportUserDecisionUpsertRequest,
 )
 from prophex_gateway.runtime import GatewayRuntime
 
@@ -65,6 +71,34 @@ def get_report_outcome(
 ) -> DataEnvelope[ReportPlanOutcome]:
     report = _report_or_404(runtime, report_id, language)
     return DataEnvelope(data=runtime.report_outcome_service.evaluate(report))
+
+
+@router.put("/reports/{report_id}/decision", response_model=DataEnvelope[ReportUserDecision])
+def upsert_report_decision(
+    report_id: str,
+    payload: ReportUserDecisionUpsertRequest,
+    runtime: GatewayRuntime = Depends(get_runtime),
+    language: OutputLanguage = Depends(get_output_language),
+) -> DataEnvelope[ReportUserDecision]:
+    _report_or_404(runtime, report_id, language)
+    decision = runtime.research_repository.upsert_report_decision(
+        report_id=report_id,
+        status=payload.status,
+        note=payload.note,
+        updated_at=datetime.now(UTC),
+    )
+    return DataEnvelope(data=decision)
+
+
+@router.delete("/reports/{report_id}/decision", response_model=DataEnvelope[ReportDeleteResponse])
+def delete_report_decision(
+    report_id: str,
+    runtime: GatewayRuntime = Depends(get_runtime),
+    language: OutputLanguage = Depends(get_output_language),
+) -> DataEnvelope[ReportDeleteResponse]:
+    _report_or_404(runtime, report_id, language)
+    deleted = runtime.research_repository.delete_report_decision(report_id)
+    return DataEnvelope(data=ReportDeleteResponse(report_id=report_id, deleted=deleted))
 
 
 @router.delete("/reports/{report_id}", response_model=DataEnvelope[ReportDeleteResponse])

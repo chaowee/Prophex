@@ -20,6 +20,7 @@ export const EN_COPY_SETTINGS: Record<string, string> = {
   "默认单笔风险（%）": "Default risk per trade (%)",
   "每次分析预填这个值；本次分析可以在右栏覆盖它。":
     "Pre-filled for every analysis; this run can override it in the right rail.",
+  常规与同步: "General & sync",
   刷新与同步: "Refresh & sync",
   超时保护: "Timeout protection",
   "推荐 {seconds} 秒": "{seconds}s recommended",
@@ -364,6 +365,38 @@ export const EN_COPY_SETTINGS: Record<string, string> = {
   新增功能: "New features",
   体验优化: "Improvements",
   问题修复: "Bug fixes",
+  "上线一级战略研究工作台与会话持仓推演工具，统一双报告版式、导出打印与全站视觉语言，并补齐站内工作链路说明。":
+    "Introduces the top-level Strategic Research Studio, in-trade Chat simulation tools, and an in-app workflow guide while unifying report layouts, export/print, and app-wide visual design.",
+  "战略研究工作台：新增一级「研究」模式，免模型呈现宏观流动性、长周期筹码、期权墙与全市场广度四柱脉搏及宽幅双图台。":
+    "Strategic Research Studio: adds a top-level Research mode with a model-free 4-pillar market pulse and twin chart desk covering macro liquidity, long-range volume profile, option walls, and market breadth.",
+  "战略研报：支持直接发起全维大盘研报与三类专题深研，默认开启联网交叉验真，并可带入工作台会话追问与引用。":
+    "Strategic memos: start panoramic briefings or three focused research lenses directly with web cross-verification enabled by default, ready to open or reference in Workbench Chat.",
+  "战略基线与外部 AI 桥接：研报基线可设为生效、在线修订证伪价并绑定触价提醒，按角色隔离注入战术分析，并支持外部 AI 导回研报。":
+    "Strategic anchors & external AI bridge: activate anchors with editable invalidation price alerts and role-isolated tactical injection, plus deterministic snapshots for importing external AI memos.",
+  "持仓推演、报告印章与自动归档编号：会话新增成稿差分、移损/分批止盈/加仓试算与市场广度工具；战术报告新增个人执行决定印章，双报告新增按日单调只读编号（PX-TA / PX-SR）贯穿报头与全部导出格式。":
+    "In-trade drills, decision stamp & archival numbers: Chat adds report-to-now diffs, stop/TP/scale-in calculations, and market breadth tools; tactical reports add a personal decision stamp, and both report types gain automatic daily read-only serial numbers (PX-TA / PX-SR) across headers and exports.",
+  "站内使用说明：设置页新增只读「使用说明」分栏，以单色双轨拓扑蓝图、5 组使用情境高亮与实时就绪状态梳理全套主观交易工作链路。":
+    "In-app User Guide: adds a read-only User Guide tab in Settings featuring a monochrome two-rail workflow blueprint, five usage scenario highlights, live readiness indicators, and direct workspace navigation.",
+  "双报告与导出统一：战略研报与战术报告对齐双栏账本版式与克制的行内语义着色，共用三项「导出」菜单（HTML / Markdown / 打印或存为 PDF）；桌面便携版接入 WebView2 原生纵向 A4 PDF 导出。":
+    "Unified reports & export: aligns strategic memos with tactical reports on one two-column layout, restrained inline emphasis, and a shared three-item Export menu (HTML / Markdown / Print or Save as PDF), with native WebView2 portrait A4 PDF export in the portable desktop edition.",
+  "全站视觉统一：以单张白纸与发丝线语言统一左侧栏、设置全页与弹窗、工作台画布与右栏及会话面板，切换页签零跳动。":
+    "App-wide visual unity: brings the left rail, Settings tabs and modals, chart canvas, right dock, and Chat onto one cohesive single-sheet hairline design with zero tab-switch layout shift.",
+  "工作台交互精修：精简画布控制条与自动识别分类工具条、卡片标题分层不截断，分析底栏贴底、会话上下文容量移至右栏且支持引用战略研报。":
+    "Workbench refinements: streamlines the chart toolbar, separates recognition category tabs from the list toolbar with unwrapped card titles, pins the analysis footer, moves the Chat context meter right, and supports referencing strategic memos.",
+  "行情库全局入口与分层预热：行情数据浮层提升至全局壳层，左侧栏底轨常驻「行情库」入口与后台同步进度，支持非模态冷启动预热条、单标的下载范围与常用大周期（1h/4h/1d/1w）快速预热，研究态势舱、自动识别空态与画布缺口浮层均可一键直达。":
+    "Global market data store & layered warmup: elevates the Market Data modal to the app shell with a bottom-left sidebar status and live sync progress trigger, adds a dismissible cold-start warmup strip, single-symbol scope, and fast core higher-timeframe warmup (1h/4h/1d/1w), plus direct inline entry points from the Research Cockpit, Recognition empty states, and the chart gap popover.",
+  "数据源韧性与归档加速：现货对照优先走免 451 公开行情镜像并保留主站回退，15m/30m/1h 长历史批量下载接入 Binance Vision 月度静态归档加速，跨资产宏观支持 Yahoo 双主机切换、请求节拍与 Stooq 尽力冷备，网络诊断细化 451 节点避坑与混合端口提示。":
+    "Data-source resilience & archive acceleration: spot cross-checks prefer the region-neutral public market mirror with primary fallback, long-range 15m/30m/1h bulk downloads accelerate via Binance Vision monthly archives, cross-asset macro adds Yahoo dual-host failover, request pacing and best-effort Stooq CSV fallback, and network diagnostics surface actionable HTTP 451 region and mixed-port guidance.",
+  "全市场广度与双语校验：修复资金选美扫描字段错配与枚举映射，引入独立未扫描态与受控并发拉取，替换失效跨资产数据源并过滤联网外语噪音。":
+    "Market breadth & localization: fixes breadth scanner ticker-key and tag-label mismatches, adds an explicit unscanned state with bounded concurrency, replaces the broken cross-asset feed with fallback support, and filters noisy web snippets.",
+  "导出与打印保真：修复双报告 PDF 纵向 A4 页边距、滚动条、末页灰底、空白工作台泄露、跨页大片空白、多周期分组头对齐与目标表拆行，打印态盘面读数自动双栏并带编号文件名与报头编号印记，统一 PDF/HTML 默认折叠底部抽屉并附纸面提示，清理研报强调反引号与孤立残片，修复中文张力提示英文枚举泄露并补齐 HTML 字体内嵌。":
+    "Export & print fidelity: standardizes portrait A4 margins, fixes PDF print scrollbars, trailing grey backdrop, blank workbench leaks, mid-page voids, multi-timeframe header alignment, and split target tables, formats print market readings in two columns with serial-numbered filenames and masthead badges, defaults bottom drawers to collapsed in HTML and PDF with print notices, strips backticked/dangling emphasis tokens, localizes Chinese strategic tension copy, and embeds fonts in standalone HTML.",
+  "方案盈亏比与风控护栏：引入未收盘影线触损与 0.5 ATR 噪声区现价复核保护，拆分已突破待回抽与跑飞错过状态，统一候选菜单与主预案赔率展示。":
+    "Plan R:R & risk guardrails: adds forming-bar stop-breach and sub-0.5 ATR noise-zone live-pricing guards, splits awaiting-retest and runaway missed breakout states, and unifies planned R:R display across resting plans and the candidate menu.",
+  "界面状态与布局：修复图表涨跌失色、工具轨角标重叠、会话容量浮层裁切、报告双横线、状态圆点误色与流式草稿覆盖问题。":
+    "UI state & layout fixes: fixes missing chart/warning colors, tool-rail triangle overlap, clipped Chat context popover, double report footer lines, miscolored model status dot, and streaming draft overwrites.",
+  "Windows 启动权限与进程稳态：修复 64 位 Windows 下令牌 SID 截断导致计算机名与用户名相同时锁死 .token / encryption.key 权限的问题，支持异常 ACL 无损自动自愈与如实报错，并在桌面壳读取令牌失败时即时回收网关子进程。":
+    "Windows startup permissions & process stability: fixes 64-bit token SID handle truncation that locked .token and encryption.key when computer name matched username, adds lossless in-place ACL self-healing with honest error reporting, and terminates the gateway child cleanly if desktop token read fails.",
   "新增 Tauri v2 免安装便携桌面版与托盘提醒守护，上线大周期盘中异动监测、双盲辩论与会话交易工具，全面对齐中英文报告、核验与长时运行稳态。":
     "Adds the Tauri v2 portable desktop edition with tray alert monitoring, higher-timeframe intrabar shock tracking, double-blind debate and chat trading tools, while aligning bilingual reports, outcome replay and long-running stability.",
   "桌面版：提供免安装便携包，内置独立 Python 运行时、网关与前端，解压双击 Prophex.exe 即可使用，无需安装 Node.js 或 Python。":
@@ -442,10 +475,5 @@ export const EN_COPY_SETTINGS: Record<string, string> = {
   连接失败: "Connection failed",
   待配置: "Not configured",
   状态未知: "Status unknown",
-  "DeepSeek 已连接": "DeepSeek connected",
-  "DeepSeek 模型检测中": "DeepSeek probing",
-  "DeepSeek 待配置": "DeepSeek not configured",
-  "DeepSeek 连接失败": "DeepSeek connection failed",
-  "DeepSeek 状态未知": "DeepSeek status unknown",
   "{list}。": "{list}.",
 };

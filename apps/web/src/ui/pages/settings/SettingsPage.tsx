@@ -7,6 +7,7 @@ import { Button } from "@/ui/primitives/button/Button";
 import { SettingsAboutPanel } from "./SettingsAboutPanel";
 import { SettingsDataPanel } from "./SettingsDataPanel";
 import { SettingsDiagnosticsPanel } from "./SettingsDiagnosticsPanel";
+import { SettingsGuidePanel } from "./SettingsGuidePanel";
 import { SettingsModelPanel } from "./SettingsModelPanel";
 import { SettingsPageModals } from "./SettingsPageModals";
 import { SettingsSystemPanel } from "./SettingsSystemPanel";
@@ -20,6 +21,11 @@ interface SettingsPageProps {
   /** 保存/重置/清除密钥请求在飞时上报；离开守卫据此拦截离开并禁用丢弃确认。 */
   onMutatingChange?: (mutating: boolean) => void;
   onRuntimeSync: (label: string) => void;
+  /** 只读「使用说明」跳转真实页面或设置分栏的可选回调。 */
+  onNavigateMode?: (mode: "workspace" | "research") => void;
+  onSelectSection?: (section: SettingsSectionId) => void;
+  /** 打开全局单一「行情数据」浮层。 */
+  onOpenMarketData?: () => void;
 }
 
 /** memo：设置页的数据都在自己的控制器里，报价 tick 不该让整页重渲染。 */
@@ -28,6 +34,9 @@ export const SettingsPage = memo(function SettingsPage({
   onUnsavedChange,
   onMutatingChange,
   onRuntimeSync,
+  onNavigateMode,
+  onSelectSection,
+  onOpenMarketData,
 }: SettingsPageProps) {
   const controller = useSettingsPageController({ activeSection, onRuntimeSync });
   const t = useT();
@@ -47,8 +56,11 @@ export const SettingsPage = memo(function SettingsPage({
   );
   if (!controller.settings) {
     return (
-      <main className="settings-page">
-        <div className="settings-feedback" role={controller.loading ? "status" : "alert"}>
+      <div className="settings-page">
+        <div
+          className={controller.loading ? "settings-feedback" : "settings-feedback settings-feedback--error"}
+          role={controller.loading ? "status" : "alert"}
+        >
           <strong className={controller.loading ? "shimmer-text" : undefined}>
             {controller.loading ? t("正在加载设置…") : t("设置加载失败")}
           </strong>
@@ -65,7 +77,7 @@ export const SettingsPage = memo(function SettingsPage({
             </Button>
           ) : null}
         </div>
-      </main>
+      </div>
     );
   }
   const { settings } = controller;
@@ -75,16 +87,16 @@ export const SettingsPage = memo(function SettingsPage({
   // 没有对象可保存时摆一个保存按钮，或摆一记与当前页无关的破坏性重置，都是在承诺不存在的事。
   const canEdit = activeConfig.editable;
   return (
-    <main className="settings-page settings-page--system-tools">
+    <div className="settings-page settings-page--system-tools">
       <div className="page-head">
         <div className="page-head__intro">
-          <h2>{pageTitle}</h2>
+          <h1>{pageTitle}</h1>
         </div>
         {canEdit || controller.hasUnsavedChanges ? (
           <div className="page-head__actions settings-page__actions">
             {canEdit ? (
               <Button
-                size="compact"
+                size="dense"
                 // 与「清除密钥」同一支危险字色：两者都会覆盖/删除已存数据，
                 // 入口强调不该与危险度倒挂；确认框仍是最后一道闸；失败结果由 常驻通知说明。
                 variant="danger-ghost"
@@ -96,7 +108,7 @@ export const SettingsPage = memo(function SettingsPage({
             ) : null}
             {controller.hasUnsavedChanges ? (
               <Button
-                size="compact"
+                size="dense"
                 variant="quiet"
                 onClick={controller.discardChanges}
                 disabled={controller.busyAction !== null}
@@ -104,7 +116,7 @@ export const SettingsPage = memo(function SettingsPage({
                 {t("放弃更改")}
               </Button>
             ) : null}
-            <Button size="compact" onClick={() => void controller.save()} disabled={controller.busyAction !== null}>
+            <Button size="dense" onClick={() => void controller.save()} disabled={controller.busyAction !== null}>
               {controller.busyAction === "save"
                 ? t("保存中…")
                 : controller.hasUnsavedChanges
@@ -115,7 +127,11 @@ export const SettingsPage = memo(function SettingsPage({
         ) : null}
       </div>
       {settings.capabilities?.settings_payload_unrecoverable ? (
-        <div className="settings-feedback" data-testid="settings-payload-unrecoverable" role="alert">
+        <div
+          className="settings-feedback settings-feedback--error"
+          data-testid="settings-payload-unrecoverable"
+          role="alert"
+        >
           <strong>{t("已存储的设置这次有一段落没有读出来")}</strong>
           <span>
             {
@@ -169,7 +185,7 @@ export const SettingsPage = memo(function SettingsPage({
         <SettingsDataPanel
           diagnostics={controller.diagnostics}
           diagnosticsError={controller.diagnosticsError}
-          openMarketData={controller.openMarketData}
+          openMarketData={() => onOpenMarketData?.()}
           refreshDataStatus={() => {
             void controller.refreshRuntimeStatus();
             void controller.refreshDiagnostics(false);
@@ -192,26 +208,34 @@ export const SettingsPage = memo(function SettingsPage({
           setInspector={controller.setInspector}
         />
       ) : null}
+      {activeSection === "guide" ? (
+        <SettingsGuidePanel
+          diagnostics={controller.diagnostics}
+          onNavigateMode={onNavigateMode}
+          onSelectSection={onSelectSection}
+          settings={settings}
+        />
+      ) : null}
       {activeSection === "about" ? <SettingsAboutPanel /> : null}
       <SettingsPageModals
         busyAction={controller.busyAction}
         confirmation={controller.confirmation}
         copy={controller.copy}
         inspector={controller.inspector}
-        marketDataOpen={controller.marketDataOpen}
         onConfirm={(action) => void (action === "clear-key" ? controller.modelAction("clear") : controller.reset())}
         rulesOpen={controller.rulesOpen}
         setConfirmation={controller.setConfirmation}
         setInspector={controller.setInspector}
-        setMarketDataOpen={controller.setMarketDataOpen}
         setRulesOpen={controller.setRulesOpen}
         systemLogs={controller.systemLogs}
       />
       {/* 动作成功/失败已由全局通知承担；这里只留数值纠正这种页内状态，
           不再和 toast 各说一遍。通知存事实，句子在这里按当前界面语言组装。 */}
       {controller.correctionNotice && controller.confirmation === null ? (
-        <p role="status">{formatCorrectionNotice(controller.correctionNotice, t)}</p>
+        <p className="settings-correction-notice" role="status">
+          {formatCorrectionNotice(controller.correctionNotice, t)}
+        </p>
       ) : null}
-    </main>
+    </div>
   );
 });

@@ -153,6 +153,8 @@ _LAYERS: Final[tuple[PromptLayer, ...]] = (
         FINAL_REPORT_PERSONAS,
         ("final_structured_levels", "ruling_contradictions"),
     ),
+    PromptLayer("strategic_boundaries", frozenset({"Long", "Short"})),
+    PromptLayer("strategic_anchor", frozenset({"Judge", "FinalReporter", "Evaluator"})),
     PromptLayer("position_parameters", frozenset({"FinalReporter"})),
     PromptLayer(
         "technical_reference_timeframes",

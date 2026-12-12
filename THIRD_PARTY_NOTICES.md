@@ -142,7 +142,7 @@ Source: https://github.com/python-websockets/websockets
 Windows 便携版可执行文件 `Prophex.exe` 基于 Tauri v2 与 Rust 构建，调用系统自带 Microsoft Edge WebView2 运行时，不捆绑 Chromium。直接声明的 Rust 依赖均采用 MIT 或 Apache-2.0 双许可：
 
 - `tauri` 2 / `tauri-build` 2 / `tauri-plugin-single-instance` 2 / `tauri-winrt-notification` 0.7（Apache-2.0 OR MIT）
-- `tokio` 1 / `tokio-tungstenite` 0.26 / `futures-util` 0.3 / `reqwest` 0.12 / `serde` 1 / `serde_json` 1 / `url` 2 / `windows-sys` 0.59（MIT 或 Apache-2.0 OR MIT）
+- `tokio` 1 / `tokio-tungstenite` 0.26 / `futures-util` 0.3 / `reqwest` 0.12 / `serde` 1 / `serde_json` 1 / `url` 2 / `webview2-com` 0.39 / `windows-core` 0.62 / `windows-sys` 0.59（MIT 或 Apache-2.0 OR MIT）
 
 ## TA-Lib（`ta_lib` 0.8.0）——没有进箱，但缺口读清楚了
 

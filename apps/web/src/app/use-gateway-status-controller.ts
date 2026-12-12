@@ -103,7 +103,7 @@ export function useGatewayStatusController({
    * 本轮没拿到诊断结论 ⇒ 行情可用性与模型连通性**一起**回到"未知"。
    *
    * 行情那一格与模型标签必须一起清：不清的话，诊断连续失败期间侧栏可以一直挂着
-   * 「DeepSeek 可用」——那句已经没有任何一次探测在支持它了。
+   * 「模型状态可用」——那句已经没有任何一次探测在支持它了。
    */
   const applyNoDiagnosticsRound = useCallback(() => {
     applyMarketAvailability(null);

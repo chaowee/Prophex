@@ -58,6 +58,13 @@ MINIMAL_REPORT_KEYS = {
     # 同交易对相邻报告 id：报告详情页上一份/下一份切换直接读这两个公开游标。
     "older_report_id",
     "newer_report_id",
+    # 战略基线卡摘要、战略-战术张力与用户主观决定便签（物理分表实时拼装）。
+    "strategic_anchor_id",
+    "strategic_anchor_title",
+    "strategic_anchor_bias",
+    "strategic_tension",
+    "user_decision",
+    "document_no",
     # `legacy` 已退役：它由读路径注入、前后端都没有读者，白名单跟着删——
     # 这份名单的有意之处正是"字段进出都要做一次决定"。
 }

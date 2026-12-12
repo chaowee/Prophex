@@ -17,6 +17,7 @@ from prophex_gateway.models.reports import (
     PositionResult,
     SignalEvent,
 )
+from prophex_gateway.models.research import StrategicAnchorCard
 from prophex_gateway.models.tasks import TaskCreateRequest
 from prophex_gateway.models.technical import DerivativeMarketContext, TechnicalFacts
 from prophex_gateway.services.analysis.orchestrator_types import (
@@ -93,6 +94,8 @@ class AnalysisReportFinalizer:
         #: 按下分析那一刻冻结的实时价及其时刻（快照 `live_price`/`live_price_at` 的盖章）。
         live_price: str | None = None,
         live_price_at: datetime | None = None,
+        strategic_anchor: StrategicAnchorCard | None = None,
+        strategic_anchor_invalidated_reason: str | None = None,
     ) -> AnalysisReport:
         return self._report_assembler_service.assemble(
             task_id=task_id,
@@ -116,6 +119,8 @@ class AnalysisReportFinalizer:
             provenance=provenance,
             live_price=live_price,
             live_price_at=live_price_at,
+            strategic_anchor=strategic_anchor,
+            strategic_anchor_invalidated_reason=strategic_anchor_invalidated_reason,
         )
 
     def assemble_from_context(
@@ -179,6 +184,10 @@ class AnalysisReportFinalizer:
             # 冻结现价盖章：报告级"现价"就是快照按下那一刻的那一口价。
             live_price=snapshot.live_price if snapshot is not None else None,
             live_price_at=snapshot.live_price_at if snapshot is not None else None,
+            strategic_anchor=getattr(context, "strategic_anchor", None),
+            strategic_anchor_invalidated_reason=getattr(
+                context, "strategic_anchor_invalidated_reason", None
+            ),
         )
 
     def finalize_cancelled(

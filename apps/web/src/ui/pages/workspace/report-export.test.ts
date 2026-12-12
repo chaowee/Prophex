@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   EXPORT_DOCUMENT_ADAPTATIONS,
+  REPORT_PRINT_COLLAPSE_SELECTOR,
   buildReportExportDocument,
   buildReportExportHtml,
+  collapseDetailsForPrint,
   collectAppCss,
   exportReportFile,
   inlineExportFonts,
@@ -83,23 +85,37 @@ describe("导出样式来源：序列化浏览器正在使用的规则", () => {
     expect(css.match(/@property --tw-blur/g)).toHaveLength(1);
   });
 
-  it("inlines retained woff2 font URLs as base64 data URIs", async () => {
-    const rawCss =
-      '@font-face { font-family: "Geist Variable"; src: url("/assets/geist-latin.woff2") format("woff2-variations"); }';
+  it("inlines retained woff2 font URLs across prod assets, Vite dev paths, and same-origin absolute URLs, dropping failed multi-line blocks", async () => {
+    const origin = window.location.origin;
+    const rawCss = [
+      '@font-face { font-family: "Geist Variable"; src: url("/assets/geist-latin.woff2") format("woff2-variations"); }',
+      '@font-face {\n  font-family: "Geist Dev";\n  src: url("/node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?t=1") format("woff2-variations");\n}',
+      `@font-face { font-family: "Geist Mono"; src: url("${origin}/assets/geist-mono.woff2") format("woff2-variations"); }`,
+      '@font-face {\n  font-family: "Broken Font";\n  src: url("/assets/missing.woff2") format("woff2");\n}',
+    ].join("\n");
     const fakeBytes = new Uint8Array([119, 79, 70, 50]);
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      arrayBuffer: () => Promise.resolve(fakeBytes.buffer),
+    const mockFetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("missing.woff2")) {
+        return Promise.resolve({ ok: false });
+      }
+      return Promise.resolve({
+        ok: true,
+        arrayBuffer: () => Promise.resolve(fakeBytes.buffer),
+      });
     });
 
     const inlined = await inlineExportFonts(rawCss, mockFetch as unknown as typeof fetch);
-    expect(inlined).toContain('url("data:font/woff2;base64,d09GMg==")');
+    expect(inlined.match(/data:font\/woff2;base64,d09GMg==/g)).toHaveLength(3);
     expect(inlined).not.toContain("/assets/geist-latin.woff2");
+    expect(inlined).not.toContain("/node_modules/");
+    expect(inlined).not.toContain("Broken Font");
+    expect(inlined).not.toContain("missing.woff2");
   });
 });
 
 describe("报告导出", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     document.body.innerHTML = "";
@@ -175,11 +191,14 @@ describe("报告导出", () => {
       return node;
     });
 
+    vi.useFakeTimers();
     const ok = exportReportFile({ fileName: "BTCUSDT_x.html", title: "BTCUSDT 报告" });
 
     expect(ok).toBe(true);
     expect(clicks).toEqual(["BTCUSDT_x.html"]);
     expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock");
     // 内容断言不走 Blob（jsdom 的 Blob 没有 .text()）：同一个构建函数产出的字符串就是
     // 下载件的内容，直接读它。
@@ -208,8 +227,57 @@ describe("报告导出", () => {
     expect(html).toContain(":root { color-scheme: light; }");
   });
 
+  it("purifies ReportDecisionStamp into a read-only line when selected and strips it when unselected", () => {
+    document.body.innerHTML = `
+      <article class="report-page">
+        <section class="report-decision-stamp">
+          <span class="report-decision-stamp__label">个人决定（可选）</span>
+          <button type="button" aria-pressed="true">采纳执行</button>
+          <button type="button" aria-pressed="false">放弃观望</button>
+          <div class="report-decision-stamp__note-row">
+            <input value="等回踩确认后再入场" />
+            <button type="button">保存备注</button>
+          </div>
+        </section>
+      </article>`;
+    const selectedHtml = buildReportExportHtml("BTCUSDT 报告") ?? "";
+    expect(selectedHtml).toContain("个人决定（可选） · 采纳执行 · 等回踩确认后再入场");
+    expect(selectedHtml).not.toContain("<button");
+    expect(selectedHtml).not.toContain("<input");
+
+    document.body.innerHTML = `
+      <article class="report-page">
+        <section class="report-decision-stamp">
+          <span class="report-decision-stamp__label">个人决定（可选）</span>
+          <button type="button" aria-pressed="false">采纳执行</button>
+        </section>
+      </article>`;
+    const emptyHtml = buildReportExportHtml("BTCUSDT 报告") ?? "";
+    expect(emptyHtml).not.toContain("report-decision-stamp");
+    expect(emptyHtml).not.toContain("<button");
+  });
+
+  it("collapses bottom details, candidates, and quality fold drawers by default in HTML export and print helper", () => {
+    document.body.innerHTML = `
+      <article class="report-page">
+        <details class="report-plan-block__candidates" open><summary>方案菜单</summary></details>
+        <details class="report-page__quality-fold" open><summary>告警摘要</summary></details>
+        <details class="report-page__details" open><summary>数据明细</summary></details>
+      </article>`;
+    const html = buildReportExportHtml("BTCUSDT 报告") ?? "";
+    expect(html).not.toMatch(/<details[^>]*\bopen\b/);
+
+    const detailsNode = document.querySelector<HTMLDetailsElement>("details.report-page__details");
+    expect(detailsNode?.open).toBe(true);
+    const restore = collapseDetailsForPrint(REPORT_PRINT_COLLAPSE_SELECTOR);
+    expect(detailsNode?.open).toBe(false);
+    restore();
+    expect(detailsNode?.open).toBe(true);
+  });
+
   it("builds and downloads a clean zero-HTML Markdown report with plan, outcome, readings and converted emphasis", () => {
     const report = reportRecord("r_md", {
+      document_no: "PX-TA-20261023-001",
       updated_at: "2026-10-23T08:00:00Z",
       live_price: "98650",
       live_price_at: "2026-10-23T07:59:50Z",
@@ -282,6 +350,7 @@ describe("报告导出", () => {
     });
 
     expect(md).toContain("# BTCUSDT 报告");
+    expect(md).toContain("- **报告编号**: PX-TA-20261023-001");
     expect(md).toContain("- **指标方案**: 流派预设 · 趋势突破");
     expect(md).toContain("4小时");
     expect(md).toContain("20 根窗口");
@@ -311,13 +380,17 @@ describe("报告导出", () => {
       return node;
     });
 
+    vi.useFakeTimers();
     expect(exportReportMarkdownFile({ fileName: "BTCUSDT_2026-10-23_r_md.md", report })).toBe(true);
     expect(clicks).toEqual(["BTCUSDT_2026-10-23_r_md.md"]);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:md");
   });
 
   it("defaults English Markdown export to report.output_language with valid CommonMark, R/R, units, and zero CJK punctuation", () => {
     const enReport = reportRecord("r_md_en", {
+      document_no: "PX-TA-20261023-002",
       output_language: "en-US",
       updated_at: "2026-10-23T08:00:00Z",
       live_price: "98650",
@@ -404,6 +477,7 @@ describe("报告导出", () => {
     });
 
     expect(md).toContain("# BTCUSDT report");
+    expect(md).toContain("- **Report No.**: PX-TA-20261023-002");
     expect(md).toContain("- **Indicator mode**: Custom indicators (1 item)");
     expect(md).toContain("- **Confidence**: Not assessed");
     expect(md).toContain("Price -- steady on spot demand -- holds **98000 support** while watching **96800**.");

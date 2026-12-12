@@ -33,7 +33,7 @@ export function SettingsPromptEditor({
           <h3 className="type-title-lg">{copy.title}</h3>
         </div>
         <div className="flex items-center gap-2">
-          <Button size="compact" variant="ghost" onClick={() => setRulesOpen(true)}>
+          <Button size="compact" variant="quiet" onClick={() => setRulesOpen(true)}>
             {copy.viewRules}
           </Button>
         </div>
@@ -75,7 +75,6 @@ export function SettingsPromptEditor({
             <div className="prompt-editor-panel__head">
               <div className="prompt-editor-panel__intro">
                 <h4>{activeTemplate.title}</h4>
-                <p>{activeTemplate.description}</p>
               </div>
             </div>
             <div className="prompt-editor-panel__summary">

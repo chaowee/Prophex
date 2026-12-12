@@ -30,6 +30,7 @@ from prophex_gateway.models.market_data import (
 from prophex_gateway.models.market_store import CoverageRecord
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import (
+    MarketArchivePrefetcher,
     MarketDataStoreBackend,
     WatchlistSymbolsProvider,
 )
@@ -100,6 +101,7 @@ class MarketDownloadService:
         market_source_state: Callable[[], MarketDataSource],
         market_error_reason: Callable[[], str | None] | None = None,
         derivatives_warmer: Callable[[str, Callable[[], bool]], object] | None = None,
+        archive_prefetcher: MarketArchivePrefetcher | None = None,
         log_service: LogService | None = None,
         pace_seconds: float = _DEFAULT_PACE_SECONDS,
         max_retained_jobs: int = _MAX_RETAINED_JOBS,
@@ -110,6 +112,7 @@ class MarketDownloadService:
         self._market_source_state = market_source_state
         self._market_error_reason = market_error_reason
         self._derivatives_warmer = derivatives_warmer
+        self._archive_prefetcher = archive_prefetcher
         self._log_service = log_service
         self._pace_seconds = pace_seconds
         self._max_retained_jobs = max_retained_jobs
@@ -457,6 +460,23 @@ class MarketDownloadService:
         try:
             error: str | None = None
             try:
+                if self._archive_prefetcher is not None and not cancel.is_set():
+                    written = self._prefetch_archive(
+                        symbol, timeframe, fetch_start, entry.end_epoch, cancel
+                    )
+                    if written > 0 and fetch_start == 0 and not cancel.is_set():
+                        post_archive = self._store.coverage(symbol, timeframe)
+                        refined_start = self._fetch_start(
+                            symbol, timeframe, fetch_start, post_archive
+                        )
+                        if refined_start > fetch_start:
+                            fetch_start = refined_start
+                            refined_baseline = count_bars(
+                                missing_ranges(record, fetch_start, entry.end_epoch), interval_ms
+                            )
+                            with self._lock:
+                                entry.start_epoch = fetch_start
+                                self._entry_baselines[baseline_key] = refined_baseline
                 with background_budget_pacing(should_stop=cancel.is_set):
                     self._store.ensure_range(
                         symbol,
@@ -514,6 +534,29 @@ class MarketDownloadService:
             with self._lock:
                 self._entry_baselines.pop(baseline_key, None)
                 self._entry_initial_records.pop(baseline_key, None)
+
+    def _prefetch_archive(
+        self,
+        symbol: str,
+        timeframe: str,
+        start_epoch: int,
+        end_epoch: int,
+        cancel: Event,
+    ) -> int:
+        if self._archive_prefetcher is None:
+            return 0
+        try:
+            return self._archive_prefetcher.prefetch_range(
+                symbol, timeframe, start_epoch, end_epoch, should_stop=cancel.is_set
+            )
+        except Exception as exc:
+            if self._log_service:
+                self._log_service.warning(
+                    _LOG_CATEGORY,
+                    f"Archive prefetch failed timeframe={timeframe}: {_error_text(exc)}",
+                    symbol=symbol,
+                )
+            return 0
 
     def _terminal_status(
         self,

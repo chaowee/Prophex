@@ -16,9 +16,11 @@ export interface ChatSession {
   updated_at: string;
 }
 
-/** 引用选择器的候选：跨交易对、只列可引用的完成/部分报告。 */
+/** 引用选择器的候选：跨交易对、列可引用的战术报告与战略研报。 */
 export interface ChatReferenceCandidate {
   report_id: string;
+  kind?: "tactical_report" | "strategic_research";
+  title?: string | null;
   symbol: string;
   updated_at: string;
   status: ReportRecordResponse["status"] | string;
@@ -33,6 +35,8 @@ export interface ChatReferenceCandidatePage {
   total: number;
   hasMore: boolean;
   nextOffset: number;
+  strategicCount?: number;
+  strategicLoadFailed?: boolean;
 }
 
 interface ChatToolTraceItem {

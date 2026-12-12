@@ -5,6 +5,8 @@ import {
   diagnosticsModelCheck,
   modelPillFromCheck,
   modelRuntimeStateFromCheck,
+  runtimeLabel,
+  runtimeLabelFromDiagnostics,
   runtimePill,
 } from "./settings-page-utils";
 
@@ -78,6 +80,18 @@ describe("runtimePill（没有诊断结论时的那句回退）", () => {
   it("不认识的状态串不替网关下「失败」这个结论", () => {
     const odd = model({ runtime_status: "degraded" as DeepSeekModelResponse["runtime_status"] });
     expect(runtimePill(odd).label).toBe("状态未知");
+  });
+
+  it("keeps sidebar labels unified and compact across settings sync and diagnostics", () => {
+    expect(runtimeLabel(model({ runtime_status: "connected", api_key_present: true }))).toBe("模型状态可用");
+    expect(runtimeLabel(model({ runtime_status: "pending", api_key_present: false }))).toBe("模型待配置");
+    expect(runtimeLabel(model({ runtime_status: "failed", api_key_present: true }))).toBe("模型连接失败");
+    expect(
+      runtimeLabelFromDiagnostics({
+        checks: [{ check_id: "deepseek_model", status: "ok", detail: "ok", reason: "connected" }],
+      }),
+    ).toBe("模型状态可用");
+    expect(runtimeLabelFromDiagnostics(null)).toBeNull();
   });
 });
 

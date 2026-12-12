@@ -28,6 +28,7 @@ export interface ChartPanelMarketProps {
   windowGaps: ChartGapRun[];
   gapSourceUnavailable: boolean;
   streamConnected?: boolean;
+  onOpenMarketData?: () => void;
 }
 
 export interface ChartPanelCanvasProps {

@@ -114,7 +114,7 @@ describe("WorkspacePage offline states", () => {
 
     expect(await screen.findByLabelText("行情连接状态")).toBeTruthy();
     expect(screen.getByRole("region", { name: "主观交易画布（图表）" }).className).toContain("workspace-canvas--empty");
-    expect(screen.getByText("BTCUSDT · 1h")).toBeTruthy();
+    expect(screen.getByText("BTCUSDT · 1小时")).toBeTruthy();
     expect(screen.getByText("行情恢复后会在这里显示 K 线")).toBeTruthy();
     expect(screen.getByLabelText("研究坞")).toBeTruthy();
     expect(screen.queryByTestId("chart-data")).toBeNull();
@@ -178,7 +178,7 @@ describe("WorkspacePage offline states", () => {
     );
     // 证据后面接一句**可能性**（常见原因），用逗号接：不是把可能性写成归因，也不是拿破折号占宽度。
     expect(screen.getByTestId("market-unavailable-cause").textContent).toBe(
-      "诊断：行情探测请求超时，网络或代理（VPN/CLASH）不通时常见",
+      "诊断：行情探测请求超时，网络或系统代理不通时常见",
     );
   });
 

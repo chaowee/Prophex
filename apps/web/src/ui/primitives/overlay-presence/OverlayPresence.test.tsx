@@ -26,7 +26,10 @@ describe("OverlayPresence", () => {
 
     rerender(<Surface open={false} />);
     expect(screen.getByTestId("surface")).toBeTruthy();
-    expect(screen.getByTestId("surface").parentElement?.getAttribute("data-state")).toBe("closed");
+    const wrapper = screen.getByTestId("surface").parentElement;
+    expect(wrapper?.getAttribute("data-state")).toBe("closed");
+    expect(wrapper?.getAttribute("aria-hidden")).toBe("true");
+    expect(wrapper?.hasAttribute("inert")).toBe(true);
 
     act(() => {
       vi.advanceTimersByTime(180);

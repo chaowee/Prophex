@@ -29,9 +29,13 @@ from prophex_gateway.services.infra.legacy_payload_migrations import (
 )
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.report_migrations import (
+    _apply_document_serial_numbers,
     _apply_refresh_reports_payload_sync_trigger,
     _apply_report_inputs_schema,
     _apply_report_summary_projection_and_indexes,
+)
+from prophex_gateway.services.infra.research_migrations import (
+    _apply_research_and_decision_schema,
 )
 from prophex_gateway.services.infra.retire_migrations import (
     _apply_drop_empty_v3_archives,
@@ -342,6 +346,16 @@ GATEWAY_MIGRATIONS = (
         version=39,
         name="price_alerts_soft_delete",
         apply=_apply_price_alerts_soft_delete,
+    ),
+    MigrationRecord(
+        version=40,
+        name="research_and_decision_schema",
+        apply=_apply_research_and_decision_schema,
+    ),
+    MigrationRecord(
+        version=41,
+        name="document_serial_numbers",
+        apply=_apply_document_serial_numbers,
     ),
 )
 

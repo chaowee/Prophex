@@ -24,6 +24,7 @@ export const ChartLayerTrigger = forwardRef<HTMLButtonElement, TriggerProps>(fun
   return (
     <Button
       aria-expanded={open}
+      aria-haspopup="dialog"
       data-testid="layer-menu-trigger"
       leadingIcon={<Layers aria-hidden="true" size={13} />}
       onClick={onToggle}
@@ -49,9 +50,11 @@ function summarizeAsset(asset: ChartAsset): string {
 
 export function ChartLayerPopover({
   assets,
+  hasAssets = assets.length > 0,
   selectedAssetId,
   timeframe,
   onLocate,
+  onRequestClearCanvas,
   onToggleHidden,
   onToggleLock,
   onDelete,
@@ -59,9 +62,11 @@ export function ChartLayerPopover({
   triggerRef,
 }: {
   assets: ChartAsset[];
+  hasAssets?: boolean;
   selectedAssetId: string | null;
   timeframe: string;
   onLocate: (asset: ChartAsset) => void;
+  onRequestClearCanvas?: () => void;
   onToggleHidden: (asset: ChartAsset) => void;
   onToggleLock: (asset: ChartAsset) => void;
   onDelete: (asset: ChartAsset) => void;
@@ -89,6 +94,11 @@ export function ChartLayerPopover({
         <span className="chart-panel__indicator-group-title">
           {t("当前交易对图层（{count}）", { count: assets.length })}
         </span>
+        {onRequestClearCanvas ? (
+          <Button disabled={!hasAssets} onClick={onRequestClearCanvas} size="dense" variant="ghost">
+            {t("清空画布")}
+          </Button>
+        ) : null}
       </div>
       {assets.length === 0 ? (
         <p className="chart-panel__indicator-empty">{t("当前交易对还没有手绘或保留的图层。")}</p>

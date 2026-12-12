@@ -9,7 +9,7 @@ import { currentUiLanguage, translate } from "./i18n/ui-language";
  * 被 Binance 服务端拒绝——继续原地等待不会自愈，处置动作只能是切换代理节点地区。
  */
 export const MARKET_REGION_RESTRICTED_NOTICE =
-  "当前网络出口地区受 Binance 限制（HTTP 451），请将代理切换至非受限地区后重试";
+  "当前网络出口地区受 Binance 限制（HTTP 451）；美/加/英/荷/新/港/日出口常受限制，建议切至台湾或非受限欧洲节点后重试";
 
 export const MARKET_ACCESS_FORBIDDEN_NOTICE = "当前网络出口被 Binance 拒绝访问（HTTP 403），请更换代理节点后重试";
 
@@ -155,7 +155,7 @@ function formatMarketEgressLabel(
  * 顶栏新鲜度读数、点击排障浮层与右栏分析禁用提示的同源诊断成因摘要。
  *
  * 结合网关实测的 `market_egress`（直连 vs 系统代理地址）与上游失败码做客观交叉定性：
- * 既不在缺少证据时猜测因果，也在系统代理未开、本地代理死端口、Clash 节点超时或地区受限时直指靶心。
+ * 既不在缺少证据时猜测因果，也在系统代理未开、本地代理死端口、节点超时或地区受限时直指靶心。
  */
 export function summarizeMarketDiagnosticCause(
   detail: string | null | undefined,
@@ -175,8 +175,11 @@ export function summarizeMarketDiagnosticCause(
       tooltip: translate(MARKET_REGION_RESTRICTED_NOTICE, language),
       egressLabel,
       headline: translate("当前出口地区受 Binance 限制（HTTP 451）", language),
-      guidance: translate("请将 Clash / 代理节点切换至非受限地区后点击下方重试。", language),
-      analysisHint: translate("当前代理出口地区受限（HTTP 451），切换 Clash 节点地区并重试后即可启动分析", language),
+      guidance: translate(
+        "美/加/英/荷/新/港/日出口常受限制，建议将代理节点切换至台湾或非受限欧洲节点后点击下方重试。",
+        language,
+      ),
+      analysisHint: translate("当前出口地区受限（HTTP 451），切换至台湾或非受限欧洲节点并重试后即可启动分析", language),
     };
   }
   if (isAccessForbiddenReason(reason)) {
@@ -184,9 +187,9 @@ export function summarizeMarketDiagnosticCause(
       shortLabel: translate("节点访问受限 (HTTP 403)", language),
       tooltip: translate(MARKET_ACCESS_FORBIDDEN_NOTICE, language),
       egressLabel,
-      headline: translate("当前代理出口被 Binance 拒绝访问（HTTP 403）", language),
-      guidance: translate("请更换 Clash / 代理节点后点击下方重试。", language),
-      analysisHint: translate("当前代理节点访问受限（HTTP 403），更换 Clash 节点并重试后即可启动分析", language),
+      headline: translate("当前网络出口被 Binance 拒绝访问（HTTP 403）", language),
+      guidance: translate("当前出口 IP 被上游拒绝，请更换代理节点后点击下方重试。", language),
+      analysisHint: translate("当前出口访问受限（HTTP 403），更换代理节点并重试后即可启动分析", language),
     };
   }
   const rateLimited =
@@ -200,8 +203,11 @@ export function summarizeMarketDiagnosticCause(
       tooltip: translated,
       egressLabel,
       headline: translated,
-      guidance: translate("当前出口触发上游访问频率限制，等待冷却结束或切换代理节点后重试。", language),
-      analysisHint: translate("当前出口触发限流，冷却结束或切换代理节点后即可启动分析", language),
+      guidance: translate(
+        "当前出口触发上游访问频率限制（热门共享节点常见），等待冷却结束或切换代理节点后点击下方重试。",
+        language,
+      ),
+      analysisHint: translate("当前出口触发限流，等待冷却或切换代理节点后重试即可启动分析", language),
     };
   }
   const httpRateLimit = /^http_(418|429)$/.exec(reason);
@@ -213,8 +219,11 @@ export function summarizeMarketDiagnosticCause(
       tooltip: translated,
       egressLabel,
       headline: translated,
-      guidance: translate("当前出口触发上游访问频率限制，等待冷却结束或切换代理节点后重试。", language),
-      analysisHint: translate("当前出口触发限流，冷却结束或切换代理节点后即可启动分析", language),
+      guidance: translate(
+        "当前出口触发上游访问频率限制（热门共享节点常见），等待冷却结束或切换代理节点后点击下方重试。",
+        language,
+      ),
+      analysisHint: translate("当前出口触发限流，等待冷却或切换代理节点后重试即可启动分析", language),
     };
   }
   const httpServerError = /^Binance upstream error \(HTTP (5\d\d)\)$/.exec(reason) ?? /^http_(5\d\d)$/.exec(reason);
@@ -235,17 +244,19 @@ export function summarizeMarketDiagnosticCause(
       return {
         shortLabel: translate("本地代理未响应", language),
         tooltip: egress.proxy_url
-          ? translate("系统代理 {proxy} 未响应，请检查 Clash 是否正在运行后重试", language, { proxy: egress.proxy_url })
-          : translate("系统代理未响应，请检查 Clash 是否正在运行后重试", language),
+          ? translate("系统代理 {proxy} 未响应，请检查代理软件是否正在运行后重试", language, {
+              proxy: egress.proxy_url,
+            })
+          : translate("系统代理未响应，请检查代理软件是否正在运行后重试", language),
         egressLabel,
         headline: egress.proxy_url
           ? translate("本机系统代理 {proxy} 未响应", language, { proxy: egress.proxy_url })
           : translate("本机系统代理未响应", language),
         guidance: translate(
-          "系统代理端口无法连通（Clash 已退出但残留系统代理或端口不匹配时常见），请检查 Clash 运行状态后重试。",
+          "系统代理端口无法连通（常见于代理软件已退出但残留系统代理，或监听端口不匹配），请检查代理软件运行状态后点击下方重试。",
           language,
         ),
-        analysisHint: translate("本地系统代理未响应，检查 Clash 运行状态并重试后即可启动分析", language),
+        analysisHint: translate("本机系统代理未响应，检查代理软件运行状态并重试后即可启动分析", language),
       };
     }
     return {
@@ -253,8 +264,8 @@ export function summarizeMarketDiagnosticCause(
       tooltip: translate("行情探测代理错误", language),
       egressLabel,
       headline: translate("本机系统代理无法连通", language),
-      guidance: translate("请检查 Clash / 代理软件是否正在运行，确认后点击下方重试。", language),
-      analysisHint: translate("本地系统代理未响应，检查 Clash 运行状态并重试后即可启动分析", language),
+      guidance: translate("请检查代理软件是否正在运行且监听端口一致，确认后点击下方重试。", language),
+      analysisHint: translate("本机系统代理未响应，检查代理软件运行状态并重试后即可启动分析", language),
     };
   }
   if (
@@ -265,33 +276,33 @@ export function summarizeMarketDiagnosticCause(
     if (egress?.mode === "direct") {
       return {
         shortLabel: translate("未开系统代理", language),
-        tooltip: translate("当前未开启系统代理（直连超时），请开启 Clash 系统代理后重试", language),
+        tooltip: translate("当前未开启系统代理（直连超时），请开启系统代理的 HTTP / 混合端口后重试", language),
         egressLabel,
         headline: translate("未检测到系统代理，直连连接超时", language),
         guidance: translate(
-          "当前处于直连模式，无法直接访问 Binance；请开启 Clash / VPN 系统代理后点击下方重试。",
+          "当前处于直连模式，无法直接访问 Binance；请开启系统代理（HTTP / 混合端口）后点击下方重试。",
           language,
         ),
-        analysisHint: translate("未检测到系统代理，开启 Clash 并重试后即可启动分析", language),
+        analysisHint: translate("未检测到系统代理，开启系统代理并重试后即可启动分析", language),
       };
     }
     if (egress?.mode === "proxy") {
       return {
         shortLabel: translate("代理节点超时", language),
         tooltip: egress.proxy_url
-          ? translate("已走系统代理 {proxy} 但连接超时，请检查 Clash 当前节点或分流规则后重试", language, {
+          ? translate("已走系统代理 {proxy} 但连接超时，请检查当前代理节点或分流规则后重试", language, {
               proxy: egress.proxy_url,
             })
-          : translate("经系统代理连接超时，请检查 Clash 当前节点或分流规则后重试", language),
+          : translate("经系统代理连接超时，请检查当前代理节点或分流规则后重试", language),
         egressLabel,
         headline: egress.proxy_url
           ? translate("经系统代理 {proxy} 连接 Binance 超时", language, { proxy: egress.proxy_url })
           : translate("经系统代理连接 Binance 超时", language),
         guidance: translate(
-          "系统代理已开启但未能连通 Binance，请检查 Clash 当前节点可用性、订阅状态或分流规则后重试。",
+          "系统代理已开启但未能连通 Binance，请检查当前代理节点可用性、订阅状态或分流规则后点击下方重试。",
           language,
         ),
-        analysisHint: translate("当前代理节点连接超时，切换 Clash 节点并重试后即可启动分析", language),
+        analysisHint: translate("当前代理节点连接超时，切换代理节点并重试后即可启动分析", language),
       };
     }
     return {
@@ -299,38 +310,41 @@ export function summarizeMarketDiagnosticCause(
       tooltip: translate("行情探测请求超时", language),
       egressLabel,
       headline: translate("连接 Binance 行情源超时", language),
-      guidance: translate("请检查 Clash / VPN 系统代理是否已开启且节点可用，确认后点击下方重试。", language),
-      analysisHint: translate("实时行情连接超时，检查 Clash 代理与节点后重试即可启动分析", language),
+      guidance: translate("请检查系统代理（HTTP / 混合端口）是否已开启且节点可用，确认后点击下方重试。", language),
+      analysisHint: translate("实时行情连接超时，检查系统代理与节点后重试即可启动分析", language),
     };
   }
   if (reason === "Binance live probe network_error" || reason === "network_error" || reason === "行情探测网络错误") {
     if (egress?.mode === "direct") {
       return {
         shortLabel: translate("未开系统代理", language),
-        tooltip: translate("当前未开启系统代理（直连不通），请开启 Clash 系统代理后重试", language),
+        tooltip: translate("当前未开启系统代理（直连不通），请开启系统代理的 HTTP / 混合端口后重试", language),
         egressLabel,
         headline: translate("未检测到系统代理，直连无法连通 Binance", language),
         guidance: translate(
-          "当前处于直连模式，无法直接访问 Binance；请开启 Clash / VPN 系统代理后点击下方重试。",
+          "当前处于直连模式，无法直接访问 Binance；请开启系统代理（HTTP / 混合端口）后点击下方重试。",
           language,
         ),
-        analysisHint: translate("未检测到系统代理，开启 Clash 并重试后即可启动分析", language),
+        analysisHint: translate("未检测到系统代理，开启系统代理并重试后即可启动分析", language),
       };
     }
     if (egress?.mode === "proxy") {
       return {
         shortLabel: translate("代理链路不通", language),
         tooltip: egress.proxy_url
-          ? translate("经系统代理 {proxy} 连接中断，请检查或更换 Clash 节点后重试", language, {
+          ? translate("经系统代理 {proxy} 连接中断，请检查或更换代理节点后重试", language, {
               proxy: egress.proxy_url,
             })
-          : translate("经系统代理连接中断，请检查或更换 Clash 节点后重试", language),
+          : translate("经系统代理连接中断，请检查或更换代理节点后重试", language),
         egressLabel,
         headline: egress.proxy_url
           ? translate("经系统代理 {proxy} 连接 Binance 中断", language, { proxy: egress.proxy_url })
           : translate("经系统代理连接 Binance 中断", language),
-        guidance: translate("流量已进入系统代理但连接被重置或中断，请检查 Clash 当前节点或更换节点后重试。", language),
-        analysisHint: translate("当前代理节点连接不通，更换 Clash 节点并重试后即可启动分析", language),
+        guidance: translate(
+          "流量已进入系统代理但连接被重置或中断，请检查当前代理节点或更换节点后点击下方重试。",
+          language,
+        ),
+        analysisHint: translate("当前代理节点连接不通，更换代理节点并重试后即可启动分析", language),
       };
     }
     return {
@@ -338,8 +352,8 @@ export function summarizeMarketDiagnosticCause(
       tooltip: translate("行情探测网络错误", language),
       egressLabel,
       headline: translate("无法连通 Binance 行情源", language),
-      guidance: translate("请检查本机网络以及 Clash / VPN 系统代理状态后重试。", language),
-      analysisHint: translate("实时行情连接不通，检查网络与 Clash 代理后重试即可启动分析", language),
+      guidance: translate("请检查本机网络与系统代理（HTTP / 混合端口）状态后点击下方重试。", language),
+      analysisHint: translate("实时行情连接不通，检查网络与系统代理后重试即可启动分析", language),
     };
   }
   return null;

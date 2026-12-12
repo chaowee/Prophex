@@ -1,12 +1,9 @@
-"""状态目录收权与"被收成只读的文件"自愈。
+"""状态文件属主收权与异常 ACL / 只读文件自愈测试。
 
-这一格是本仓唯一"自己把自己锁住"的事故点：逐文件的 `/grant:r :R` 收权之后，写路径下一轮
-`os.replace` 覆盖同一个文件就是 `WinError 5`（覆盖需要删除权），于是**每次启动**都倒在那里、
-而运行时其实已经起来了。所以这里的用例分两层钉：
-
-- **平台无关**：重试只发生一次、且只在"修成功"时才重试；修不动就照原样抛且不留临时文件。
-- **Windows 实测**（真跑 `icacls`）：目录收权之后"建 → 覆盖 → 删"整条写路径照常走通；新文件
-  继承同一格权限（以后新增的状态文件不会漏）；而旧版本留下的只读文件会被就地修好并能覆盖。
+- **平台无关**：重试只发生一次、且只在修复报告成功时才重试；修不动照原样抛且不留临时文件；
+  受托人兜底始终带域/计算机名前缀，避免「计算机名与用户名同名」歧义；受托人为空时绝不剥权。
+- **Windows 实测**（真跑 `icacls`）：精确用户 SID（`*S-1-...`）生效；逐文件收权后可正常覆盖与删除；
+  只读文件与无本用户读权限的坏 ACL 文件均可在普通用户权限下就地自愈。
 """
 
 from __future__ import annotations
@@ -20,17 +17,19 @@ from pathlib import Path
 
 import pytest
 
-from prophex_gateway import local_runtime_core
+from prophex_gateway import local_runtime_core, local_runtime_permissions
 from prophex_gateway.local_runtime_core import _unlink_if_exists, _write_json
 from prophex_gateway.local_runtime_permissions import (
     _apply_acl,
+    _current_process_user_sid,
+    _decode_icacls_stream,
     _owner_account,
+    _owner_trustee,
     ensure_owner_can_replace,
-    harden_state_dir,
     restrict_to_owner,
 )
 
-windows_only = pytest.mark.skipif(sys.platform != "win32", reason="目录收权走 Windows 的 icacls")
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="文件收权走 Windows 的 icacls")
 
 
 def _icacls(target: Path, *args: str) -> None:
@@ -42,10 +41,10 @@ def _ace_lines(target: Path) -> list[str]:
     """icacls 输出里逐条 ACE。
 
     判据是 `:(`——账号名后面紧跟权限圆括号，而那句"已成功处理 N 个文件"的结尾没有它，
-    所以这条筛子在本地化输出上同样成立（`text=True` 反而会按 ANSI 代码页解码崩掉）。
+    所以这条筛子在本地化输出上同样成立。
     """
     completed = subprocess.run(["icacls", str(target)], capture_output=True, check=False)
-    text = completed.stdout.decode("utf-8", "replace")
+    text = _decode_icacls_stream(completed.stdout)
     return [line.strip() for line in text.splitlines() if ":(" in line]
 
 
@@ -104,7 +103,7 @@ def test_the_repair_reports_it_did_nothing_when_the_target_is_absent(tmp_path: P
 def test_a_denied_delete_is_retried_once_after_the_same_repair(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`stop` 的清理不走写路径，所以删除侧要有同一条修复——否则只读控制文件会让它清不掉。"""
+    """删除侧复用同一条属主权限修复，避免只读控制文件清不掉。"""
     target = tmp_path / "local-control.json"
     target.write_text("{}", encoding="utf-8")
     calls = {"unlink": 0, "repair": 0}
@@ -144,53 +143,70 @@ def test_a_repair_that_reports_failure_keeps_the_target(
     assert target.read_text(encoding="utf-8") == "{}"
 
 
-@windows_only
-def test_the_write_path_still_works_inside_a_hardened_state_dir(tmp_path: Path) -> None:
-    state_dir = tmp_path / "state"
-    state_dir.mkdir()
+def test_owner_account_qualifies_domain_to_avoid_same_computer_username_ambiguity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("COMPUTERNAME", "MYSTIFOR")
+    monkeypatch.setenv("USERDOMAIN", "MYSTIFOR")
+    monkeypatch.setenv("USERNAME", "Mystifor")
+    assert _owner_account() == "MYSTIFOR\\Mystifor"
 
-    harden_state_dir(state_dir)
+    monkeypatch.delenv("USERDOMAIN", raising=False)
+    assert _owner_account() == "MYSTIFOR\\Mystifor"
 
-    target = state_dir / "local-control.json"
-    _write_json(target, {"gateway_pid": 202})
-    # 覆盖那一轮才是事故点：目录收起之前它就已经在了。
-    _write_json(target, {"gateway_pid": 303})
-    assert json.loads(target.read_text(encoding="utf-8")) == {"gateway_pid": 303}
-    # stop 的清理也要过得去（旧的只读收权连 unlink 都拒）。
-    target.unlink()
-    assert not target.exists()
-
-    # 新文件继承同一格权限：这正是"目录收权"相对"逐文件收权"的全部好处。
-    inherited = state_dir / "discovery.json"
-    _write_json(inherited, {"pid": 303})
-    inherited_lines = _ace_lines(inherited)
-    assert len(inherited_lines) == 1, f"新文件应只继承本账户那一格：{inherited_lines}"
-    assert _owner_account() in inherited_lines[0]
-    assert "(I)(M)" in inherited_lines[0]
+    monkeypatch.setenv("USERDOMAIN", "CORP")
+    monkeypatch.setenv("COMPUTERNAME", "WS01")
+    monkeypatch.setenv("USERNAME", "Alice")
+    assert _owner_account() == "CORP\\Alice"
 
 
 @windows_only
-def test_a_file_left_read_only_by_the_old_tightening_is_repaired_in_place(tmp_path: Path) -> None:
+def test_empty_trustee_skips_icacls_instead_of_stripping_inheritance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    target = tmp_path / ".token"
+    target.write_text("secret-token-value", encoding="utf-8")
+    called = False
+
+    def spy_apply(*_args: object, **_kwargs: object) -> bool:
+        nonlocal called
+        called = True
+        return True
+
+    monkeypatch.setattr(local_runtime_permissions, "_owner_trustee", lambda: "")
+    monkeypatch.setattr(local_runtime_permissions, "_apply_acl", spy_apply)
+    caplog.set_level(logging.WARNING, logger="prophex_gateway.local_runtime_permissions")
+
+    restrict_to_owner(target)
+    assert ensure_owner_can_replace(target) is False
+    assert called is False
+    assert any("owner trustee" in record.getMessage() for record in caplog.records)
+
+
+@windows_only
+def test_current_process_user_sid_returns_exact_sid_and_trustee_uses_star_prefix() -> None:
+    """64 位 Windows 上必须成功拿到带用户 RID 的精确 SID，不能静默回退裸用户名。"""
+    sid = _current_process_user_sid()
+    assert sid is not None
+    assert sid.startswith("S-1-")
+    assert len(sid.split("-")) >= 4
+    assert _owner_trustee() == f"*{sid}"
+
+
+@windows_only
+def test_a_file_left_read_only_is_repaired_in_place(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"
     state_dir.mkdir()
-    harden_state_dir(state_dir)
     target = state_dir / "local-control.json"
     target.write_text("{}", encoding="utf-8")
 
-    # 旧版本收权逐字复刻：只给读，且切断继承——它连目录级收权也挡得住（显式 ACE 不吃继承），
-    # 所以目录收权本身救不了已经这样的一份（实测仍是 WinError 5）。
-    _icacls(target, "/inheritance:r", "/grant:r", f"{_owner_account()}:R")
+    # 复刻仅给只读并切断继承的状态：覆盖会触发 WinError 5，必须由就地修复接管。
+    _icacls(target, "/inheritance:r", "/grant:r", f"{_owner_trustee()}:R")
     assert any("(R)" in line for line in _ace_lines(target))
 
     _write_json(target, {"gateway_pid": 202})
 
     assert json.loads(target.read_text(encoding="utf-8")) == {"gateway_pid": 202}
-    # 覆盖过的那份是**新文件**（临时文件改名过来的），它的权限来自目录——所以既要修得动，
-    # 也要仍然只有本账户：自愈给的是 modify，不是 `/reset` 那种退回继承的做法。
-    lines = _ace_lines(target)
-    assert len(lines) == 1, f"自愈给别的账户留了门：{lines}"
-    assert _owner_account() in lines[0]
-    assert "(M)" in lines[0]
 
 
 @windows_only
@@ -199,32 +215,33 @@ def test_a_read_only_file_can_also_be_deleted(tmp_path: Path) -> None:
     state_dir.mkdir()
     target = state_dir / "local-control.json"
     target.write_text("{}", encoding="utf-8")
-    _icacls(target, "/inheritance:r", "/grant:r", f"{_owner_account()}:R")
+    _icacls(target, "/inheritance:r", "/grant:r", f"{_owner_trustee()}:R")
 
-    # stop 的清理走这条路：它不写文件，所以只有 unlink 侧的修复能救它。
     assert _unlink_if_exists(target) is True
     assert not target.exists()
 
 
 @windows_only
-def test_the_hardened_directory_belongs_to_the_current_account_only(tmp_path: Path) -> None:
-    state_dir = tmp_path / "state"
-    state_dir.mkdir()
+def test_an_unreadable_locked_out_file_is_repaired_by_owner_sid(tmp_path: Path) -> None:
+    """复现同名机器把 DACL 锁成当前用户无读权限的场景：属主用精确 SID 无需管理员即可自愈。"""
+    target = tmp_path / ".token"
+    target.write_text("preserved-token-123456", encoding="utf-8")
+    # /inheritance:r 剥离全部继承 ACE 后 DACL 为空，当前用户无法读取但仍保有属主 WRITE_DAC。
+    _icacls(target, "/inheritance:r")
+    with pytest.raises(PermissionError):
+        target.read_text(encoding="utf-8")
 
-    harden_state_dir(state_dir)
-
-    lines = _ace_lines(state_dir)
-    assert len(lines) == 1, f"收权后目录上应只剩本账户这一格：{lines}"
-    assert _owner_account() in lines[0]
-    assert "(OI)(CI)(M)" in lines[0]
+    assert ensure_owner_can_replace(target) is True
+    assert target.read_text(encoding="utf-8") == "preserved-token-123456"
+    lines = _ace_lines(target)
+    assert len(lines) == 1
+    assert _owner_account().lower() in lines[0].lower()
+    assert "(M)" in lines[0]
 
 
 @windows_only
 def test_a_restricted_control_file_stays_owner_only_and_still_rewritable(tmp_path: Path) -> None:
-    """控制文件那一格的正面用例：收权之后**下一次启动还写不写得进去**。
-
-    这就是出事的那条路径——旧的收权给只读，于是"写完 → 收权 → 下一轮覆盖"在第二轮就断。
-    """
+    """逐文件收权后仅保留当前账户 modify，且下一轮覆盖与删除均正常。"""
     state_dir = tmp_path / "state"
     state_dir.mkdir()
     target = state_dir / "local-control.json"
@@ -234,10 +251,9 @@ def test_a_restricted_control_file_stays_owner_only_and_still_rewritable(tmp_pat
 
     lines = _ace_lines(target)
     assert len(lines) == 1, f"收权之后不该还有别的账户：{lines}"
-    assert _owner_account() in lines[0]
+    assert _owner_account().lower() in lines[0].lower()
     assert "(M)" in lines[0]
 
-    # 覆盖、删除都要过得去：只读收权会把这两件一起拒掉。
     _write_json(target, {"gateway_pid": 303})
     assert json.loads(target.read_text(encoding="utf-8")) == {"gateway_pid": 303}
     assert _unlink_if_exists(target) is True
@@ -250,20 +266,10 @@ def test_a_failed_icacls_logs_what_icacls_said(
     """失败要留痕到能排查：icacls 的原因走 stderr，只留退出码等于什么都没留。"""
     caplog.set_level(logging.WARNING, logger="prophex_gateway.local_runtime_permissions")
 
-    account = f"{os.environ.get('USERNAME', 'prophex')}:M"
+    account = f"{_owner_trustee()}:M"
     assert _apply_acl(tmp_path / "absent.json", "/grant:r", account, subject="probe") is False
 
     messages = [record.getMessage() for record in caplog.records]
     assert messages, "收权失败必须留痕"
     detail = messages[0].rsplit(": ", 1)[1]
     assert detail.strip(), f"告警里只有退出码、没有 icacls 自己的原因：{messages[0]}"
-
-
-@windows_only
-def test_a_missing_directory_is_not_created_by_the_hardening(tmp_path: Path) -> None:
-    missing = tmp_path / "nope"
-
-    harden_state_dir(missing)
-
-    # 收权不该成为创建目录的理由：doctor / status 也会走这一句。
-    assert not missing.exists()

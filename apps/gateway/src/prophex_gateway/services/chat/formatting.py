@@ -37,13 +37,17 @@ _REFERENCE_TIMEFRAME_LABELS_ZH: dict[str, str] = {
 
 
 def format_reference_report_title(report: object, language: str | None = None) -> str:
-    """从引用报告快照提取面向界面的紧凑可读标题；显式 `title` 优先，否则按交易对/周期/结论合成。"""
+    """从引用报告或战略研报快照提取面向界面的紧凑可读标题；显式 `title` 优先。"""
     if not isinstance(report, dict):
         return ""
+    lang = normalize_output_language(language)
     explicit = report.get("title")
     if isinstance(explicit, str) and explicit.strip():
-        return explicit.strip()
-    lang = normalize_output_language(language)
+        clean = explicit.strip()
+        if report.get("report_kind") == "strategic_research" or "research_id" in report:
+            prefix = "Strategic Memo" if lang == "en-US" else "战略研报"
+            return f"{prefix} · {truncate(clean, 28)}"
+        return clean
     symbol = str(report.get("symbol") or "").strip()
     summary = report.get("summary")
     parts: list[str] = []
@@ -123,7 +127,19 @@ def format_reference_context_block(
             if english
             else f"【引用报告 {report_id}：不可用（{reason_str}）】"
         )
+    is_strategic = payload.get("report_kind") == "strategic_research" or (
+        isinstance(report, dict)
+        and (report.get("report_kind") == "strategic_research" or "research_id" in report)
+    )
     inputs = payload.get("inputs")
+    if is_strategic:
+        block = {"strategic_memo": report, "evidence_cards": inputs}
+        title = (
+            f"[Referenced strategic research memo {report_id} (memo and deterministic evidence snapshot)]"
+            if english
+            else f"【引用战略研报 {report_id}（研报正文与确定性物证快照）】"
+        )
+        return f"{title}\n{json.dumps(block, ensure_ascii=False)}"
     if reason or inputs is None:
         reason_str = reason or "missing"
         block = {

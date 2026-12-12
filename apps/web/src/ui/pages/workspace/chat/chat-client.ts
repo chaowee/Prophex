@@ -9,6 +9,7 @@
 
 import { fetchGatewayJson, GatewayRequestError, KeyedError } from "@/ui/lib/gateway-client";
 import { getGatewayOrigin, getLocalToken } from "@/ui/lib/runtime-config";
+import { listResearchDocuments } from "../../research/research-client";
 import { loadReports } from "../report-client";
 import { readChatSseStream, sseHeaders } from "./chat-sse-reader";
 import type {
@@ -37,13 +38,23 @@ export async function getChatSession(sessionId: string): Promise<ChatSession> {
   return envelope.data;
 }
 
-/** 跨交易对的引用候选：复用报告列表路由（不带 symbol），只留 completed/partial 并返回真实分页状态。 */
+/** 跨交易对的引用候选：复用战术报告列表路由，并在首页温和合并已落库战略研报。 */
 export async function listChatReferenceCandidates(offset = 0, limit = 100): Promise<ChatReferenceCandidatePage> {
-  const page = await loadReports({ limit, offset });
-  const items = page.items
+  let strategicLoadFailed = false;
+  const [page, researchDocs] = await Promise.all([
+    loadReports({ limit, offset }),
+    offset === 0
+      ? listResearchDocuments().catch(() => {
+          strategicLoadFailed = true;
+          return [];
+        })
+      : Promise.resolve([]),
+  ]);
+  const tacticalItems = page.items
     .filter((item) => item.status === "completed" || item.status === "partial")
     .map((item) => ({
       report_id: item.report_id,
+      kind: "tactical_report" as const,
       symbol: item.symbol,
       updated_at: item.updated_at,
       status: item.status,
@@ -52,14 +63,32 @@ export async function listChatReferenceCandidates(offset = 0, limit = 100): Prom
       selected_plan_setup: item.selected_plan_setup,
       selected_plan_grade: item.selected_plan_grade,
     }));
+  const strategicItems = (Array.isArray(researchDocs) ? researchDocs : [])
+    .filter((doc) => doc.status === "finalized")
+    .map((doc) => ({
+      report_id: doc.research_id,
+      kind: "strategic_research" as const,
+      title: doc.title,
+      symbol: doc.symbol ?? "",
+      updated_at: doc.updated_at,
+      status: doc.status,
+    }));
+  const items = [...strategicItems, ...tacticalItems].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   const nextOffset = offset + page.items.length;
   const hasMore = page.items.length > 0 && nextOffset < page.total;
   const total = hasMore
-    ? Math.max(page.total, items.length)
+    ? Math.max(page.total + strategicItems.length, items.length)
     : offset === 0
       ? items.length
-      : Math.max(page.total, items.length);
-  return { items, total, hasMore, nextOffset };
+      : Math.max(page.total + strategicItems.length, items.length);
+  return {
+    items,
+    total,
+    hasMore,
+    nextOffset,
+    strategicCount: strategicItems.length,
+    strategicLoadFailed,
+  };
 }
 
 interface CreateChatSessionInput {

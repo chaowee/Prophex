@@ -10,13 +10,18 @@ import { EN_COPY_REPORT } from "./report";
 import { EN_COPY_REPORT_OUTCOME } from "./report-outcome";
 import { EN_COPY_REPORT_QUALITY } from "./report-quality";
 import { EN_COPY_REPORT_STRUCTURE } from "./report-structure";
+import { EN_COPY_RESEARCH } from "./research";
 import { EN_COPY_SETTINGS } from "./settings";
+import { EN_COPY_SETTINGS_GUIDE } from "./settings-guide";
+import { EN_COPY_SETTINGS_MARKET_DATA } from "./settings-market-data";
 import { EN_COPY_SHELL } from "./shell";
 import { EN_COPY_WORKSPACE } from "./workspace";
 
 registerEnCopy({
   ...EN_COPY_SHELL,
   ...EN_COPY_SETTINGS,
+  ...EN_COPY_SETTINGS_GUIDE,
+  ...EN_COPY_SETTINGS_MARKET_DATA,
   ...EN_COPY_WORKSPACE,
   ...EN_COPY_CHAT,
   ...EN_COPY_CHART,
@@ -24,4 +29,5 @@ registerEnCopy({
   ...EN_COPY_REPORT_QUALITY,
   ...EN_COPY_REPORT_OUTCOME,
   ...EN_COPY_REPORT_STRUCTURE,
+  ...EN_COPY_RESEARCH,
 });

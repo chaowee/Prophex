@@ -10,16 +10,19 @@ import { formatDiagnosticsCheckLabel } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button";
 import { IconButton } from "@/ui/primitives/icon-button";
 import { InteractiveRow } from "@/ui/primitives/interactive-row";
+import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
 import { TextInput } from "@/ui/primitives/text-input";
 import { useFlip } from "@/ui/lib/use-flip";
 
 import { SETTINGS_SECTIONS, type SettingsSectionId } from "@/ui/lib/settings-sections";
 import type { AppMode } from "./app-mode";
-import { SidebarRuntime, SymbolCard } from "./app-sidebar-parts";
+import { SidebarRuntime, SidebarWarmupCard, SymbolCard, type SidebarMarketDataStatus } from "./app-sidebar-parts";
+import { ResearchSidebarSection, type ResearchSidebarProps } from "./app-sidebar-research";
 import { useWatchlistReorder } from "./use-watchlist-reorder";
 
 const UTILITY_ITEMS: Array<{ id: AppMode; label: string }> = [
   { id: "workspace", label: "工作台" },
+  { id: "research", label: "研究" },
   { id: "settings", label: "设置" },
 ];
 
@@ -49,10 +52,8 @@ interface AppSidebarProps {
   providerRuntimeLabel: string;
   removingSymbols: Set<string>;
   runtimeAlert: string | null;
-  /** 这条告警属于哪条诊断检查；工作台状态条已展示市场诊断时，侧栏据此让位。 */
+  /** 这条告警属于哪条诊断检查；市场连通类告警统一由顶栏、研究数据源与诊断页签承接，侧栏仅播报系统级异常。 */
   runtimeAlertKind?: string | null;
-  /** 工作台已用状态条展示市场诊断：侧栏不再重复同一条市场告警。 */
-  suppressMarketRuntimeAlert?: boolean;
   /** 中栏空态的动作要能聚焦到这把搜索框（搜索交易对 / 切换交易对）。 */
   searchInputRef?: RefObject<HTMLInputElement | null>;
   searchQuery: string;
@@ -61,6 +62,13 @@ interface AppSidebarProps {
   setMode: (mode: AppMode) => void;
   watchlistFeedback: MessageFact | null;
   watchlistPending?: boolean;
+  researchSidebar?: ResearchSidebarProps;
+  marketDataStatus?: SidebarMarketDataStatus;
+  showWarmupCard?: boolean;
+  startingQuickWarmup?: boolean;
+  onQuickWarmup?: () => void;
+  onDismissWarmup?: () => void;
+  onOpenMarketData?: () => void;
 }
 
 /** 左侧栏：自选搜索/列表、设置菜单、辅助入口与运行状态。外壳只负责把 props 交进来。 */
@@ -86,7 +94,6 @@ export function AppSidebar({
   removingSymbols,
   runtimeAlert,
   runtimeAlertKind = null,
-  suppressMarketRuntimeAlert = false,
   searchInputRef,
   searchQuery,
   selectedSymbolId,
@@ -94,6 +101,13 @@ export function AppSidebar({
   setMode,
   watchlistFeedback,
   watchlistPending = false,
+  researchSidebar,
+  marketDataStatus,
+  showWarmupCard = false,
+  startingQuickWarmup = false,
+  onQuickWarmup,
+  onDismissWarmup,
+  onOpenMarketData,
 }: AppSidebarProps) {
   const t = useT();
   const language = useUiLanguage();
@@ -182,9 +196,9 @@ export function AppSidebar({
   return (
     <aside className="sidebar" aria-label={t("侧边栏")}>
       <div className="sidebar__brand">
-        <h1>Prophex</h1>
+        <div className="sidebar__brand-wordmark">Prophex</div>
       </div>
-      <section className={`sidebar__workspace${mode === "settings" ? " is-hidden" : ""}`}>
+      <section className={`sidebar__workspace${mode === "settings" || mode === "research" ? " is-hidden" : ""}`}>
         <div ref={searchAreaRef} className="sidebar__search-area">
           <form
             className="sidebar__search"
@@ -196,6 +210,7 @@ export function AppSidebar({
             <TextInput
               ref={searchInputRef}
               type="text"
+              size="dense"
               autoComplete="off"
               aria-label={t("搜索交易对")}
               placeholder={t("搜索交易对")}
@@ -210,46 +225,48 @@ export function AppSidebar({
               type="submit"
               icon={<Plus size={14} strokeWidth={2} />}
               label={t("添加自选交易对")}
-              size="control"
+              size="dense"
               variant="outlined"
               disabled={isAdding}
             />
           </form>
-          {showSuggestions && symbolCandidates.length > 0 ? (
-            <ul className="sidebar__suggestions" aria-label={t("交易对候选")}>
-              {symbolCandidates.map((candidate) => (
-                <li key={candidate.symbol}>
-                  <button
-                    type="button"
-                    onClick={() => onAddCandidate(candidate.symbol)}
-                    onKeyDown={handleSuggestKeyDown}
-                    disabled={isAdding}
-                  >
-                    <strong>{candidate.symbol}</strong>
-                    {candidate.inWatchlist ? <span>{t("已添加")}</span> : null}
-                  </button>
+          <OverlayPresence
+            open={showSuggestions && (symbolCandidates.length > 0 || symbolCandidatesUnavailable || searchingSymbols)}
+          >
+            {showSuggestions && symbolCandidates.length > 0 ? (
+              <ul className="sidebar__suggestions" data-overlay-surface="" aria-label={t("交易对候选")}>
+                {symbolCandidates.map((candidate) => (
+                  <li key={candidate.symbol}>
+                    <button
+                      type="button"
+                      onClick={() => onAddCandidate(candidate.symbol)}
+                      onKeyDown={handleSuggestKeyDown}
+                      disabled={isAdding}
+                    >
+                      <strong>{candidate.symbol}</strong>
+                      {candidate.inWatchlist ? <span>{t("已添加")}</span> : null}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : showSuggestions && symbolCandidatesUnavailable ? (
+              <ul className="sidebar__suggestions" data-overlay-surface="" aria-label={t("交易对候选")}>
+                <li>
+                  <p data-testid="sidebar-suggestions-unavailable">
+                    {t("这次没读到匹配的标的——这不代表目录里没有这个代码。")}
+                  </p>
                 </li>
-              ))}
-            </ul>
-          ) : showSuggestions && symbolCandidatesUnavailable ? (
-            <ul className="sidebar__suggestions" aria-label={t("交易对候选")}>
-              <li>
-                <p data-testid="sidebar-suggestions-unavailable">
-                  {t("这次没读到匹配的标的——这不代表目录里没有这个代码。")}
-                </p>
-              </li>
-            </ul>
-          ) : showSuggestions && searchingSymbols ? (
-            // 检索中：这 250ms 防抖加上那次请求期间若什么迹象都没有，
-            // 用户看到的只是"浮层不出现"——与"目录里没有这个代码"分不出来。
-            <ul className="sidebar__suggestions" aria-label={t("交易对候选")}>
-              <li>
-                <p data-testid="sidebar-suggestions-searching" role="status">
-                  {t("正在检索…")}
-                </p>
-              </li>
-            </ul>
-          ) : null}
+              </ul>
+            ) : showSuggestions && searchingSymbols ? (
+              <ul className="sidebar__suggestions" data-overlay-surface="" aria-label={t("交易对候选")}>
+                <li>
+                  <p data-testid="sidebar-suggestions-searching" role="status">
+                    {t("正在检索…")}
+                  </p>
+                </li>
+              </ul>
+            ) : null}
+          </OverlayPresence>
         </div>
         {/* 固定高度槽位：提示出现/消失不得压缩下面的自选列表（若提示用条件渲染，
             一出一行，列表就少一行、整体往上跳）。空着时槽位仍在。
@@ -315,6 +332,19 @@ export function AppSidebar({
           </div>
         </div>
       </section>
+      <section className={`sidebar__research${mode === "research" ? "" : " is-hidden"}`}>
+        {researchSidebar ? (
+          <ResearchSidebarSection {...researchSidebar} />
+        ) : (
+          <ResearchSidebarSection
+            documents={[]}
+            activeDocId={null}
+            activeAnchor={null}
+            onNewResearch={() => undefined}
+            onSelectDocument={() => undefined}
+          />
+        )}
+      </section>
       <section className={`sidebar__settings${mode === "settings" ? "" : " is-hidden"}`}>
         <div className="sidebar__section">
           <div className="settings-menu" role="group" aria-label={t("设置分组列表")}>
@@ -330,32 +360,44 @@ export function AppSidebar({
           </div>
         </div>
       </section>
+      {showWarmupCard && mode === "workspace" && onQuickWarmup && onDismissWarmup && onOpenMarketData ? (
+        <SidebarWarmupCard
+          starting={startingQuickWarmup}
+          onQuickWarmup={onQuickWarmup}
+          onOpenModal={onOpenMarketData}
+          onDismiss={onDismissWarmup}
+        />
+      ) : null}
       <div className="sidebar__utility" role="group" aria-label={t("辅助入口")}>
-        {UTILITY_ITEMS.map((item) => (
-          <Button
-            key={item.id}
-            className={`utility-link${mode === item.id ? " is-active" : ""}`}
-            variant="ghost"
-            size="default"
-            onClick={() => setMode(item.id)}
-          >
-            {t(item.label)}
-          </Button>
-        ))}
+        {UTILITY_ITEMS.map((item) => {
+          const isActive = mode === item.id || (item.id === "workspace" && mode === "report");
+          return (
+            <Button
+              key={item.id}
+              className={`utility-link${isActive ? " is-active" : ""}`}
+              variant="ghost"
+              size="default"
+              aria-current={isActive ? "page" : undefined}
+              onClick={() => setMode(item.id)}
+            >
+              {t(item.label)}
+            </Button>
+          );
+        })}
       </div>
       <div className="sidebar__runtime" role="status" aria-label={t("运行状态")}>
         <SidebarRuntime
           gatewayConnected={gatewayConnected}
           gatewayFailureReason={gatewayFailureReason}
           modelLabel={providerRuntimeLabel}
+          marketData={marketDataStatus}
+          onOpenMarketData={onOpenMarketData}
         />
-        {runtimeAlertText &&
-        !(suppressMarketRuntimeAlert && runtimeAlertKind !== null && MARKET_OWNED_ALERT_KINDS.has(runtimeAlertKind)) ? (
-          // 这条来自一次**失败**的诊断检查，不是状态播报：assertive。
-          // 工作台顶栏与状态卡已接管行情与代理连通性（market_live / market_network / upstream_stream），侧栏让位；
-          // 数据库、状态目录、迁移等系统级失败照常播报。
+        {runtimeAlertText && !(runtimeAlertKind !== null && MARKET_OWNED_ALERT_KINDS.has(runtimeAlertKind)) ? (
+          // 市场连通与上游流告警统一由顶栏、研究数据源与设置诊断页签展示，避免在左侧栏底角截断并顶跳切换器；
+          // 数据库、状态目录、迁移等全局系统级失败照常播报。
           <div className="sidebar-empty" role="alert">
-            <span>{runtimeAlertText}</span>
+            <span title={runtimeAlertText}>{runtimeAlertText}</span>
           </div>
         ) : null}
       </div>

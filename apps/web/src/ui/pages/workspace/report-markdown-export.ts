@@ -2,7 +2,7 @@
  * 报告结构化 Markdown 导出：从 `ReportRecordResponse` 直接装配干净的买方战术备忘录，不带任何 HTML 标签。
  */
 import { DIGEST_UNCOVERED_SENTINEL, type OutputLanguage } from "@/generated/gateway-contracts";
-import { joinList, translate } from "@/ui/lib/i18n/ui-language";
+import { joinList, translate, zhKey } from "@/ui/lib/i18n/ui-language";
 import { normalizeOutputLanguage } from "@/ui/lib/output-language";
 import {
   formatDirectionLabel,
@@ -27,7 +27,7 @@ import { formatAnalysisPresetLabel } from "@/ui/patterns/chart-panel/analysis-in
 import type { OutcomeLoadState } from "./ReportOutcomeSection";
 import type { ReportDigestSections } from "@/generated/gateway-response-contracts";
 import type { ReportRecordResponse } from "./report-client";
-import { parseEmphasis } from "./report-emphasis-parse";
+import { cleanEmphasisToMarkdown, wrapMarkdownStrong } from "./report-emphasis-parse";
 import { clampPercentile, formatReportNumber, formatReportRange, formatSignedR } from "./report-numbers";
 import { formatReportOutcomeStatus } from "./report-outcome-labels";
 import {
@@ -74,18 +74,6 @@ const MARKDOWN_DIGEST_CHAPTERS: Array<{
   { id: "execution_and_risk", title: "执行剧本与失效风控", keys: ["execution_and_risk"] },
   { id: "history", title: "历史对比", keys: ["historical_comparison_summary"] },
 ];
-
-function wrapMarkdownStrong(text: string): string {
-  const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
-  if (!match || !match[2]) return text;
-  return `${match[1]}**${match[2]}**${match[3]}`;
-}
-
-function cleanEmphasisToMarkdown(text: string): string {
-  return parseEmphasis(text)
-    .map((seg) => (seg.kind === "plain" ? seg.text : wrapMarkdownStrong(seg.text)))
-    .join("");
-}
 
 function digestLines(value: string[] | string | null | undefined, language: OutputLanguage): string[] {
   const raw = Array.isArray(value) ? value : [value];
@@ -202,6 +190,7 @@ export function buildReportExportMarkdown(
   const primaryTf = report.provenance?.primary_timeframe ?? report.summary?.primary_timeframe ?? null;
   const refTfs = report.provenance?.reference_timeframes ?? [];
   const metaLines = [
+    ...(report.document_no ? [`- **${translate("报告编号", language)}**: ${report.document_no}`] : []),
     `- **${translate("更新时间", language)}**: ${formatTimestampOrDash(report.updated_at)}`,
     `- **${translate("状态", language)}**: ${formatReportStatusLabel(report.status, language)}`,
   ];
@@ -240,6 +229,22 @@ export function buildReportExportMarkdown(
   if (report.degraded_stages?.length) {
     const stageLabels = report.degraded_stages.map((s) => formatStageLabel(s, language));
     metaLines.push(`- **${translate("降级", language)}**: ${joinList(language, stageLabels)}`);
+  }
+  if (report.partial_reason) {
+    metaLines.push(`- **${translate("部分完成原因", language)}**: ${report.partial_reason}`);
+  }
+  if (report.strategic_tension) {
+    metaLines.push(`- **${translate("战略基线张力提示", language)}**: ${report.strategic_tension}`);
+  }
+  if (report.user_decision) {
+    const labelMap = {
+      adopted: zhKey("采纳执行"),
+      adjusted: zhKey("调整后执行"),
+      skipped: zhKey("放弃观望"),
+    } as const;
+    const statusText = translate(labelMap[report.user_decision.status], language);
+    const notePart = report.user_decision.note ? ` · ${report.user_decision.note}` : "";
+    metaLines.push(`- **${translate("个人执行决定", language)}**: ${statusText}${notePart}`);
   }
   sections.push(`# ${title}\n\n${metaLines.join("\n")}`);
 
@@ -486,6 +491,6 @@ export function exportReportMarkdownFile(options: {
   document.body.append(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   return true;
 }

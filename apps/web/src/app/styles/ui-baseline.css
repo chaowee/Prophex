@@ -126,8 +126,9 @@
   }
 }
 
-/* 轻量浮层退出：Presence 保持挂载到动画结束；关闭期间不再接收指针。 */
+/* 轻量浮层退出：Presence 保持挂载到动画结束；关闭期间降层且不再接收指针，避免遮挡新开浮层。 */
 [data-overlay-presence][data-state="closed"] [data-overlay-surface] {
+  z-index: 8;
   animation: overlay-out var(--motion-duration-linger) var(--motion-easing-exit) forwards;
   pointer-events: none;
 }

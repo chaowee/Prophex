@@ -131,26 +131,32 @@ export const INSPECTORS: Record<"disclaimer" | "data" | "key" | "license", Inspe
   },
 };
 
-export function runtimePill(model: DeepSeekModelResponse): ModelRuntimePill {
+function modelRuntimeStateFromModel(model: DeepSeekModelResponse): ModelRuntimeState {
   // 这一路是"没有诊断结论时"的回退，用的仍是**同一套状态词**：措辞与色调取自那张共享表，
   // 这里只把持久化的事实映射成状态。`pending` 只是"还没探测过"，推不出"没配密钥"——
   // 那件事只有 `api_key_present` 知道，这句不能写成无条件的"待配置"。
-  let state: ModelRuntimeState;
-  if (model.runtime_status === "connected") {
-    state = "connected";
-  } else if (model.runtime_status === "failed") {
-    state = "failed";
-  } else if (model.runtime_status === "pending") {
-    state = model.api_key_present ? "probing" : "unconfigured";
-  } else {
-    // 没见过的状态串：不替它下"失败"这个结论。
-    state = "unknown";
-  }
-  return MODEL_PILL_BY_STATE[state] ?? { label: "状态未知", tone: "attention" };
+  if (model.runtime_status === "connected") return "connected";
+  if (model.runtime_status === "failed") return "failed";
+  if (model.runtime_status === "pending") return model.api_key_present ? "probing" : "unconfigured";
+  // 没见过的状态串：不替它下"失败"这个结论。
+  return "unknown";
 }
 
-export function runtimeLabel(model: DeepSeekModelResponse) {
-  return `DeepSeek ${runtimePill(model).label}`;
+export function runtimePill(model: DeepSeekModelResponse): ModelRuntimePill {
+  return MODEL_PILL_BY_STATE[modelRuntimeStateFromModel(model)] ?? { label: "状态未知", tone: "attention" };
+}
+
+/** 左侧栏底轨模型状态五档单一真源：字长与「模型状态未知」齐平，确保与网关、行情库共处同一行。 */
+export const SIDEBAR_MODEL_RUNTIME_LABELS: Record<ModelRuntimeState, string> = {
+  connected: "模型状态可用",
+  probing: "模型检测中",
+  unconfigured: "模型待配置",
+  failed: "模型连接失败",
+  unknown: "模型状态未知",
+};
+
+export function runtimeLabel(model: DeepSeekModelResponse): string {
+  return SIDEBAR_MODEL_RUNTIME_LABELS[modelRuntimeStateFromModel(model)];
 }
 
 type ModelRuntimePill = { label: string; tone: "connected" | "error" | "attention" };
@@ -212,13 +218,13 @@ export function modelPillFromCheck(
 }
 
 /**
- * 诊断摘要 → 侧栏标签（"DeepSeek 已连接" 等）。摘要为空或无该检查时返回 null。
+ * 诊断摘要 → 侧栏标签（与心跳路径共用 `SIDEBAR_MODEL_RUNTIME_LABELS`）。摘要为空或无该检查时返回 null。
  */
 export function runtimeLabelFromDiagnostics(
-  summary: { checks: Array<{ check_id: string; status: string; detail: string }> } | null,
+  summary: { checks: Array<{ check_id: string; status: string; detail: string; reason?: string | null }> } | null,
 ): string | null {
-  const pill = modelPillFromCheck(diagnosticsModelCheck(summary));
-  return pill ? `DeepSeek ${pill.label}` : null;
+  const state = modelRuntimeStateFromCheck(diagnosticsModelCheck(summary));
+  return state === "unknown" ? null : SIDEBAR_MODEL_RUNTIME_LABELS[state];
 }
 
 /**

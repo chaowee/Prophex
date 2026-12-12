@@ -76,6 +76,8 @@ pnpm check
 | 内容 | 位置 |
 |---|---|
 | 业务库 | `prophex.db` |
+| 宏观与期权缓存库（FRED / Yahoo Finance / Stooq 冷备 / Deribit 公开只读缓存） | `macro-data.db` |
+| 外部 SOTA 免密钥确定性战略事实快照 | `research-context/` |
 | 行情库（K 线、覆盖台账/空段事实、衍生品历史/快照） | `market-data/<SYMBOL>.db` |
 | 聊天附件 | `chat-attachments/` |
 | 本机令牌 / 加密密钥 | `.token` / `encryption.key` |
@@ -86,18 +88,21 @@ pnpm check
 `src/prophex_gateway/services/` 按域分包并维持单向无环依赖（DAG）：
 
 - `alerts/`：本机触价提醒持久化仓储（`alert_repository`）、画布图层软删与撤销暂停恢复联动、后台行情流订阅与停机越界核查（`alert_service`）
-- `analysis/`：多角色波次编排、persona 执行与主线程提交（`orchestrator_persona_commit`）、三态方案裁决选型（`plan_selection`）、确定性识别结构注入（`recognition_context`）、确定性评估、客观事实
-- `market/`：行情服务、同出口限流预算与前后台节拍调度（`request_budget`）、流与双通道静默看门狗（`stream_health`）及客户端队列合并（`stream_client_queue`）、下载、情绪增量采集与自选预热、同窗公开现货订单流对照（`spot_perp_flow`）、品种目录
+- `analysis/`：多角色波次编排、角色隔离战略基线注入、persona 执行与主线程提交（`orchestrator_persona_commit`）、三态方案裁决选型（`plan_selection`）、确定性识别结构注入（`recognition_context`）、确定性评估、客观事实
+- `macro/`：独立 `macro-data.db` 宏观（含 FRED 美联储净流动性 `WALCL - WTREGEN - RRPONTSYD` 与 `T10Y2Y` 利差）、Yahoo Finance 双主机跨资产同步（附 FRED 核心美股与 Stooq CSV 尽力冷备）与 Deribit 期权墙公共接口同步、按源冷却与地区受限隔离（451/403/429）、跨资产相关性迁移与宏观体制分类（`macro_service`）
+- `market/`：行情服务、同出口限流预算与前后台节拍调度（`request_budget`）、流与双通道静默看门狗（`stream_health`）及客户端队列合并（`stream_client_queue`）、显式下载与 `15m/30m/1h` Binance Vision 月度静态归档预取加速（`binance_vision_archive`）、情绪增量采集与自选预热、同窗免 451 镜像优先现货订单流对照（`spot_perp_flow`）、品种目录
 - `market_store/`：按交易对分文件的行情库（K 线、覆盖台账、已核实空段、衍生品网格序列与快照；LRU 连接池、只读连接与按标的写锁）。`observed_coverage` 从实际 K 线派生缺口/理由，`window_coverage` 提供窗口完整性读数，`coverage_facts` 是台账/空段事实的读写，`reconcile` 是一次性对账 CLI
-- `report/`：四章战术报告装配、纵向空间价位尺聚合（`price_ladder`）、输入溯源、选定方案事后 K 线回放核验（`report_outcome_service`）、存量报告读时兼容净化（`report_read_sanitizer`）、数值与资产标识脱敏审计、按语言生成的确定性文案
+- `report/`：四章战术报告装配、按日单调归档编号（`PX-TA`）、纵向空间价位尺聚合（`price_ladder`）、输入溯源、选定方案事后 K 线回放核验（`report_outcome_service`）、用户主观执行决定印章读时水合、存量报告读时兼容净化（`report_read_sanitizer`）、数值与资产标识脱敏审计、按语言生成的确定性文案
 - `recognition/`：基于本地已收盘 K 线的确定性趋势线与通道、水平支阻与斐波那契、突出筹码峰、70% 价值区与高量带、波段极值锚定 VWAP 回测、经典反转与收敛形态、8 族标准谐波（含投影反转区）、BOLL/KC 波动率挤压带、常规与顺势隐性背离、关键位门控 K 线信号与跨维价格带共振（`recognition_service`）
+- `research/`：战略研究态势舱（免模型脉搏、大周期坐标与异动推荐课题）、全维战略大盘研报与专项编排、按日单调归档编号（`PX-SR`）、与战术报告同构的行内语义强调预算执法、战略基线卡机械失效护栏评估，以及外部 SOTA 双向事实快照与校验导入桥（`research_service`、`strategic_anchor_service`、`cockpit_service`、`context_bridge`；配套便携命令行 `research_cli.py`）
+- `research_facts/`：长周期筹码分布（POC/VAH/VAL/LVN）、亚欧美 UTC 时段主动流、历史条件样本基率（含覆盖天数与样本门槛）、内存瞬时全市场广度漏斗（零落盘）、纯数学持仓动作模拟器与个人历史报告复盘聚合（`research_facts_service`）
 - `task/`：任务生命周期、状态机与取消信号
 - `chart/`：画布对象、语义、读数
 - `technical/`：客观价格结构底座、统一 35 项参数化技术指标算子与结构化读数、常规背离与信号事件
 - `trading/`：仓位计算与自选管理
 - `system/`：系统就绪探针聚合（`readiness_service`）与诊断包导出（`diagnostics_export_service`）
-- `infra/`：SQLite 存储与分域仓储辅助（`storage_reports`、`storage_chat`、`storage_tasks`）、AES-GCM 加密（`encryption`）、结构化持久流日志、provider 目录与流式角色推理（`provider_persona_stream`）、量级自适应数值格式（`number_format`）、代理解析（`proxy`）、client 代际池（`http_client_pool`）、跨服务协议
-- `chat/`：会话、只读本地数据/复盘核验与交易辅助工具（`tool_trading`）、联网工具、原生异步 SSE 流、有界 LRU 增量事件投影与上下文压缩
+- `infra/`：SQLite 存储与分域仓储辅助（`storage_reports`、`storage_chat`、`storage_tasks`、`storage_research`）、按日单调归档编号分配器（`document_serial`）、AES-GCM 加密（`encryption`）、结构化持久流日志、provider 目录与流式角色推理（`provider_persona_stream`）、量级自适应数值格式（`number_format`）、代理解析（`proxy`）、client 代际池（`http_client_pool`）、跨服务协议
+- `chat/`：会话、只读本地数据/复盘核验/持仓演练/战略研究与交易辅助工具（`tool_trading`、`tool_research`）、联网工具、原生异步 SSE 流、有界 LRU 增量事件投影与上下文压缩
 - `deterministic/`：确定性分析内核、先验参考箱体（`prior_box`）与手绘画布关键位候选方案（`canvas_plans`）
 - `geometry_readout/`：几何读数（箱体 / 扇形 / 线与锚定 VWAP / 形态）
 - `prompt_builder/`：提示词构造与输出归一化

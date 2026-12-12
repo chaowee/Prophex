@@ -22,6 +22,7 @@ from prophex_gateway.models.reports import (
 )
 from prophex_gateway.models.technical import (
     MarketAnalysisSnapshot,
+    MarketSnapshotCandle,
     TechnicalFacts,
 )
 from prophex_gateway.services.deterministic.constants import (
@@ -29,6 +30,8 @@ from prophex_gateway.services.deterministic.constants import (
     FAILURE_MAX_BARS,
     MIN_PLAN_RR,
     RETEST_MAX_BARS,
+    RETEST_RUNAWAY_ATR,
+    RETEST_RUNAWAY_PCT,
     WIDE_TARGET_LADDER_LIMIT,
 )
 from prophex_gateway.services.deterministic.plan_ladder import (
@@ -83,6 +86,7 @@ def build_trend_plan(
     ladder: Sequence[TargetCandidate],
     atr: float | None,
     current_price: float | None = None,
+    forming_bar: MarketSnapshotCandle | None = None,
     output_language: str = "zh-CN",
 ) -> ExecutionPlan:
     """区间边缘承接、宽目标；`current_price` 仅用于冻结现价复核。"""
@@ -220,6 +224,7 @@ def build_trend_plan(
             technical_assessment=technical_assessment,
             sentiment_assessment=sentiment_assessment,
             windows=technical_facts.multi_window_structure,
+            forming_bar=forming_bar,
         )
     return plan
 
@@ -234,6 +239,7 @@ def build_breakout_retest_plan(
     atr: float | None,
     snapshot: MarketAnalysisSnapshot | None = None,
     current_price: float | None = None,
+    forming_bar: MarketSnapshotCandle | None = None,
     output_language: str = "zh-CN",
 ) -> ExecutionPlan:
     """收盘越过边界后回抽不收回；`current_price` 仅用于冻结现价复核。"""
@@ -293,6 +299,20 @@ def build_breakout_retest_plan(
             trigger_state=trigger_state,
         )
     primary = wide[0]
+    effective_forming = forming_bar or (
+        snapshot.forming_bar_candle if snapshot is not None else None
+    )
+    if trigger_state == "awaiting_retest":
+        ref_now = current_price if current_price is not None else to_float(technical_facts.price)
+        if ref_now is not None:
+            runaway_limit = max(RETEST_RUNAWAY_ATR * atr, edge * RETEST_RUNAWAY_PCT)
+            ran_away = (
+                (ref_now >= primary.price or ref_now - edge > runaway_limit)
+                if direction == "long"
+                else (ref_now <= primary.price or edge - ref_now > runaway_limit)
+            )
+            if ran_away:
+                trigger_state = "missed"
     buffer = inputs.buffer or 0.0
     near_note = f"{inputs.primary.window}-bar structure"
 
@@ -373,6 +393,7 @@ def build_breakout_retest_plan(
                 technical_assessment=technical_assessment,
                 sentiment_assessment=sentiment_assessment,
                 windows=technical_facts.multi_window_structure,
+                forming_bar=effective_forming,
             )
         return plan
 
@@ -438,6 +459,7 @@ def _breakout_watch_reason(state: PlanTriggerState | None) -> str:
     """未触发时的原因码；`None` 是"没评估"，不是"在等待"。"""
     return {
         "waiting": "await_breakout_retest",
+        "awaiting_retest": "await_retest_hold",
         "failed": "breakout_retest_failed",
         "missed": "breakout_retest_missed",
         # 只有"确认极值读不出来"才会走到这里（评估器说 triggered 却给不出止损）；
@@ -457,6 +479,7 @@ def build_failure_reversal_plan(
     ladder: Sequence[TargetCandidate] = (),
     snapshot: MarketAnalysisSnapshot | None = None,
     current_price: float | None = None,
+    forming_bar: MarketSnapshotCandle | None = None,
     output_language: str = "zh-CN",
 ) -> ExecutionPlan:
     """离开失败、收回区间后的反转；`current_price` 仅用于冻结现价复核。"""
@@ -625,6 +648,8 @@ def build_failure_reversal_plan(
                 technical_assessment=technical_assessment,
                 sentiment_assessment=sentiment_assessment,
                 windows=technical_facts.multi_window_structure,
+                forming_bar=forming_bar
+                or (snapshot.forming_bar_candle if snapshot is not None else None),
             )
         return plan
 
@@ -669,6 +694,7 @@ def _failure_watch_reason(state: PlanTriggerState | None) -> str:
     """未触发时的原因码；`failed` 是"离开没有失败"，不是"还在等"。"""
     return {
         "waiting": "await_failure_reversal",
+        "awaiting_retest": "await_failure_reversal",
         "failed": "failure_reversal_invalidated",
         "missed": "failure_reversal_invalidated",
         # 同上：这是防御路径，不是评级降档。

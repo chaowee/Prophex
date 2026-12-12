@@ -14,7 +14,7 @@ from prophex_gateway.models.prompting import (
     TechnicalAssessmentBlock,
 )
 from prophex_gateway.models.reports import ExecutionPlan, ExecutionPlanStatus
-from prophex_gateway.models.technical import TechnicalFacts
+from prophex_gateway.models.technical import MarketSnapshotCandle, TechnicalFacts
 from prophex_gateway.services.deterministic.constants import MIN_PLAN_RR
 from prophex_gateway.services.deterministic.plans import (
     _with_current_pricing,
@@ -35,6 +35,7 @@ def with_execution_target(
     technical_assessment: TechnicalAssessmentBlock,
     sentiment_assessment: SentimentAssessmentBlock,
     current_price: float | None = None,
+    forming_bar: MarketSnapshotCandle | None = None,
     output_language: str = "zh-CN",
 ) -> ExecutionPlan:
     """把系统执行目标（TP1）写到方案上，并按它重算 rr/评级。
@@ -57,6 +58,7 @@ def with_execution_target(
                 "current_price": None,
                 "current_rr": None,
                 "current_grade": None,
+                "current_pricing_state": None,
             }
         )
     entry = to_float(plan.entry_price_hint or "")
@@ -105,6 +107,7 @@ def with_execution_target(
             "current_price": None,
             "current_rr": None,
             "current_grade": None,
+            "current_pricing_state": None,
         }
     )
     if status != "actionable":
@@ -124,4 +127,5 @@ def with_execution_target(
         technical_assessment=technical_assessment,
         sentiment_assessment=sentiment_assessment,
         windows=technical_facts.multi_window_structure,
+        forming_bar=forming_bar,
     )

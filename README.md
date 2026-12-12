@@ -1,277 +1,277 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/logo-for-dark.png">
-    <img src=".github/assets/readme/logo-for-light.png" alt="Prophex" width="360">
-  </picture>
-</h1>
+<div align="center">
 
-<p align="center">简体中文 | <a href="README.en.md">English</a></p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/logo-for-dark.png">
+  <img src=".github/assets/readme/logo-for-light.png" alt="Prophex" width="320">
+</picture>
 
-<p align="center">
-  <a href="https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml"><img src="https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://github.com/chaowee/Prophex/releases"><img src="https://img.shields.io/github/v/release/chaowee/Prophex" alt="Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20x64-lightgrey" alt="Platform">
-  <img src="https://img.shields.io/badge/edition-Portable-18181b" alt="Portable">
-  <img src="https://img.shields.io/badge/status-beta-orange" alt="Status">
+<h3>以画布为输入、本地优先的主观交易研究工作站</h3>
+
+<p>把宏观战略脉搏、看盘画图、确定性结构识别、多角色 AI 论证与可追溯归档报告留在同一台机器上。<br>不连接交易账户，也不自动下单。</p>
+
+<p>
+  <a href="https://github.com/chaowee/Prophex/releases"><img src="https://img.shields.io/github/v/release/chaowee/Prophex?style=flat-square&label=Release&color=18181b" alt="Release"></a>
+  <a href="https://github.com/chaowee/Prophex/actions/workflows/quality-gates.yml"><img src="https://img.shields.io/github/actions/workflow/status/chaowee/Prophex/quality-gates.yml?branch=main&style=flat-square&label=Quality%20Gates" alt="Quality Gates"></a>
+  <img src="https://img.shields.io/badge/Windows%20x64-Portable-27272a?style=flat-square" alt="Windows x64 Portable">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-52525b?style=flat-square" alt="License"></a>
 </p>
 
-<p><strong>以画布为输入、本地优先的主观交易分析工作站。</strong><br>
-把看盘、画图、确定性结构识别、AI 分析与可追溯报告放在同一台机器上；<br>
-不连接交易账户，也不自动下单。</p>
+<p><strong>简体中文</strong> · <a href="README.en.md">English</a> &nbsp;|&nbsp; <a href="https://github.com/chaowee/Prophex/releases"><strong>下载便携版</strong></a> · <a href="#双轨工作链路">双轨链路</a> · <a href="#画布即分析输入">画布输入</a> · <a href="#安装与使用">安装配置</a> · <a href="#架构与本地边界">架构</a> · <a href="#运维与排障">运维排障</a></p>
 
-<p><strong>快速开始</strong>：从 <a href="https://github.com/chaowee/Prophex/releases">GitHub Releases</a> 下载 <code>Prophex-*-windows-x64-portable.zip</code> → 解压到任意可写目录 → 双击 <code>Prophex.exe</code>。Windows 10/11 x64 · 免安装便携版</p>
+</div>
 
-[为什么是 Prophex](#为什么是-prophex) · [核心能力](#核心能力与工作链路) · [画布输入](#画布即分析输入) · [安装](#安装与使用) · [架构](#架构) · [运维排障](#运维与排障) · [隐私与边界](#隐私与边界)
+<br>
 
-![三栏工作台](.github/assets/readme/zh/workspace.jpg)
+<a href=".github/assets/readme/zh/workspace.png"><img src=".github/assets/readme/zh/workspace.png" alt="Prophex 三栏工作台" width="100%"></a>
 
-<p align="center"><em>三栏工作台：自选、图表、研究坞；右侧页签按「识别 → 分析 → 报告 → 会话」推进。</em></p>
+<p align="center"><sub>三栏工作台：左栏自选与行情库状态、中栏 K 线画布与手绘资产、右栏「识别 → 分析 → 报告 → 会话」研究坞。</sub></p>
 
-https://github.com/user-attachments/assets/69f4481e-24e1-48eb-b328-8adbd4e37691
-
-<p align="center"><em>24 秒无声演示：识别 → 分析 → 报告 → 会话。</em></p>
+---
 
 ## 这是什么 / 不是什么
 
-Prophex 面向自己做决策的主观交易者：
+Prophex 面向自己做决策的主观交易者，把事实计算、宏观框架与推演验证拆清：
 
-- 看盘与画图共用一块画布，手绘内容会作为结构化输入进入分析；
-- 指标、结构、形态与背离由本地代码按明确规则计算；
-- 多角色分析把事实、论据、反面证据与失效路径写成可追溯报告；
-- 行情、报告、任务、设置与密钥都留在本机。
+- **双轨协同**：上轨以 0-Token 确定性数据建立 2–8 周宏观与大盘基线，下轨围绕单标的画布开展战术分析与复盘；
+- **画布即输入**：看盘与画图共用一块画布，20 种手绘资产以结构化坐标和几何读数进入分析；
+- **确定性优先**：指标、结构形态、筹码分布、空间价位尺与盈亏比由本地代码按明确规则计算；
+- **可追溯交付**：多角色 AI 只在既有冻结快照内做正反论证，输出带只读编号（`PX-SR` / `PX-TA`）的归档报告；
+- **全部留在本机**：行情、宏观缓存、报告、任务、设置与密钥均保存在程序同级 `data/` 目录。
 
-它不是：
+它不是：自动交易机器人、交易所账户连接器、策略历史回测或因子挖掘平台、投资建议与信号订阅服务，也不是云端多用户系统。
 
-- 自动交易机器人或交易所账户连接器；
-- 策略历史回测（backtesting）、参数寻优或量化因子挖掘平台；
-- 投资建议、收益承诺或信号订阅；
-- 云端多用户平台。
+### 为什么是 Prophex
 
-### 适用范围
+下面按常见产品形态对比，不针对任何具体产品；差异在于**数据位置、输入形态与可追溯性**：
 
-| 项目 | 当前范围 |
-|---|---|
-| 操作系统 | Windows 10/11 x64 |
-| 行情 | Binance USDⓈ-M 永续为主，分析期同窗口公开现货 K 线对照 |
-| 周期 | 15m / 30m / 1h / 2h / 4h / 6h / 8h / 12h / 1d / 3d / 1w |
-| 画布 | 35 项技术指标、20 种手绘资产（含斐波那契、艾略特、谐波与锚定 VWAP） |
-| 分析模型 | 用户自备 API Key，可选内置支持的 DeepSeek 模型；接口地址可改为兼容代理 |
-| 执行 | 仅做研究与本机提醒，无账户接入 |
-| 用户 | 单机单用户；无账户体系、无云端同步 |
-| 存储 | SQLite 业务库 + 按交易对分文件的行情库，位于程序同级 `data/`（开发模式为 `.runtime/local-state/`） |
-| 许可 | Apache-2.0，见 [`LICENSE`](LICENSE) |
-
-## 为什么是 Prophex
-
-下面按**常见产品形态**对比，不针对任何具体产品；Prophex 不评价其他工具的适用性。
-
-| 维度 | 云端交易机器人 | 通用 AI 聊天 | 传统图表终端 | **Prophex** |
+| 维度 | 云端机器人 | 通用 AI | 传统终端 | **Prophex** |
 |---|---|---|---|---|
-| 数据与密钥 | 上传云端或交易所 | 对话内容上传云端 | 本地或云端 | **全部留在本机** |
+| 数据与密钥 | 上传云端或交易所 | 对话上传云端 | 本地或云端 | **全部留在本机** |
 | 交易执行 | 自动下单 | 不执行 | 手动下单 | **仅研究，不接账户** |
-| 图表如何进入分析 | 指标与策略参数 | 截图或文字描述 | 人工读图 | **手绘资产作为结构化输入** |
+| 图表输入 | 指标与策略参数 | 截图或文字描述 | 人工读图 | **手绘资产结构化入参** |
 | 分析方式 | 固定策略 / 回测 | 通用对话 | 指标与画图 | **确定性结构 + 多角色 AI** |
-| 可核查性 | 因产品而异 | 模型与提示词不可见 | 指标可见、产品闭源 | **规则、提示词、门禁全开源** |
-| 输出 | 订单 / 收益曲线 | 聊天结论 | 图形与标注 | **可追溯报告 + 价位尺 + 事后核验** |
-| 运行方式 | 服务器 / 云 | 浏览器 | 桌面 / 网页 | **Windows 本机单用户** |
+| 可核查性 | 因产品而异 | 提示词不可见 | 产品闭源 | **规则、提示词、门禁全开源** |
+| 交付形态 | 订单 / 收益曲线 | 聊天结论 | 图形标注 | **编号报告 + 价位尺 + 事后核验** |
 
-Prophex 的差异不在“功能更多”，而在**数据位置、输入形态与可追溯性**：你画的每一笔都是结构化事实，模型与规则看到的是同一份快照，报告能回溯到具体资产和读数。实现上，事实、解释与决定分开——指标和价位由本地代码计算，模型只在既有事实内做正反论证，方案锚点必须来自系统价位；证据不足时宁可降级为观察，审计不通过则标为部分完成。
+---
 
-## 核心能力与工作链路
+## 双轨工作链路
 
-识别 → 分析 → 报告 → 会话：同一条本地链路，不需要把数据搬去另一个服务。
+Prophex 通过**战略上轨（低频定调）**与**战术下轨（单标的分析）**分离大周期方向与单笔执行，两层通过角色隔离机制单向衔接。
 
-- **左栏自选**：自选列表（带本机触价提醒状态指示点）、交易对搜索、添加/移除自选；拖动自选行可调整顺序（也可聚焦后按 Alt+↑/↓）。
-- **中栏画布与提醒**：K 线图、周期切换、35 项技术指标、20 种手绘资产（含锚定 VWAP）、报告方案点位预览与本机触价提醒。提醒支持盘中触价与收盘确认、Windows 原生桌面通知（点击直达对应标的与提醒列表）、双音提示音与托盘红点徽标；关闭窗口默认隐藏到系统托盘持续守护已设防提醒，停机期间越界会在重启后明确标注。
-- **右栏研究坞**（首屏默认停在分析页）：
-  - **识别**：基于本地已收盘 K 线确定性扫描趋势线与通道、水平支阻与互换、POC、70% 价值区与高量带、AVWAP 回测、箱体、斐波那契、经典形态、8 族谐波、挤压、背离与关键位信号。默认不污染画布：悬停或点选可虚线预览，支持整组常驻、一键全周期上图与带入会话。
-  - **分析**：选择周期、指标方案（四套流派预设或自定义方案，可从当前图表导入，也支持 0 指标裸 K）、参考报告与仓位输入；结合确定性结构、筹码分布、期现订单流与画布快照运行分析，完成后自动切到「报告」。
-  - **报告**：点选卡片可在 K 线图上预览方案点位；点「打开」进入完整报告页，查看双栏终审结论、执行方案（入场/失效/目标，含结构扣分与一键触价提醒）、四章分析备忘录、价位尺、事后路径核验、筹码与盘面读数，以及可折叠的质量告警与报告溯源。支持导出独立 HTML 或 Markdown。
-  - **会话**：围绕当前报告、识别结构与画布追问；可选联网搜索与抓取。
+<a href=".github/assets/readme/zh/workflow-topology.png"><img src=".github/assets/readme/zh/workflow-topology.png" alt="Prophex 双轨工作链路蓝图" width="100%"></a>
+
+<p align="center"><sub>内置于「设置 → 使用说明」的只读双轨拓扑蓝图：按使用情境高亮路径并实时显示环境就绪状态。</sub></p>
+
+### 战略上轨 · 研究态势舱与战略基线（2–8 周）
+
+从左侧导航切入 **「研究」** 后，左栏自动切换为研究档案与生效基线视图，默认以 **全市场 · BTC 基准** 运行（也可切选焦点标的）：
+
+- **四柱 0-Token 大盘脉搏与双图台**：无需调用模型，汇总宏观水龙头（FRED 美联储净流动性、实际利率、10Y-2Y 与信用利差、Yahoo Finance 跨资产相关性）、长周期筹码地形（POC / 70% 价值区 / LVN 真空带）与亚欧美 UTC 时段主动流、历史条件样本基率与 Deribit 期权持仓墙，以及零落盘的内存瞬时全市场广度扫描（支持一键加入自选看图）。
+- **盘面异常信号分流**：点选异常信号行直接免模型切换对应图表核对原始读数，独立按钮按需发起全维战略大盘研报（`PX-SR`）或三类单维专题深研，默认开启联网交叉验真。
+- **角色隔离战略基线卡**：研报提炼宏观体制、四层价格区划带（承接 / 禁追 / 阻力 / 失效）、风险事件与自动失效红线；激活后对战术分析中的 `Technical` / `Sentiment` 保持盲测隔离，向 `Long` / `Short` 仅暴露中立边界，由 `Judge` / `FinalReporter` 权衡战略张力。
+- **外部 SOTA 协作桥**：状态目录自动落盘免密钥 `research-context/` 确定性事实快照，支持导出事实包给外部 AI 并校验导入外部研报与基线。
+
+<a href=".github/assets/readme/zh/research-cockpit.png"><img src=".github/assets/readme/zh/research-cockpit.png" alt="一级战略研究工作台" width="100%"></a>
+
+<p align="center"><sub>战略研究工作台：四柱等高 0-Token 大盘脉搏、长周期筹码地形与亚欧美时段主动流双图台，以及盘面异常信号。</sub></p>
+
+### 战术下轨 · 画布识别、多角色报告与持仓推演
+
+在 **「工作台」** 中围绕单一标的推进 `识别 → 分析 → 报告 → 会话` 闭环，全链路留在同一台本机服务内：
+
+- **自动结构识别**：基于本地已收盘 K 线确定性扫描趋势线与通道、水平支阻与互换、POC / 价值区 / 高量带、AVWAP 回测、箱体、斐波那契、经典形态、8 族谐波、挤压、背离与关键位信号；悬停虚线预览，不污染画布，支持按需上图或带入会话。
+- **多角色战术分析与报告（`PX-TA`）**：支持四套流派预设、自定义指标方案或 0 指标裸 K，结合画布手绘、筹码、期现流与生效基线产出 1260px 单张双栏报告——含终审结论、战略基线张力提示、执行方案（含结构扣分与一键触价提醒）、行内语义着色四章备忘录、空间价位尺、事后路径核验与可选个人决定印章（独立落库不改写原报告）。
+- **编号归档与出版级导出**：战术报告（`PX-TA`）与战略研报（`PX-SR`）均自动分配按日递增的只读归档编号，页头统一「导出」菜单支持独立离线 HTML、纯文本 Markdown 与纵向 A4 PDF（桌面便携版直调 WebView2 原生导出，HTML 与 PDF 默认折叠底部审计抽屉）。
+- **会话推演与本机托盘守护**：工作台会话同时支持引用战术报告与战略研报，内置报告至今漂移对比、持仓动作试算（移损保本 / 分批止盈 / 加仓）、筹码与广度只读工具；画布与方案触价提醒支持盘中触价与收盘确认、Windows 原生桌面通知与关窗隐入托盘持续守护。
+
+<a href=".github/assets/readme/zh/report-body.png"><img src=".github/assets/readme/zh/report-body.png" alt="战术报告正文" width="100%"></a>
+
+<p align="center"><sub>战术报告正文：只读编号 PX-TA、战略基线张力提示、双栏结论与执行方案、个人决定印章、空间价位尺与统一导出菜单。</sub></p>
 
 <table>
   <tr>
-    <td width="33%" align="center"><a href=".github/assets/readme/zh/workflow-analysis.jpg"><img src=".github/assets/readme/zh/workflow-analysis.jpg" alt="分析" width="100%"></a><br><sub>分析：指标方案、仓位输入与启动状态</sub></td>
-    <td width="33%" align="center"><a href=".github/assets/readme/zh/report.jpg"><img src=".github/assets/readme/zh/report.jpg" alt="报告" width="100%"></a><br><sub>报告：方案投影、历史报告与一键预览</sub></td>
-    <td width="33%" align="center"><a href=".github/assets/readme/zh/workflow-chat.jpg"><img src=".github/assets/readme/zh/workflow-chat.jpg" alt="会话" width="100%"></a><br><sub>会话：引用报告与结构继续追问</sub></td>
+    <td width="50%" align="center"><a href=".github/assets/readme/zh/closeup-strategic-anchor.png"><img src=".github/assets/readme/zh/closeup-strategic-anchor.png" alt="战略基线票据特写" width="100%"></a><br><sub>战略基线票据（PX-SR）：四层色标价格区划带、证伪位与宏观失效红线</sub></td>
+    <td width="50%" align="center"><a href=".github/assets/readme/zh/closeup-chat-simulation.png"><img src=".github/assets/readme/zh/closeup-chat-simulation.png" alt="工作台会话推演特写" width="100%"></a><br><sub>工作台会话：引用报告与实时读数开展止损结构评估与仓位推演</sub></td>
   </tr>
 </table>
 
-<a href=".github/assets/readme/zh/report-body.jpg"><img src=".github/assets/readme/zh/report-body.jpg" alt="报告正文" width="100%"></a>
-
-<p align="center"><em>报告正文：终审结论、执行方案、四章分析备忘录与数据溯源；可导出 HTML 或 Markdown。</em></p>
+---
 
 ## 画布即分析输入
 
-图上的每一笔都是这次分析的事实来源，而不是装饰。
+图上的每一笔都是本次分析的事实来源，而不是视觉装饰：
 
-- **20 种手绘资产都可以进入分析**：水平/垂直线、趋势线、射线、平行通道、矩形、斐波那契回撤与扩展、谐波、形态轮廓、江恩与斐波那契扇形、艾略特推动/调整、锚定 VWAP、测量、文本、箭头、标记、风险回报框。
-- **送入模型的是结构化快照，不是截图**：每条资产带类型、当前锚点和你写的备注；系统按图上几何算出的斐波那契比例与几何读数单独成块，报告会区分「你画的」与「系统算的」。
-- **只有可见资产进入分析**：隐藏图层、其他周期的资产、窗口外资产不送；全局隐藏图层时整块不送。分析阶段共享同一份画布快照。
-- **部分资产还会生成候选方案**：风险回报框、矩形、水平线与锚定 VWAP 会参与候选方案、评级与盈亏比测算；其余资产作为分析上下文。
-- **可追溯、只读**：报告的数据明细会列出每条手绘资产、系统读数与引用它的角色；分析不会改写你的图层，会话也可以围绕画布追问。
+- **20 种手绘资产直通分析**：水平/垂直线、趋势线、射线、平行通道、矩形、斐波那契回撤与扩展、谐波、形态轮廓、江恩与斐波那契扇形、艾略特推动/调整、锚定 VWAP、测量、文本、箭头、标记、风险回报框。
+- **结构化快照而非截图**：每条资产携带类型、精确坐标锚点与备注；系统基于锚点算出的斐波那契比例与几何读数单独成块，报告严格区分「你画的」与「系统算的」。
+- **所见即所送**：隐藏图层、其他周期限定资产与窗口外资产不进入分析；风险回报框、矩形、水平线与锚定 VWAP 还会直接参与候选方案、评级与盈亏比测算。
+- **只读可追溯**：分析从不改写你的图层，报告溯源明细完整列出参与分析的每条资产及其被引用角色。
+
+---
 
 ## 安装与使用
 
-### 系统要求
+### 获取与启动（Windows x64 免安装便携版）
 
-- Windows 10/11 x64（Windows 11 已内置 WebView2；Windows 10 如未安装需安装 Microsoft Edge WebView2 Runtime）
-- **免安装、零前置依赖**：便携包已内置完整桌面壳、独立 Python 运行时与前端产物，无需安装 Node.js 或 Python
-- 运行需要联网以拉取行情与调用模型；离线时可浏览已缓存行情，分析不可用
+便携包已内置 Tauri 桌面壳、独立 Python 运行时与前端产物，**无需安装 Node.js 或 Python**（Windows 11 已内置 WebView2；Windows 10 如缺失需先安装 Microsoft Edge WebView2 Runtime）。
 
-### 获取与启动（免安装便携版）
-
-1. 前往 [GitHub Releases](https://github.com/chaowee/Prophex/releases) 下载 `Prophex-<版本>-windows-x64-portable.zip` 与 `SHA256SUMS.txt`（可选校验完整性：`Get-FileHash Prophex-*-windows-x64-portable.zip -Algorithm SHA256`）。
-2. 将压缩包解压到**任意可写目录**（例如 `D:\Tools\Prophex\`；不要放进 `C:\Program Files\` 等受系统保护的目录，也不要直接在压缩包预览里双击运行）。
+1. 前往 [GitHub Releases](https://github.com/chaowee/Prophex/releases) 下载 `Prophex-<版本>-windows-x64-portable.zip` 与 `SHA256SUMS.txt`（可选校验：`Get-FileHash Prophex-*-windows-x64-portable.zip -Algorithm SHA256`）。
+2. 解压至**任意可写目录**（例如 `D:\Tools\Prophex\`；不要放进 `C:\Program Files\`，也不要在压缩包预览中直接双击运行）。
 3. 双击 `Prophex.exe` 启动独立无边框桌面窗口。
-
-目录结构：
 
 ```text
 Prophex/
   Prophex.exe                   桌面主程序（双击启动）
-  app/                          内置独立 Python 运行时与前端产物（升级时整体替换）
-  data/                         首次启动自动生成，存放全部本机数据、密钥、日志与浏览器缓存
+  app/                          内置 Python 运行时与前端产物（升级时整体替换）
+  data/                         首次启动自动生成，存放全部数据、密钥与日志
   LICENSE / THIRD_PARTY_NOTICES.md / notices/
 ```
 
-说明：
+> [!NOTE]
+> - **Windows SmartScreen**：便携版未做商业代码签名，首次启动如遇「Windows 已保护你的电脑」，核对 `SHA256SUMS.txt` 后点击「更多信息 → 仍要运行」。
+> - **关窗默认隐入系统托盘**：点击右上角 `×` 会隐藏窗口以保持行情流与触价提醒守护；彻底退出请右键系统托盘图标选择「退出 Prophex」。
+> - **便携边界**：所有业务库、行情库、密钥与 WebView2 缓存都在同级 `data/`；唯一系统写入是在当前用户注册表（`HKCU\Software\Classes\AppUserModelId\Prophex.Desktop`）登记原生桌面通知标识，无需管理员权限。
 
-- **Windows SmartScreen 提示**：便携版未做商业代码签名，首次双击若弹出「Windows 已保护你的电脑」，可先比对 `SHA256SUMS.txt`，确认无误后点击「更多信息 → 仍要运行」。
-- **关闭窗口默认最小化到托盘**：点击右上角 `×` 会隐藏窗口而非退出进程，保持本机行情流在线以持续监控已设防的触价提醒；需要彻底关闭时，在系统托盘图标上右键选择「退出 Prophex」。
-- **便携边界**：所有业务库、行情库、密钥与 WebView2 用户数据均写入同级 `data/`；唯一系统写入是在当前用户注册表（`HKCU\Software\Classes\AppUserModelId\Prophex.Desktop`）登记通知标识，供 Windows 原生触价提醒使用，不需要管理员权限，移除程序时可删除该项且不影响系统。
+> [!TIP]
+> **系统代理与地区限制（HTTP 451）**：网关仅读取系统的 HTTP/HTTPS 代理端口（或 `HTTPS_PROXY` / `ALL_PROXY`），若代理客户端仅开了 SOCKS5，请开启 **HTTP 或混合端口（Mixed Port）**。软件启动顺序不限，界面点击「重试连接」即可热重载代理并重建上游连接。若遇 Binance **HTTP 451**（美/加/英/荷/新/港/日节点常受限），请切换至**台湾或非受限欧洲节点**后重试。
 
 ### 首次配置
 
-打开界面左侧栏的「设置」：
+打开左侧栏「设置」完成初始化：
 
-1. **模型**：填入 API Key，在内置支持的 DeepSeek 模型中选择分析与会话模型；如需经兼容代理访问可修改接口地址，最后点「测试连接」。
-2. **输出语言**：中文或英文，决定界面与报告文字。新报告的确定性文字（信号依据、质量项、画布读数）随该设置生成；已保存的旧报告保持生成时的语言，不翻译、不改写。
-3. **行情**：默认使用 Binance 公开接口（USDⓈ-M 永续主行情及分析期同窗口公开现货 K 线对照），不需要 API Key。
-4. **数据**：可检查行情覆盖、按交易对下载历史 K 线并同步预热近 20 天衍生品基线。
+1. **模型**：填入自备 API Key，选择内置支持的 DeepSeek 分析与会话模型（接口地址可改为兼容代理），点击「测试连接」。密钥仅存于本机且界面不回显明文。
+2. **输出语言**：中文或英文，控制界面与新报告语言；已保存旧报告保持原语言不改写。
+3. **行情**：默认直连 Binance 公开接口（USDⓈ-M 永续主行情、免 451 镜像优先的同窗口现货对照及 Binance Vision 月度归档批量加速），无需交易所 API Key。
+4. **行情库**：点击左侧栏底轨「行情库」（或「设置 → 数据」）按全部自选或单标的预热常用大周期（`1h / 4h / 1d / 1w`）或全部 11 档历史 K 线及近 20 天衍生品基线；首次冷启动时工作台与研究台亦提供一键后台预热轻引导条。
+5. **使用说明**：内置只读双轨拓扑蓝图，随时按使用情境查看各环节步骤与前提。
 
-密钥只保存在本机状态目录，由本机访问令牌保护；界面不回显明文。
+<details>
+<summary><strong>适用范围速览</strong></summary>
 
-## 架构
+| 项目 | 当前范围 |
+|---|---|
+| 操作系统 | Windows 10/11 x64（单机单用户，无账号体系与云端同步） |
+| 公开行情 | Binance USDⓈ-M 永续主行情 + 同窗口公开现货对照；宏观与期权来自 FRED / Yahoo Finance / Deribit |
+| 分析周期 | 15m / 30m / 1h / 2h / 4h / 6h / 8h / 12h / 1d / 3d / 1w |
+| 画布能力 | 35 项技术指标、20 种手绘资产（含斐波那契、艾略特、谐波与锚定 VWAP） |
+| 模型服务 | 用户自备 API Key，支持内置 DeepSeek 模型清单与兼容代理地址 |
+| 本机存储 | SQLite 业务库 + 宏观/期权缓存库 + 按交易对分文件行情库（位于同级 `data/`） |
+| 开源许可 | Apache-2.0，见 [`LICENSE`](LICENSE) |
+
+</details>
+
+---
+
+## 架构与本地边界
 
 ```mermaid
 flowchart LR
-  SHELL["桌面壳 Prophex.exe<br/>Tauri v2 / WebView2 + 系统托盘与原生提醒"] <-->|HTTP / WebSocket<br/>本机令牌| GW["本地网关<br/>FastAPI"]
-  GW <--> DB[("业务库<br/>SQLite")]
-  GW <--> MD[("行情库<br/>按交易对分文件")]
-  GW <-->|REST / WebSocket| BN["Binance<br/>公开行情"]
-  GW <-->|HTTPS| LLM["你配置的模型服务<br/>DeepSeek 或兼容代理"]
+  SHELL["桌面壳 Prophex.exe<br/>Tauri v2 / WebView2 · 托盘与原生提醒"] <-->|HTTP / WebSocket<br/>本机令牌| GW["本地网关<br/>FastAPI"]
+  GW <--> DB[("业务库<br/>prophex.db")]
+  GW <--> MD[("行情库<br/>按标的 SQLite")]
+  GW <--> MC[("宏观/期权缓存<br/>macro-data.db")]
+  GW <-->|REST / WS| BN["Binance / FRED /<br/>Yahoo / Deribit"]
+  GW <-->|HTTPS| LLM["自备模型服务<br/>DeepSeek 或兼容代理"]
 ```
 
-本地优先的边界：界面只经本机网关读写；业务库、行情库、令牌与加密密钥都在程序同级 `data/`（源码开发模式在 `.runtime/local-state/`）；网关不把业务数据写入云端，也没有遥测。
+界面只与本机回环网关通信；全部业务库、行情库、宏观缓存、访问令牌与加密密钥均位于程序同级 `data/`（源码开发模式为 `.runtime/local-state/`）。不向云端写入用户业务数据，也没有任何遥测。
+
+---
 
 ## 运维与排障
 
-### 日常操作与系统托盘
+<details>
+<summary><strong>日常操作与系统托盘</strong></summary>
 
-| 操作 | 入口 |
+| 常用操作 | 入口 |
 |---|---|
-| 启动 / 唤起窗口 | 双击 `Prophex.exe`（重复启动会自动置顶已有窗口）或点击托盘图标 |
-| 后台守护提醒 | 点击右上角 `×` 隐藏到系统托盘，触价提醒与提示音持续生效 |
-| 托盘快捷菜单 | 右键托盘图标查看设防/未读计数、直达最新触发、一键全标已读或切换静音 |
-| 打开数据目录 | 托盘菜单 →「打开数据目录」（或界面「设置 → 数据」复制路径） |
-| 彻底退出 | 托盘菜单 →「退出 Prophex」 |
+| 启动 / 唤起窗口 | 双击 `Prophex.exe`（单实例自动置顶已有窗口）或单击托盘图标 |
+| 后台守护提醒 | 点击右上角 `×` 隐入托盘，触价提醒与双音提示持续生效 |
+| 托盘快捷菜单 | 右键托盘图标查看设防/未读计数、直达最新触发、全标已读或静音 |
+| 打开数据目录 | 托盘菜单 →「打开数据目录」（或「设置 → 数据」复制路径） |
+| 彻底退出应用 | 托盘菜单 →「退出 Prophex」（请勿在任务管理器强杀，以便 SQLite WAL 正常收尾） |
 
-请从托盘菜单「退出 Prophex」关闭应用，不要在任务管理器强杀进程；网关需要在退出前完成任务与 SQLite WAL 收尾。
+</details>
 
-### 数据、备份与升级
+<details>
+<summary><strong>数据目录清单、备份、升级与恢复</strong></summary>
 
 默认数据目录：`Prophex.exe` 同级 `data/`（源码开发模式为 `.runtime/local-state/`）
 
 | 内容 | 位置 |
 |---|---|
-| 业务库（设置、报告、任务、画布、触价提醒、自选、界面偏好） | `prophex.db` |
-| 行情库（每个交易对一个文件，含 K 线、覆盖台账/上游空段事实、衍生品历史/快照） | `market-data/<SYMBOL>.db` |
-| 聊天附件 | `chat-attachments/` |
-| WebView2 本地缓存 | `webview/` |
-| 本机访问令牌 | `.token` |
-| 设置加密密钥 | `encryption.key` |
-| 网关结构化日志 | `gateway.log`、`gateway-stdout.log` |
-| 迁移前自动备份 | `prophex.db.bak-v1` … `prophex.db.bak-v3` |
+| 业务库（设置、报告、战略研报与基线、任务、画布、触价提醒、自选、界面偏好） | `prophex.db` |
+| 宏观与期权只读缓存库（FRED / Yahoo Finance / Stooq 冷备 / Deribit） | `macro-data.db` |
+| 免密钥确定性战略事实快照（供外部 AI 协作读取） | `research-context/` |
+| 行情库（每标的独立文件：K 线、覆盖台账、衍生品历史与快照） | `market-data/<SYMBOL>.db` |
+| 聊天附件与 WebView2 缓存 | `chat-attachments/`、`webview/` |
+| 本机访问令牌与设置加密密钥 | `.token`、`encryption.key` |
+| 网关结构化日志与迁移前备份 | `gateway.log`、`gateway-stdout.log`、`prophex.db.bak-*` |
 
-**备份**：先从托盘「退出 Prophex」，再复制整个 `data/` 目录（`webview/` 为浏览器缓存可略过）。只复制 `prophex.db` 会丢失行情缓存；不复制 `encryption.key` 会导致已保存的模型密钥无法解密，需要重新填写。图表指标、图层显隐、界面偏好与工作台交易对/周期也在这份业务库里，随整个目录一起备份。迁移前备份只在数据库结构升级时生成，不是周期备份。
+- **备份**：先从托盘「退出 Prophex」，再完整复制整个 `data/` 目录（`webview/` 为浏览器缓存可略过）。缺 `encryption.key` 将无法解密已保存的模型密钥。
+- **升级**：彻底退出旧版后，将旧 `data/` 完整复制到新版 `Prophex.exe` 同级（或保留原 `data/`，替换 `Prophex.exe`、`app/` 与许可文件），再启动新版。
+- **恢复**：彻底退出 Prophex，用备份覆盖 `data/` 后重新启动。
 
-**升级**：先彻底退出旧版，将旧目录里的 `data/` 完整复制到新版本解压目录同级（或保留原 `data/`，用新版替换 `Prophex.exe`、`app/` 及许可文件），再双击新版 `Prophex.exe`。
+</details>
 
-**恢复**：彻底退出 Prophex，用备份覆盖 `data/`，再重新启动。
+<details>
+<summary><strong>常见状态与排障指引</strong></summary>
 
-### 常见状态
+- **行情不可用 / 缓存回退**：上游超时或限流时，本机已有缓存 K 线照常渲染并标注快照来源，分析将等待实时行情恢复。
+- **HTTP 451 / 限流 / 代理配置**：网关仅使用 HTTP/HTTPS 系统代理或 `HTTPS_PROXY` / `ALL_PROXY`，请确认代理软件开启 HTTP 或混合端口；若遇 HTTP 451（美/加/英/荷/新/港/日节点常被拦）或限流冷却，切换至台湾或非受限欧洲节点后点击「重试连接」即可。
+- **模型未配置 / 测试失败**：核对 API Key、接口地址与网络，确认接口支持内置 DeepSeek 模型清单。
+- **启动失败或界面打不开**：确认已完整解压至可写目录（非 `Program Files` 或压缩包预览目录），查看 `data/gateway-stdout.log` 与 `data/gateway.log`；Windows 10 请确认已安装 Microsoft Edge WebView2 Runtime。
+- **端口被占用**：便携版自动从 18432 起探测可用回环端口（18432–18447）；源码模式默认网关 18432、前端开发 5174。
 
-- **行情不可用**：上游请求超时或被限流。本机已有缓存 K 线时画布照常渲染并标注缓存来源；尚无缓存时界面说明原因并提供重试，分析会等待实时行情恢复。
-- **需要代理（Clash / VPN）**：网关只使用 Windows 系统代理或 `HTTPS_PROXY` / `ALL_PROXY` 环境变量，不做应用内代理设置。启动顺序没有要求：先开应用、后开 Clash 也可以，点界面上的「重试连接」会重新读取系统代理并重建行情、模型、会话与搜索的全部上游连接。若提示限流，说明同一代理节点仍在冷却中；切换代理节点后重新连接才会清除等待。
-- **模型未配置 / 测试失败**：检查 API Key、接口地址与网络，并确认所用接口支持内置 DeepSeek 模型清单；密钥只存在本机。
-- **启动失败或界面打不开**：确认已完整解压到可写目录（非 `Program Files`、非压缩包内临时目录），查看 `data/gateway-stdout.log` 与 `data/gateway.log` 排查原因；若使用 Windows 10，请确认系统已安装 Microsoft Edge WebView2 Runtime。
-- **端口被占用**：便携版会自动从 18432 起探测可用回环端口（18432–18447）；源码开发模式网关默认 18432、`pnpm dev` 使用 5174。
+</details>
+
+---
 
 ## 隐私与边界
 
-- 行情请求发往 Binance；分析与会话请求发往你配置的模型服务。开启联网的会话时，搜索词与抓取目标 URL 会发送给该模型服务；除此之外不向外部发送数据，也没有遥测。
-- API Key 仅存于本机数据目录，不进入日志、不进入前端产物。
-- 应用不代替你下单，也不连接交易账户；所有交易决定与执行由你完成。
+- 行情与宏观请求发往公开数据源（Binance / FRED / Yahoo Finance / Deribit）；分析与会话请求发往你配置的模型服务。仅在会话显式开启联网时，搜索词与抓取目标 URL 会发送给该模型服务；除此之外不向外发送任何数据，也没有遥测。
+- API Key 仅加密存于本机数据目录，不进日志、不进前端产物。
+- 应用不连接交易账户、不代替下单；所有交易决定与执行由你自行负责。
+
+---
 
 ## 开发与参与贡献
 
-### 开发命令与仓库结构
+<details>
+<summary><strong>源码开发命令、便携构建与仓库结构</strong></summary>
 
-源码开发需要 Windows x64、Node.js 20+、pnpm 10（`corepack enable`）；无需本机安装 Python，首次运行网关命令会自动下载并校验受管运行时（约 48 MB）。
+源码开发需要 Windows x64、Node.js 20+ 与 pnpm 10（`corepack enable`）；无需本机预装 Python，首次运行网关命令会自动下载并校验受管运行时（约 48 MB）。
 
 ```powershell
-pnpm install                # 首次安装前端依赖
-pnpm runtime:fetch          # 可选：预先下载受管 Python 运行时 bundle
-pnpm gateway:dev            # 终端 1：启动本地网关 API（18432）
-pnpm dev                    # 终端 2：启动前端开发服务器（5174，HMR 并代理到 18432）
-pnpm desktop:smoke          # 本地隔离验证便携版运行时与前端产物启动
-pnpm check                  # 完整质量门禁（15 段）
+pnpm install          # 首次安装前端依赖
+pnpm runtime:fetch    # 可选：预先下载受管 Python 运行时
+pnpm gateway:dev      # 终端 1：启动本地网关 API（18432）
+pnpm dev              # 终端 2：启动前端开发服务器（5174）
+pnpm desktop:smoke    # 隔离验证便携运行时与前端产物启动
+pnpm check            # 完整 15 段质量门禁
 ```
 
-便携版打包由 GitHub Actions `.github/workflows/release-portable.yml` 在 `windows-latest` 上编译 Tauri 桌面壳并输出到 `release/Prophex-*-windows-x64-portable.zip` 与 `release/SHA256SUMS.txt`（推送 `v*` 标签生成 Draft Release，也可在 Actions 页面手动触发预览构建）。
-
-仓库结构：
+便携版由 GitHub Actions `.github/workflows/release-portable.yml` 在 `windows-latest` 上编译 Tauri 桌面壳并产出 `Prophex-*-windows-x64-portable.zip` 与 `SHA256SUMS.txt`（推送 `v*` 标签生成 Draft Release，亦支持手动触发预览构建）。
 
 ```text
-apps/desktop    Tauri v2 桌面壳（启动过渡动画、无边框窗口、单实例、系统托盘、原生触价提醒）
+apps/desktop    Tauri v2 桌面壳（过渡动画、无边框窗口、单实例、托盘、原生提醒与 PDF）
 apps/web        React 19 + TypeScript + Vite + KLineCharts
-apps/gateway    FastAPI + SQLite + Binance/DeepSeek 客户端
-scripts         contracts（前后端契约）/ gates（门禁）/ runtime（受管运行时与便携打包）/ licenses（许可扫描）
-vendor          运行时落点（仅 README 入库；内容由 runtime:fetch 下载）
+apps/gateway    FastAPI + SQLite + Binance / 宏观 / DeepSeek 客户端
+scripts         contracts（跨端契约）/ gates（门禁）/ runtime（运行时与打包）/ licenses
+vendor          受管运行时落点（仅 README 入库，内容由 runtime:fetch 获取）
 notices         第三方许可全文
 ```
 
-### 参与贡献
+</details>
 
-欢迎 [Issue](https://github.com/chaowee/Prophex/issues) 与 PR；使用问题与开放式讨论请走 [GitHub Discussions](https://github.com/chaowee/Prophex/discussions)。提交前请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)，并确认：
+欢迎 [Issue](https://github.com/chaowee/Prophex/issues) 与 PR；使用交流与开放式讨论请走 [GitHub Discussions](https://github.com/chaowee/Prophex/discussions)。提交前请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)，遵循 [`AGENTS.md`](AGENTS.md) 与 [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)，并确保相关测试或 `pnpm check` 通过、不提交 `.runtime/` 或任何个人数据。使用 AI 辅助编写代码时请在 PR 描述中披露并完成人工复核。
 
-1. Windows x64、Node.js 20+、pnpm 10，并已执行 `pnpm install`；
-2. 相关模块测试通过；涉及前后端契约或模块边界的改动，跑完整的 `pnpm check`；
-3. 遵循 [`AGENTS.md`](AGENTS.md) 的模块边界、代码洁癖与文档规则；
-4. 不提交 `.runtime/`、密钥、个人数据或与本仓库无关的大文件。
+---
 
-参与本项目即表示同意遵守 [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)。
+## 项目状态、安全与许可
 
-使用 AI 辅助编写代码时，请在 PR 描述中披露，并确保你理解、复核过生成的代码。
-
-## 项目状态
-
-当前为 `0.3.0` Beta。1.0 之前接口与数据库结构仍可能变化，升级前请备份 `data/`（源码开发模式为 `.runtime/local-state/`）。
-
-## 安全
-
-请通过 GitHub 仓库的 **Security → Advisories → Report a vulnerability** 私下报告安全问题，不要开公开 Issue。报告时请附影响版本、复现步骤、实际影响，并先移除密钥与个人数据。范围与要求见 [`SECURITY.md`](SECURITY.md)；当前只支持最新版本。
-
-## 赞助
-
-如果 Prophex 对你有帮助，可以在应用内「设置 → 关于」找到赞助入口。赞助不影响任何功能，Apache-2.0 许可照旧。
-
-## 风险声明
-
-Prophex 是研究与分析工具，不构成投资建议，也不承诺任何收益。交易有风险，所有决定与执行由你自行负责。软件按 Apache-2.0 许可“按现状”提供，不附带任何明示或暗示的担保。
-
-## 许可
-
-Apache-2.0。第三方组件的许可与说明见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`notices/`](notices/)。
+- **项目状态**：当前为 `0.4.0` Beta。1.0 之前接口与数据库结构仍可能调整，升级前请备份 `data/`（开发模式为 `.runtime/local-state/`）。
+- **安全报告**：请通过仓库 **Security → Advisories → Report a vulnerability** 私下报告，不要开公开 Issue；要求与范围见 [`SECURITY.md`](SECURITY.md)（仅支持最新版本）。
+- **赞助支持**：如 Prophex 对你有帮助，可在应用内「设置 → 关于」找到赞助入口；赞助不影响任何功能。
+- **风险声明**：Prophex 是研究与分析工具，不构成投资建议，也不承诺任何收益。交易有风险，软件按 Apache-2.0 许可“按现状”提供，不附带任何明示或暗示担保。
+- **开源许可**：Apache-2.0，见 [`LICENSE`](LICENSE)；第三方组件许可全文见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`notices/`](notices/)。

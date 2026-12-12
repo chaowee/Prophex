@@ -1,4 +1,5 @@
 import type { OutputLanguage } from "@/generated/gateway-contracts";
+import { canExportDesktopPdf, exportDesktopPdf } from "@/ui/lib/desktop-bridge";
 import { currentUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { normalizeOutputLanguage } from "@/ui/lib/output-language";
 
@@ -22,7 +23,25 @@ type CssSheetLike = {
 const EXTENSION_SIGNATURE_RE = /darkreader|immersive-translate|monica|grammarly|tampermonkey|stylish/i;
 const EXTENSION_URL_RE = /(?:chrome|moz|safari-web)-extension:\/\//i;
 const EMPTY_DECLARATION_RE = /(?:^|(?<=[{;\s]))[a-z-]+:\s*;\s*/gi;
-const RELATIVE_WOFF2_URL_RE = /url\(["']?(\/assets\/[^"')]+?\.woff2)["']?\)/g;
+const WOFF2_URL_RE = /url\(["']?([^"')]+?\.woff2(?:\?[^"')]+)?)["']?\)/gi;
+const FONT_FACE_BLOCK_RE = /@font-face\s*\{[^}]*\}/gi;
+
+function resolveSameOriginWoff2Url(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith("data:")) {
+    return null;
+  }
+  try {
+    const base = typeof window !== "undefined" ? window.location.href : "http://127.0.0.1/";
+    const parsed = new URL(trimmed, base);
+    if (typeof window !== "undefined" && parsed.origin !== window.location.origin) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
 
 function isExtensionSheet(sheet: CssSheetLike): boolean {
   if (sheet.href && EXTENSION_URL_RE.test(sheet.href)) {
@@ -127,62 +146,67 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(chunks.join(""));
 }
 
-export function hasRelativeWoff2Urls(css: string): boolean {
-  RELATIVE_WOFF2_URL_RE.lastIndex = 0;
-  return RELATIVE_WOFF2_URL_RE.test(css);
+export function hasInlinableWoff2Urls(css: string): boolean {
+  for (const match of css.matchAll(WOFF2_URL_RE)) {
+    if (match[1] && resolveSameOriginWoff2Url(match[1])) {
+      return true;
+    }
+  }
+  return false;
 }
 
-/** 将样式中保留的同源 `/assets/*.woff2`（Geist / Geist Mono）转为内联 base64 Data URI；拉取失败时移除失效 `@font-face`。 */
+/** 将样式中保留的同源 `.woff2`（开发态、生产态与绝对同源 URL 均支持）转为内联 base64 Data URI；拉取失败时整块移除失效 `@font-face`。 */
 export async function inlineExportFonts(
   css: string,
   fetcher: typeof fetch | undefined = typeof fetch === "function" ? fetch : undefined,
 ): Promise<string> {
-  const paths = new Set<string>();
-  for (const match of css.matchAll(RELATIVE_WOFF2_URL_RE)) {
-    if (match[1]) paths.add(match[1]);
+  const rawToResolved = new Map<string, string>();
+  for (const match of css.matchAll(WOFF2_URL_RE)) {
+    const raw = match[1];
+    if (!raw || rawToResolved.has(raw)) continue;
+    const resolvedUrl = resolveSameOriginWoff2Url(raw);
+    if (resolvedUrl) {
+      rawToResolved.set(raw, resolvedUrl);
+    }
   }
-  if (paths.size === 0 || !fetcher) {
+  if (rawToResolved.size === 0 || !fetcher) {
     return css;
   }
 
-  const resolved = new Map<string, string | null>();
+  const dataUriByHref = new Map<string, string | null>();
+  const uniqueHrefs = Array.from(new Set(rawToResolved.values()));
   await Promise.all(
-    Array.from(paths).map(async (path) => {
+    uniqueHrefs.map(async (href) => {
       try {
-        const url = path.startsWith("http") ? path : `${window.location.origin}${path}`;
-        const response = await fetcher(url);
+        const response = await fetcher(href);
         if (!response.ok) {
-          resolved.set(path, null);
+          dataUriByHref.set(href, null);
           return;
         }
         const buffer = await response.arrayBuffer();
-        resolved.set(path, `data:font/woff2;base64,${arrayBufferToBase64(buffer)}`);
+        dataUriByHref.set(href, `data:font/woff2;base64,${arrayBufferToBase64(buffer)}`);
       } catch {
-        resolved.set(path, null);
+        dataUriByHref.set(href, null);
       }
     }),
   );
 
-  return css
-    .split("\n")
-    .map((line) => {
-      if (!line.includes("/assets/")) return line;
-      let failed = false;
-      const replaced = line.replace(RELATIVE_WOFF2_URL_RE, (full, path: string) => {
-        const dataUri = resolved.get(path);
-        if (!dataUri) {
-          failed = true;
-          return full;
-        }
-        return `url("${dataUri}")`;
-      });
-      if (failed && line.trimStart().startsWith("@font-face")) {
-        return "";
+  return css.replace(FONT_FACE_BLOCK_RE, (block) => {
+    let failed = false;
+    const replaced = block.replace(WOFF2_URL_RE, (full, raw: string) => {
+      const href = rawToResolved.get(raw);
+      if (!href) {
+        return full;
       }
-      return replaced;
-    })
-    .filter(Boolean)
-    .join("\n");
+      const dataUri = dataUriByHref.get(href);
+      if (!dataUri) {
+        failed = true;
+        return full;
+      }
+      return `url("${dataUri}")`;
+    });
+    return failed ? "" : replaced;
+  });
 }
 
 /**
@@ -192,7 +216,22 @@ export const EXPORT_DOCUMENT_ADAPTATIONS = [
   ":root { color-scheme: light; }",
   "body { overflow-y: auto; }",
   "body { background: var(--surface-page); }",
+  ".report-page__doc-no-stamp { display: inline-flex; }",
+  ".report-page__meta-doc-no { display: none; }",
 ].join("\n");
+
+export function reportExportBaseName(report: {
+  document_no?: string | null;
+  report_id: string;
+  symbol: string;
+  updated_at: string;
+}): string {
+  if (report.document_no) {
+    return `Prophex_${report.document_no}_${report.symbol}`;
+  }
+  const day = report.updated_at.slice(0, 10);
+  return `Prophex_Report_${report.symbol}_${day}_${report.report_id}`;
+}
 
 export function buildReportExportDocument(
   pageHtml: string,
@@ -231,13 +270,38 @@ function cloneCleanReportPageHtml(): string | null {
   }
   const clone = page.cloneNode(true) as HTMLElement;
   clone
-    .querySelectorAll(".page-head__actions, .report-plan-block__actions, [data-outcome-loading='true']")
+    .querySelectorAll(
+      ".page-head__actions, .report-plan-block__actions, [data-outcome-loading='true'], [data-testid='retry-report-outcome']",
+    )
     .forEach((node) => node.remove());
+  clone
+    .querySelectorAll(
+      "details.report-page__details, details.report-plan-block__candidates, details.report-page__quality-fold",
+    )
+    .forEach((details) => {
+      details.removeAttribute("open");
+    });
   clone.querySelectorAll(".report-rail__reference-link").forEach((node) => {
     const span = document.createElement("span");
     span.className = "report-rail__reference-text";
     span.textContent = node.textContent;
     node.replaceWith(span);
+  });
+  clone.querySelectorAll(".report-decision-stamp").forEach((stamp) => {
+    const selectedBtn = stamp.querySelector('button[aria-pressed="true"]');
+    const selectedLabel = selectedBtn?.textContent?.trim();
+    if (!selectedLabel) {
+      stamp.remove();
+      return;
+    }
+    const labelText = stamp.querySelector(".report-decision-stamp__label")?.textContent?.trim() ?? "";
+    const noteInput = stamp.querySelector("input");
+    const noteText = noteInput instanceof HTMLInputElement ? noteInput.value.trim() : "";
+    const summary = document.createElement("p");
+    summary.className = "report-page__note";
+    const parts = [labelText, selectedLabel, noteText].filter(Boolean);
+    summary.textContent = parts.join(" · ");
+    stamp.replaceWith(summary);
   });
   return clone.outerHTML;
 }
@@ -260,24 +324,151 @@ function triggerHtmlDownload(html: string, fileName: string): void {
   document.body.append(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function exportReportFile(options: { fileName: string; title: string; language?: OutputLanguage }): boolean {
+export function exportReportFile(options: {
+  fileName: string;
+  title: string;
+  language?: OutputLanguage;
+}): boolean | Promise<boolean> {
   const pageHtml = cloneCleanReportPageHtml();
   if (pageHtml === null) {
     return false;
   }
   const css = collectAppCss();
-  if (!hasRelativeWoff2Urls(css)) {
+  if (!hasInlinableWoff2Urls(css)) {
     triggerHtmlDownload(buildReportExportDocument(pageHtml, options.title, css, options.language), options.fileName);
     return true;
   }
-  void inlineExportFonts(css).then((inlinedCss) => {
+  return inlineExportFonts(css).then((inlinedCss) => {
     triggerHtmlDownload(
       buildReportExportDocument(pageHtml, options.title, inlinedCss, options.language),
       options.fileName,
     );
+    return true;
   });
-  return true;
+}
+
+export const REPORT_PRINT_COLLAPSE_SELECTOR =
+  "details.report-page__details, details.report-plan-block__candidates, details.report-page__quality-fold";
+
+/** 打印前临时折叠已展开的审计/候选抽屉，返回恢复函数以便打印结束后还原用户原展开态。 */
+export function collapseDetailsForPrint(selector: string): () => void {
+  const closed: HTMLDetailsElement[] = [];
+  document.querySelectorAll<HTMLDetailsElement>(selector).forEach((node) => {
+    if (node.open) {
+      node.open = false;
+      closed.push(node);
+    }
+  });
+  let restored = false;
+  return () => {
+    if (restored) return;
+    restored = true;
+    closed.forEach((node) => {
+      node.open = true;
+    });
+  };
+}
+
+type ActivePrintSession = {
+  owner: symbol;
+  restoreDetails: () => void;
+  previousTitle: string | null;
+};
+
+let activePrintSession: ActivePrintSession | null = null;
+
+function isPrintTargetActive(element: Element | null | undefined): boolean {
+  if (!element) return true;
+  const layer = element.closest(".workspace-page-layer");
+  return !layer || layer.classList.contains("is-active");
+}
+
+function beginPrintSession(owner: symbol, selector: string, printTitle?: string | null): void {
+  if (activePrintSession) return;
+  const restoreDetails = collapseDetailsForPrint(selector);
+  const trimmedTitle = printTitle?.trim() || null;
+  let previousTitle: string | null = null;
+  if (trimmedTitle && typeof document !== "undefined") {
+    previousTitle = document.title;
+    document.title = trimmedTitle;
+  }
+  activePrintSession = { owner, restoreDetails, previousTitle };
+}
+
+function endPrintSession(owner?: symbol): void {
+  const session = activePrintSession;
+  if (!session) return;
+  if (owner && session.owner !== owner) return;
+  activePrintSession = null;
+  session.restoreDetails();
+  if (session.previousTitle !== null && typeof document !== "undefined") {
+    document.title = session.previousTitle;
+  }
+}
+
+/** 挂载原生打印生命周期（覆盖 Ctrl+P 与系统打印入口）：打印前折叠抽屉并临时切换带编号标题，打印后幂等还原。 */
+export function registerPrintLifecycle(
+  selector: string,
+  printTitle?: string | null,
+  getTargetElement?: () => Element | null,
+): () => void {
+  const owner = Symbol("print-lifecycle");
+  const onBeforePrint = () => {
+    if (!isPrintTargetActive(getTargetElement?.())) return;
+    beginPrintSession(owner, selector, printTitle);
+  };
+  const onAfterPrint = () => {
+    endPrintSession();
+  };
+  window.addEventListener("beforeprint", onBeforePrint);
+  window.addEventListener("afterprint", onAfterPrint);
+  return () => {
+    window.removeEventListener("beforeprint", onBeforePrint);
+    window.removeEventListener("afterprint", onAfterPrint);
+    endPrintSession(owner);
+  };
+}
+
+function nextAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    window.requestAnimationFrame(() => resolve());
+  });
+}
+
+/**
+ * 触发纸面打印或桌面原生 PDF 导出：
+ * - 在 Tauri 桌面壳中调用 WebView2 `PrintToPdf`（锁定纵向 A4 与 16mm/15mm 留白，绕开系统打印弹窗缓存）；
+ * - 在普通浏览器中切换带编号 `document.title` 并走 `window.print()`，待 `afterprint` 后幂等还原。
+ */
+export function printWithCollapsedDetails(
+  selector: string,
+  printTitle?: string | null,
+): void | Promise<boolean | void> {
+  const owner = Symbol("print-action");
+  beginPrintSession(owner, selector, printTitle);
+  if (canExportDesktopPdf()) {
+    const trimmedTitle = printTitle?.trim() || "Prophex";
+    const fileName = trimmedTitle.toLowerCase().endsWith(".pdf") ? trimmedTitle : `${trimmedTitle}.pdf`;
+    return (async () => {
+      try {
+        await nextAnimationFrame();
+        await nextAnimationFrame();
+        const result = await exportDesktopPdf(fileName);
+        if (result?.saved) return true;
+        if (result?.cancelled) return undefined;
+        return false;
+      } finally {
+        endPrintSession(owner);
+      }
+    })();
+  }
+  const handleAfterPrint = () => {
+    window.removeEventListener("afterprint", handleAfterPrint);
+    endPrintSession();
+  };
+  window.addEventListener("afterprint", handleAfterPrint, { once: true });
+  window.requestAnimationFrame(() => window.print());
 }

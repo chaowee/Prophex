@@ -27,7 +27,7 @@ interface ChatDrafts {
   draft: string;
   pendingReferences: string[];
   attachments: ChatDraftAttachment[];
-  setDraft: (value: string) => void;
+  setDraft: (value: string, key?: string) => void;
   setPendingReferences: (reportIds: string[]) => void;
   addPendingReference: (reportId: string, key?: string) => void;
   removePendingReference: (reportId: string) => void;
@@ -79,17 +79,18 @@ export function useChatDrafts(activeTabId: string | null): ChatDrafts {
   const getDraftVersion = useCallback((key: string) => draftVersionRef.current[key] ?? 0, []);
 
   const setDraft = useCallback(
-    (value: string) => {
-      bumpDraftVersion(activeKey);
+    (value: string, key?: string) => {
+      const targetKey = key ?? activeKey;
+      bumpDraftVersion(targetKey);
       setDrafts((current) => {
         if (value === "") {
-          if (!(activeKey in current)) return current;
+          if (!(targetKey in current)) return current;
           const next = { ...current };
-          delete next[activeKey];
+          delete next[targetKey];
           return next;
         }
-        if (current[activeKey] === value) return current;
-        return { ...current, [activeKey]: value };
+        if (current[targetKey] === value) return current;
+        return { ...current, [targetKey]: value };
       });
     },
     [activeKey, bumpDraftVersion],

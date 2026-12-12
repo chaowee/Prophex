@@ -37,6 +37,7 @@ from prophex_gateway.models.reports import (
     ReportSummary,
     StructuredLevels,
 )
+from prophex_gateway.models.research import StrategicAnchorCard, StrategicZoneBand
 from prophex_gateway.models.tasks import (
     PositionInputs,
     TaskCreateRequest,
@@ -203,6 +204,25 @@ def _request(persona: PersonaType) -> PromptBuildRequest:
                 entry_hint="100",
             ),
         ),
+        strategic_anchor=StrategicAnchorCard(
+            anchor_id="anc_test",
+            research_id="res_test",
+            symbol="BTCUSDT",
+            title="宏观顺风基线",
+            regime_label="crypto_independent",
+            strategic_bias="bullish",
+            thesis="大周期回踩承接为主。",
+            key_zones=[
+                StrategicZoneBand(
+                    role="support", label="大周期需求带", price_low="90", price_high="95"
+                )
+            ],
+            invalidation_price="85",
+            invalidation_direction="below",
+            is_active=True,
+            guardrail_status="active",
+            updated_at=_TS,
+        ),
         market_regime_summary=deterministic.build_market_regime_summary(bundle),
         chart_content=[{"asset_id": "asset_manual"}],
         fibonacci_readouts=[{"asset_id": "asset_manual"}],
@@ -294,6 +314,8 @@ _RESTRICTED_AUDIENCES: dict[str, set[str]] = {
     "sentiment_appendix": {"Sentiment", "FinalReporter", "Evaluator"},
     "final_report": {"FinalReporter", "Evaluator"},
     "post_judge_ruling": {"FinalReporter", "Evaluator"},
+    "strategic_boundaries": {"Long", "Short"},
+    "strategic_anchor": {"Judge", "FinalReporter", "Evaluator"},
     "prior_summaries": {"Long", "Short", "Judge", "FinalReporter", "Evaluator"},
 }
 

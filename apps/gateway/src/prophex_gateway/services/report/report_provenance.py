@@ -145,6 +145,11 @@ def build_input_provenance(
             getattr(request, "output_language", "zh-CN"),
         ),
         recognized_structures=_recognized_structures(context),
+        strategic_anchor_id=getattr(getattr(context, "strategic_anchor", None), "anchor_id", None),
+        strategic_anchor_title=getattr(getattr(context, "strategic_anchor", None), "title", None),
+        strategic_anchor_invalidated_reason=_optional_str(
+            getattr(context, "strategic_anchor_invalidated_reason", None)
+        ),
     )
 
 

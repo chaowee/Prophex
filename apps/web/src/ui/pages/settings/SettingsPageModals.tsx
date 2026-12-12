@@ -1,11 +1,11 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { ChevronRight } from "lucide-react";
 
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { logger } from "@/ui/lib/logger";
 import { Button } from "@/ui/primitives/button/Button";
 import { ConfirmDialog } from "@/ui/primitives/confirm";
 import { Modal } from "@/ui/primitives/modal/Modal";
-import { MarketDataModal } from "./MarketDataModal";
 import { InspectorRow } from "./InspectorRow";
 import type { SystemLogEntryResponse } from "./settings-client";
 import { formatTimestampOrDash as formatTimestamp } from "@/ui/lib/presentation";
@@ -35,8 +35,11 @@ function InspectorDetailSection({ detail }: { detail: InspectorDetail }) {
   }, [detail, language]);
 
   return (
-    <details className="settings-inspector-panel settings-inspector-legal">
-      <summary>{t(detail.label)}</summary>
+    <details className="settings-inspector-panel settings-inspector-legal settings-collapse">
+      <summary>
+        <span>{t(detail.label)}</span>
+        <ChevronRight size={12} strokeWidth={2} aria-hidden className="settings-collapse__chevron" />
+      </summary>
       <pre>{loadFailed ? t("这次没读到许可全文。") : (text ?? t("正在读取许可全文…"))}</pre>
     </details>
   );
@@ -49,12 +52,10 @@ interface SettingsPageModalsProps {
   confirmation: ConfirmationAction | null;
   copy: ReturnType<typeof languageCopy>;
   inspector: InspectorContent | null;
-  marketDataOpen: boolean;
   onConfirm: (action: ConfirmationAction) => void;
   rulesOpen: boolean;
   setConfirmation: Dispatch<SetStateAction<ConfirmationAction | null>>;
   setInspector: Dispatch<SetStateAction<InspectorContent | null>>;
-  setMarketDataOpen: Dispatch<SetStateAction<boolean>>;
   setRulesOpen: Dispatch<SetStateAction<boolean>>;
   systemLogs: SystemLogEntryResponse[] | null;
 }
@@ -64,25 +65,22 @@ export function SettingsPageModals({
   confirmation,
   copy,
   inspector,
-  marketDataOpen,
   onConfirm,
   rulesOpen,
   setConfirmation,
   setInspector,
-  setMarketDataOpen,
   setRulesOpen,
   systemLogs,
 }: SettingsPageModalsProps) {
   const t = useT();
   return (
     <>
-      <MarketDataModal open={marketDataOpen} onOpenChange={setMarketDataOpen} />
       <Modal
         open={rulesOpen}
         onOpenChange={setRulesOpen}
         title={copy.mechanismTitle}
         footer={
-          <Button size="compact" onClick={() => setRulesOpen(false)}>
+          <Button size="compact" variant="quiet" onClick={() => setRulesOpen(false)}>
             {t("关闭")}
           </Button>
         }
@@ -97,7 +95,7 @@ export function SettingsPageModals({
         }}
         title={inspector ? t(inspector.title) : t("系统说明")}
         footer={
-          <Button size="compact" onClick={() => setInspector(null)}>
+          <Button size="compact" variant="quiet" onClick={() => setInspector(null)}>
             {t("关闭")}
           </Button>
         }
@@ -139,17 +137,15 @@ export function SettingsPageModals({
               {inspector?.rows.map(([label, value]) => (
                 <InspectorRow key={label} label={label} value={value} />
               ))}
-            </div>
-            {inspector?.groups?.map((group) => (
-              <section className="settings-inspector-section" key={group.heading}>
-                <h4>{t(group.heading)}</h4>
-                <div className="settings-inspector-panel">
+              {inspector?.groups?.map((group) => (
+                <div key={group.heading}>
+                  <h4 className="settings-inspector-group-head">{t(group.heading)}</h4>
                   {group.rows.map(([label, value]) => (
                     <InspectorRow key={`${group.heading}:${label}`} label={label} value={value} />
                   ))}
                 </div>
-              </section>
-            ))}
+              ))}
+            </div>
             {inspector?.details?.map((detail) => (
               <InspectorDetailSection detail={detail} key={detail.label} />
             ))}

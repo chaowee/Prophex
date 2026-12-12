@@ -21,11 +21,6 @@
   min-width: 0;
 }
 
-.analysis-run-section__group {
-  display: grid;
-  gap: var(--space-2);
-}
-
 .analysis-run-section__group-row {
   display: flex;
   align-items: center;
@@ -38,6 +33,39 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-4);
+}
+
+.analysis-preset-option {
+  @apply type-control-sm;
+  min-height: var(--control-height-dense);
+  padding: 0 var(--space-10);
+  border: 1px solid var(--surface-border-faint);
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--text-2);
+  text-align: center;
+  transition:
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    border-color var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.analysis-preset-option:hover:not(:disabled) {
+  background: var(--ink-hover);
+  color: var(--text);
+}
+
+.analysis-preset-option.is-active,
+.analysis-preset-option.is-active:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--ink-active);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.analysis-preset-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 .analysis-custom-modal {
@@ -101,16 +129,23 @@
 
 .analysis-run-section__divider {
   height: 1px;
-  background: var(--surface-border);
+  background: var(--surface-border-faint);
 }
 
 .analysis-run-section__reference {
   margin-top: var(--space-2);
 }
 
+.analysis-run-fields-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.65fr);
+  gap: var(--space-8);
+  align-items: end;
+}
+
 .analysis-run-field {
   display: grid;
-  gap: var(--space-6);
+  gap: var(--space-4);
   min-width: 0;
 }
 

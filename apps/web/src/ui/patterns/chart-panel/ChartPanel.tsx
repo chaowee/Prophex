@@ -95,6 +95,7 @@ export const ChartPanel = memo(function ChartPanel({
   windowGaps = EMPTY_WINDOW_GAPS,
   gapSourceUnavailable = false,
   suppressPersistentSourceBadge = false,
+  onOpenMarketData,
 }: ChartPanelProps) {
   const [selectedAssetIds, setSelectedAssetIds] = useState<Set<string>>(() => new Set());
   const layerView = useChartLayerView();
@@ -383,6 +384,7 @@ export const ChartPanel = memo(function ChartPanel({
           windowGaps,
           gapSourceUnavailable,
           streamConnected,
+          onOpenMarketData,
         }}
         canvas={{
           activeTool: session.activeTool,

@@ -171,7 +171,10 @@ async def market_stream(websocket: WebSocket) -> None:
     except WebSocketDisconnect:
         return
     finally:
-        for task in (receive_task, event_task):
-            if task is not None and not task.done():
+        pending = [task for task in (receive_task, event_task) if task is not None]
+        for task in pending:
+            if not task.done():
                 task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
         runtime.market_stream_service.close_client(client_id)

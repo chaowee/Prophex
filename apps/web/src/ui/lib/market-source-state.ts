@@ -104,7 +104,7 @@ const MARKET_SOURCE_ADVICE: Record<MarketSourceCause, string> = {
  * 其余三档不给：`auth`/`gateway`/`symbol` 的处置建议已经点明了各自该查什么。
  */
 const MARKET_SOURCE_CAUSE_HINT: Record<MarketSourceCause, string | null> = {
-  market: "网络或代理（VPN/CLASH）不通时常见",
+  market: "网络或系统代理不通时常见",
   gateway: null,
   auth: null,
   symbol: null,
@@ -118,10 +118,10 @@ function resolveMarketCauseHint(
   if (cause !== "market") return MARKET_SOURCE_CAUSE_HINT[cause];
   if (isUpstreamRespondedFailure(detail)) return null;
   if (marketEgress?.mode === "direct") {
-    return "当前未检测到系统代理，请开启 Clash / VPN 系统代理";
+    return "当前未检测到系统代理，请开启系统代理（HTTP / 混合端口）";
   }
   if (marketEgress?.mode === "proxy") {
-    return "已走系统代理但未能连通，请检查 Clash 运行状态或切换节点";
+    return "已走系统代理但未能连通，请检查代理软件状态或切换节点";
   }
   return MARKET_SOURCE_CAUSE_HINT.market;
 }

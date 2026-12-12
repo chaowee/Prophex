@@ -46,3 +46,48 @@ test("gives solid controls a light focus ring", () => {
     "solid 按钮的焦点环必须使用浅色，不能与黑底同色",
   );
 });
+
+test("keeps report PDF print styles on portrait A4 margins, two-column readings, and atomic breaks", () => {
+  const printCss = readFileSync(new URL("../src/app/styles/print.css", import.meta.url), "utf8");
+
+  assert.match(
+    printCss,
+    /@page\s*\{[^}]*size:\s*A4 portrait;[^}]*margin:\s*16mm 15mm;/,
+    "打印纸张锁定纵向 A4 与出版级页边距",
+  );
+  assert.doesNotMatch(printCss, /@bottom-(?:left|right)/, "不额外注入每页页脚页码或编号盒");
+  assert.match(printCss, /\.report-page__doc-no-stamp/, "打印态在报头右上角显露编号印记");
+  assert.match(printCss, /\.report-page__meta-doc-no/, "打印态隐藏副标题中重复的编号前缀，避免首页副标题折行");
+  assert.match(
+    ruleBlock(printCss, ".report-page__readings-grid {"),
+    /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/,
+    "打印态盘面读数四组切为紧凑双栏",
+  );
+  assert.match(
+    ruleBlock(printCss, ".report-page__readings-grid > :nth-child(even) {"),
+    /border-left: 1px solid var\(--surface-border-faint\)/,
+    "打印态双栏读数右列带极淡纵向发丝线分隔",
+  );
+  assert.match(
+    printCss,
+    /\.report-page__rail-table thead th:last-child,\s*\.report-page__rail-table tbody td:last-child/,
+    "仅右对齐表头末列与数据末列，不得把跨列分组标题推到右侧",
+  );
+  assert.match(printCss, /\.report-plan-block__target-table/, "目标表整体防跨页劈裂");
+  assert.match(printCss, /\.report-page \.report-page__quality-fold/, "静态纸面隐藏不可点击的告警折叠条");
+  assert.doesNotMatch(
+    printCss,
+    /\.report-narrative__chapter\s*,[\s\S]*break-inside:\s*avoid/,
+    "不对整章叙事加防拆页，避免页尾大片空白",
+  );
+});
+
+test("keeps desktop_export_pdf registered across Rust handler, build manifest, and capability permissions", () => {
+  const libRs = readFileSync(new URL("../../desktop/src-tauri/src/lib.rs", import.meta.url), "utf8");
+  const buildRs = readFileSync(new URL("../../desktop/src-tauri/build.rs", import.meta.url), "utf8");
+  const capJson = readFileSync(new URL("../../desktop/src-tauri/capabilities/default.json", import.meta.url), "utf8");
+
+  assert.match(libRs, /fn desktop_export_pdf\b/, "lib.rs 必须注册 desktop_export_pdf 命令");
+  assert.match(buildRs, /"desktop_export_pdf"/, "build.rs 的 APP_COMMANDS 必须导出 desktop_export_pdf 权限");
+  assert.match(capJson, /"allow-desktop-export-pdf"/, "default.json 必须授权远端页面调用 desktop_export_pdf");
+});

@@ -166,6 +166,8 @@ def structured_levels(
     # 无方案时的兜底**按方向取**：恒取 `support.lower` 当失效位、`resistance.lower`
     # 当目标——对多头对、对空头完全反（空头的失效在上方、目标在下方）。同一份提示词里
     # 技术评估那一段按方向取，"关键价位"这一格必须与它同向——各取各的会给出两个相反的失效位。
+    target_level: str | None
+    target_basis: str | None
     if trend_bias == "bearish":
         observation_zone = f"{structure.resistance_zone.lower} - {structure.resistance_zone.upper}"
         invalidation_level = structure.resistance_zone.upper
@@ -202,29 +204,36 @@ def structured_levels(
             invalidation_basis = "失效位来自 structure.support_zone.lower"
             invalidation_role = "如果价格跌破此位，则当前分析结构失效"
             target_basis = "目标位来自 structure.resistance_zone.lower"
+    close_price = to_float(technical_facts.price)
+    target_val = to_float(target_level or "")
+    if close_price is not None and target_val is not None:
+        crossed_target = (
+            close_price <= target_val if trend_bias == "bearish" else close_price >= target_val
+        )
+        if crossed_target:
+            target_level = None
+            target_basis = None
     return StructuredLevels(
         observation_zone=observation_zone,
         invalidation_level=invalidation_level,
         target_level=target_level,
-        entry_hint=technical_facts.price,
+        entry_hint=None,
         observation_zone_basis=observation_basis,
         observation_zone_role=observation_role,
         invalidation_level_basis=invalidation_basis,
         invalidation_level_role=invalidation_role,
         target_level_basis=target_basis,
         target_level_role=(
-            "Zone price may reach if the trend continues"
-            if english
-            else "如果趋势延续，价格有望到达此区域"
+            None
+            if target_level is None
+            else (
+                "Zone price may reach if the trend continues"
+                if english
+                else "如果趋势延续，价格有望到达此区域"
+            )
         ),
-        entry_hint_basis=(
-            "Reference entry hint is the current closing price"
-            if english
-            else "入场参考位为当前趋势价格"
-        ),
-        entry_hint_role=(
-            "Reference entry price point only" if english else "仅供参考的入场价格参考点"
-        ),
+        entry_hint_basis=None,
+        entry_hint_role=None,
     )
 
 

@@ -25,7 +25,7 @@ export function SettingsLicenseSection({ setInspector }: Props) {
       <div className="settings-action-list settings-action-list--tools">
         <SettingsActionRow
           action={
-            <Button size="compact" variant="ghost" onClick={() => setInspector(INSPECTORS.license)}>
+            <Button size="compact" variant="quiet" onClick={() => setInspector(INSPECTORS.license)}>
               {t("查看说明")}
             </Button>
           }
@@ -34,7 +34,7 @@ export function SettingsLicenseSection({ setInspector }: Props) {
         />
         <SettingsActionRow
           action={
-            <Button size="compact" variant="ghost" onClick={() => setInspector(INSPECTORS.disclaimer)}>
+            <Button size="compact" variant="quiet" onClick={() => setInspector(INSPECTORS.disclaimer)}>
               {t("查看说明")}
             </Button>
           }

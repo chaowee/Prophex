@@ -445,7 +445,7 @@ def strip_emphasis_marks(text: str) -> str:
         stripped = next_text
 
 
-def _enforce_text_budget(
+def enforce_text_emphasis_budget(
     text: str,
     *,
     bold_report_left: list[int],
@@ -511,7 +511,7 @@ def enforce_final_report_emphasis(
 
     cleaned_thesis: object = thesis
     if isinstance(thesis, str) and thesis:
-        cleaned_thesis, _, thesis_exceeded = _enforce_text_budget(
+        cleaned_thesis, _, thesis_exceeded = enforce_text_emphasis_budget(
             thesis,
             bold_report_left=bold_report_left,
             bold_section_left=MAX_BOLD_PER_SECTION,
@@ -532,7 +532,7 @@ def enforce_final_report_emphasis(
                 section_left = MAX_BOLD_PER_SECTION
                 for item in value:
                     if isinstance(item, str) and item:
-                        cleaned_text, section_left, item_exceeded = _enforce_text_budget(
+                        cleaned_text, section_left, item_exceeded = enforce_text_emphasis_budget(
                             item,
                             bold_report_left=bold_report_left,
                             bold_section_left=section_left,

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
-from prophex_gateway.local_runtime_permissions import restrict_to_owner
+from prophex_gateway.local_runtime_permissions import ensure_owner_can_replace, restrict_to_owner
 from prophex_gateway.models.settings import DEFAULT_PROVIDER_REQUEST_TIMEOUT_SECONDS
 
 logger = logging.getLogger(__name__)
@@ -87,6 +87,10 @@ class GatewayPaths(BaseModel):
     # 行情库目录：每个交易对一个 `.db`（K 线 + 覆盖台账），与业务库分开。默认
     # `state_dir / "market-data"`，可用 `PROPHEX_MARKET_DATA_DIR` 覆盖。
     market_data_dir: Path
+    # 宏观与公开期权只读缓存库：与业务库、行情库分离。
+    macro_database_file: Path
+    # 供外部 SOTA 模型/Agent 读取的确定性战略事实快照目录（零密钥）。
+    research_context_dir: Path
     log_file: Path
     diagnostics_export_dir: Path
 
@@ -129,6 +133,14 @@ class AppSettings(BaseModel):
     # load 默认 False，以防直连或代理未覆写该头时被伪造绕过限流。
     trust_forwarded_for: bool = Field(alias="PROPHEX_TRUST_FORWARDED_FOR")
     binance_base_url: str = Field(alias="PROPHEX_BINANCE_BASE_URL")
+    binance_spot_base_url: str = Field(
+        default="https://data-api.binance.vision",
+        alias="PROPHEX_BINANCE_SPOT_BASE_URL",
+    )
+    binance_archive_base_url: str = Field(
+        default="https://data.binance.vision",
+        alias="PROPHEX_BINANCE_ARCHIVE_BASE_URL",
+    )
     # **必须带分组段**（默认 `wss://fstream.binance.com/market`）：Binance 期货 WebSocket
     # 的路由按组划分，无分组的老端点（`/ws`、`/stream`）**只推 `/public` 组**
     # （`@bookTicker` / `@depth` 那几族）——而本服务订的 `@ticker` 与 `@kline_*` 属 **`/market` 组**。
@@ -176,6 +188,17 @@ class AppSettings(BaseModel):
             persisted_token = token_file.read_text(encoding="utf-8").strip()
         except FileNotFoundError:
             persisted_token = ""
+        except PermissionError as exc:
+            # 异常 ACL 阻断读取时先恢复属主 modify 权限再单次重读，避免误当成无令牌覆盖重写。
+            if ensure_owner_can_replace(token_file):
+                try:
+                    persisted_token = token_file.read_text(encoding="utf-8").strip()
+                except OSError as retry_exc:
+                    logger.warning("Failed to read local token file %s: %s", token_file, retry_exc)
+                    persisted_token = ""
+            else:
+                logger.warning("Failed to read local token file %s: %s", token_file, exc)
+                persisted_token = ""
         except OSError as exc:
             logger.warning("Failed to read local token file %s: %s", token_file, exc)
             persisted_token = ""
@@ -191,7 +214,12 @@ class AppSettings(BaseModel):
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     f.write(token)
-                os.replace(tmp_path, token_file)
+                try:
+                    os.replace(tmp_path, token_file)
+                except PermissionError:
+                    if not ensure_owner_can_replace(token_file):
+                        raise
+                    os.replace(tmp_path, token_file)
             except OSError:
                 try:
                     os.unlink(tmp_path)
@@ -248,7 +276,7 @@ class AppSettings(BaseModel):
             {
                 "host": os.getenv("PROPHEX_HOST", "127.0.0.1"),
                 "port": _env_int("PROPHEX_PORT", 18432),
-                "version": os.getenv("PROPHEX_VERSION", "0.3.0"),
+                "version": os.getenv("PROPHEX_VERSION", "0.4.0"),
                 "app_name": os.getenv("PROPHEX_APP_NAME", "Prophex Gateway"),
                 "environment": environment,
                 "token": os.getenv("PROPHEX_LOCAL_TOKEN"),
@@ -265,6 +293,12 @@ class AppSettings(BaseModel):
                 "trust_forwarded_for": _env_bool("PROPHEX_TRUST_FORWARDED_FOR", False),
                 "binance_base_url": os.getenv(
                     "PROPHEX_BINANCE_BASE_URL", "https://fapi.binance.com"
+                ),
+                "binance_spot_base_url": os.getenv(
+                    "PROPHEX_BINANCE_SPOT_BASE_URL", "https://data-api.binance.vision"
+                ),
+                "binance_archive_base_url": os.getenv(
+                    "PROPHEX_BINANCE_ARCHIVE_BASE_URL", "https://data.binance.vision"
                 ),
                 "binance_stream_url": os.getenv(
                     "PROPHEX_BINANCE_STREAM_URL", "wss://fstream.binance.com/market"
@@ -298,6 +332,8 @@ class AppSettings(BaseModel):
                     market_data_dir=Path(
                         os.getenv("PROPHEX_MARKET_DATA_DIR", str(state_dir / "market-data"))
                     ),
+                    macro_database_file=state_dir / "macro-data.db",
+                    research_context_dir=state_dir / "research-context",
                     log_file=state_dir / "gateway.log",
                     diagnostics_export_dir=state_dir / "exports" / "diagnostics",
                 ),

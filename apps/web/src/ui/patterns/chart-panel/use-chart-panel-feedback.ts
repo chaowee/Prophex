@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 
 import { messageFactId, type ErrorFact, type MessageFact } from "@/ui/lib/gateway-client";
-import { translate, useUiLanguage } from "@/ui/lib/i18n/ui-language";
+import { translate, useUiLanguage, zhKey } from "@/ui/lib/i18n/ui-language";
 import { selectChartFeedback, type ChartFeedbackItem, type ChartFeedbackTone } from "./chart-feedback";
 import { chartToolLabel } from "./chart-labels";
 import { TOOL_DRAWING_INSTRUCTIONS } from "./chart-panel-runtime";
@@ -9,6 +9,31 @@ import { TOOL_STEP_INSTRUCTIONS } from "./chart-tool-meta";
 import type { ChartStatusTone } from "./chart-utils";
 import type { ChartTool } from "./chart-panel-view-types";
 import type { ChartAssetSaveState } from "./chart-types";
+
+const INFO_ACTION_KEYS = new Set<string>([
+  zhKey("已移除图层"),
+  zhKey("已复制图层"),
+  zhKey("图层已锁定"),
+  zhKey("图层已解锁"),
+  zhKey("图层已更新"),
+  zhKey("已清空画布"),
+  zhKey("已退出批量选择。"),
+  zhKey("已设防图层触价提醒"),
+  zhKey("已取消图层触价提醒"),
+]);
+
+function classifyActionFeedback(message: MessageFact): {
+  tone: ChartFeedbackTone;
+  dismissAfterMs: number | undefined;
+} {
+  if (typeof message === "object" && message.kind === "gateway") {
+    return { tone: "error", dismissAfterMs: undefined };
+  }
+  if (typeof message === "object" && message.kind === "key" && INFO_ACTION_KEYS.has(message.zh)) {
+    return { tone: "info", dismissAfterMs: 3_000 };
+  }
+  return { tone: "warning", dismissAfterMs: 3_000 };
+}
 
 /** 动作类一次性通知的 id：到期回调要靠它认出"是我这条"，所以只在这里拼一次。 */
 export function actionFeedbackId(message: MessageFact): string {
@@ -112,15 +137,17 @@ export function useChartPanelFeedback({
         priority: 85,
         placement: "bottom",
       });
-    if (lockedSkipMessage)
+    if (lockedSkipMessage) {
+      const classified = classifyActionFeedback(lockedSkipMessage);
       items.push({
         id: actionFeedbackId(lockedSkipMessage),
         message: lockedSkipMessage,
-        tone: "warning",
-        priority: 90,
+        tone: classified.tone,
+        priority: classified.tone === "error" ? 96 : 90,
         placement: "bottom",
-        dismissAfterMs: 3_000,
+        dismissAfterMs: classified.dismissAfterMs,
       });
+    }
     if (activeTool)
       items.push({
         id: `drawing:${activeTool}:${drawingStep}`,

@@ -13,7 +13,7 @@ function LanguageProbe() {
     <div>
       <span data-testid="language">{language}</span>
       <span data-testid="diagnostic">{t("诊断：{cause}", { cause: "timeout" })}</span>
-      <span data-testid="hint">{t("网络或代理（VPN/CLASH）不通时常见")}</span>
+      <span data-testid="hint">{t("网络或系统代理不通时常见")}</span>
       <span data-testid="modal-close">{t("关闭")}</span>
     </div>
   );
@@ -30,7 +30,7 @@ describe("ui language", () => {
   it("translates dictionary templates and interpolates params", () => {
     expect(translate("诊断：{cause}", "en-US", { cause: "timeout" })).toBe("Diagnostics: timeout");
     expect(translate("诊断：{cause}", "zh-CN", { cause: "timeout" })).toBe("诊断：timeout");
-    expect(translate("网络或代理（VPN/CLASH）不通时常见", "en-US")).toBe("often a network or proxy (VPN/CLASH) issue");
+    expect(translate("网络或系统代理不通时常见", "en-US")).toBe("often a network or system proxy issue");
   });
 
   it("joins lists with the language's punctuation", () => {
@@ -51,7 +51,7 @@ describe("ui language", () => {
 
     expect(screen.getByTestId("language").textContent).toBe("en-US");
     expect(screen.getByTestId("diagnostic").textContent).toBe("Diagnostics: timeout");
-    expect(screen.getByTestId("hint").textContent).toBe("often a network or proxy (VPN/CLASH) issue");
+    expect(screen.getByTestId("hint").textContent).toBe("often a network or system proxy issue");
     expect(screen.getByTestId("modal-close").textContent).toBe("Close");
     await waitFor(() => expect(document.documentElement.lang).toBe("en-US"));
   });

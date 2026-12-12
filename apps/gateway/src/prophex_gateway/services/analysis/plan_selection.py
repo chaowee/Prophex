@@ -20,19 +20,25 @@ from prophex_gateway.models.prompting import (
     PostJudgeRulingBlock,
 )
 from prophex_gateway.models.reports import ExecutionPlan, ExecutionPlans
-from prophex_gateway.services.deterministic.constants import GRADE_RANK
+from prophex_gateway.services.deterministic.constants import (
+    GRADE_RANK,
+    RETEST_RUNAWAY_ATR,
+    RETEST_RUNAWAY_PCT,
+)
 from prophex_gateway.services.deterministic.helpers import (
     selected_execution_plan,
     structured_levels,
     structured_levels_for_plan,
 )
 from prophex_gateway.services.deterministic.plan_map import build_plan_map, plan_map_ladder
+from prophex_gateway.services.deterministic.plan_quality import STOP_DISTANCE_ATR_BAND
 from prophex_gateway.services.deterministic.plan_target import with_execution_target
 from prophex_gateway.services.deterministic.plans import (
     plan_atr,
     plan_awaits_trigger,
     plan_stop_level,
     plan_structure_penalty_for,
+    plan_target_price,
 )
 from prophex_gateway.services.deterministic.values import to_float
 
@@ -103,6 +109,7 @@ def apply_plan_selection(
             current_price=(
                 to_float(context.snapshot.live_price) if context.snapshot.live_price else None
             ),
+            forming_bar=context.snapshot.forming_bar_candle,
             output_language=context.output_language,
         )
     if selected.direction == "long":
@@ -168,6 +175,7 @@ def apply_judge_neutral_ruling(context: AnalysisExecutionContext) -> None:
                 technical_assessment=context.deterministic_analysis.technical_assessment,
                 sentiment_assessment=context.deterministic_analysis.sentiment_assessment,
                 current_price=live_price,
+                forming_bar=context.snapshot.forming_bar_candle,
                 output_language=context.output_language,
             )
         plans.resting_plan_id = resting.plan_id
@@ -241,7 +249,7 @@ def _is_stale_or_invalid_at_price(
     reference_price: float | None,
     atr: float | None,
 ) -> bool:
-    """过滤现价已打穿止损、或已触发后远离入场位沦为追单的过期候选。"""
+    """过滤现价已破止损、已越目标、追单跑飞、或暂定止损畸宽的过期/不合格候选。"""
     if reference_price is None or reference_price <= 0:
         return False
     stop = to_float(plan_stop_level(plan) or "")
@@ -250,12 +258,27 @@ def _is_stale_or_invalid_at_price(
             return True
         if plan.direction == "short" and reference_price >= stop:
             return True
+    target = plan_target_price(plan)
+    if target is not None:
+        if plan.direction == "long" and reference_price >= target:
+            return True
+        if plan.direction == "short" and reference_price <= target:
+            return True
     entry = to_float(plan.entry_price_hint or "")
     if plan.trigger_state == "triggered" and entry is not None:
         chase_limit = max((atr or 0.0) * 0.5, entry * 0.015)
         if plan.direction == "long" and reference_price - entry > chase_limit:
             return True
         if plan.direction == "short" and entry - reference_price > chase_limit:
+            return True
+    if plan.trigger_state == "awaiting_retest" and entry is not None:
+        runaway_limit = max((atr or 0.0) * RETEST_RUNAWAY_ATR, entry * RETEST_RUNAWAY_PCT)
+        if plan.direction == "long" and reference_price - entry > runaway_limit:
+            return True
+        if plan.direction == "short" and entry - reference_price > runaway_limit:
+            return True
+    if plan_awaits_trigger(plan) and entry is not None and stop is not None and atr and atr > 0:
+        if abs(entry - stop) / atr > STOP_DISTANCE_ATR_BAND[1]:
             return True
     return False
 
@@ -298,8 +321,9 @@ def _best_resting_candidate(
         eligible,
         key=lambda item: (
             0 if aligned_side is None or item.direction == aligned_side else 1,
+            0 if (not plan_awaits_trigger(item) and item.status == "actionable") else 1,
+            0 if item.current_pricing_state != "intrabar_stop_breached" else 1,
             _distance_bucket(item, reference_price),
-            0 if item.status == "actionable" else 1,
             GRADE_RANK.get(item.grade, 99),
             -min(to_float(item.rr or "") or 0.0, 8.0),
         ),

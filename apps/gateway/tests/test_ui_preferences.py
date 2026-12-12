@@ -29,6 +29,14 @@ def test_ui_preferences_round_trip(client: TestClient, auth_headers: dict[str, s
     assert listed.status_code == 200
     assert listed.json()["items"] == [saved.json()["data"]]
 
+    onboarding = client.put(
+        "/api/v1/ui-preferences/market_data_onboarding",
+        headers=auth_headers,
+        json={"payload": {"dismissed": True}},
+    )
+    assert onboarding.status_code == 200
+    assert onboarding.json()["data"]["payload"] == {"dismissed": True}
+
 
 def test_unknown_ui_preference_key_is_rejected(
     client: TestClient, auth_headers: dict[str, str]

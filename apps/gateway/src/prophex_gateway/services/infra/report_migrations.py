@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
-from prophex_gateway.services.infra.storage_reports import project_report_row_columns
+from prophex_gateway.services.infra.document_serial import (
+    allocate_document_no,
+    ensure_document_serial_schema,
+)
+from prophex_gateway.services.infra.storage_reports import (
+    project_report_row_columns,
+    reports_table_has_document_no,
+)
 from prophex_gateway.services.infra.storage_schema_history import _run_script
 
 
@@ -65,9 +73,14 @@ def _apply_report_summary_projection_and_indexes(connection: sqlite3.Connection)
 
 def _install_reports_payload_sync_trigger(connection: sqlite3.Connection) -> None:
     """确保直接修改 `reports.payload_json` 时同步重算 `reference_report_id` 与 `summary_json`。"""
+    doc_no_expr = (
+        "COALESCE(json_extract(doc, '$.document_no'), NEW.document_no)"
+        if reports_table_has_document_no(connection)
+        else "json_extract(doc, '$.document_no')"
+    )
     connection.execute("DROP TRIGGER IF EXISTS trg_reports_payload_sync")
     connection.execute(
-        """
+        f"""
         CREATE TRIGGER trg_reports_payload_sync
         AFTER UPDATE OF payload_json ON reports
         WHEN NEW.summary_json IS OLD.summary_json
@@ -92,6 +105,7 @@ def _install_reports_payload_sync_trigger(connection: sqlite3.Connection) -> Non
                             'report_id', json_extract(doc, '$.report_id'),
                             'task_id', json_extract(doc, '$.task_id'),
                             'symbol', json_extract(doc, '$.symbol'),
+                            'document_no', {doc_no_expr},
                             'output_language', CASE
                                 WHEN json_extract(doc, '$.output_language') IN ('zh-CN', 'en-US')
                                 THEN json_extract(doc, '$.output_language')
@@ -147,3 +161,90 @@ def _apply_refresh_reports_payload_sync_trigger(connection: sqlite3.Connection) 
             updates,
         )
     _install_reports_payload_sync_trigger(connection)
+
+
+def _inject_json_document_no(payload_json: str, document_no: str) -> str:
+    try:
+        parsed = json.loads(payload_json)
+    except (json.JSONDecodeError, TypeError):
+        return payload_json
+    if not isinstance(parsed, dict):
+        return payload_json
+    target = parsed["report"] if isinstance(parsed.get("report"), dict) else parsed
+    target["document_no"] = document_no
+    return json.dumps(parsed, ensure_ascii=True)
+
+
+def _apply_document_serial_numbers(connection: sqlite3.Connection) -> None:
+    """v41：建立报告自动顺序编号计数器表，为战术报告与战略研报加列、建唯一索引并按创建时间顺序回填历史记录。"""
+    ensure_document_serial_schema(connection)
+
+    report_cols = {
+        str(row[1]) for row in connection.execute("PRAGMA table_info(reports)").fetchall()
+    }
+    if "document_no" not in report_cols:
+        connection.execute("ALTER TABLE reports ADD COLUMN document_no TEXT")
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_reports_document_no "
+        "ON reports(document_no) WHERE document_no IS NOT NULL"
+    )
+
+    research_cols = {
+        str(row[1])
+        for row in connection.execute("PRAGMA table_info(research_documents)").fetchall()
+    }
+    if research_cols and "document_no" not in research_cols:
+        connection.execute("ALTER TABLE research_documents ADD COLUMN document_no TEXT")
+    if research_cols:
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_research_documents_document_no "
+            "ON research_documents(document_no) WHERE document_no IS NOT NULL"
+        )
+
+    _install_reports_payload_sync_trigger(connection)
+
+    report_rows = connection.execute(
+        """
+        SELECT report_id, payload_json, created_at
+        FROM reports
+        WHERE document_no IS NULL
+        ORDER BY created_at ASC, report_id ASC
+        """
+    ).fetchall()
+    for row in report_rows:
+        report_id = str(row["report_id"])
+        created_at = str(row["created_at"])
+        doc_no = allocate_document_no(connection, doc_kind="TA", created_at_iso=created_at)
+        next_payload = _inject_json_document_no(str(row["payload_json"]), doc_no)
+        next_summary, next_ref = project_report_row_columns(next_payload)
+        connection.execute(
+            """
+            UPDATE reports
+            SET document_no = ?, payload_json = ?, summary_json = ?, reference_report_id = ?
+            WHERE report_id = ?
+            """,
+            (doc_no, next_payload, next_summary, next_ref, report_id),
+        )
+
+    if research_cols:
+        research_rows = connection.execute(
+            """
+            SELECT research_id, payload_json, created_at
+            FROM research_documents
+            WHERE document_no IS NULL
+            ORDER BY created_at ASC, research_id ASC
+            """
+        ).fetchall()
+        for row in research_rows:
+            research_id = str(row["research_id"])
+            created_at = str(row["created_at"])
+            doc_no = allocate_document_no(connection, doc_kind="SR", created_at_iso=created_at)
+            next_payload = _inject_json_document_no(str(row["payload_json"]), doc_no)
+            connection.execute(
+                """
+                UPDATE research_documents
+                SET document_no = ?, payload_json = ?
+                WHERE research_id = ?
+                """,
+                (doc_no, next_payload, research_id),
+            )

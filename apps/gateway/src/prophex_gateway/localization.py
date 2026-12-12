@@ -137,7 +137,7 @@ _ERROR_MESSAGES_ZH: dict[str, str] = {
     "symbol_not_found": "未找到交易对 {symbol}",
     "watchlist_order_stale": "自选列表已变化，请刷新后再调整顺序。",
     "market_live_unavailable": "实时市场数据不可用，请先检查 Binance 连通状态。",
-    "market_region_restricted_451": "当前网络出口地区受 Binance 限制（HTTP 451），请将系统代理切换至可用节点后重试。",
+    "market_region_restricted_451": "当前网络出口地区受 Binance 限制（HTTP 451；美/加/英/荷/新/港/日节点常被拦截），请将系统代理切换至台湾或非受限欧洲节点后重试。",
     "market_access_forbidden_403": "Binance 拒绝当前网络出口访问（HTTP 403），请检查系统代理或更换出口节点后重试。",
     "market_rate_limited_retry": "Binance 请求触发限流冷却，请约 {seconds} 秒后重试。",
     "market_rate_limited": "Binance 请求触发限流，请稍后重试。",
@@ -277,6 +277,7 @@ _ERROR_MESSAGES_ZH: dict[str, str] = {
     "log_file_missing": "日志文件尚未创建",
     "migration_state_detail": "数据库迁移状态：{status}",
     "market_network_blocked": "{egress}（上游阻断：{reason}）",
+    "market_network_blocked_451": "{egress}（上游地区受限 HTTP 451：美/加/英/荷/新/港/日节点常被拦截，请切至台湾或非受限欧洲节点）",
     "runtime_mode_live": "当前为实时模式",
     "runtime_mode_unknown": "运行模式未知（{mode}）",
     "deepseek_not_probed": "DeepSeek 连通性尚未完成探测",
@@ -291,9 +292,9 @@ _ERROR_MESSAGES_ZH: dict[str, str] = {
     "stream_awaiting_first_frame": "已连接，等待首帧推送",
     "market_network_direct": "直连（未使用系统代理）",
     "market_network_proxy": "系统代理 {proxy}",
-    "market_network_direct_unreachable": "{egress}（连接 Binance 超时或中断，请开启 Clash 系统代理）",
-    "market_network_proxy_unreachable": "{egress}（经系统代理连接 Binance 超时或中断，请检查 Clash 节点）",
-    "proxy_unsupported_scheme": "不支持的系统代理协议 {scheme}（仅支持 HTTP/HTTPS 代理端口，当前已回退直连）",
+    "market_network_direct_unreachable": "{egress}（连接 Binance 超时或中断，请开启系统代理的 HTTP / 混合端口）",
+    "market_network_proxy_unreachable": "{egress}（经系统代理连接 Binance 超时或中断，请检查代理节点或分流规则）",
+    "proxy_unsupported_scheme": "不支持的系统代理协议 {scheme}（仅支持 HTTP/HTTPS 端口，请在代理软件中开启 HTTP 或混合端口；当前已回退直连）",
     "proxy_error": "代理连接失败：{detail}",
     "deepseek_model_not_ready": "DeepSeek 模型尚未就绪，请先检查连接与 API 密钥。",
     "deepseek_model_unavailable": "DeepSeek 连接不可用（{reason}）。",
@@ -334,7 +335,7 @@ _ERROR_MESSAGES_EN: dict[str, str] = {
     "symbol_not_found": "Symbol {symbol} not found.",
     "watchlist_order_stale": "The watchlist changed; refresh before reordering.",
     "market_live_unavailable": "Live market data is unavailable; check Binance connectivity first.",
-    "market_region_restricted_451": "Binance restricts access from the current network egress region (HTTP 451); switch your system proxy to an allowed node and retry.",
+    "market_region_restricted_451": "Binance restricts access from the current network egress region (HTTP 451; US/CA/UK/NL/SG/HK/JP nodes are commonly blocked). Switch your system proxy to Taiwan or an unrestricted European node and retry.",
     "market_access_forbidden_403": "Binance rejected access from the current network egress (HTTP 403); check your system proxy or switch egress nodes and retry.",
     "market_rate_limited_retry": "Binance rate limit cooldown is active; retry in about {seconds}s.",
     "market_rate_limited": "Binance rate limit reached; try again shortly.",
@@ -441,6 +442,7 @@ _ERROR_MESSAGES_EN: dict[str, str] = {
     "log_file_missing": "Log file not yet created",
     "migration_state_detail": "Migration status: {status}",
     "market_network_blocked": "{egress} (upstream blocked: {reason})",
+    "market_network_blocked_451": "{egress} (region restricted HTTP 451: avoid US/CA/UK/NL/SG/HK/JP nodes and switch to Taiwan or an unrestricted EU node)",
     "runtime_mode_live": "Live mode",
     "runtime_mode_unknown": "Unknown runtime mode ({mode})",
     "deepseek_not_probed": "DeepSeek connectivity probe has not run yet",
@@ -456,13 +458,13 @@ _ERROR_MESSAGES_EN: dict[str, str] = {
     "market_network_direct": "Direct connection (no system proxy)",
     "market_network_proxy": "System proxy {proxy}",
     "market_network_direct_unreachable": (
-        "{egress} (Binance unreachable without a proxy; enable your Clash / system proxy)"
+        "{egress} (Binance unreachable without a proxy; enable your system proxy HTTP / Mixed Port)"
     ),
     "market_network_proxy_unreachable": (
-        "{egress} (Binance unreachable via system proxy; check your Clash node)"
+        "{egress} (Binance unreachable via system proxy; check your proxy node or routing rules)"
     ),
     "proxy_unsupported_scheme": (
-        "Unsupported system proxy scheme '{scheme}' (only HTTP/HTTPS proxies are supported; fell back to direct)"
+        "Unsupported system proxy scheme '{scheme}' (only HTTP/HTTPS proxy ports are supported; enable HTTP or Mixed Port in your proxy client; fell back to direct)"
     ),
     "proxy_error": "Proxy connection failed: {detail}",
     "deepseek_model_not_ready": (

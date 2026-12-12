@@ -65,7 +65,7 @@ React 19 + KLineCharts 画布（`apps/web`）+ 本地 FastAPI/SQLite 网关（`a
 ## 4. 仓库布局
 
 ```text
-apps/desktop             Tauri v2 桌面壳（启动过渡页、无边框窗口、单实例、系统托盘、原生触价提醒、便携目录管理）
+apps/desktop             Tauri v2 桌面壳（启动过渡页、无边框窗口、单实例、系统托盘、原生触价提醒、原生 PDF 导出、便携目录管理）
 apps/web                 React 应用（含 src/generated/ 自动生成契约）
 apps/gateway             FastAPI 网关
   src/prophex_gateway/
@@ -73,16 +73,19 @@ apps/gateway             FastAPI 网关
     services/
       alerts/            本机画布与方案触价提醒（SQLite 持久化、后台流订阅与离线越界核查）
       analysis/          编排、persona、确定性评估、客观事实
+      macro/             独立宏观与期权只读缓存、跨资产相关性与宏观体制分类
       market/            行情服务、流、下载、情绪、品种目录
       market_store/      按交易对分文件的行情库（LRU 连接池 + 按标的写锁）
       report/            报告装配、空间价位尺、事后回放核验、溯源、数值审计
       recognition/       基于本地已收盘 K 线的传统图表结构、形态、谐波、背离与价格带共振识别
+      research/          战略研究态势舱、战略研报、角色隔离战略基线与外部 AI 事实快照桥
+      research_facts/    长周期筹码、时段主动流、历史条件样本基率、内存全市场广度与持仓模拟
       task/              任务生命周期与状态
       chart/             画布对象、语义、读数
       technical/         技术指标与信号
       trading/           仓位与自选
       system/            系统就绪聚合与诊断包导出
-      infra/             存储、加密、日志、provider、代理解析、协议
+      infra/             存储、归档编号计数、加密、日志、provider、代理解析、协议
       chat/              会话、工具、流、投影
       deterministic/     确定性分析内核
       geometry_readout/  几何读数（箱体/扇形/线/形态）

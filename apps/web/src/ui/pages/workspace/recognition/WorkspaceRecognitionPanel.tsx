@@ -1,11 +1,11 @@
 import { Eye, ScanSearch } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { memo, useCallback } from "react";
 
+import type { OpenMarketDataOptions } from "@/ui/lib/market-data-entry";
 import type { RecognitionScale } from "@/generated/gateway-contracts";
 import { formatErrorFact } from "@/ui/lib/gateway-client";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
-import { parseMotionDuration, prefersReducedMotion } from "@/ui/lib/motion";
-import { formatTimeframeLabel, formatTimestampOrDash } from "@/ui/lib/presentation";
+import { formatShortTimestampOrDash, formatTimeframeLabel, formatTimestampOrDash } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button";
 import { SegmentedControl } from "@/ui/primitives/segmented-control/SegmentedControl";
 
@@ -17,10 +17,10 @@ import type { RecognitionFilter, WorkspaceRecognitionGroup } from "./use-workspa
 
 const CATEGORY_TABS: ReadonlyArray<{ id: RecognitionFilter; label: string }> = [
   { id: "all", label: "全部" },
-  { id: "trend_channel", label: "趋势与通道" },
-  { id: "sr_fib", label: "支阻与斐波" },
-  { id: "classic_pattern", label: "经典形态" },
-  { id: "signal_divergence", label: "信号与背离" },
+  { id: "trend_channel", label: "趋势" },
+  { id: "sr_fib", label: "支阻" },
+  { id: "classic_pattern", label: "形态" },
+  { id: "signal_divergence", label: "背离" },
 ];
 
 const SCALE_OPTIONS: ReadonlyArray<{ id: RecognitionScale; label: string }> = [
@@ -33,6 +33,7 @@ interface WorkspaceRecognitionPanelProps {
   timeframe: string;
   recognition: WorkspaceRecognitionGroup;
   onAskInChat?: (prompt: string) => void;
+  onOpenMarketData?: (options?: OpenMarketDataOptions) => void;
 }
 
 export const WorkspaceRecognitionPanel = memo(function WorkspaceRecognitionPanel({
@@ -40,6 +41,7 @@ export const WorkspaceRecognitionPanel = memo(function WorkspaceRecognitionPanel
   timeframe,
   recognition,
   onAskInChat,
+  onOpenMarketData,
 }: WorkspaceRecognitionPanelProps) {
   const t = useT();
   const language = useUiLanguage();
@@ -64,30 +66,6 @@ export const WorkspaceRecognitionPanel = memo(function WorkspaceRecognitionPanel
     matchedAssetIds,
   } = recognition;
 
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const fadeKey = `${scale}:${categoryFilter}`;
-  const lastFadeKeyRef = useRef(fadeKey);
-  const bodyAnimRef = useRef<Animation | null>(null);
-
-  useLayoutEffect(() => {
-    if (lastFadeKeyRef.current === fadeKey) return;
-    lastFadeKeyRef.current = fadeKey;
-    const node = bodyRef.current;
-    if (!node || prefersReducedMotion() || typeof node.animate !== "function") return;
-    bodyAnimRef.current?.cancel();
-    const styles = getComputedStyle(node);
-    const duration = parseMotionDuration(styles.getPropertyValue("--motion-duration-veilIn")) || 140;
-    const easing = styles.getPropertyValue("--motion-easing-veilIn").trim() || "ease-out";
-    bodyAnimRef.current = node.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing });
-  }, [fadeKey]);
-
-  useEffect(
-    () => () => {
-      bodyAnimRef.current?.cancel();
-    },
-    [],
-  );
-
   const handleAskAssistant = useCallback(
     (item: RecognitionItemResponse) => {
       if (!onAskInChat) return;
@@ -108,7 +86,9 @@ export const WorkspaceRecognitionPanel = memo(function WorkspaceRecognitionPanel
   );
 
   const asOfCloseMs = scan?.as_of ? Date.parse(scan.as_of) + timeframeMs(timeframe) : Number.NaN;
-  const asOfLabel = Number.isFinite(asOfCloseMs) ? formatTimestampOrDash(new Date(asOfCloseMs).toISOString()) : null;
+  const asOfIso = Number.isFinite(asOfCloseMs) ? new Date(asOfCloseMs).toISOString() : null;
+  const asOfShortLabel = asOfIso ? formatShortTimestampOrDash(asOfIso) : null;
+  const asOfFullLabel = asOfIso ? formatTimestampOrDash(asOfIso) : null;
   // 切换品种/周期/尺度后，当前维度结果未返回前保持扫描态，绝不闪烁一帧“未测到结构”。
   const isScanning =
     !scan && !loadError && (loadState === "loading" || loadState === "idle" || loadState === "success");
@@ -118,14 +98,23 @@ export const WorkspaceRecognitionPanel = memo(function WorkspaceRecognitionPanel
     <section className="recognition-panel" aria-label={t("图表结构识别")}>
       <header className="recognition-panel__header">
         <div className="recognition-panel__meta-row">
-          <span className="recognition-panel__basis">
-            {asOfLabel
-              ? t("{symbol} · {timeframe} · 截至 {time} 收盘", {
-                  symbol,
+          <span
+            className="recognition-panel__basis"
+            title={
+              asOfFullLabel
+                ? t("{timeframe} · 截至 {time} 收盘", {
+                    timeframe: timeframeLabel,
+                    time: asOfFullLabel,
+                  })
+                : undefined
+            }
+          >
+            {asOfShortLabel
+              ? t("{timeframe} · 截至 {time} 收盘", {
                   timeframe: timeframeLabel,
-                  time: asOfLabel,
+                  time: asOfShortLabel,
                 })
-              : `${symbol} · ${timeframeLabel}`}
+              : timeframeLabel}
           </span>
           <SegmentedControl
             ariaLabel={t("识别尺度")}
@@ -136,44 +125,27 @@ export const WorkspaceRecognitionPanel = memo(function WorkspaceRecognitionPanel
           />
         </div>
 
-        <div className="recognition-panel__filter-bar">
-          <div className="recognition-panel__categories" role="group" aria-label={t("识别类别筛选")}>
-            {CATEGORY_TABS.map((cat) => {
-              const count = countsByCategory[cat.id];
-              const active = categoryFilter === cat.id;
-              return (
-                <Button
-                  key={cat.id}
-                  size="dense"
-                  variant={active ? "solid" : "ghost"}
-                  aria-pressed={active}
-                  onClick={() => setCategoryFilter(cat.id)}
-                >
-                  {count > 0 ? `${t(cat.label)} ${count}` : t(cat.label)}
-                </Button>
-              );
-            })}
-          </div>
-          {filteredItems.length > 0 ? (
-            <div className="recognition-panel__preview-bar">
-              <span className="recognition-panel__hint">
-                {previewGroup ? t("已常驻投影当前分组") : t("悬停或点选卡片以虚线预览")}
-              </span>
-              <Button
-                size="dense"
-                variant={previewGroup ? "solid" : "ghost"}
-                aria-pressed={previewGroup}
-                leadingIcon={<Eye size={12} />}
-                onClick={togglePreviewGroup}
+        <div className="recognition-panel__categories" role="group" aria-label={t("识别类别筛选")}>
+          {CATEGORY_TABS.map((cat) => {
+            const count = countsByCategory[cat.id];
+            const active = categoryFilter === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                className={`recognition-panel__cat-tab${active ? " is-active" : ""}`}
+                aria-pressed={active}
+                onClick={() => setCategoryFilter(cat.id)}
               >
-                {t("预览本组")}
-              </Button>
-            </div>
-          ) : null}
+                <span>{t(cat.label)}</span>
+                {count > 0 ? <span className="recognition-panel__cat-count">{count}</span> : null}
+              </button>
+            );
+          })}
         </div>
       </header>
 
-      <div className="recognition-panel__body" ref={bodyRef}>
+      <div className="recognition-panel__body">
         {loadError ? (
           <div className="recognition-panel__error" role="alert">
             <span>{formatErrorFact(loadError)}</span>
@@ -195,6 +167,17 @@ export const WorkspaceRecognitionPanel = memo(function WorkspaceRecognitionPanel
               icon={<ScanSearch size={20} strokeWidth={1.8} />}
               title={t("暂无本地 K 线样本")}
               detail={t("待当前交易对的已收盘 K 线载入本地后，自动执行结构扫描。")}
+              action={
+                onOpenMarketData ? (
+                  <Button
+                    size="dense"
+                    variant="quiet"
+                    onClick={() => onOpenMarketData({ focusSymbol: symbol, scope: "focus" })}
+                  >
+                    {t("下载 {symbol} 历史", { symbol })}
+                  </Button>
+                ) : null
+              }
             />
           </div>
         ) : scan?.status === "insufficient_bars" ? (
@@ -206,6 +189,17 @@ export const WorkspaceRecognitionPanel = memo(function WorkspaceRecognitionPanel
                 scanned: scan.bars_scanned,
                 required: scan.min_bars_required,
               })}
+              action={
+                onOpenMarketData ? (
+                  <Button
+                    size="dense"
+                    variant="quiet"
+                    onClick={() => onOpenMarketData({ focusSymbol: symbol, scope: "focus" })}
+                  >
+                    {t("下载 {symbol} 历史", { symbol })}
+                  </Button>
+                ) : null
+              }
             />
           </div>
         ) : filteredItems.length === 0 ? (
@@ -223,20 +217,38 @@ export const WorkspaceRecognitionPanel = memo(function WorkspaceRecognitionPanel
             />
           </div>
         ) : (
-          <ul className="recognition-panel__list" data-testid="recognition-list">
-            {filteredItems.map((item) => (
-              <RecognitionCard
-                key={item.item_id}
-                item={item}
-                isSelected={selectedItemId === item.item_id}
-                isOnCanvas={matchedAssetIds.has(item.item_id)}
-                onSelect={selectItem}
-                onHoverChange={setHoveredItemId}
-                onAdopt={adoptItem}
-                onAskAssistant={onAskInChat ? handleAskAssistant : undefined}
-              />
-            ))}
-          </ul>
+          <>
+            <div className="recognition-panel__toolbar" data-testid="recognition-toolbar">
+              <span className="recognition-panel__count">
+                {filteredItems.length === 1
+                  ? t("共 1 项结构")
+                  : t("共 {count} 项结构", { count: filteredItems.length })}
+              </span>
+              <Button
+                size="dense"
+                variant={previewGroup ? "solid" : "quiet"}
+                aria-pressed={previewGroup}
+                leadingIcon={<Eye size={12} />}
+                onClick={togglePreviewGroup}
+              >
+                {t("预览本组")}
+              </Button>
+            </div>
+            <ul className="recognition-panel__list" data-testid="recognition-list">
+              {filteredItems.map((item) => (
+                <RecognitionCard
+                  key={item.item_id}
+                  item={item}
+                  isSelected={selectedItemId === item.item_id}
+                  isOnCanvas={matchedAssetIds.has(item.item_id)}
+                  onSelect={selectItem}
+                  onHoverChange={setHoveredItemId}
+                  onAdopt={adoptItem}
+                  onAskAssistant={onAskInChat ? handleAskAssistant : undefined}
+                />
+              ))}
+            </ul>
+          </>
         )}
       </div>
     </section>

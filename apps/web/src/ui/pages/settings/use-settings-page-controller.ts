@@ -63,7 +63,6 @@ export function useSettingsPageController({ activeSection, onRuntimeSync }: UseS
   const [correctionNotice, setCorrectionNotice] = useState<CorrectionNotice | null>(null);
   const [activeTemplateId, setActiveTemplateId] = useState("technical");
   const [rulesOpen, setRulesOpen] = useState(false);
-  const [marketDataOpen, setMarketDataOpen] = useState(false);
   const [inspector, setInspector] = useState<InspectorContent | null>(null);
   const [systemLogs, setSystemLogs] = useState<Awaited<ReturnType<typeof loadSystemLogs>> | null>(null);
   const [confirmation, setConfirmation] = useState<ConfirmationAction | null>(null);
@@ -400,10 +399,8 @@ export function useSettingsPageController({ activeSection, onRuntimeSync }: UseS
     hasUnsavedChanges,
     inspector,
     loadError,
-    marketDataOpen,
     modelAction,
     numericDrafts,
-    openMarketData: () => setMarketDataOpen(true),
     openLogs,
     patchModel,
     updateChatModel,
@@ -417,7 +414,6 @@ export function useSettingsPageController({ activeSection, onRuntimeSync }: UseS
     setDefaultRisk,
     setDraftKey,
     setInspector,
-    setMarketDataOpen,
     setNumericDrafts,
     setRulesOpen,
     systemLogs,

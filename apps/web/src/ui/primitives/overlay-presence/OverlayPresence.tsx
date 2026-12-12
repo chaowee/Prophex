@@ -30,10 +30,17 @@ export function OverlayPresence({ open, children }: { open: boolean; children: R
     return () => window.clearTimeout(timer);
   }, [mounted, open]);
 
-  if (!mounted) return null;
+  if (!open && !mounted) return null;
 
   return (
-    <div data-overlay-presence="" data-state={open ? "open" : "closed"} ref={rootRef} style={{ display: "contents" }}>
+    <div
+      data-overlay-presence=""
+      data-state={open ? "open" : "closed"}
+      aria-hidden={!open || undefined}
+      inert={!open || undefined}
+      ref={rootRef}
+      style={{ display: "contents" }}
+    >
       {open ? children : lastChildrenRef.current}
     </div>
   );

@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { currentUiLanguage, tWarn, useT } from "@/ui/lib/i18n/ui-language";
+import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
 import type { ChatContextUsage } from "./chat-context-types";
 
 const RADIUS = 5.5;
@@ -14,10 +15,10 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 const ROWS = [
   // label 是 zh 键；渲染点过 t()。
-  { key: "system_tokens", label: "系统提示词", color: "bg-[var(--ink-active)]" },
-  { key: "tools_tokens", label: "工具 schema", color: "bg-[var(--accent-brand)]" },
-  { key: "message_tokens", label: "消息", color: "bg-[var(--ink-hover)]" },
-  { key: "other_tokens", label: "其他", color: "bg-[var(--border-subtle)]" },
+  { key: "system_tokens", label: "系统提示词", swatchClass: "chat-context-meter__swatch--system" },
+  { key: "tools_tokens", label: "工具 schema", swatchClass: "chat-context-meter__swatch--tools" },
+  { key: "message_tokens", label: "消息", swatchClass: "chat-context-meter__swatch--message" },
+  { key: "other_tokens", label: "其他", swatchClass: "chat-context-meter__swatch--other" },
 ] as const;
 
 function compact(value: number): string {
@@ -28,16 +29,31 @@ function compact(value: number): string {
   return Math.round(value).toLocaleString("zh-CN");
 }
 
-export function ChatContextMeter({ context, model }: { context: ChatContextUsage | null; model: string }) {
+export function ChatContextMeter({
+  context,
+  model,
+  forceCloseSignal = 0,
+  onOpen,
+}: {
+  context: ChatContextUsage | null;
+  model: string;
+  forceCloseSignal?: number;
+  onOpen?: () => void;
+}) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const available = context !== null && context.model === model;
 
   useEffect(() => {
     if (!available && open) setOpen(false);
   }, [available, open]);
+
+  useEffect(() => {
+    if (forceCloseSignal > 0) setOpen(false);
+  }, [forceCloseSignal]);
 
   useEffect(() => {
     if (!open) return;
@@ -57,6 +73,7 @@ export function ChatContextMeter({ context, model }: { context: ChatContextUsage
       if (!focusInScope && !targetInScope) return;
       event.preventDefault();
       setOpen(false);
+      triggerRef.current?.focus();
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown, true);
@@ -72,16 +89,21 @@ export function ChatContextMeter({ context, model }: { context: ChatContextUsage
     breakdown.system_tokens + breakdown.tools_tokens + breakdown.message_tokens + breakdown.other_tokens;
 
   return (
-    <span ref={rootRef} className="relative inline-flex">
+    <span ref={rootRef} className="chat-context-meter">
       <button
+        ref={triggerRef}
         type="button"
-        className="inline-flex h-[var(--control-height-dense)] items-center gap-1 rounded-[var(--radius-input)] px-1.5 type-label-sm text-text-secondary outline-none hover:bg-[var(--ink-hover)] focus-visible:shadow-[var(--shadow-focus-ring)]"
+        className="chat-context-meter__trigger"
         aria-label={t("上下文容量 {percent}%", { percent: context.percent })}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={(event) => {
           event.currentTarget.focus();
-          setOpen((value) => !value);
+          setOpen((value) => {
+            const next = !value;
+            if (next) onOpen?.();
+            return next;
+          });
         }}
       >
         <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden>
@@ -92,7 +114,7 @@ export function ChatContextMeter({ context, model }: { context: ChatContextUsage
             fill="none"
             stroke="currentColor"
             strokeWidth="2"
-            className="text-text-quaternary"
+            className="chat-context-meter__track"
           />
           <circle
             cx="7"
@@ -102,54 +124,61 @@ export function ChatContextMeter({ context, model }: { context: ChatContextUsage
             stroke="currentColor"
             strokeWidth="2"
             strokeLinecap="round"
-            className="text-accent-primary"
+            className="chat-context-meter__fill"
             strokeDasharray={`${(CIRCUMFERENCE * context.percent) / 100} ${CIRCUMFERENCE}`}
             transform="rotate(-90 7 7)"
           />
         </svg>
         <span>{context.percent}%</span>
       </button>
-      {open ? (
-        <div
-          ref={panelRef}
-          role="dialog"
-          aria-label={t("上下文容量")}
-          data-chat-inner-layer="true"
-          className="absolute right-0 bottom-full z-50 mb-2 w-72 rounded-[var(--radius-card)] border border-border-subtle bg-[var(--color-popover)] p-3 shadow-[var(--shadow-lg)]"
-        >
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="type-title-sm text-text-primary">{t("上下文容量")}</span>
-            <span className="type-label-sm text-text-tertiary">
-              {`~${compact(context.projected_tokens)} / ${compact(context.context_window)}`}
-            </span>
+      <OverlayPresence open={open}>
+        {open ? (
+          <div
+            ref={panelRef}
+            role="dialog"
+            aria-label={t("上下文容量")}
+            data-chat-inner-layer="true"
+            data-overlay-surface=""
+            className="chat-context-meter__panel"
+          >
+            <div className="chat-context-meter__head">
+              <span className="chat-context-meter__title">{t("上下文容量")}</span>
+              <span className="chat-context-meter__count">
+                {`~${compact(context.projected_tokens)} / ${compact(context.context_window)}`}
+              </span>
+            </div>
+            <div className="chat-context-meter__bar">
+              {ROWS.map((row) => {
+                const width = totalBreakdown === 0 ? 0 : (context.percent * breakdown[row.key]) / totalBreakdown;
+                return width > 0 ? (
+                  <span
+                    key={row.key}
+                    className={`chat-context-meter__segment ${row.swatchClass}`}
+                    style={{ width: `${width}%` }}
+                  />
+                ) : null;
+              })}
+            </div>
+            <dl className="chat-context-meter__list">
+              {ROWS.map((row) => (
+                <div key={row.key} className="chat-context-meter__row">
+                  <dt className="chat-context-meter__label">
+                    <span className={`chat-context-meter__dot ${row.swatchClass}`} aria-hidden />
+                    {t(row.label)}
+                  </dt>
+                  <dd className="chat-context-meter__value">{`~${compact(breakdown[row.key])}`}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="chat-context-meter__foot">
+              <span className="chat-context-meter__label">{t("会话平均缓存命中")}</span>
+              <span className="chat-context-meter__value">
+                {context.cache_hit_pct === null ? "—" : `${context.cache_hit_pct.toFixed(1)}%`}
+              </span>
+            </div>
           </div>
-          <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-[var(--surface-control)]">
-            {ROWS.map((row) => {
-              const width = totalBreakdown === 0 ? 0 : (context.percent * breakdown[row.key]) / totalBreakdown;
-              return width > 0 ? (
-                <span key={row.key} className={`h-full ${row.color}`} style={{ width: `${width}%` }} />
-              ) : null;
-            })}
-          </div>
-          <dl className="mt-2 grid gap-1">
-            {ROWS.map((row) => (
-              <div key={row.key} className="flex items-center justify-between gap-2">
-                <dt className="inline-flex items-center gap-1.5 type-label-sm text-text-secondary">
-                  <span className={`h-1.5 w-1.5 rounded-full ${row.color}`} aria-hidden />
-                  {t(row.label)}
-                </dt>
-                <dd className="type-label-sm text-text-tertiary">{`~${compact(breakdown[row.key])}`}</dd>
-              </div>
-            ))}
-          </dl>
-          <div className="mt-2 flex items-center justify-between gap-2 border-t border-border-subtle pt-2">
-            <span className="type-label-sm text-text-secondary">{t("会话平均缓存命中")}</span>
-            <span className="type-label-sm text-text-tertiary">
-              {context.cache_hit_pct === null ? "—" : `${context.cache_hit_pct.toFixed(1)}%`}
-            </span>
-          </div>
-        </div>
-      ) : null}
+        ) : null}
+      </OverlayPresence>
     </span>
   );
 }

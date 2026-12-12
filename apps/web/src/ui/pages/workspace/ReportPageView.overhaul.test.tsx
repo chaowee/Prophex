@@ -157,10 +157,11 @@ describe("ReportPageView editorial overhaul & honest resting_watch guardrails", 
     expect(screen.queryByRole("heading", { name: "历史对比" })).toBeNull();
     expect(screen.queryByText(/这段伪历史对比/)).toBeNull();
 
-    // 右侧观察预案下不展示幽灵现价 RR 31.79，目标表不画空赔率列
+    // 非条件右侧观察预案不展示幽灵现价 RR 31.79，但正常展示目标阶梯与方案菜单的计划赔率 2.06
     const ticket = screen.getByRole("region", { name: "执行方案" });
     expect(ticket.textContent).not.toContain("31.79");
-    expect(within(ticket).queryByText("赔率")).toBeNull();
+    expect(within(ticket).getByText("赔率")).toBeTruthy();
+    expect(within(ticket).getAllByText(/2\.06/).length).toBeGreaterThanOrEqual(2);
     expect(within(ticket).getByText(/结构风险提示（维持 可执行·弱）/)).toBeTruthy();
     expect(within(ticket).getByText(/待回踩观察/)).toBeTruthy();
 
@@ -191,6 +192,71 @@ describe("ReportPageView editorial overhaul & honest resting_watch guardrails", 
     expect(md).not.toContain("## 历史对比");
     expect(md).toContain("### 方案菜单（1）");
     expect(md).toContain("**价值区间**: 58,524.20 – 69,687.50");
+  });
+
+  it("hides RR for awaiting conditional resting plans and surfaces intrabar stop-breach alerts honestly", async () => {
+    const conditionalRecord = reportRecord("r_cond_resting", {
+      status: "completed",
+      live_price: "48501.20",
+      execution_plans: {
+        ruling_state: "resting_watch",
+        selected_direction: "neutral",
+        selected_plan: null,
+        resting_plan_id: "short_breakout_retest",
+        resting_plan: {
+          plan_id: "short_breakout_retest",
+          direction: "short",
+          setup: "breakout_retest",
+          entry_zone: "55126.70",
+          entry_price_hint: "55126.70",
+          stop_loss: "65695.23",
+          invalidation_level: "65695.23",
+          targets: ["44363.46"],
+          rr: null,
+          grade: "watch",
+          status: "watch_only",
+          trigger_price: "54004.27",
+          trigger_state: "awaiting_retest",
+          watch_only_reason: "await_retest_hold",
+        },
+        resting_plan_map: {
+          plan_id: "short_breakout_retest",
+          direction: "short",
+          management_timeframe: "1d",
+          entry_price: "55126.70",
+          stop_loss: "65695.23",
+          targets: [{ role: "tp1", price: "44363.46", source: "wide_structure", timeframe: "1d", rr: null }],
+          alignment: "unknown",
+          notes: ["conditional_not_triggered"],
+        },
+        candidates: [
+          {
+            plan_id: "short_trend",
+            direction: "short",
+            setup: "trend_continuation",
+            entry_zone: "47876.28 - 48750.00",
+            entry_price_hint: "47876.28",
+            stop_loss: "49210.87",
+            invalidation_level: "49210.87",
+            targets: ["46182.90"],
+            rr: "1.27",
+            grade: "C",
+            status: "actionable",
+            current_price: "48501.20",
+            current_rr: null,
+            current_grade: "watch",
+            current_pricing_state: "intrabar_stop_breached",
+          },
+        ],
+      },
+    });
+    loadReportDetail.mockResolvedValueOnce(conditionalRecord);
+    renderPage("r_cond_resting");
+
+    const ticket = await screen.findByRole("region", { name: "执行方案" });
+    expect(within(ticket).queryByText("赔率")).toBeNull();
+    expect(within(ticket).getByText(/已突破待回抽/)).toBeTruthy();
+    expect(within(ticket).getByText(/盘中影线已触损（待收盘确认）/)).toBeTruthy();
   });
 
   it("collapses body to single-column when data rail has no content", async () => {

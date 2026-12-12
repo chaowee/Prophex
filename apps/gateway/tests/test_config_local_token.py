@@ -1,8 +1,11 @@
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from prophex_gateway.config import AppSettings
+from prophex_gateway.local_runtime_permissions import _owner_trustee
 
 
 def test_development_token_is_reused_from_local_state(
@@ -16,6 +19,31 @@ def test_development_token_is_reused_from_local_state(
 
     assert first.token == second.token
     assert (tmp_path / "state" / ".token").read_text(encoding="utf-8") == first.token
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 坏 ACL 自愈依赖 icacls")
+def test_development_token_self_heals_locked_out_acl_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state_dir = tmp_path / "state"
+    monkeypatch.setenv("PROPHEX_STATE_DIR", str(state_dir))
+    monkeypatch.delenv("PROPHEX_LOCAL_TOKEN", raising=False)
+
+    first = AppSettings.load()
+    token_file = state_dir / ".token"
+    # 移除显式属主 ACE 且切断继承，模拟异常 ACL 导致当前属主无法读取 .token 的场景。
+    completed = subprocess.run(
+        ["icacls", str(token_file), "/inheritance:r", "/remove:g", _owner_trustee()],
+        capture_output=True,
+        check=False,
+    )
+    assert completed.returncode == 0
+    with pytest.raises(PermissionError):
+        token_file.read_text(encoding="utf-8")
+
+    recovered = AppSettings.load()
+    assert recovered.token == first.token
+    assert token_file.read_text(encoding="utf-8").strip() == first.token
 
 
 def test_production_token_requires_24_chars(

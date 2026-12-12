@@ -87,7 +87,10 @@ describe("resolveMarketFreshness", () => {
     });
     expect(blocked.label).toBe("最近快照 · 出口地区受限 (HTTP 451)");
     expect(blocked.tooltip).toContain("HTTP 451");
-    expect(blocked.tooltip).toContain("非受限地区");
+    expect(blocked.tooltip).toContain("台湾或非受限欧洲节点");
+    expect(blocked.popover?.guidance).toContain("美/加/英/荷/新/港/日");
+    expect(blocked.popover?.guidance).toContain("台湾或非受限欧洲节点");
+    expect(blocked.analysisHint).toContain("台湾或非受限欧洲节点");
     expect(blocked.attention).toBe(true);
 
     const attentionSnapshot = resolveMarketFreshnessDisplay("connected", null, "cached", false, false, null, {
@@ -129,8 +132,8 @@ describe("resolveMarketFreshness", () => {
     );
     expect(directTimeout.label).toBe("最近快照 · 未开系统代理");
     expect(directTimeout.popover?.egressLabel).toBe("直连（未检测到系统代理）");
-    expect(directTimeout.popover?.guidance).toContain("开启 Clash");
-    expect(directTimeout.analysisHint).toBe("未检测到系统代理，开启 Clash 并重试后即可启动分析");
+    expect(directTimeout.popover?.guidance).toContain("HTTP / 混合端口");
+    expect(directTimeout.analysisHint).toBe("未检测到系统代理，开启系统代理并重试后即可启动分析");
 
     const deadLocalProxy = resolveMarketFreshnessDisplay("disconnected", null, "cached", false, false, null, {
       marketUnavailable: true,
@@ -140,7 +143,7 @@ describe("resolveMarketFreshness", () => {
     expect(deadLocalProxy.label).toBe("最近快照 · 本地代理未响应");
     expect(deadLocalProxy.popover?.egressLabel).toBe("系统代理 http://127.0.0.1:7890");
     expect(deadLocalProxy.popover?.headline).toContain("127.0.0.1:7890");
-    expect(deadLocalProxy.analysisHint).toBe("本地系统代理未响应，检查 Clash 运行状态并重试后即可启动分析");
+    expect(deadLocalProxy.analysisHint).toBe("本机系统代理未响应，检查代理软件运行状态并重试后即可启动分析");
 
     const deadProxyNode = resolveMarketFreshnessDisplay("disconnected", null, "cached", false, false, null, {
       marketUnavailable: false,
@@ -151,7 +154,7 @@ describe("resolveMarketFreshness", () => {
     expect(deadProxyNode.label).toBe("最近快照 · 代理节点超时");
     expect(deadProxyNode.popover?.egressLabel).toBe("系统代理 http://127.0.0.1:7890");
     expect(deadProxyNode.popover?.guidance).toContain("节点");
-    expect(deadProxyNode.analysisHint).toBe("当前代理节点连接超时，切换 Clash 节点并重试后即可启动分析");
+    expect(deadProxyNode.analysisHint).toBe("当前代理节点连接超时，切换代理节点并重试后即可启动分析");
   });
 
   it("cached 快照忽略本机读库的挂钟 refreshed_at，仅采用真实存在过的 snapshot_at", () => {

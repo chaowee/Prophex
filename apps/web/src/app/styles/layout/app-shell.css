@@ -135,46 +135,48 @@ input[type="number"] {
   background: var(--surface-app);
 }
 
-.app-shell.is-settings-mode {
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-}
-
 .sidebar {
   min-height: 0;
   height: calc(100vh - 28px);
   display: flex;
   flex-direction: column;
-  gap: var(--space-12);
-  padding: var(--space-16) var(--space-14) var(--space-12);
+  gap: var(--space-10);
+  padding: var(--space-12) var(--space-12) var(--space-12);
   border: 1px solid var(--surface-border);
   border-radius: var(--radius-panel);
   background: var(--surface-page);
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) transparent;
-  scrollbar-gutter: stable;
+  overflow: hidden;
 }
 
-.sidebar::-webkit-scrollbar {
+.symbol-list::-webkit-scrollbar,
+.sidebar-research__list::-webkit-scrollbar,
+.settings-menu::-webkit-scrollbar {
   width: var(--scrollbar-size);
 }
 
-.sidebar::-webkit-scrollbar-track {
+.symbol-list::-webkit-scrollbar-track,
+.sidebar-research__list::-webkit-scrollbar-track,
+.settings-menu::-webkit-scrollbar-track {
   background: var(--scrollbar-track);
 }
 
-.sidebar::-webkit-scrollbar-track-piece:start {
+.symbol-list::-webkit-scrollbar-track-piece:start,
+.sidebar-research__list::-webkit-scrollbar-track-piece:start,
+.settings-menu::-webkit-scrollbar-track-piece:start {
   margin-top: var(--scrollbar-top-gap);
   background: transparent;
 }
 
-.sidebar::-webkit-scrollbar-track-piece:end {
+.symbol-list::-webkit-scrollbar-track-piece:end,
+.sidebar-research__list::-webkit-scrollbar-track-piece:end,
+.settings-menu::-webkit-scrollbar-track-piece:end {
   margin-bottom: var(--scrollbar-bottom-gap);
   background: transparent;
 }
 
-.sidebar::-webkit-scrollbar-thumb {
+.symbol-list::-webkit-scrollbar-thumb,
+.sidebar-research__list::-webkit-scrollbar-thumb,
+.settings-menu::-webkit-scrollbar-thumb {
   border-width: 2px;
 }
 
@@ -189,62 +191,84 @@ input[type="number"] {
   border-radius: var(--radius-panel);
   background: var(--surface-app);
   overflow: hidden;
+}
+
+.settings-page-layer {
+  min-height: 100%;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-page);
+  overflow-x: hidden;
+  overflow-y: auto;
   scrollbar-gutter: stable;
 }
 
 /* 顶部品牌与底部辅助区居中；用 text-indent 抵消末字尾随的 letter-spacing。 */
 .sidebar__brand {
   width: 100%;
-  padding: var(--space-18) var(--space-8) var(--space-14);
+  padding: var(--space-16) var(--space-8) var(--space-10);
   display: flex;
+  align-items: center;
   justify-content: center;
   flex: 0 0 auto;
 }
 
-.sidebar__brand h1 {
+.sidebar__brand-wordmark {
   margin: 0;
   width: 100%;
   font-family: var(--font-sans);
   font-size: var(--font-brand);
+  font-weight: var(--weight-semibold);
   line-height: 1;
   color: var(--text);
   letter-spacing: 0.14em;
   text-indent: 0.14em;
   text-transform: uppercase;
-  font-weight: var(--weight-semibold);
   text-align: center;
   white-space: nowrap;
 }
 
-.sidebar__workspace,
+.sidebar__workspace {
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  overflow: hidden;
+}
+
+.sidebar__research,
 .sidebar__settings {
   min-height: 0;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-12);
+  gap: var(--space-8);
   overflow: hidden;
 }
 
 .sidebar__workspace.is-hidden,
+.sidebar__research.is-hidden,
 .sidebar__settings.is-hidden {
   display: none;
 }
 
 .sidebar__utility {
   margin-top: auto;
-  padding: var(--space-12) var(--space-4) var(--space-4);
-  display: flex;
+  padding: 3px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
-  justify-content: center;
-  gap: var(--space-8);
-  border-top: 1px solid var(--line);
+  gap: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--ink-hover);
 }
 
-.utility-link {
-  @apply type-control-md;
-  height: var(--control-height-base);
-  padding: 0 var(--space-10);
+.sidebar__utility .utility-link {
+  @apply type-control-sm;
+  height: var(--control-height-dense);
+  width: 100%;
+  padding: 0 var(--space-6);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -254,22 +278,25 @@ input[type="number"] {
   color: var(--text-3);
   transition:
     background-color var(--motion-duration-hover) var(--motion-easing-hover),
-    color var(--motion-duration-hover) var(--motion-easing-hover);
+    color var(--motion-duration-hover) var(--motion-easing-hover),
+    box-shadow var(--motion-duration-hover) var(--motion-easing-hover);
 }
 
-.utility-link:hover {
-  background: var(--ink-hover);
-}
-
-.utility-link.is-active,
-.utility-link.is-active:hover {
-  background: var(--ink-active);
-  border-color: transparent;
+.sidebar__utility .utility-link:hover {
+  background: transparent;
   color: var(--text);
 }
 
+.sidebar__utility .utility-link.is-active,
+.sidebar__utility .utility-link.is-active:hover {
+  background: var(--surface-control);
+  border-color: transparent;
+  color: var(--text);
+  box-shadow: var(--shadow-selected);
+}
+
 .sidebar__runtime {
-  padding: var(--space-4) var(--space-8) 0;
+  padding: var(--space-2) var(--space-2) 0;
 }
 
 .sidebar-runtime-inline {
@@ -277,20 +304,90 @@ input[type="number"] {
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-  min-height: 12px;
+  gap: var(--space-4) var(--space-8);
+  min-height: 16px;
 }
 
 .sidebar-runtime-inline__item {
   @apply type-label-sm;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
   color: var(--text-3);
   font-weight: var(--weight-regular);
   white-space: nowrap;
 }
 
-.sidebar-runtime-inline__divider {
-  @apply type-label-sm;
-  color: var(--color-border-strong);
+.sidebar-runtime-inline__trigger {
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-tool);
+  background: transparent;
+  transition:
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.sidebar-runtime-inline__trigger:hover {
+  background: var(--ink-hover);
+  color: var(--text);
+}
+
+.sidebar__warmup-card {
+  display: grid;
+  gap: var(--space-6);
+  padding: var(--space-10);
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-card);
+  background: var(--surface-page);
+}
+
+.sidebar__warmup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+}
+
+.sidebar__warmup-head strong {
+  @apply type-label-md;
+  color: var(--text);
+}
+
+.sidebar__warmup-copy {
+  @apply type-body-xs;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.sidebar__warmup-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.sidebar-runtime__dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--text-4);
+}
+
+.sidebar-runtime__dot--ok {
+  background: var(--success-text);
+}
+
+.sidebar-runtime__dot--warn {
+  background: var(--warn);
+}
+
+.sidebar-runtime__dot--error {
+  background: var(--destructive-text);
+}
+
+.sidebar-runtime__dot--muted {
+  background: var(--text-4);
 }
 
 .sidebar__search-area {
@@ -299,29 +396,10 @@ input[type="number"] {
 
 .sidebar__search {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--control-height-large);
-  gap: var(--space-10);
-  padding: 0 var(--space-2);
+  grid-template-columns: minmax(0, 1fr) var(--control-height-dense);
+  gap: var(--space-6);
+  padding: 0;
   flex: 0 0 auto;
-}
-
-.sidebar__search input {
-  @apply type-body-md;
-  min-width: 0;
-  height: var(--control-height-large);
-  border: 1px solid var(--surface-border-strong);
-  border-radius: var(--radius-input);
-  background: var(--surface-control);
-  padding: var(--space-8) var(--space-12);
-  color: var(--text);
-  transition:
-    border-color var(--motion-duration-hover) var(--motion-easing-hover),
-    background-color var(--motion-duration-hover) var(--motion-easing-hover),
-    box-shadow var(--motion-duration-hover) var(--motion-easing-hover);
-}
-
-.sidebar__search input::placeholder {
-  color: var(--text-4);
 }
 
 /* 候选浮层绝对定位，不推挤下方自选列表。 */
@@ -424,6 +502,7 @@ input[type="number"] {
   gap: var(--space-4);
 }
 
+.page-head__intro h1,
 .page-head__intro h2 {
   margin: 0;
   @apply type-page-title;

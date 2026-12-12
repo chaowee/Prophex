@@ -31,7 +31,10 @@ from prophex_gateway.services.analysis.workflow_helpers import (
 from prophex_gateway.services.chart.chart_object_service import ChartAssetService
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.price_decimal import plain_decimal_str
-from prophex_gateway.services.infra.protocols import TaskServiceProtocol
+from prophex_gateway.services.infra.protocols import (
+    StrategicAnchorContextProvider,
+    TaskServiceProtocol,
+)
 from prophex_gateway.services.market.market_service import MarketService
 from prophex_gateway.services.prompt_builder.prompt_builder_service import PromptBuilderService
 from prophex_gateway.services.recognition.recognition_service import RecognitionService
@@ -67,12 +70,14 @@ class AnalysisOrchestratorService:
         report_service: ReportService,
         report_outcome_service: ReportOutcomeService | None = None,
         recognition_service: RecognitionService | None = None,
+        strategic_anchor_service: StrategicAnchorContextProvider | None = None,
         global_timeout_seconds: int = 600,
         log_service: LogService | None = None,
     ) -> None:
         self._global_timeout_seconds = global_timeout_seconds
         self._report_service = report_service
         self._report_outcome_service = report_outcome_service
+        self._strategic_anchor_service = strategic_anchor_service
         self._finalizer = AnalysisReportFinalizer(
             report_service=report_service,
             report_assembler_service=report_assembler_service,
@@ -233,6 +238,24 @@ class AnalysisOrchestratorService:
                 )
             else:
                 context.reference_card = None
+
+        if self._strategic_anchor_service is not None:
+            effective_anchor, tripped_anchor = self._strategic_anchor_service.get_effective_anchor(
+                request.symbol
+            )
+            context.strategic_anchor = effective_anchor
+            if tripped_anchor is not None:
+                context.strategic_anchor_invalidated_reason = (
+                    tripped_anchor.guardrail_reason or tripped_anchor.guardrail_status
+                )
+                if self._log_service is not None:
+                    self._log_service.info(
+                        "gateway.research",
+                        "Strategic anchor auto-invalidated by mechanical guardrail before analysis",
+                        task_id=task_id,
+                        anchor_id=tripped_anchor.anchor_id,
+                        reason=context.strategic_anchor_invalidated_reason,
+                    )
 
         req = PersonaStageRequest(
             task_service=task_service,

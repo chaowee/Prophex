@@ -77,7 +77,7 @@ describe("resolveMarketSourceState", () => {
         detail: "实时行情暂不可用。请检查网关与 Binance 连接后重试。",
         cause: "行情探测请求超时",
         // 只有这一档带可能性：够不到 Binance 时最常见的原因就是本机出不去。
-        hint: "网络或代理（VPN/CLASH）不通时常见",
+        hint: "网络或系统代理不通时常见",
         canRetry: true,
       },
     });
@@ -169,7 +169,7 @@ describe("resolveMarketSourceState", () => {
     expect(hints).toEqual({
       gateway: null,
       auth: null,
-      market: "网络或代理（VPN/CLASH）不通时常见",
+      market: "网络或系统代理不通时常见",
       symbol: null,
     });
   });
@@ -189,7 +189,7 @@ describe("resolveMarketSourceState", () => {
         marketUnavailableDetail: "行情探测请求超时",
         marketEgress: { mode: "direct", proxy_url: null },
       }).hint,
-    ).toBe("当前未检测到系统代理，请开启 Clash / VPN 系统代理");
+    ).toBe("当前未检测到系统代理，请开启系统代理（HTTP / 混合端口）");
 
     expect(
       downCard({
@@ -197,6 +197,6 @@ describe("resolveMarketSourceState", () => {
         marketUnavailableDetail: "行情探测请求超时",
         marketEgress: { mode: "proxy", proxy_url: "http://127.0.0.1:7890" },
       }).hint,
-    ).toBe("已走系统代理但未能连通，请检查 Clash 运行状态或切换节点");
+    ).toBe("已走系统代理但未能连通，请检查代理软件状态或切换节点");
   });
 });

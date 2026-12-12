@@ -65,7 +65,8 @@ export function ReportPlanProjectionCard({
   const activePlan = selected?.plan ?? resting?.plan ?? null;
   const activeMap = selected?.planMap ?? resting?.planMap ?? null;
   const isRestingMode = !selected && Boolean(resting);
-  const awaiting = isRestingMode || isPlanAwaitingTrigger(activePlan, activeMap);
+  const isConditionalAwaiting = isPlanAwaitingTrigger(activePlan, activeMap);
+  const awaitingEntry = isRestingMode || isConditionalAwaiting;
 
   const rawZone = activePlan?.entry_zone ?? report?.structured_levels?.observation_zone ?? null;
   const rawStop =
@@ -108,7 +109,7 @@ export function ReportPlanProjectionCard({
         direction: activePlan?.direction,
         entryBounds,
         stopPrice: rawStop,
-        entryLabel: awaiting ? t("右侧观察区") : t("方案入场区"),
+        entryLabel: awaitingEntry ? t("右侧观察区") : t("方案入场区"),
         stopLabel: t("方案失效位"),
         armedRoles,
       });
@@ -139,19 +140,48 @@ export function ReportPlanProjectionCard({
       data-testid="report-projection-rail"
     >
       <div className="report-projection-rail__head">
-        <h3>{t("方案投影")}</h3>
-        {sourceNote ? (
-          sourceReportId && onOpenReport ? (
-            <button
-              type="button"
-              className="report-projection-rail__source"
-              onClick={() => onOpenReport(sourceReportId)}
-            >
-              {sourceNote}
-            </button>
-          ) : (
-            <span className="report-projection-rail__source">{sourceNote}</span>
-          )
+        <div className="report-projection-rail__head-meta">
+          <h3>{t("方案投影")}</h3>
+          {sourceNote ? (
+            sourceReportId && onOpenReport ? (
+              <button
+                type="button"
+                className="report-projection-rail__source"
+                onClick={() => onOpenReport(sourceReportId)}
+              >
+                {sourceNote}
+              </button>
+            ) : (
+              <span className="report-projection-rail__source">{sourceNote}</span>
+            )
+          ) : null}
+        </div>
+        {report && (hasProjectableLevels || canArm) ? (
+          <div className="report-projection-rail__actions">
+            {hasProjectableLevels ? (
+              <Button
+                aria-pressed={effectivePreviewOn}
+                leadingIcon={<Eye aria-hidden="true" size={12} />}
+                onClick={handleTogglePreview}
+                size="dense"
+                title={layerView.hidden ? t("已开启隐藏图层，点击恢复显示并预览") : undefined}
+                variant={effectivePreviewOn ? "solid" : "quiet"}
+              >
+                {t("预览")}
+              </Button>
+            ) : null}
+            {canArm ? (
+              <Button
+                disabled={arming || planArmed}
+                leadingIcon={planArmed ? <Check aria-hidden="true" size={12} /> : <Bell aria-hidden="true" size={12} />}
+                onClick={() => void handleArm()}
+                size="dense"
+                variant="quiet"
+              >
+                {planArmed ? t("监控中") : t("设防")}
+              </Button>
+            ) : null}
+          </div>
         ) : null}
       </div>
 
@@ -163,55 +193,28 @@ export function ReportPlanProjectionCard({
         <div className="report-projection-rail__card" data-ruling-state={rulingState}>
           <div className="report-projection-rail__card-head">
             <strong>{cardTitle}</strong>
-            <div className="report-projection-rail__actions">
-              {hasProjectableLevels ? (
-                <Button
-                  aria-pressed={effectivePreviewOn}
-                  leadingIcon={<Eye aria-hidden="true" size={12} />}
-                  onClick={handleTogglePreview}
-                  size="dense"
-                  title={layerView.hidden ? t("已开启隐藏图层，点击恢复显示并预览") : undefined}
-                  variant={effectivePreviewOn ? "solid" : "quiet"}
-                >
-                  {t("预览")}
-                </Button>
-              ) : null}
-              {canArm ? (
-                <Button
-                  disabled={arming || planArmed}
-                  leadingIcon={
-                    planArmed ? <Check aria-hidden="true" size={12} /> : <Bell aria-hidden="true" size={12} />
-                  }
-                  onClick={() => void handleArm()}
-                  size="dense"
-                  variant="quiet"
-                >
-                  {planArmed ? t("监控中") : t("设防")}
-                </Button>
-              ) : null}
-            </div>
           </div>
 
           {hasProjectableLevels ? (
             <dl className="report-projection-rail__rows">
               {rawZone ? (
                 <div>
-                  <dt>{awaiting ? t("观察区") : t("入场区")}</dt>
+                  <dt>{awaitingEntry ? t("观察区") : t("入场区")}</dt>
                   <dd>{formatReportRange(rawZone)}</dd>
                 </div>
               ) : null}
               {rawStop ? (
                 <div>
-                  <dt>{awaiting ? t("暂定失效位") : t("止损")}</dt>
-                  <dd>{formatReportNumber(rawStop)}</dd>
+                  <dt>{isConditionalAwaiting ? t("暂定失效位") : t("止损")}</dt>
+                  <dd className="report-projection-rail__dd--danger">{formatReportNumber(rawStop)}</dd>
                 </div>
               ) : null}
               {tp1 ? (
                 <div>
                   <dt>TP1</dt>
-                  <dd>
+                  <dd className={!isConditionalAwaiting && tp1.rr ? "report-projection-rail__dd--ok" : undefined}>
                     {formatReportNumber(tp1.price)}
-                    {!awaiting && tp1.rr ? ` · ${formatRrTag(tp1.rr, language)}` : ""}
+                    {!isConditionalAwaiting && tp1.rr ? ` · ${formatRrTag(tp1.rr, language)}` : ""}
                   </dd>
                 </div>
               ) : fallbackTarget ? (
@@ -225,7 +228,7 @@ export function ReportPlanProjectionCard({
             <p className="report-projection-rail__empty">{t("当前无满足赔率门槛的执行或挂单预案，保持空仓观望。")}</p>
           )}
           {armError ? (
-            <p className="report-projection-rail__empty" role="alert">
+            <p className="report-projection-rail__error" role="alert">
               {armError}
             </p>
           ) : null}

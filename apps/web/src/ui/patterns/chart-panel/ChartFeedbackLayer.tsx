@@ -1,8 +1,9 @@
 import { X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { formatErrorFact } from "@/ui/lib/gateway-client";
 import { useT } from "@/ui/lib/i18n/ui-language";
+import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
 import type { ChartFeedbackItem, ChartFeedbackModel } from "./chart-feedback";
 import type { ChartPopoverDismissReason } from "./chart-panel-view-types";
 import { useChartPopoverDismiss } from "./use-chart-popover-dismiss";
@@ -26,31 +27,49 @@ function itemClassName(item: ChartFeedbackItem) {
 
 export function ChartFeedbackLayer({ feedback, onDismiss }: ChartFeedbackLayerProps) {
   const t = useT();
-  const [dismissedId, setDismissedId] = useState<string | null>(null);
+  const [dismissedIds, setDismissedIds] = useState<string[]>([]);
   const [queueOpen, setQueueOpen] = useState(false);
   const queueRef = useRef<HTMLDivElement | null>(null);
   const queueToggleRef = useRef<HTMLButtonElement | null>(null);
-  const feedbackPrimary = feedback.primary;
-  const primary = feedbackPrimary?.id === dismissedId ? null : feedbackPrimary;
-  const queuedItems = feedback.items.filter((item) => item.id !== primary?.id);
-  const primaryId = feedbackPrimary?.id ?? null;
-  const primaryDismissAfterMs = feedbackPrimary?.dismissAfterMs ?? null;
-  // 用 ref 持有回调：让它进依赖会导致计时器每次渲染都重排，消息永远不到期。
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
 
+  const allItems = useMemo(() => {
+    const base = feedback.items.length > 0 ? feedback.items : feedback.primary ? [feedback.primary] : [];
+    return base;
+  }, [feedback.items, feedback.primary]);
+
+  const activeIdsKey = useMemo(() => allItems.map((item) => item.id).join("|"), [allItems]);
+
   useEffect(() => {
-    if (primaryId === null || primaryDismissAfterMs === null) {
-      setDismissedId(null);
-      return;
-    }
-    setDismissedId((current) => (current === primaryId ? current : null));
+    const liveIds = new Set(allItems.map((item) => item.id));
+    setDismissedIds((current) => {
+      const next = current.filter((id) => liveIds.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }, [activeIdsKey, allItems]);
+
+  const visibleItems = useMemo(
+    () => allItems.filter((item) => !dismissedIds.includes(item.id)),
+    [allItems, dismissedIds],
+  );
+  const primary = visibleItems[0] ?? null;
+  const queuedItems = visibleItems.slice(1);
+  const primaryId = primary?.id ?? null;
+  const primaryDismissAfterMs = primary?.dismissAfterMs ?? null;
+
+  const handleDismissItem = useCallback((id: string) => {
+    setDismissedIds((current) => (current.includes(id) ? current : [...current, id]));
+    onDismissRef.current?.(id);
+  }, []);
+
+  useEffect(() => {
+    if (primaryId === null || primaryDismissAfterMs === null) return;
     const timer = window.setTimeout(() => {
-      setDismissedId(primaryId);
-      onDismissRef.current?.(primaryId);
+      handleDismissItem(primaryId);
     }, primaryDismissAfterMs);
     return () => window.clearTimeout(timer);
-  }, [primaryDismissAfterMs, primaryId]);
+  }, [handleDismissItem, primaryDismissAfterMs, primaryId]);
 
   useEffect(() => {
     if (!queuedItems.length || !primary) setQueueOpen(false);
@@ -82,6 +101,7 @@ export function ChartFeedbackLayer({ feedback, onDismiss }: ChartFeedbackLayerPr
           {queuedItems.length ? (
             <button
               aria-expanded={queueOpen}
+              aria-haspopup="dialog"
               aria-label={t("还有 {count} 条通知", { count: queuedItems.length })}
               className="chart-panel__feedback-queue-toggle"
               ref={queueToggleRef}
@@ -109,41 +129,46 @@ export function ChartFeedbackLayer({ feedback, onDismiss }: ChartFeedbackLayerPr
               className="chart-panel__feedback-action"
               data-testid="chart-feedback-dismiss"
               type="button"
-              onClick={() => {
-                setDismissedId(primary.id);
-                onDismissRef.current?.(primary.id);
-              }}
+              onClick={() => handleDismissItem(primary.id)}
             >
               <X aria-hidden="true" size={12} />
             </button>
           ) : null}
         </div>
-        {queueOpen ? (
-          <div
-            className="chart-panel__feedback-queue"
-            data-chart-popover=""
-            data-testid="chart-feedback-queue"
-            ref={queueRef}
-          >
-            {queuedItems.map((item) => (
-              <div className="chart-panel__feedback-queue-item" key={item.id}>
-                {/* 排队那几条**不**在下面的 live region 里（那里只有 primary），所以这里不能
-                    `aria-hidden`——否则点开"+N 条通知"后，辅助技术读到的是空区域，而屏幕上有字。 */}
-                <span>{formatErrorFact(item.message)}</span>
-                {item.action ? (
-                  <button
-                    aria-busy={item.action.busy || undefined}
-                    disabled={item.action.busy}
-                    type="button"
-                    onClick={item.action.onClick}
-                  >
-                    {item.action.busy ? t("{label}中", { label: item.action.label }) : item.action.label}
-                  </button>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        ) : null}
+        <OverlayPresence open={queueOpen}>
+          {queueOpen ? (
+            <div
+              aria-label={t("排队通知列表")}
+              className="chart-panel__feedback-queue"
+              data-chart-popover=""
+              data-overlay-surface=""
+              data-testid="chart-feedback-queue"
+              ref={queueRef}
+              role="region"
+            >
+              {queuedItems.map((item) => (
+                <div className="chart-panel__feedback-queue-item" key={item.id}>
+                  <span>{formatErrorFact(item.message)}</span>
+                  {item.action ? (
+                    <button
+                      aria-busy={item.action.busy || undefined}
+                      disabled={item.action.busy}
+                      type="button"
+                      onClick={item.action.onClick}
+                    >
+                      {item.action.busy ? t("{label}中", { label: item.action.label }) : item.action.label}
+                    </button>
+                  ) : null}
+                  {!item.id.startsWith("drawing:") ? (
+                    <button aria-label={t("关闭通知")} type="button" onClick={() => handleDismissItem(item.id)}>
+                      <X aria-hidden="true" size={11} />
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </OverlayPresence>
       </div>
       {announcementMode ? (
         <div

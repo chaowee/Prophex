@@ -1,8 +1,10 @@
-import { Bell, BellOff, Clock, Copy, Lock, PenLine, Trash2, Unlock } from "lucide-react";
+import { Bell, Clock, Copy, Lock, PenLine, Trash2, Unlock } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button/Button";
+import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
+import { TextInput } from "@/ui/primitives/text-input/TextInput";
 
 import { resolveAnnotationPosition } from "./annotation-position";
 import { ChartAxisControls } from "./chart-axis-controls";
@@ -13,9 +15,9 @@ import { useAnchoredOverlayPosition } from "./use-anchored-overlay-position";
 import { isAlertableAsset } from "./use-selected-asset-alert";
 
 const TOOLBAR_SURFACE_SELECTOR =
-  ".chart-panel__feedback, .chart-panel__annotation-input, .chart-panel__discard-confirm, .chart-panel__indicator-menu, .chart-panel__layer-popover, .chart-panel__alert-popover";
+  ".chart-panel__feedback, .chart-panel__annotation-input, .chart-panel__discard-confirm, .chart-panel__indicator-menu, .chart-panel__layer-popover, .chart-panel__alert-popover, .chart-panel__gap-popover, .chart-panel__tool-flyout";
 export const MENU_SURFACE_SELECTOR =
-  ".chart-panel__feedback, .chart-panel__object-toolbar, .chart-panel__annotation-input, .chart-panel__discard-confirm, .chart-panel__indicator-menu, .chart-panel__layer-popover, .chart-panel__alert-popover";
+  ".chart-panel__feedback, .chart-panel__object-toolbar, .chart-panel__annotation-input, .chart-panel__discard-confirm, .chart-panel__indicator-menu, .chart-panel__layer-popover, .chart-panel__alert-popover, .chart-panel__gap-popover, .chart-panel__tool-flyout";
 
 export function ChartAssetToolbar({
   asset,
@@ -52,6 +54,7 @@ export function ChartAssetToolbar({
     <div
       ref={toolbarRef}
       className="chart-panel__object-toolbar"
+      data-overlay-surface=""
       role="toolbar"
       aria-label={t("已选图层操作")}
       style={{ left: position.left, top: position.top, right: "auto" }}
@@ -81,7 +84,7 @@ export function ChartAssetToolbar({
           title={alertArmed ? t("已设防触价提醒，点击取消") : t("在此图层设防触价提醒")}
           onClick={onToggleAlert}
         >
-          {alertArmed ? <BellOff aria-hidden="true" size={14} /> : <Bell aria-hidden="true" size={14} />}
+          <Bell aria-hidden="true" size={14} />
         </button>
       ) : null}
       <button
@@ -100,10 +103,10 @@ export function ChartAssetToolbar({
         type="button"
         aria-label={locked ? t("解锁图层") : t("锁定图层")}
         aria-pressed={locked}
-        title={locked ? t("解锁") : t("锁定")}
+        title={locked ? t("已锁定，点击解锁") : t("未锁定，点击锁定")}
         onClick={onToggleLock}
       >
-        {locked ? <Unlock size={14} /> : <Lock size={14} />}
+        {locked ? <Lock size={14} /> : <Unlock size={14} />}
       </button>
       <button
         type="button"
@@ -171,6 +174,7 @@ function AnnotationInput({
     <form
       ref={formRef}
       className="chart-panel__annotation-input"
+      data-overlay-surface=""
       style={{ left: position.left, top: position.top }}
       aria-label={annotation.tool === "text" ? t("输入文本内容") : t("输入标记内容")}
       onSubmit={(event) => {
@@ -185,8 +189,9 @@ function AnnotationInput({
     >
       <label>
         {annotation.tool === "text" ? t("文本内容") : t("标记内容")}
-        <input
+        <TextInput
           ref={inputRef}
+          size="dense"
           value={value}
           placeholder={fallback}
           onChange={(event) => setValue(event.target.value)}
@@ -199,10 +204,12 @@ function AnnotationInput({
           }}
         />
       </label>
-      <button type="submit">{t("确定")}</button>
-      <button type="button" onClick={onCancel}>
+      <Button type="button" size="dense" variant="quiet" onClick={onCancel}>
         {t("取消")}
-      </button>
+      </Button>
+      <Button type="submit" size="dense" variant="solid">
+        {t("确定")}
+      </Button>
     </form>
   );
 }
@@ -210,6 +217,10 @@ function AnnotationInput({
 export function ChartStage({ market, canvas, selection, annotation }: ChartPanelViewProps) {
   const t = useT();
   const discardRequest = annotation.discardRequest;
+  const cancelDiscardRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (discardRequest) cancelDiscardRef.current?.focus();
+  }, [discardRequest]);
   return (
     <div ref={canvas.stageRef} className="chart-panel__stage">
       <div
@@ -224,19 +235,25 @@ export function ChartStage({ market, canvas, selection, annotation }: ChartPanel
         )}
         onPointerDownCapture={(event) => event.currentTarget.focus()}
       />
-      {discardRequest ? (
-        <div className="chart-panel__discard-confirm" role="alert">
-          <span>{t("文本或标记尚未保存，确定放弃这次标注吗？")}</span>
-          <div className="chart-panel__discard-confirm-actions">
-            <Button variant="solid" size="compact" onClick={() => annotation.onConfirmDiscard(discardRequest.tool)}>
-              {discardRequest.tool ? t("放弃并切换") : t("放弃")}
-            </Button>
-            <Button variant="ghost" size="compact" onClick={annotation.onCancelDiscard}>
-              {t("继续")}
-            </Button>
+      <OverlayPresence open={Boolean(discardRequest)}>
+        {discardRequest ? (
+          <div className="chart-panel__discard-confirm" data-overlay-surface="" role="alert">
+            <span>{t("文本或标记尚未保存，确定放弃这次标注吗？")}</span>
+            <div className="chart-panel__discard-confirm-actions">
+              <Button ref={cancelDiscardRef} variant="quiet" size="dense" onClick={annotation.onCancelDiscard}>
+                {t("继续")}
+              </Button>
+              <Button
+                variant="danger-ghost"
+                size="dense"
+                onClick={() => annotation.onConfirmDiscard(discardRequest.tool)}
+              >
+                {discardRequest.tool ? t("放弃并切换") : t("放弃")}
+              </Button>
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </OverlayPresence>
       {selection.selectionMode ? (
         <div
           className="chart-panel__selection-layer"
@@ -258,14 +275,16 @@ export function ChartStage({ market, canvas, selection, annotation }: ChartPanel
           ) : null}
         </div>
       ) : null}
-      {annotation.pending ? (
-        <AnnotationInput
-          annotation={annotation.pending}
-          onSubmit={annotation.onSubmit}
-          onCancel={annotation.onCancel}
-          onDiscard={annotation.onDiscard}
-        />
-      ) : null}
+      <OverlayPresence open={Boolean(annotation.pending)}>
+        {annotation.pending ? (
+          <AnnotationInput
+            annotation={annotation.pending}
+            onSubmit={annotation.onSubmit}
+            onCancel={annotation.onCancel}
+            onDiscard={annotation.onDiscard}
+          />
+        ) : null}
+      </OverlayPresence>
       {!canvas.emptyState ? (
         <ChartAxisControls
           yAxisMode={canvas.yAxisMode}

@@ -349,6 +349,7 @@ def test_judge_neutral_ruling_clears_selected_plan_and_records_resting_watch() -
 
 def test_neutral_ruling_resting_watch_prefers_trend_bias_over_inflated_counter_trend_rr() -> None:
     context = _context(objective=_objective_facts(bearish=True))
+    context.snapshot = context.snapshot.model_copy(update={"live_price": "65000.00"})
     context.deterministic_analysis.technical_assessment.trend_bias = "bearish"
     context.deterministic_analysis.execution_plans.candidates = [
         ExecutionPlan(
@@ -384,6 +385,56 @@ def test_neutral_ruling_resting_watch_prefers_trend_bias_over_inflated_counter_t
     plans = context.deterministic_analysis.execution_plans
     assert plans.ruling_state == "resting_watch"
     assert plans.resting_plan_id == "short_range"
+
+
+def test_neutral_ruling_filters_target_reached_and_oversized_provisional_stops_and_clears_neutral_entry_hint() -> (
+    None
+):
+    context = _context(objective=_objective_facts(bearish=True))
+    context.snapshot = context.snapshot.model_copy(update={"live_price": "1444.51"})
+    context.technical_facts = context.technical_facts.model_copy(
+        update={
+            "price": "1431.57",
+            "atr": context.technical_facts.atr.model_copy(update={"value": "292.0"}),
+        }
+    )
+    context.deterministic_analysis.technical_assessment.trend_bias = "bearish"
+    context.deterministic_analysis.execution_plans.candidates = [
+        ExecutionPlan(
+            direction="short",
+            plan_id="short_range",
+            setup="range_reversion",
+            entry_zone="1800.00 - 2000.00",
+            entry_price_hint="1800.00",
+            stop_loss="2150.00",
+            invalidation_level="2150.00",
+            targets=["1477.28"],
+            rr="1.60",
+            grade="B",
+            status="actionable",
+        ),
+        ExecutionPlan(
+            direction="short",
+            plan_id="short_breakout_retest",
+            setup="breakout_retest",
+            entry_zone="1549.08",
+            entry_price_hint="1549.08",
+            stop_loss="2756.66",
+            invalidation_level="2756.66",
+            targets=["878.04"],
+            rr=None,
+            grade="watch",
+            status="watch_only",
+            trigger_state="waiting",
+        ),
+    ]
+
+    apply_judge_neutral_ruling(context)
+
+    plans = context.deterministic_analysis.execution_plans
+    assert plans.ruling_state == "standby"
+    assert plans.resting_plan_id is None
+    assert context.deterministic_analysis.structured_levels.entry_hint is None
 
 
 def test_sync_judge_plan_selection_falls_back_to_neutral_when_apply_fails() -> None:

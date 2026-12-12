@@ -32,7 +32,7 @@ export function SettingsChatPane({
 
   return (
     <section className="model-card__split-pane" aria-label={t("会话模型")}>
-      <span className="settings-field__label">{t("会话模型")}</span>
+      <span className="model-card__pane-title">{t("会话模型")}</span>
       {availableModels.length > 0 && !availableModels.includes(chat.model) ? (
         <p className="settings-field__field-error" role="alert">
           {t("当前会话模型 {model} 未在 /models 返回，请重选；保存不会阻止，但新建会话（使用此模型）或发送会被阻止。", {
@@ -41,7 +41,7 @@ export function SettingsChatPane({
         </p>
       ) : null}
       <div className="model-card__field-grid">
-        <div className="settings-field settings-field--full">
+        <div className="settings-field">
           <span className="settings-field__label">{t("模型")}</span>
           <Select
             ariaLabel={t("会话模型")}
@@ -54,7 +54,7 @@ export function SettingsChatPane({
             onValueChange={(model) => updateChatModel({ model })}
           />
         </div>
-        <div className="settings-field settings-field--full">
+        <div className="settings-field">
           <span className="settings-field__label">{t("思考等级")}</span>
           <Select
             ariaLabel={t("会话模型思考等级")}

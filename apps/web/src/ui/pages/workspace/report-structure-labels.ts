@@ -6,7 +6,7 @@
 import type { OutputLanguage } from "@/generated/gateway-contracts";
 import { currentUiLanguage, joinList, translate } from "@/ui/lib/i18n/ui-language";
 import { normalizeOutputLanguage } from "@/ui/lib/output-language";
-import { formatDirectionLabel, formatTimeframeLabel } from "@/ui/lib/presentation";
+import { formatDirectionLabel, formatStageLabel, formatTimeframeLabel } from "@/ui/lib/presentation";
 
 import type { ReportExecutionPlans, ReportRecordResponse } from "./report-client";
 import { formatReportNumber, formatReportRange } from "./report-numbers";
@@ -306,4 +306,23 @@ export function formatPositionWatchReason(reason: string, language: OutputLangua
   const mapped = POSITION_WATCH_REASON_LABELS[reason];
   if (mapped) return translate(mapped, language);
   return formatWatchReason(reason, language);
+}
+
+/** 降级阶段提示：由报告正文的 Hero 底栏调用，避免与组件导出混用。 */
+export function formatDegradedStagesNotice(
+  report: ReportRecordResponse,
+  language: OutputLanguage = currentUiLanguage(),
+): string | null {
+  const stages = report.degraded_stages ?? [];
+  if (stages.length === 0) return null;
+  const labels = stages.map((stage) => formatStageLabel(stage, language));
+  return translate(
+    "本次有 {count} 个内容阶段降级（{stages}）：它们的内容是降级结果，结论可信度请按此打折。",
+    language,
+    {
+      count: stages.length,
+      stages: joinList(language, labels),
+    },
+    stages.length === 1 ? "report.degraded_stages.one" : undefined,
+  );
 }

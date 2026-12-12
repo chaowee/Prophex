@@ -1,17 +1,18 @@
 .prompt-editor-shell {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
-  gap: var(--space-16);
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 0;
   align-items: stretch;
   border: 1px solid var(--surface-border);
   border-radius: var(--radius-card);
   background: var(--surface-page);
+  overflow: hidden;
 }
 
 .prompt-editor-sidebar {
-  padding: var(--space-14) var(--space-12);
+  padding: var(--space-12);
   display: grid;
-  gap: var(--space-12);
+  gap: var(--space-10);
   align-content: start;
   border: 0;
   border-right: 1px solid var(--surface-border-faint);
@@ -21,17 +22,18 @@
 
 .prompt-editor-group {
   display: grid;
-  gap: var(--space-8);
+  gap: var(--space-4);
 }
 
 .prompt-editor-group__title {
   @apply type-label-sm;
+  padding: 0 var(--space-10);
   color: var(--light-text-3);
 }
 
 .prompt-editor-group__list {
   display: grid;
-  gap: var(--space-6);
+  gap: var(--space-2);
 }
 
 .prompt-editor-nav {
@@ -39,12 +41,12 @@
   width: 100%;
   text-align: left;
   border: 1px solid transparent;
-  border-radius: var(--radius-tool);
+  border-radius: var(--radius-row);
   background: transparent;
-  padding: var(--space-10) var(--space-12);
+  padding: var(--space-8) var(--space-10);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-10);
+  gap: var(--space-8);
   align-items: start;
 }
 
@@ -70,15 +72,15 @@
   display: block;
   margin: 0;
   font-style: normal;
-  @apply type-title-sm;
+  @apply type-label-md;
   color: var(--light-text);
 }
 
 .prompt-editor-panel {
-  padding: var(--space-16) var(--space-16) var(--space-14);
+  padding: 0;
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
-  gap: var(--space-10);
+  gap: 0;
   min-height: 0;
   border: 0;
   border-radius: 0;
@@ -89,7 +91,8 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-16);
+  gap: var(--space-12);
+  padding: var(--space-14) var(--space-16) var(--space-8);
 }
 
 .prompt-editor-panel__intro h4 {
@@ -98,18 +101,14 @@
   color: var(--light-text);
 }
 
-.prompt-editor-panel__intro p {
-  margin: 0;
-  display: none;
-}
-
 .prompt-editor-panel__summary {
   display: grid;
-  gap: var(--space-12);
-  padding: var(--space-12) var(--space-14);
-  border: 1px solid var(--surface-border-faint);
-  border-radius: var(--radius-card);
-  background: var(--surface-page);
+  gap: var(--space-8);
+  padding: 0 var(--space-16) var(--space-14);
+  border: 0;
+  border-bottom: 1px solid var(--surface-border-faint);
+  border-radius: 0;
+  background: transparent;
 }
 
 .prompt-editor-panel__body {
@@ -117,7 +116,8 @@
   min-height: 0;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: var(--space-10);
+  gap: 0;
+  background: var(--surface-subtle);
 }
 
 .prompt-editor-panel__body-head {
@@ -125,6 +125,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-12);
+  padding: var(--space-10) var(--space-16) var(--space-6);
 }
 
 .prompt-editor-panel__body-head span {
@@ -142,17 +143,17 @@
   @apply type-label-sm;
 }
 
-/* 角色提示词只读文本区：模板归属网关代码，用静态面板而非可编辑输入框。 */
+/* 角色提示词只读文本区：模板归属网关代码，用静态凹面而非嵌套卡片框。 */
 .prompt-editor-panel__template-text {
   width: 100%;
-  min-height: 420px;
-  contain: size;
+  min-height: 260px;
+  max-height: 520px;
   margin: 0;
   overflow: auto;
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-input);
-  background: var(--surface-subtle);
-  padding: var(--space-12) 13px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0 var(--space-16) var(--space-16);
   font-family: var(--font-sans);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -185,7 +186,7 @@
 
 .settings-prose {
   display: grid;
-  gap: var(--space-12);
+  gap: var(--space-10);
   padding: var(--space-14);
 }
 
@@ -193,7 +194,7 @@
   position: relative;
   display: grid;
   gap: var(--space-24);
-  padding: var(--space-14) var(--space-14) var(--space-14) var(--space-28);
+  padding: var(--space-14) var(--space-14) var(--space-14) 34px;
 }
 
 .settings-release-notes::before {
@@ -201,7 +202,7 @@
   position: absolute;
   top: var(--space-18);
   bottom: var(--space-14);
-  left: 5px;
+  left: 16px;
   width: 1px;
   background: var(--surface-border);
 }
@@ -218,7 +219,7 @@
   content: "";
   position: absolute;
   top: 10px;
-  left: calc(-1 * var(--space-28) + 2px);
+  left: -21px;
   width: 7px;
   height: 7px;
   border-radius: var(--radius-pill);
@@ -312,6 +313,11 @@
   background: var(--ink-hover);
 }
 
+.settings-release-notes__history-summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
 .settings-release-notes__history[open] > .settings-release-notes__history-summary {
   border-bottom: 1px solid var(--surface-border-faint);
 }
@@ -320,24 +326,32 @@
   padding-top: var(--space-16);
 }
 
-/* 赞助二维码卡片：二维码固定纸白底（--background-50）确保扫码对比度。 */
+/* 赞助二维码卡片：三列均分吃满版心，二维码限宽保持克制并固定纸白底（--background-50）确保扫码对比度。 */
 .settings-sponsor {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-16);
   padding: 0 var(--space-14) var(--space-14);
+}
+
+@media (max-width: 760px) {
+  .settings-sponsor {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .settings-sponsor__card {
   display: grid;
   align-content: start;
   gap: var(--space-8);
+  min-width: 0;
 }
 
 .settings-sponsor__qr {
   display: grid;
   place-items: center;
   width: 100%;
+  max-width: 224px;
   aspect-ratio: 1 / 1;
   margin: 0;
   padding: var(--space-8);

@@ -109,6 +109,23 @@ describe("ChartPanel", () => {
     expect(screen.getByRole("button", { name: "隐藏图层" })).toBeTruthy();
   });
 
+  it("closes the indicator popover when switching directly to the alert popover", async () => {
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} />);
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+
+    const indicatorTrigger = screen.getByTestId("indicator-menu-trigger");
+    const alertTrigger = screen.getByTestId("alert-menu-trigger");
+    fireEvent.click(indicatorTrigger);
+    expect(indicatorTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("indicator-menu")).toBeTruthy();
+
+    fireEvent.pointerDown(alertTrigger);
+    fireEvent.click(alertTrigger);
+    expect(indicatorTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(alertTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("alert-popover")).toBeTruthy();
+  });
+
   it("uses KLineCharts drawing progress and only persists a completed drawing", async () => {
     const onCreateAsset = vi.fn();
     render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} onCreateAsset={onCreateAsset} />);

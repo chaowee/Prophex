@@ -60,6 +60,7 @@ def execution_plans(
     current_price = (
         to_float(snapshot.live_price) if snapshot is not None and snapshot.live_price else None
     )
+    forming_bar = snapshot.forming_bar_candle if snapshot is not None else None
     ladder = (
         build_target_ladder(
             snapshot=snapshot,
@@ -78,6 +79,7 @@ def execution_plans(
             technical_assessment=technical_assessment,
             sentiment_assessment=sentiment_assessment,
             current_price=current_price,
+            forming_bar=forming_bar,
             output_language=output_language,
         ),
         "long_range",
@@ -90,6 +92,7 @@ def execution_plans(
             technical_assessment=technical_assessment,
             sentiment_assessment=sentiment_assessment,
             current_price=current_price,
+            forming_bar=forming_bar,
             output_language=output_language,
         ),
         "short_range",
@@ -103,6 +106,7 @@ def execution_plans(
         ladder=ladder,
         atr=atr,
         current_price=current_price,
+        forming_bar=forming_bar,
         output_language=output_language,
     )
     short_trend = build_trend_plan(
@@ -113,6 +117,7 @@ def execution_plans(
         ladder=ladder,
         atr=atr,
         current_price=current_price,
+        forming_bar=forming_bar,
         output_language=output_language,
     )
     long_breakout = build_breakout_retest_plan(
@@ -124,6 +129,7 @@ def execution_plans(
         atr=atr,
         snapshot=snapshot,
         current_price=current_price,
+        forming_bar=forming_bar,
         output_language=output_language,
     )
     short_breakout = build_breakout_retest_plan(
@@ -135,6 +141,7 @@ def execution_plans(
         atr=atr,
         snapshot=snapshot,
         current_price=current_price,
+        forming_bar=forming_bar,
         output_language=output_language,
     )
     long_failure = build_failure_reversal_plan(
@@ -146,6 +153,7 @@ def execution_plans(
         ladder=ladder,
         snapshot=snapshot,
         current_price=current_price,
+        forming_bar=forming_bar,
         output_language=output_language,
     )
     short_failure = build_failure_reversal_plan(
@@ -157,6 +165,7 @@ def execution_plans(
         ladder=ladder,
         snapshot=snapshot,
         current_price=current_price,
+        forming_bar=forming_bar,
         output_language=output_language,
     )
     canvas_candidates = build_canvas_plans(
@@ -168,6 +177,7 @@ def execution_plans(
         ladder=ladder,
         atr=atr,
         current_price=current_price,
+        forming_bar=forming_bar,
         output_language=output_language,
     )
     candidates = [

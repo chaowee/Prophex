@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ANALYSIS_TIMEFRAMES } from "@/generated/gateway-contracts";
-import { defineZhLabels, useT } from "@/ui/lib/i18n/ui-language";
+import { defineZhLabels, useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
+import { formatTimeframeLabel } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button";
 import { Modal } from "@/ui/primitives/modal/Modal";
 import { TextInput } from "@/ui/primitives/text-input/TextInput";
@@ -95,6 +96,7 @@ export function ChartAssetEditorModal({
   onSubmit,
 }: ChartAssetEditorModalProps) {
   const t = useT();
+  const language = useUiLanguage();
   const [draft, setDraft] = useState<ChartAssetEditPatch | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const objectRef = useRef(object);
@@ -182,7 +184,9 @@ export function ChartAssetEditorModal({
                       <span className="type-label-sm">{label}</span>
                       <TextInput
                         aria-label={label}
+                        className="type-data-md"
                         data-testid={`object-editor-price-${idx}`}
+                        inputMode="decimal"
                         value={priceValue}
                         onChange={(event) => {
                           const next = [...draft.anchorPrices!];
@@ -264,7 +268,7 @@ export function ChartAssetEditorModal({
                 size="dense"
                 variant={isLowerOrEqualPreset ? "solid" : "ghost"}
               >
-                {t("仅 <= {timeframe}", { timeframe })}
+                {t("仅 <= {timeframe}", { timeframe: formatTimeframeLabel(timeframe, language) })}
               </Button>
               <Button
                 aria-pressed={draft.visibilityMode === "timeframe_restricted" && !isLowerOrEqualPreset}
@@ -306,7 +310,7 @@ export function ChartAssetEditorModal({
                         });
                       }}
                     >
-                      {tf}
+                      {formatTimeframeLabel(tf, language)}
                     </Button>
                   );
                 })}

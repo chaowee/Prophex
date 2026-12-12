@@ -208,6 +208,7 @@ const CROSS_END_VOCABULARY_MIRRORS = [
   mirror("reports.py", "PlanSetup"),
   mirror("reports.py", "PlanRulingState"),
   mirror("reports.py", "PlanTriggerState"),
+  mirror("reports.py", "PlanCurrentPricingState"),
   mirror("reports.py", "PlanTargetSource"),
   mirror("reports.py", "PlanTargetRole"),
   mirror("reports.py", "PlanMapAlignment"),

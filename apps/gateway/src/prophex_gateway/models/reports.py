@@ -18,6 +18,7 @@ from prophex_gateway.localization import (
 )
 from prophex_gateway.models._validators import output_language_validator
 from prophex_gateway.models.report_provenance import ReportInputProvenance
+from prophex_gateway.models.research import ReportUserDecision, ReportUserDecisionStatus
 from prophex_gateway.models.technical import (
     DerivativeMarketContext,
     SentimentStates,
@@ -88,7 +89,16 @@ PlanSetup = Literal[
 CONDITIONAL_PLAN_SETUPS: Final[frozenset[str]] = frozenset({"breakout_retest", "failure_reversal"})
 #: 条件单（突破回抽 / 失败反转）从最近 K 线读出的状态。
 #: `None` 不是这里的一档：它表示"这次没有评估"（没有快照），与"评估过、在等待"不是同一件事。
-PlanTriggerState = Literal["waiting", "triggered", "failed", "missed"]
+PlanTriggerState = Literal["waiting", "triggered", "failed", "missed", "awaiting_retest"]
+#: 按分析开始时冻结现价与未收盘 K 线极值复核方案的状态（主观交易工作台风控护栏）。
+PlanCurrentPricingState = Literal[
+    "ok",
+    "outside_risk_band",
+    "target_reached",
+    "stop_breached",
+    "intrabar_stop_breached",
+    "stop_too_close",
+]
 #: 目标来源：宽结构 / 参考周期 / 箱体量度 / 整数关 / 区间结构 / 画布资产。
 #: `wide_targets.TargetSource` 是前四类；管理周期的结构目标（区间/趋势的 TP1、失败反转的
 #: 对侧边）用 `range_structure`，用户手绘资产给出的目标用 `canvas_asset`。
@@ -182,6 +192,7 @@ class ExecutionPlan(BaseModel):
     current_price: str | None = None
     current_rr: str | None = None
     current_grade: ExecutionPlanGrade | None = None
+    current_pricing_state: PlanCurrentPricingState | None = None
     rationale: str | None = None
     watch_only_reason: str | None = None
 
@@ -575,6 +586,7 @@ class AnalysisReport(BaseModel):
     report_id: str
     task_id: str
     symbol: str
+    document_no: str | None = None
     status: ReportStatus
     output_language: OutputLanguage = "zh-CN"
     #: summary/thesis/facts 的来源边界。旧载荷没有这个字段 → None（未知），
@@ -626,6 +638,13 @@ class AnalysisReport(BaseModel):
     #: 同交易对相邻报告 id（按 updated_at DESC, report_id DESC 在读详情时实时解析，不随 payload_json 固化）。
     older_report_id: str | None = None
     newer_report_id: str | None = None
+    #: 生效中战略基线卡摘要与战略-战术张力说明（旧报告缺席时为 None）。
+    strategic_anchor_id: str | None = None
+    strategic_anchor_title: str | None = None
+    strategic_anchor_bias: str | None = None
+    strategic_tension: str | None = None
+    #: 用户主观决定印章（存独立表 `report_decisions`，读路径实时拼装，不污染 AI 不可变报告正文）。
+    user_decision: ReportUserDecision | None = None
 
     _normalize_output_language = output_language_validator()
 
@@ -634,6 +653,7 @@ class ReportListItem(BaseModel):
     report_id: str
     task_id: str
     symbol: str
+    document_no: str | None = None
     output_language: OutputLanguage = "zh-CN"
     status: ReportStatus
     created_at: datetime
@@ -648,6 +668,8 @@ class ReportListItem(BaseModel):
     selected_plan_setup: PlanSetup | None = None
     selected_plan_grade: ExecutionPlanGrade | None = None
     ruling_state: PlanRulingState | None = None
+    #: 用户在报告页打上的主观执行决定印章状态（列表读路径实时拼装，不改写 summary_json）。
+    user_decision_status: ReportUserDecisionStatus | None = None
 
     _normalize_item_output_language = output_language_validator()
 

@@ -58,7 +58,7 @@
 
 .report-background__states dd {
   margin: 0;
-  @apply type-body-md;
+  @apply type-data-md;
   color: var(--text);
   overflow-wrap: break-word;
 }
@@ -69,7 +69,7 @@
 
 .report-background__note {
   margin: 0;
-  @apply type-body-md;
+  @apply type-body-xs;
   color: var(--text-3);
 }
 
@@ -148,13 +148,13 @@
 }
 
 .report-sentiment__value-sub {
-  @apply type-body-md;
+  @apply type-data-xs;
   color: var(--text-3);
 }
 
 .report-sentiment__legend {
   margin: 0;
-  @apply type-body-md;
+  @apply type-body-xs;
   color: var(--text-3);
 }
 
@@ -244,13 +244,15 @@ p.report-input-provenance__audience {
 
 /* 执行方案：只呈现系统选定的那一张；另一方向只在候选折叠里。 */
 .report-plan-block {
-  display: grid;
-  gap: var(--space-8);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-10);
 }
 
 .report-plan-block__selection {
   margin: 0;
-  @apply type-body-md;
+  @apply type-body-xs;
   color: var(--text-3);
 }
 
@@ -270,12 +272,12 @@ p.report-input-provenance__audience {
 
 .report-plan-block__meta {
   margin-left: var(--space-6);
-  @apply type-body-md;
+  @apply type-body-xs;
   color: var(--text-3);
 }
 
 .report-plan-block__watch {
-  @apply type-body-md;
+  @apply type-body-xs;
   margin: 0;
   color: var(--text-3);
 }
@@ -283,8 +285,11 @@ p.report-input-provenance__audience {
 .report-plan-block__actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-8);
-  padding-top: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-10);
+  border-top: 1px solid var(--surface-border-faint);
 }
 
 .report-plan-block__target-table {
@@ -343,7 +348,7 @@ p.report-input-provenance__audience {
 .report-price-ladder__list {
   position: relative;
   display: grid;
-  gap: var(--space-2);
+  gap: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -366,8 +371,13 @@ p.report-input-provenance__audience {
   grid-template-columns: 11px minmax(92px, max-content) minmax(0, 1fr);
   align-items: start;
   gap: var(--space-8);
-  padding: var(--space-4) 0;
+  padding: var(--space-6) 0;
+  border-bottom: 1px solid var(--surface-border-faint);
   min-width: 0;
+}
+
+.report-price-ladder__row:last-child {
+  border-bottom: 0;
 }
 
 .report-price-ladder__node {
@@ -466,34 +476,27 @@ p.report-input-provenance__audience {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--space-4);
+  gap: var(--space-2) var(--space-8);
   min-width: 0;
 }
 
 .report-price-ladder__tag {
   @apply type-label-sm;
-  padding: 1px var(--space-6);
-  border: 1px solid var(--surface-border-faint);
-  border-radius: var(--radius-tag);
-  background: transparent;
   color: var(--text-2);
   white-space: nowrap;
 }
 
 .report-price-ladder__tag--target {
-  border-color: var(--success-border);
   color: var(--success-text);
 }
 
 .report-price-ladder__tag--danger {
-  border-color: var(--destructive-border);
   color: var(--destructive-text);
 }
 
 .report-price-ladder__tag--entry {
-  border-color: var(--surface-border-strong);
-  background: var(--surface-subtle);
   color: var(--text);
+  font-weight: var(--weight-semibold);
 }
 
 .report-price-ladder__hint {
@@ -524,7 +527,7 @@ p.report-input-provenance__audience {
 
 .report-plan-block__candidates li {
   display: grid;
-  gap: 2px;
+  gap: var(--space-2);
   padding-bottom: var(--space-6);
   border-bottom: 1px solid var(--surface-border-faint);
   @apply type-body-xs;
@@ -557,9 +560,8 @@ p.report-input-provenance__audience {
 }
 
 .report-page__rail-table thead th {
-  @apply type-body-md;
+  @apply type-label-sm;
   color: var(--text-3);
-  font-weight: var(--weight-regular);
   white-space: nowrap;
 }
 
@@ -575,10 +577,9 @@ p.report-input-provenance__audience {
 }
 
 .report-page__rail-table-group th {
-  @apply type-body-md;
+  @apply type-label-sm;
   padding-top: var(--space-8);
   color: var(--text-2);
-  font-weight: var(--weight-regular);
 }
 
 .report-page__rail-table tbody tr:last-child td {

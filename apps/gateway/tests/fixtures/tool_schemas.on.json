@@ -455,6 +455,217 @@
   {
     "type": "function",
     "function": {
+      "name": "diff_report_to_now",
+      "description": "对比一份历史报告成稿时刻与此刻盘面的确定性时空差值（持仓管理优先工具，纯本地只读）。一次返回：价格位移、已走已收盘 K 线数、选定方案事后实盘路径核验、距止损/TP1 百分比、当前盘中已刺破结构、衍生品拥挤度/费率/OI 变化、报告后新增画布资产数、已设防/已触发提醒数与用户决定便签。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "要对照的历史报告 ID"
+          }
+        },
+        "required": [
+          "report_id"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "simulate_position_action",
+      "description": "持仓管理确定性 Decimal 推演计算器（只读测算、不落单）。涉及推保本/移动止损锁利（move_stop）、分批止盈综合 R（partial_take_profit）或回调加仓均价与最大可加仓量（scale_in）时必须调用，严禁手算。省略 current_price 时自动使用本地缓存现价。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "交易对，如 BTCUSDT"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "long",
+              "short"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "move_stop",
+              "partial_take_profit",
+              "scale_in"
+            ],
+            "description": "推演动作：move_stop / partial_take_profit / scale_in"
+          },
+          "entry_price": {
+            "type": "number",
+            "description": "当前持仓均价"
+          },
+          "position_size": {
+            "type": "number",
+            "description": "当前持仓数量（基础币数量）"
+          },
+          "new_stop_loss": {
+            "type": "number",
+            "description": "调整后的新止损价（允许在盈利侧锁利）"
+          },
+          "current_price": {
+            "type": "number",
+            "description": "可选现价；省略取本地缓存价"
+          },
+          "initial_stop_loss": {
+            "type": "number",
+            "description": "可选原始止损价，用于换算 1R 基准"
+          },
+          "target_price": {
+            "type": "number",
+            "description": "可选目标价，用于测算剩余边际盈亏比"
+          },
+          "reduce_pct": {
+            "type": "number",
+            "description": "partial_take_profit 必填：本次平仓百分比 (0,100)"
+          },
+          "reduce_price": {
+            "type": "number",
+            "description": "可选减仓价格，省略取现价"
+          },
+          "add_size": {
+            "type": "number",
+            "description": "scale_in 可选加仓数量；省略且给定本金与风控上限时自动反推最大可加量"
+          },
+          "add_price": {
+            "type": "number",
+            "description": "可选加仓价格，省略取现价"
+          },
+          "account_capital": {
+            "type": "number",
+            "description": "可选账户本金（USDT）"
+          },
+          "max_risk_pct": {
+            "type": "number",
+            "description": "可选联合最大风险占本金百分比 (0,100]"
+          }
+        },
+        "required": [
+          "symbol",
+          "direction",
+          "action",
+          "entry_price",
+          "position_size",
+          "new_stop_loss"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_symbol_research_stats",
+      "description": "基于本地已存 K 线即时计算单标的深度确定性统计（纯本地不联网）：volume_profile（长周期价格分桶 POC / 70% 价值区 / HVN 高量峰 / 两峰间 LVN 低量真空带）、session_flow（按 UTC 拆解亚盘/欧盘/美盘净主动买卖量）、historical_analogs（5 套固定正交条件历史基率、30D/90D 分布、二次回踩率、MAE/MFE 与全部失效日期清单；本地 1D 不足 365 天或命中不足 5 次时如实报样本不足，不私自下载）。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "交易对，如 BTCUSDT"
+          },
+          "analyses": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "volume_profile",
+                "session_flow",
+                "historical_analogs"
+              ]
+            },
+            "description": "可选要计算的统计项数组；省略时全部计算"
+          },
+          "lookback_days": {
+            "type": "integer",
+            "description": "筹码分布回看天数（14–730，默认 180）"
+          },
+          "session_days": {
+            "type": "integer",
+            "description": "时段主动流回看天数（3–90，默认 30）"
+          },
+          "analog_preset": {
+            "type": "string",
+            "enum": [
+              "extreme_oversold_volume",
+              "extreme_overbought_volume",
+              "deep_drawdown",
+              "volatility_squeeze",
+              "ma200_breakdown"
+            ],
+            "description": "历史样本条件预设，默认 extreme_oversold_volume"
+          },
+          "analog_threshold": {
+            "type": "number",
+            "description": "可选阈值覆盖（如 RSI 阈值或回撤百分比）"
+          }
+        },
+        "required": [
+          "symbol"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "scan_market_breadth",
+      "description": "全市场三级内存选美漏斗（纯内存不落本地行情库，不创建新币 .db 文件）：以 2 次全市场公开请求粗筛 Top N 液态 USDT 永续合约得到全市场广度、费率中位数与 BTC 成交占比，并对入围候选内存精筛 90D 相对 BTC 强弱、跨品种背离、20D RVOL 与现货对照。若当前出口地区受限（如美区 451）或限流则如实返回错误状态。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "top_n": {
+            "type": "integer",
+            "description": "液态合约样本数（15–100，默认 50）"
+          }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_macro_and_review_summary",
+      "description": "纯本地只读汇总宏观体制缓存（FRED 利率/VIX/高收益信用利差 OAS 与 Yahoo Finance 跨市场相关性）、Deribit 期权持仓墙缓存，以及最近历史报告的事后核验聚合统计（含周期/来源/置信度与用户决定三组对照）。不触发外部网络请求；未同步的源会如实标注 never_synced。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "可选过滤标的（同时决定期权墙币种 BTC/ETH）"
+          },
+          "include_macro": {
+            "type": "boolean",
+            "description": "是否包含宏观体制缓存，默认 true"
+          },
+          "include_option_wall": {
+            "type": "boolean",
+            "description": "是否包含期权持仓墙缓存，默认 true"
+          },
+          "include_report_review": {
+            "type": "boolean",
+            "description": "是否包含历史报告聚合核验，默认 true"
+          },
+          "report_review_limit": {
+            "type": "integer",
+            "description": "聚合报告条数（5–100，默认 30）"
+          }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "web_search",
       "description": "联网搜索（DeepSeek Search API）。返回标题/URL/摘要，不返回正文；要正文用 web_fetch。每源摘要最多 2k 字，整轮摘要 + snippet 合计最多 20k；truncated=true 表示只看到一部分。retrieved_at 是检索时刻。",
       "parameters": {

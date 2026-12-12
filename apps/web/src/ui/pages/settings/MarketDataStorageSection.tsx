@@ -57,7 +57,7 @@ export function MarketDataStorageSection({
     <section className="grid gap-2">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="m-0 type-title-sm text-text-primary">{t("存储")}</h3>
-        <Button disabled={loading} onClick={onReload} size="compact" variant="ghost">
+        <Button disabled={loading} onClick={onReload} size="compact" variant="quiet">
           {loading ? t("刷新中…") : t("刷新")}
         </Button>
       </div>
@@ -91,7 +91,7 @@ export function MarketDataStorageSection({
             </div>
           ) : null}
           {deleteError ? (
-            <div className="settings-feedback" role="alert">
+            <div className="settings-feedback settings-feedback--error" role="alert">
               <strong>{t("删除失败")}</strong>
               <span>{formatErrorFact(deleteError)}</span>
             </div>
@@ -108,7 +108,7 @@ export function MarketDataStorageSection({
                 const confirming = confirmingSymbol === item.symbol;
                 const busy = deletingSymbol === item.symbol;
                 return (
-                  <div className="settings-inspector-row" key={item.symbol}>
+                  <div className="settings-inspector-row settings-inspector-row--centered" key={item.symbol}>
                     <strong>{item.symbol}</strong>
                     <span className="grid gap-1">
                       <span className="flex flex-wrap items-center justify-between gap-2">
@@ -136,7 +136,7 @@ export function MarketDataStorageSection({
                     {confirming ? (
                       <InlineConfirm
                         busy={busy}
-                        busyLabel={t("正在删除……")}
+                        busyLabel={t("正在删除…")}
                         cancelLabel={t("取消")}
                         className="settings-inspector-row__confirm"
                         confirmLabel={t("确认删除")}

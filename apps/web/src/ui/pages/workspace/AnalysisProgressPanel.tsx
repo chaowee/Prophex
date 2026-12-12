@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import type { AnalysisProgressStep } from "@/ui/domains/analysis/analysis-progress-steps";
 import { AnalysisProgressSteps } from "@/ui/domains/analysis/analysis-progress-steps";
 import { tWarn, useT } from "@/ui/lib/i18n/ui-language";
@@ -140,58 +141,74 @@ export function AnalysisProgressPanel({
     : activeStageLabels.length > 0
       ? activeStageLabels.join("+")
       : (task.stage_progress.current_label ?? task.status);
+  const progressPct =
+    progressSteps.length > 0 ? Math.min(100, Math.round((completedStepCount / progressSteps.length) * 100)) : 0;
+  const degradedSummary = isQueued ? "" : formatDegradedSummary(degradedInputCount, degradedContentCount);
+  const subNote = isQueued ? queueNote : stageNote;
+  const totalElapsedLabel = visibleTotalElapsed === null ? "--" : formatTaskElapsed(visibleTotalElapsed);
   return (
     <div className="analysis-progress-row">
-      <AnalysisProgressSteps steps={progressSteps} />
-      <div className="analysis-progress-row__item" role="status" aria-live="polite">
-        <span>{t("当前阶段")}</span>
-        {/* key=阶段名：阶段推进时 strong 重挂，`label-in`（bt-typing-label 同形）重播一次。 */}
-        <strong key={stageAnimationKey} className="label-in">
-          {currentStageText}
-        </strong>
-        {isQueued ? queueNote ? <em>{queueNote}</em> : null : stageNote ? <em>{stageNote}</em> : null}
+      <div className="analysis-progress__head">
+        <div className="analysis-progress__stage" role="status" aria-live="polite">
+          <strong key={stageAnimationKey} className="label-in">
+            {currentStageText}
+          </strong>
+          {subNote ? <em>{subNote}</em> : null}
+        </div>
+        {isLiveTimer ? (
+          <Button
+            className="analysis-progress-row__cancel"
+            size="dense"
+            variant="quiet"
+            onClick={onCancel}
+            disabled={isCancelling || cancellationPending}
+          >
+            {isCancelling || cancellationPending ? <span className="shimmer-text">{t("正在取消")}</span> : t("取消")}
+          </Button>
+        ) : null}
       </div>
-      <div className="analysis-progress-row__item">
-        <span>{t("进度")}</span>
-        <strong>
+      <div className="analysis-progress__meter" aria-hidden="true">
+        <div className="analysis-progress__meter-fill" style={{ width: `${progressPct}%` }} />
+      </div>
+      <AnalysisProgressSteps steps={progressSteps} />
+      <p className="analysis-progress__clock">
+        <span>
           {isQueued
             ? queuedWaitLabel
             : t("{done}/{total} 已完成", { done: completedStepCount, total: progressSteps.length })}
-        </strong>
-        {/* 降级阶段也算"完成"（后台账本同理）——但降级是"完成了、只是打折"，
-            单列一格说清，别让它在计数里悄悄消失。 */}
-        <em>{isQueued ? "" : formatDegradedSummary(degradedInputCount, degradedContentCount)}</em>
-      </div>
-      <div className="analysis-progress-row__item">
-        <span>{t("当前耗时")}</span>
-        <strong>{visibleElapsed}</strong>
-        <em>
-          {task.stage_progress.last_completed_label
-            ? t("最近完成：{stage}", { stage: formatStageLabel(task.stage_progress.last_completed_label) })
-            : t("尚未完成任何阶段")}
-        </em>
-      </div>
-      <div className="analysis-progress-row__item">
-        <span>{t("总耗时")}</span>
-        <strong>{visibleTotalElapsed === null ? "--" : formatTaskElapsed(visibleTotalElapsed)}</strong>
-        <em>{task.started_at ? t("开始于 {time}", { time: formatEventTime(task.started_at) }) : t("尚未开始")}</em>
-      </div>
-      {/* 取消与「清除/重试」同形：`dense + quiet`，且**不占满整行**——这一格是
-          grid，不写这行类名它会被拉成一条整宽的裸文字（就是那样，读起来不像按钮）。
-          已失败的终态任务不再提供不可兑现的取消按钮。 */}
-      {isLiveTimer ? (
-        <Button
-          className="analysis-progress-row__cancel"
-          size="dense"
-          variant="quiet"
-          onClick={onCancel}
-          disabled={isCancelling || cancellationPending}
-        >
-          {isCancelling || cancellationPending ? <span className="shimmer-text">{t("正在取消")}</span> : t("取消")}
-        </Button>
-      ) : null}
+        </span>
+        <span>·</span>
+        <span>
+          {t("当前耗时")} {visibleElapsed}
+        </span>
+        <span>·</span>
+        <span>
+          {t("总耗时")} {totalElapsedLabel}
+        </span>
+        {task.stage_progress.last_completed_label ? (
+          <>
+            <span>·</span>
+            <span>{t("最近完成：{stage}", { stage: formatStageLabel(task.stage_progress.last_completed_label) })}</span>
+          </>
+        ) : null}
+        {task.started_at ? (
+          <>
+            <span>·</span>
+            <span>{t("开始于 {time}", { time: formatEventTime(task.started_at) })}</span>
+          </>
+        ) : null}
+        {degradedSummary ? (
+          <>
+            <span>·</span>
+            <span>{degradedSummary}</span>
+          </>
+        ) : null}
+      </p>
       <details className="analysis-progress-events">
-        <summary>{t("过程事件{suffix}", { suffix: taskEventsSuffix })}</summary>
+        <summary className="analysis-progress-events__summary">
+          <ChevronRight size={13} strokeWidth={2} className="analysis-progress-events__chevron" aria-hidden="true" />
+          <span>{t("过程事件{suffix}", { suffix: taskEventsSuffix })}</span>
+        </summary>
         {taskEvents.length > 0 ? (
           <ul className="analysis-progress-events__list">
             {taskEvents.slice(-MAX_VISIBLE_EVENTS).map((event) => {

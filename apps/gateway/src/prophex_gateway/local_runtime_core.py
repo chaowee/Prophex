@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import functools
 import json
 import os
 import socket
+import sys
 import tempfile
 import time
+from ctypes import wintypes
 from pathlib import Path
 from typing import Any, Final
 
@@ -53,6 +56,29 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 _ERROR_ACCESS_DENIED: Final = 5
 """Win32 `ERROR_ACCESS_DENIED`——进程活着，只是当前账户开不了它的句柄。"""
 
+_PROCESS_QUERY_LIMITED_INFORMATION: Final = 0x1000
+
+
+@functools.lru_cache(maxsize=1)
+def _win32_process_kernel32() -> Any:
+    """返回独立绑定的 kernel32 并声明 64 位安全的进程探测签名与 `use_last_error=True`。"""
+    if sys.platform != "win32":
+        raise RuntimeError("_win32_process_kernel32 is only available on Windows")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.GetProcessTimes.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(ctypes.c_ulonglong),
+        ctypes.POINTER(ctypes.c_ulonglong),
+        ctypes.POINTER(ctypes.c_ulonglong),
+        ctypes.POINTER(ctypes.c_ulonglong),
+    ]
+    kernel32.GetProcessTimes.restype = wintypes.BOOL
+    return kernel32
+
 
 def _open_process_says_alive(handle_opened: bool, last_error: int) -> bool:
     """`OpenProcess` 的两种失败有相反的含义，分开判才不会把活着的进程说成已退。
@@ -66,12 +92,13 @@ def _open_process_says_alive(handle_opened: bool, last_error: int) -> bool:
 def _process_exists(pid: int | None) -> bool:
     if not pid or pid <= 0:
         return False
-    if os.name == "nt":
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
-        # `GetLastError` 必须在 `CloseHandle` 之前读：后者会把错误码冲掉。
-        last_error = ctypes.windll.kernel32.GetLastError()
+    if sys.platform == "win32":
+        kernel32 = _win32_process_kernel32()
+        handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        # `get_last_error` 必须在 `CloseHandle` 之前读：后者会改写线程最后错误码。
+        last_error = ctypes.get_last_error()
         if handle:
-            ctypes.windll.kernel32.CloseHandle(handle)
+            kernel32.CloseHandle(handle)
         return _open_process_says_alive(bool(handle), last_error)
     try:
         os.kill(pid, 0)
@@ -84,9 +111,10 @@ def _process_start_marker(pid: int | None) -> int | None:
     """Return a PID-reuse-resistant creation marker when the platform exposes one."""
     if not pid or pid <= 0 or not _process_exists(pid):
         return None
-    if os.name != "nt":
+    if sys.platform != "win32":
         return None
-    handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+    kernel32 = _win32_process_kernel32()
+    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
     if not handle:
         return None
     creation = ctypes.c_ulonglong()
@@ -94,7 +122,7 @@ def _process_start_marker(pid: int | None) -> int | None:
     kernel_time = ctypes.c_ulonglong()
     user_time = ctypes.c_ulonglong()
     try:
-        if not ctypes.windll.kernel32.GetProcessTimes(
+        if not kernel32.GetProcessTimes(
             handle,
             ctypes.byref(creation),
             ctypes.byref(exit_time),
@@ -104,7 +132,7 @@ def _process_start_marker(pid: int | None) -> int | None:
             return None
         return int(creation.value)
     finally:
-        ctypes.windll.kernel32.CloseHandle(handle)
+        kernel32.CloseHandle(handle)
 
 
 def _wait_for_process_exit(pid: int | None, timeout_seconds: float | None = None) -> bool:

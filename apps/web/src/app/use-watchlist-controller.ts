@@ -1,6 +1,7 @@
 import { type Dispatch, type SetStateAction, useCallback, useMemo, useRef, useState } from "react";
 
 import { useT } from "@/ui/lib/i18n/ui-language";
+import { useOptionalNotify } from "@/ui/notifications/notification-contract";
 
 import { gatewayErrorFact, type MessageFact } from "@/ui/lib/gateway-client";
 import { loadMarketSymbols, type MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
@@ -33,6 +34,7 @@ export function useWatchlistController({
   setMode,
 }: UseWatchlistControllerOptions) {
   const t = useT();
+  const notify = useOptionalNotify();
   // `null` = 这一轮还没读到自选列表。初始就放三个符号是**替用户虚构事实**：侧栏会在任何响应
   // 到达之前显示 BTCUSDT/ETHUSDT/SOLUSDT，用户读到的是"我的自选是这三个"。
   const [symbols, setSymbols] = useState<MarketSymbolsResponseItem[] | null>(null);
@@ -225,6 +227,7 @@ export function useWatchlistController({
             : (nextItems[position]?.symbol ?? nextItems[position - 1]?.symbol ?? nextItems[0]?.symbol ?? ""),
         );
         setWatchlistFeedback(null);
+        notify?.success(t("已将 {symbol} 移出自选", { symbol }), { scope: "workspace" });
       }
       return true;
     } catch (error) {

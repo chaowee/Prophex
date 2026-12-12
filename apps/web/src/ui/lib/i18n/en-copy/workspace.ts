@@ -18,7 +18,7 @@ export const EN_COPY_WORKSPACE: Record<string, string> = {
     "The gateway rejects the local token. Restart Prophex (it injects the local token at startup).",
   "当前交易对的行情暂不可用。请重试连接。":
     "Market data for this symbol is unavailable right now. Retry the connection.",
-  "网络或代理（VPN/CLASH）不通时常见": "often a network or proxy (VPN/CLASH) issue",
+  网络或系统代理不通时常见: "often a network or system proxy issue",
   // --- market-freshness（流徽章与常驻读数） ---
   实时流: "Live stream",
   正在连接: "Connecting",
@@ -368,9 +368,10 @@ export const EN_COPY_WORKSPACE: Record<string, string> = {
   当前出口: "Current egress",
   最近读取: "Last read",
   重读代理并重试: "Re-read proxy and retry",
-  "当前未检测到系统代理，请开启 Clash / VPN 系统代理": "No system proxy detected; enable your Clash / VPN system proxy",
-  "已走系统代理但未能连通，请检查 Clash 运行状态或切换节点":
-    "Traffic routed via system proxy could not connect; check Clash status or switch nodes",
+  "当前未检测到系统代理，请开启系统代理（HTTP / 混合端口）":
+    "No system proxy detected; enable your system proxy (HTTP / Mixed Port)",
+  "已走系统代理但未能连通，请检查代理软件状态或切换节点":
+    "Traffic routed via system proxy could not connect; check your proxy client or switch nodes",
   "本次单笔风险需为 0–100 之间的有效数字。": "Per-run risk per trade must be a valid number between 0 and 100.",
   "失败原因：{error}": "Failure detail: {error}",
   已中止: "Aborted",
@@ -418,6 +419,7 @@ export const EN_COPY_WORKSPACE: Record<string, string> = {
   上图: "Add to chart",
   问助手: "Ask assistant",
   趋势与通道: "Trend & channel",
+  支阻: "S/R",
   支阻与斐波: "S/R & Fib",
   经典形态: "Classic patterns",
   信号与背离: "Signals & div",
@@ -429,6 +431,8 @@ export const EN_COPY_WORKSPACE: Record<string, string> = {
   已常驻投影当前分组: "Projecting active group on chart",
   悬停或点选卡片以虚线预览: "Hover or click a card for dashed preview",
   预览本组: "Preview group",
+  "共 1 项结构": "1 structure",
+  "共 {count} 项结构": "{count} structures",
   "正在扫描已收盘 K 线": "Scanning closed candles",
   "正在本地核对趋势线、关键支阻、经典形态与背离结构…":
     "Checking trendlines, key S/R levels, classic patterns, and divergences locally…",
@@ -445,6 +449,7 @@ export const EN_COPY_WORKSPACE: Record<string, string> = {
   "当前窗口共识别到 {total} 项其他类别结构，可切回「全部」查看。":
     "{total} item(s) matched in other categories; switch back to All to view them.",
   "{symbol} · {timeframe} · 截至 {time} 收盘": "{symbol} · {timeframe} · closed as of {time}",
+  "{timeframe} · 截至 {time} 收盘": "{timeframe} · closed as of {time}",
   "请结合当前 {symbol} {timeframe} 已收盘盘面，评估这条识别结构：【{title}】（{evidence}）{confluence}。它的几何有效性、关键防守位与后续推演是什么？":
     "Based on the closed {symbol} {timeframe} chart, evaluate this recognized structure: [{title}] ({evidence}){confluence}. What are its geometric validity, key invalidation level, and follow-up scenarios?",
   "选择交易对后可扫描当前周期的趋势、支阻与经典形态。":

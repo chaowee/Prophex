@@ -95,15 +95,13 @@ export function SettingsSystemPanel(props: Props) {
       <section className="system-panel">
         <div className="system-panel__head">
           <div>
-            <h3>{t("语言")}</h3>
+            <h3>{t("常规与同步")}</h3>
           </div>
         </div>
         <div className="settings-action-list settings-action-list--tools">
           <div className="settings-action-row settings-action-row--control">
             <div className="settings-action-row__meta">
               <strong>{t("输出与提示词语言")}</strong>
-              {/* 事实已变：界面文案现在**跟随**这个设置（整个壳由 UiLanguageProvider 驱动）。
-                  旧句「界面文案不随它切换」是死声明（AGENTS §2），已随本次一起换掉。 */}
               <span>{t("决定分析输出、角色提示词与界面文案的语言。")}</span>
             </div>
             <SegmentedControl
@@ -118,15 +116,6 @@ export function SettingsSystemPanel(props: Props) {
               ariaLabel={t("输出与提示词语言")}
             />
           </div>
-        </div>
-      </section>
-      <section className="system-panel">
-        <div className="system-panel__head">
-          <div>
-            <h3>{t("交易")}</h3>
-          </div>
-        </div>
-        <div className="settings-action-list settings-action-list--tools">
           <label className="settings-action-row settings-timeout-row" htmlFor="default-risk-percent">
             <span className="settings-action-row__meta">
               <strong>{t("默认单笔风险（%）")}</strong>
@@ -143,15 +132,6 @@ export function SettingsSystemPanel(props: Props) {
               value={currentSettings.trading_profile.risk_per_trade_percent}
             />
           </label>
-        </div>
-      </section>
-      <section className="system-panel">
-        <div className="system-panel__head">
-          <div>
-            <h3>{t("刷新与同步")}</h3>
-          </div>
-        </div>
-        <div className="settings-action-list settings-action-list--tools settings-timeout-list">
           {intervalFields.map((field) => (
             <SettingsNumericRow
               key={field}
@@ -171,7 +151,7 @@ export function SettingsSystemPanel(props: Props) {
             <h3>{t("超时保护")}</h3>
           </div>
         </div>
-        <div className="settings-action-list settings-action-list--tools settings-timeout-list">
+        <div className="settings-action-list settings-action-list--tools">
           {timeoutFields.map((field) => (
             <SettingsNumericRow
               key={field}

@@ -11,6 +11,11 @@
   pointer-events: none;
 }
 
+.is-desktop-shell ~ .notification-viewport,
+body:has(.is-desktop-shell) .notification-viewport {
+  top: calc(30px + var(--space-12));
+}
+
 .notification-card {
   display: flex;
   align-items: flex-start;

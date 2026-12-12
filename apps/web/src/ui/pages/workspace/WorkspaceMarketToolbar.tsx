@@ -86,13 +86,18 @@ export function WorkspaceMarketToolbar({
   const freshnessClassName = freshnessAttention
     ? "market-toolbar__freshness market-toolbar__freshness--attention"
     : "market-toolbar__freshness";
+  const freshnessDotTone = freshnessAttention ? "warn" : streamStatus === "connected" ? "live" : "neutral";
   return (
-    <section className="market-panel market-panel--terminal" aria-label={t("行情摘要")}>
+    <section className="market-panel--terminal" aria-label={t("行情摘要")}>
       <div className="market-toolbar">
         <div className="market-toolbar__identity">
           <h3>{symbol}</h3>
           {/* 状态读数（`aria-live`）与回程/重试入口同一行：工具条保持固定高度契约。 */}
           <div className="market-toolbar__freshness-row">
+            <span
+              aria-hidden="true"
+              className={`market-toolbar__freshness-dot market-toolbar__freshness-dot--${freshnessDotTone}`}
+            />
             {freshnessPopover ? (
               <button
                 aria-expanded={popoverOpen}
