@@ -92,10 +92,10 @@ mod platform {
         }
     }
 
-    fn finish_tx(
-        tx: &Arc<Mutex<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>>,
-        result: Result<(), String>,
-    ) {
+    type PdfCompletionSender =
+        Arc<Mutex<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>>;
+
+    fn finish_tx(tx: &PdfCompletionSender, result: Result<(), String>) {
         if let Ok(mut guard) = tx.lock() {
             if let Some(sender) = guard.take() {
                 let _ = sender.send(result);
@@ -129,7 +129,7 @@ mod platform {
         };
 
         let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
-        let shared_tx = Arc::new(Mutex::new(Some(tx)));
+        let shared_tx: PdfCompletionSender = Arc::new(Mutex::new(Some(tx)));
         let tx_for_webview = Arc::clone(&shared_tx);
         let path_for_webview = output_path.clone();
 
