@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import cast
 
@@ -22,11 +23,51 @@ from prophex_gateway.services.infra.price_decimal import finite_decimal, plain_d
 
 @dataclass(frozen=True)
 class ClosedCandleSample:
-    """离线复核 `close` 模式提醒所需的单根已收盘 K 线价格摘要。"""
+    """离线复核 `close` / `touch` 模式提醒所需的单根已收盘 K 线价格摘要。"""
 
     low: Decimal
     high: Decimal
     close: Decimal
+    opened_before_since: bool = False
+
+
+def parse_closed_candle_samples(
+    rows: Sequence[Mapping[str, object]],
+    *,
+    interval_ms: int,
+    since_ms: int,
+    last_closed: int,
+) -> list[ClosedCandleSample]:
+    """将行情库行（`ts` ISO 字符串或 `ts_ms` 整数）转换为离线越界核查用的已收盘 K 线样本。"""
+    samples: list[ClosedCandleSample] = []
+    for row in rows:
+        ts_val = row.get("ts_ms")
+        if not isinstance(ts_val, int) or isinstance(ts_val, bool):
+            raw_ts = row.get("ts")
+            if not isinstance(raw_ts, str):
+                continue
+            try:
+                parsed_dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+                if parsed_dt.tzinfo is None:
+                    parsed_dt = parsed_dt.replace(tzinfo=timezone.utc)
+                ts_val = int(parsed_dt.timestamp() * 1000)
+            except ValueError:
+                continue
+        if ts_val > last_closed or ts_val + interval_ms <= since_ms:
+            continue
+        low_d = finite_decimal(row.get("low"))
+        high_d = finite_decimal(row.get("high"))
+        close_d = finite_decimal(row.get("close"))
+        if low_d is not None and high_d is not None and close_d is not None:
+            samples.append(
+                ClosedCandleSample(
+                    low=low_d,
+                    high=high_d,
+                    close=close_d,
+                    opened_before_since=ts_val < since_ms,
+                )
+            )
+    return samples
 
 
 def evaluate_crossing(
@@ -45,10 +86,12 @@ def evaluate_crossing(
     probe_high = close if close_only else bar_high
 
     if condition == "enter_zone":
-        overlaps = probe_low <= high and probe_high >= low
-        if not overlaps:
-            return False, close
         if prev is not None and low <= prev <= high:
+            return False, close
+        eff_low = min(probe_low, prev, close) if prev is not None else probe_low
+        eff_high = max(probe_high, prev, close) if prev is not None else probe_high
+        overlaps = eff_low <= high and eff_high >= low
+        if not overlaps:
             return False, close
         matched = close if low <= close <= high else (low if close < low else high)
         return True, matched

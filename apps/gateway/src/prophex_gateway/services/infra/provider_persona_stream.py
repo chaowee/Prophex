@@ -11,12 +11,9 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import timezone
-from email.utils import parsedate_to_datetime
 
 import httpx
 
@@ -38,25 +35,6 @@ class RawStreamCompletion:
     content: str
     finish_reason: str | None = None
     usage: JSONObject | None = None
-
-
-def parse_retry_after_seconds(raw_value: str | None, *, default: float = 0.5) -> float:
-    """安全解析 `Retry-After`（支持秒数与 HTTP-date 两种 RFC 格式，上限 30s）。"""
-    if not raw_value:
-        return default
-    stripped = raw_value.strip()
-    with contextlib.suppress(ValueError):
-        return min(30.0, max(0.0, float(stripped)))
-    try:
-        parsed = parsedate_to_datetime(stripped)
-    except (TypeError, ValueError):
-        return default
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    from datetime import datetime
-
-    delta = (parsed.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds()
-    return min(30.0, max(0.0, delta))
 
 
 def _finish_reason(choice: JSONObject) -> str | None:
@@ -120,6 +98,7 @@ def _consume_sse_lines(
     content_parts: list[str] = []
     finish_reason: str | None = None
     usage: JSONObject | None = None
+    saw_done = False
     for raw_line in lines:
         if cancel_check is not None and cancel_check():
             raise PersonaStreamCancelled("cancelled")
@@ -128,6 +107,7 @@ def _consume_sse_lines(
             continue
         data = line[len("data:") :].strip()
         if data == _SSE_DONE:
+            saw_done = True
             break
         try:
             chunk = json.loads(data)
@@ -159,6 +139,8 @@ def _consume_sse_lines(
     content = "".join(content_parts)
     if not content.strip():
         raise error_factory("empty_completion_text", None)
+    if not saw_done and finish_reason is None:
+        raise error_factory("network_error", "sse_stream_truncated_before_completion")
     return RawStreamCompletion(content=content, finish_reason=finish_reason, usage=usage)
 
 

@@ -35,8 +35,8 @@ class HttpClientPool:
         self._factory = factory
         self._generation_provider = generation
         self._lock = threading.Lock()
-        self._current = _Generation(factory())
         self._built_at_generation = generation() if generation is not None else None
+        self._current = _Generation(factory())
         self._retired: set[_Generation] = set()
         self._generation = 1
         self._closed = False
@@ -78,6 +78,10 @@ class HttpClientPool:
 
     def reconfigure(self, factory: Callable[[], httpx.Client] | None = None) -> int:
         """换一代 client；构造失败不动旧代，调用方可以保持上一份可用连接。"""
+        # 必须在构造新 client 前采样代理代际：若构造期间代理再次变更，下一次 lease 仍能感知换代。
+        sampled_generation = (
+            self._generation_provider() if self._generation_provider is not None else None
+        )
         builder = factory or self._factory
         new_client = builder()
         close_client: httpx.Client | None = None
@@ -85,19 +89,30 @@ class HttpClientPool:
             if self._closed:
                 new_client.close()
                 raise RuntimeError("http_client_pool_closed")
-            old = self._current
-            old.retired = True
-            self._retired.add(old)
-            self._current = _Generation(new_client)
-            self._generation += 1
-            if self._generation_provider is not None:
-                self._built_at_generation = self._generation_provider()
-            if old.in_flight == 0:
-                self._retired.discard(old)
-                close_client = old.client
+            if (
+                factory is None
+                and self._generation_provider is not None
+                and sampled_generation is not None
+                and self._built_at_generation is not None
+                and sampled_generation <= self._built_at_generation
+            ):
+                next_gen = self._generation
+                close_client = new_client
+            else:
+                old = self._current
+                old.retired = True
+                self._retired.add(old)
+                self._current = _Generation(new_client)
+                self._generation += 1
+                next_gen = self._generation
+                if self._generation_provider is not None:
+                    self._built_at_generation = sampled_generation
+                if old.in_flight == 0:
+                    self._retired.discard(old)
+                    close_client = old.client
         if close_client is not None:
             close_client.close()
-        return self._generation
+        return next_gen
 
     def close(self) -> None:
         """停机路径：拒绝新 lease，关闭当前与退役代（在飞请求会被打断，这是停机语义）。"""

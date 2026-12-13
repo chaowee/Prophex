@@ -217,22 +217,17 @@ def test_explicit_end_time_in_forming_bar_never_persists_unclosed_bar(
 def test_data_lands_before_the_ledger_so_an_interruption_under_claims(
     store: MarketDataStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """记账失败时留下的是"数据在、账上没有"——宁可下次重取，也不能账上说有、实际没有。
-
-    打断点是**存储层的 `upsert_coverage`**（记账现在是它的事，`store.write_range` 只负责
-    按"先落数据、再记账"的顺序调它们）——所以这条用例必须钉在那一层，钉在 `store` 上就
-    变成在测一个已经不存在的私有方法。
-    """
+    """单事务原子落盘：记账阶段失败会回滚整笔事务，绝不出现“账上声称有、实际无数据”。"""
     hours = _hours(2)
 
     def _interrupt(*args: object, **kwargs: object) -> None:
         raise RuntimeError("interrupted")
 
-    monkeypatch.setattr(store._database, "upsert_coverage", _interrupt)
+    monkeypatch.setattr(store._database, "_upsert_coverage_in_conn", _interrupt)
     with pytest.raises(RuntimeError):
         _write(store, "BTCUSDT", hours)
 
-    assert len(store.read_window("BTCUSDT", "1h", hours[0], hours[-1])) == 2
+    assert store.read_window("BTCUSDT", "1h", hours[0], hours[-1]) == []
     assert store.coverage("BTCUSDT", "1h") is None
 
 

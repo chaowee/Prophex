@@ -11,12 +11,14 @@ import {
   removeWatchlistSymbol,
   reorderWatchlistSymbols,
 } from "@/ui/pages/workspace/watchlist-client";
+import type { StreamStatus } from "@/ui/streams/market-stream-context";
 import type { MarketQuoteUpdate } from "@/ui/streams/use-market-stream-transport";
 
 import { readWorkspaceView } from "@/ui/pages/workspace/workspace-view";
 
 import { resolveSelectedSymbol } from "./app-utils";
 import type { AppMode } from "./app-mode";
+import { createLiveQuoteStore } from "./live-quote-store";
 import { resolveSymbolQuery } from "./symbol-search";
 
 interface UseWatchlistControllerOptions {
@@ -49,8 +51,27 @@ export function useWatchlistController({
   const mutationsInFlightRef = useRef(0);
   // 上次工作台的交易对只在首次列表落地时消费一次；后续心跳不能把用户当前选择抢回去。
   const initialSelectionPendingRef = useRef(true);
+  const quoteStore = useMemo(() => createLiveQuoteStore(), []);
   const symbolsRef = useRef(symbols);
   symbolsRef.current = symbols;
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
+
+  const commitSymbols = useCallback(
+    (nextItems: MarketSymbolsResponseItem[], options?: { preserveLive?: boolean }) => {
+      quoteStore.seed(nextItems, options);
+      symbolsRef.current = nextItems;
+      setSymbols(nextItems);
+    },
+    [quoteStore],
+  );
+
+  const handleStreamStatusChange = useCallback(
+    (status: StreamStatus) => {
+      quoteStore.setStreamConnected(status === "connected");
+    },
+    [quoteStore],
+  );
 
   const watchlistSymbolsKey = useMemo(
     () =>
@@ -75,13 +96,13 @@ export function useWatchlistController({
     (watchlistItems: MarketSymbolsResponseItem[], preferredSymbol?: string) => {
       // 本地写操作在飞：这份列表可能是写之前的快照，不采用。写路径会采用自己的响应。
       if (mutationsInFlightRef.current > 0) return;
-      setSymbols(watchlistItems);
+      commitSymbols(watchlistItems);
       const restored = initialSelectionPendingRef.current ? readWorkspaceView().symbol : "";
       initialSelectionPendingRef.current = false;
       // 显式 preferred（加自选/刷新）优先；否则首次用上次工作台，之后保留当前选择。
       setSelectedSymbolId((current) => resolveSelectedSymbol(watchlistItems, preferredSymbol ?? (restored || current)));
     },
-    [setSelectedSymbolId],
+    [commitSymbols, setSelectedSymbolId],
   );
 
   const refreshWatchlistState = useCallback(
@@ -94,24 +115,13 @@ export function useWatchlistController({
     [applyWatchlistItems],
   );
 
-  const applyStreamQuotes = useCallback((events: MarketQuoteUpdate[]) => {
-    const updates = new Map(events.map((event) => [event.symbol, event]));
-    setSymbols((current) => {
-      if (current === null) return current;
-      let changed = false;
-      const next = current.map((item) => {
-        const update = updates.get(item.symbol);
-        // `change_24h` 只有 `@ticker` 带得动（K 线帧里没有 24h 统计），缺席时**保留上一个值**——
-        // 不清空、也不拿 0 顶上（"待配置"与"已探测为 0"是两件事）。
-        const change_24h = update?.change_24h ?? item.change_24h;
-        if (!update || (item.price === update.price && item.change_24h === change_24h)) return item;
-        changed = true;
-        return { ...item, price: update.price, change_24h };
-      });
-      if (!changed) return current;
-      return next;
-    });
-  }, []);
+  const applyStreamQuotes = useCallback(
+    (events: MarketQuoteUpdate[]) => {
+      if (symbolsRef.current === null) return;
+      quoteStore.applyQuotes(events);
+    },
+    [quoteStore],
+  );
 
   const clearFeedback = useCallback(() => {
     setWatchlistFeedback(null);
@@ -127,123 +137,130 @@ export function useWatchlistController({
     mutationsInFlightRef.current = Math.max(0, mutationsInFlightRef.current - 1);
   }, []);
 
-  async function handleAddSymbol(explicitSymbol?: string): Promise<boolean> {
-    const typed = (explicitSymbol ?? searchQuery).trim().toUpperCase();
-    if (!typed) {
-      setWatchlistFeedback(t("请输入交易对代码，例如 BTCUSDT。"));
-      return false;
-    }
-    const existing = (symbols ?? []).find((item) => item.symbol === typed);
-    if (existing) {
-      setSelectedSymbolId(existing.symbol);
-      setMode("workspace");
-      setSearchQuery("");
-      setWatchlistFeedback(null);
-      return false;
-    }
+  const handleAddSymbol = useCallback(
+    async (explicitSymbol?: string): Promise<boolean> => {
+      const typed = (explicitSymbol ?? searchQueryRef.current).trim().toUpperCase();
+      if (!typed) {
+        setWatchlistFeedback(t("请输入交易对代码，例如 BTCUSDT。"));
+        return false;
+      }
+      const currentSymbols = symbolsRef.current ?? [];
+      const existing = currentSymbols.find((item) => item.symbol === typed);
+      if (existing) {
+        setSelectedSymbolId(existing.symbol);
+        setMode("workspace");
+        setSearchQuery("");
+        setWatchlistFeedback(null);
+        return false;
+      }
 
-    setIsAdding(true);
-    beginMutation();
-    const seq = watchlistSeqRef.current;
-    try {
-      // 点候选来的就是完整代码，直接用；手输的片段（doge）先问目录能不能补成 DOGEUSDT。
-      let code = typed;
-      let completedFrom: string | null = null;
-      if (!explicitSymbol) {
-        let candidates: MarketSymbolsResponseItem[];
-        try {
-          candidates = await loadMarketSymbols({ q: typed, limit: 8 });
-        } catch (catalogError) {
-          const localMatches = (symbols ?? []).filter(
-            (item) => item.symbol.startsWith(typed) || item.symbol.includes(typed),
-          );
-          const singleMatch = localMatches.length === 1 ? localMatches[0] : undefined;
-          if (singleMatch) {
-            setSelectedSymbolId(singleMatch.symbol);
+      setIsAdding(true);
+      beginMutation();
+      const seq = watchlistSeqRef.current;
+      try {
+        // 点候选来的就是完整代码，直接用；手输的片段（doge）先问目录能不能补成 DOGEUSDT。
+        let code = typed;
+        let completedFrom: string | null = null;
+        if (!explicitSymbol) {
+          let candidates: MarketSymbolsResponseItem[];
+          try {
+            candidates = await loadMarketSymbols({ q: typed, limit: 8 });
+          } catch (catalogError) {
+            const localMatches = (symbolsRef.current ?? []).filter(
+              (item) => item.symbol.startsWith(typed) || item.symbol.includes(typed),
+            );
+            const singleMatch = localMatches.length === 1 ? localMatches[0] : undefined;
+            if (singleMatch) {
+              setSelectedSymbolId(singleMatch.symbol);
+              setMode("workspace");
+              setSearchQuery("");
+              setWatchlistFeedback(null);
+              return false;
+            }
+            throw catalogError;
+          }
+          const resolution = resolveSymbolQuery(typed, candidates);
+          if (resolution.kind === "none") {
+            setWatchlistFeedback(
+              typed.length <= 1
+                ? t("未找到交易对 {typed}。请输入完整代码或更换关键字试试。", { typed })
+                : t("未找到交易对 {typed}。换更短的片段试试，或从候选中选一个。", { typed }),
+            );
+            return false;
+          }
+          code = resolution.symbol;
+          completedFrom = resolution.kind === "completed" ? typed : null;
+          const localResolved = (symbolsRef.current ?? []).find((item) => item.symbol === code);
+          if (localResolved) {
+            setSelectedSymbolId(localResolved.symbol);
             setMode("workspace");
             setSearchQuery("");
             setWatchlistFeedback(null);
             return false;
           }
-          throw catalogError;
         }
-        const resolution = resolveSymbolQuery(typed, candidates);
-        if (resolution.kind === "none") {
-          setWatchlistFeedback(
-            typed.length <= 1
-              ? t("未找到交易对 {typed}。请输入完整代码或更换关键字试试。", { typed })
-              : t("未找到交易对 {typed}。换更短的片段试试，或从候选中选一个。", { typed }),
-          );
-          return false;
-        }
-        code = resolution.symbol;
-        completedFrom = resolution.kind === "completed" ? typed : null;
-        const localResolved = (symbols ?? []).find((item) => item.symbol === code);
-        if (localResolved) {
-          setSelectedSymbolId(localResolved.symbol);
+        const nextItems = await addWatchlistSymbol(code);
+        if (seq === watchlistSeqRef.current) {
+          commitSymbols(nextItems, { preserveLive: true });
+          setSelectedSymbolId(code);
           setMode("workspace");
           setSearchQuery("");
-          setWatchlistFeedback(null);
-          return false;
+          setWatchlistFeedback(completedFrom ? { kind: "key", zh: "已按 {code} 添加。", params: { code } } : null);
         }
+        return true;
+      } catch (error) {
+        if (seq === watchlistSeqRef.current) {
+          setWatchlistFeedback(gatewayErrorFact(error, "自选列表"));
+        }
+        return false;
+      } finally {
+        endMutation();
+        setIsAdding(false);
       }
-      const nextItems = await addWatchlistSymbol(code);
-      if (seq === watchlistSeqRef.current) {
-        setSymbols(nextItems);
-        setSelectedSymbolId(code);
-        setMode("workspace");
-        setSearchQuery("");
-        setWatchlistFeedback(completedFrom ? { kind: "key", zh: "已按 {code} 添加。", params: { code } } : null);
-      }
-      return true;
-    } catch (error) {
-      if (seq === watchlistSeqRef.current) {
-        setWatchlistFeedback(gatewayErrorFact(error, "自选列表"));
-      }
-      return false;
-    } finally {
-      endMutation();
-      setIsAdding(false);
-    }
-  }
+    },
+    [beginMutation, commitSymbols, endMutation, setMode, setSearchQuery, setSelectedSymbolId, t],
+  );
 
-  async function handleRemoveSymbol(symbol: string): Promise<boolean> {
-    const position = (symbols ?? []).findIndex((item) => item.symbol === symbol);
+  const handleRemoveSymbol = useCallback(
+    async (symbol: string): Promise<boolean> => {
+      const position = (symbolsRef.current ?? []).findIndex((item) => item.symbol === symbol);
 
-    setRemovingSymbols((prev) => {
-      const next = new Set(prev);
-      next.add(symbol);
-      return next;
-    });
-    beginMutation();
-    const seq = watchlistSeqRef.current;
-    try {
-      const nextItems = await removeWatchlistSymbol(symbol);
-      if (seq === watchlistSeqRef.current) {
-        setSymbols(nextItems);
-        setSelectedSymbolId((current) =>
-          current !== symbol
-            ? current
-            : (nextItems[position]?.symbol ?? nextItems[position - 1]?.symbol ?? nextItems[0]?.symbol ?? ""),
-        );
-        setWatchlistFeedback(null);
-        notify?.success(t("已将 {symbol} 移出自选", { symbol }), { scope: "workspace" });
-      }
-      return true;
-    } catch (error) {
-      if (seq === watchlistSeqRef.current) {
-        setWatchlistFeedback(gatewayErrorFact(error, "自选列表"));
-      }
-      return false;
-    } finally {
-      endMutation();
       setRemovingSymbols((prev) => {
         const next = new Set(prev);
-        next.delete(symbol);
+        next.add(symbol);
         return next;
       });
-    }
-  }
+      beginMutation();
+      const seq = watchlistSeqRef.current;
+      try {
+        const nextItems = await removeWatchlistSymbol(symbol);
+        if (seq === watchlistSeqRef.current) {
+          commitSymbols(nextItems, { preserveLive: true });
+          setSelectedSymbolId((current) =>
+            current !== symbol
+              ? current
+              : (nextItems[position]?.symbol ?? nextItems[position - 1]?.symbol ?? nextItems[0]?.symbol ?? ""),
+          );
+          setWatchlistFeedback(null);
+          notify?.success(t("已将 {symbol} 移出自选", { symbol }), { scope: "workspace" });
+        }
+        return true;
+      } catch (error) {
+        if (seq === watchlistSeqRef.current) {
+          setWatchlistFeedback(gatewayErrorFact(error, "自选列表"));
+        }
+        return false;
+      } finally {
+        endMutation();
+        setRemovingSymbols((prev) => {
+          const next = new Set(prev);
+          next.delete(symbol);
+          return next;
+        });
+      }
+    },
+    [beginMutation, commitSymbols, endMutation, notify, setSelectedSymbolId, t],
+  );
 
   /**
    * 拖拽/键盘排序：先把新顺序落到界面，再交给网关；失败时退回原顺序并说明。
@@ -271,13 +288,15 @@ export function useWatchlistController({
       beginMutation();
       // `beginMutation` 已经把读取序号推高一格：这里记住的只是本次写在序号里的位置。
       const seq = watchlistSeqRef.current;
+      symbolsRef.current = reordered;
       setSymbols(reordered);
       setWatchlistFeedback(null);
       try {
         const nextItems = await reorderWatchlistSymbols(nextOrder);
-        if (seq === watchlistSeqRef.current) setSymbols(nextItems);
+        if (seq === watchlistSeqRef.current) commitSymbols(nextItems, { preserveLive: true });
       } catch (error) {
         if (seq === watchlistSeqRef.current) {
+          symbolsRef.current = current;
           setSymbols(current);
           setWatchlistFeedback(gatewayErrorFact(error, "自选列表"));
         }
@@ -287,11 +306,12 @@ export function useWatchlistController({
         setIsReordering(false);
       }
     },
-    [beginMutation, endMutation],
+    [beginMutation, commitSymbols, endMutation],
   );
 
   return {
     symbols,
+    quoteStore,
     watchlistFeedback,
     isAdding,
     isReordering,
@@ -301,6 +321,7 @@ export function useWatchlistController({
     applyWatchlistItems,
     refreshWatchlistState,
     applyStreamQuotes,
+    handleStreamStatusChange,
     clearFeedback,
     handleAddSymbol,
     handleRemoveSymbol,

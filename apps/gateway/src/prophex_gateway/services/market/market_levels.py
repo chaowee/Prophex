@@ -173,25 +173,26 @@ def volume_buckets(
     span_all = ceiling - base
     if span_all > 0 and span_all / width > MAX_BUCKETS:
         width = span_all / MAX_BUCKETS
-    volumes: list[float] = []
+    bucket_count = int(span_all / width) + 1 if span_all > 0 else 1
+    volumes = [0.0] * bucket_count
+    max_written = -1
     for low, high, volume in rows:
         span = high - low
         first = int((low - base) / width)
         last = int((high - base) / width)
         if span <= 0:
-            _add(volumes, first, volume)
+            volumes[first] += volume
+            if first > max_written:
+                max_written = first
             continue
+        inv_span = volume / span
         for index in range(first, last + 1):
             overlap = min(high, base + (index + 1) * width) - max(low, base + index * width)
             if overlap > 0:
-                _add(volumes, index, volume * overlap / span)
-    return base, width, volumes
-
-
-def _add(volumes: list[float], index: int, value: float) -> None:
-    while len(volumes) <= index:
-        volumes.append(0.0)
-    volumes[index] += value
+                volumes[index] += overlap * inv_span
+                if index > max_written:
+                    max_written = index
+    return base, width, volumes[: max_written + 1] if max_written >= 0 else []
 
 
 def _expand_value_area(volumes: Sequence[float], poc_index: int) -> tuple[int, int, float]:

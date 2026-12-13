@@ -76,11 +76,20 @@ export function useChartPanelAssetActions({
       setAssetToolbarAnchor(anchorToPixel(object?.anchors ?? [], chartRef.current));
     };
     updateToolbarAnchor();
+    const chart = chartRef.current;
+    if (chart && typeof chart.subscribeAction === "function") {
+      chart.subscribeAction("onScroll", updateToolbarAnchor);
+      chart.subscribeAction("onZoom", updateToolbarAnchor);
+    }
     const node = containerRef.current;
     const observer = node && typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateToolbarAnchor) : null;
     if (node) observer?.observe(node);
     window.addEventListener("resize", updateToolbarAnchor);
     return () => {
+      if (chart && typeof chart.unsubscribeAction === "function") {
+        chart.unsubscribeAction("onScroll", updateToolbarAnchor);
+        chart.unsubscribeAction("onZoom", updateToolbarAnchor);
+      }
       observer?.disconnect();
       window.removeEventListener("resize", updateToolbarAnchor);
     };

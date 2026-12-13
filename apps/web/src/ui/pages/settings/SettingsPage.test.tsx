@@ -1,10 +1,14 @@
 import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import "@/ui/testing/preload-en-copy";
+import { setCurrentUiLanguage, UiLanguageProvider } from "@/ui/lib/i18n/ui-language";
 import { renderWithNotifications as render } from "@/ui/notifications/notification-test-helper";
 import { NotificationTestWrapper } from "@/ui/notifications/notification-test-wrapper";
+import { expectNoCjk } from "@/ui/testing/i18n-test-helper";
 import {
   clientActions as actions,
+  marketDataActions,
   stubCoreActions,
   stubDiagnosticsActions,
   stubModelActions,
@@ -15,20 +19,36 @@ vi.mock("./settings-client", async () => {
   return { ...clientActions };
 });
 
-// 只替换覆盖检查：打开浮层会真的去查一次，不 mock 的话 jsdom 里会发真实请求。
+// 只替换覆盖检查与下载控制：打开浮层会真的去查一次，不 mock 的话 jsdom 里会发真实请求。
 vi.mock("./market-data-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./market-data-client")>()),
   ...(await import("./settings-page-test-harness")).marketDataActions,
+  startMarketDataDownload: vi.fn(),
+  loadMarketDataDownload: vi.fn(),
+  cancelMarketDataDownload: vi.fn(),
 }));
 
+import * as marketDataClient from "./market-data-client";
 import { SettingsPage } from "./SettingsPage";
 import { formatTimestampOrDash as formatTimestamp } from "@/ui/lib/presentation";
 import { makeSettings } from "./settings-response-test-helper";
+import { useMarketDataDownload } from "./use-market-data-download";
 import { useSettingsPageController } from "./use-settings-page-controller";
 import { useSettingsPageData } from "./use-settings-page-data";
-import type { SettingsDataResponse } from "./settings-client";
+import type { DiagnosticsSummaryResponse, SettingsDataResponse } from "./settings-client";
 
 type SettingsData = SettingsDataResponse;
+
+function notificationText() {
+  return screen
+    .queryAllByTestId("notification-card")
+    .map((card) => card.textContent ?? "")
+    .join(" ");
+}
+
+afterEach(() => {
+  setCurrentUiLanguage("zh-CN");
+});
 
 describe("SettingsPage", () => {
   beforeEach(() => {
@@ -479,5 +499,639 @@ describe("SettingsPage", () => {
     await screen.findByRole("heading", { name: "DeepSeek" });
 
     expect(screen.queryByTestId("settings-payload-unrecoverable")).toBeNull();
+  });
+
+  it("saves an edited default risk through the full settings payload", async () => {
+    stubDiagnosticsActions();
+    render(<SettingsPage activeSection="system" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "系统" });
+
+    const input = screen.getByLabelText(/默认单笔风险/);
+    fireEvent.change(input, { target: { value: "2.5" } });
+    fireEvent.blur(input);
+    fireEvent.click(screen.getByRole("button", { name: /保存更改|保存设置/ }));
+
+    await waitFor(() => expect(actions.saveSettings).toHaveBeenCalledTimes(1));
+    expect(actions.saveSettings.mock.calls[0]?.[0].trading_profile.risk_per_trade_percent).toBe("2.5");
+  });
+
+  it("surfaces real missing-from-/models alerts for both analysis and chat models", async () => {
+    stubCoreActions({
+      ...makeSettings({
+        model: {
+          model: "deepseek-flash",
+          available_models: ["deepseek-v4-pro"],
+        },
+      }),
+      chat_model: {
+        model: "deepseek-flash",
+        thinking_level: "high",
+      },
+    });
+    render(<SettingsPage activeSection="models" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "DeepSeek" });
+
+    const alerts = screen.getAllByRole("alert").map((el) => el.textContent ?? "");
+    expect(alerts.some((text) => text.includes("当前分析模型 deepseek-flash 未在 /models 返回"))).toBe(true);
+    expect(alerts.some((text) => text.includes("当前会话模型 deepseek-flash 未在 /models 返回"))).toBe(true);
+  });
+});
+
+describe("SettingsPage · 关于", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    const settings = makeSettings();
+    stubCoreActions(settings);
+    stubModelActions(settings);
+  });
+
+  it("shows the current version expanded and older versions behind a collapsed history toggle", async () => {
+    stubDiagnosticsActions();
+    const { container } = render(<SettingsPage activeSection="about" onRuntimeSync={vi.fn()} />);
+
+    await screen.findByRole("heading", { name: "关于" });
+    expect(screen.getByText(/本地优先、开源的 AI 交易分析工作台/)).toBeTruthy();
+
+    await waitFor(() => expect(actions.loadMigrations).toHaveBeenCalled());
+    const versionRow = screen.getByText("当前版本").closest(".settings-action-row");
+    expect(within(versionRow as HTMLElement).getByText("0.4.1")).toBeTruthy();
+
+    expect(screen.getByText("版本迭代说明")).toBeTruthy();
+    expect(screen.getByText("v0.4.1")).toBeTruthy();
+    expect(screen.getByText("v0.4.0")).toBeTruthy();
+    expect(screen.getByText("v0.3.0")).toBeTruthy();
+    expect(screen.getByText("v0.2.0")).toBeTruthy();
+    expect(screen.getByText("v0.1.0")).toBeTruthy();
+    expect(screen.getAllByText("新增功能").length).toBeGreaterThan(0);
+    expect(screen.getByText(/多空论证管线/)).toBeTruthy();
+
+    expect(container.querySelector(".settings-release-notes__date")).toBeNull();
+
+    const history = container.querySelector<HTMLDetailsElement>(".settings-release-notes__history");
+    expect(history?.open).toBe(false);
+    expect(within(history as HTMLElement).getByText("v0.4.0")).toBeTruthy();
+    expect(within(history as HTMLElement).getByText("v0.3.0")).toBeTruthy();
+    fireEvent.click(within(history as HTMLElement).getByText("历史版本（4）"));
+    expect(history?.open).toBe(true);
+
+    expect(screen.queryByRole("button", { name: "保存更改" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存设置" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "恢复全部默认" })).toBeNull();
+  });
+
+  it("renders the three sponsor channels with the verified BEP20 address", async () => {
+    stubDiagnosticsActions();
+    render(<SettingsPage activeSection="about" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "赞助" });
+
+    expect(screen.getByText("你的赞助，会让下一次迭代来得更快。")).toBeTruthy();
+    expect(screen.getByText("赞助不影响任何功能，Apache-2.0 许可照旧。")).toBeTruthy();
+    expect(screen.getByText("币安 Pay")).toBeTruthy();
+    expect(screen.getByText("链上转账：USDT / ETH / BNB / BTC")).toBeTruthy();
+    expect(screen.getByText("仅限 BNB Smart Chain (BEP20) 网络，转错网络无法退回。")).toBeTruthy();
+    expect(screen.getByText("微信")).toBeTruthy();
+    expect(screen.getByText("0x7551820e12420da0ead8b9eb5d1aa6b777f4e721")).toBeTruthy();
+  });
+
+  it("copies the on-chain address and says so", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    stubDiagnosticsActions();
+    render(<SettingsPage activeSection="about" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "赞助" });
+
+    fireEvent.click(screen.getByRole("button", { name: "复制地址" }));
+
+    expect(writeText).toHaveBeenCalledWith("0x7551820e12420da0ead8b9eb5d1aa6b777f4e721");
+    await waitFor(() => expect(screen.getByText("已复制")).toBeTruthy());
+  });
+
+  it("says the copy failed instead of pretending it worked", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("denied"));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    stubDiagnosticsActions();
+    render(<SettingsPage activeSection="about" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "赞助" });
+
+    fireEvent.click(screen.getByRole("button", { name: "复制地址" }));
+
+    await waitFor(() => expect(screen.getByText("复制失败")).toBeTruthy());
+  });
+
+  it("opens the QR in a lightbox from its card", async () => {
+    stubDiagnosticsActions();
+    render(<SettingsPage activeSection="about" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "赞助" });
+
+    fireEvent.click(screen.getByRole("button", { name: "币安 Pay 收款码" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "币安 Pay" })).toBeTruthy();
+  });
+
+  it("says the version could not be read instead of inventing one", async () => {
+    stubDiagnosticsActions();
+    actions.loadMigrations.mockRejectedValueOnce(new Error("offline"));
+    const { container } = render(<SettingsPage activeSection="about" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "关于" });
+
+    expect(await screen.findByText(/这次没读到版本/)).toBeTruthy();
+    const versionRow = screen.getByText("当前版本").closest(".settings-action-row");
+    expect(within(versionRow as HTMLElement).queryByText("0.1.0")).toBeNull();
+    expect(screen.getByText("v0.1.0")).toBeTruthy();
+    expect(container.querySelector(".settings-release-notes__current")).toBeNull();
+  });
+});
+
+describe("SettingsPage · 数据与下载轮询韧性", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    const settings = makeSettings();
+    stubCoreActions(settings);
+    stubModelActions(settings);
+    stubDiagnosticsActions();
+    marketDataActions.loadMarketDataCoverage.mockResolvedValue([]);
+    marketDataActions.loadActiveMarketDataDownload.mockResolvedValue(null);
+  });
+
+  it("displays the local state directory, copies it on click, and shows SQLite integrity status in zh-CN", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    actions.loadDiagnosticsSummary.mockResolvedValue({
+      overall_status: "ok",
+      updated_at: "2026-08-01T00:00:00Z",
+      checks: [
+        {
+          check_id: "database_storage",
+          status: "ok",
+          detail: "SQLite 业务库读写与完整性自检通过。",
+        },
+      ],
+    });
+
+    render(<SettingsPage activeSection="data" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "数据" });
+    await waitFor(() => expect(actions.loadRuntimeStatus).toHaveBeenCalled());
+
+    const stateDirRow = screen.getByText("本机状态目录").closest(".settings-action-row") as HTMLElement;
+    expect(stateDirRow.textContent).toContain("D:\\Prophex\\.runtime\\local-state");
+
+    fireEvent.click(within(stateDirRow).getByRole("button", { name: "复制路径" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("D:\\Prophex\\.runtime\\local-state"));
+    expect(within(stateDirRow).getByRole("button", { name: "已复制" })).toBeTruthy();
+
+    const integrityRow = screen.getByText("业务库完整性").closest(".settings-action-row") as HTMLElement;
+    expect(within(integrityRow).getByText("正常")).toBeTruthy();
+  });
+
+  it("renders local state directory and failed SQLite integrity status accurately in English", async () => {
+    const enSettings = makeSettings();
+    enSettings.system.language = "en-US";
+    stubCoreActions(enSettings);
+    actions.loadDiagnosticsSummary.mockResolvedValue({
+      overall_status: "fail",
+      updated_at: "2026-08-01T00:00:00Z",
+      checks: [
+        {
+          check_id: "database_storage",
+          status: "fail",
+          detail: "SQLite integrity_check reported corruption.",
+        },
+      ],
+    });
+
+    const { container } = render(
+      <UiLanguageProvider initialLanguage="en-US">
+        <SettingsPage activeSection="data" onRuntimeSync={vi.fn()} />
+      </UiLanguageProvider>,
+    );
+    await screen.findByRole("heading", { name: "Data" });
+    await waitFor(() => expect(actions.loadRuntimeStatus).toHaveBeenCalled());
+
+    expect(screen.getByText("Local state directory")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy path" })).toBeTruthy();
+    const integrityRow = screen.getByText("Business database integrity").closest(".settings-action-row") as HTMLElement;
+    expect(within(integrityRow).getByText("Issue detected")).toBeTruthy();
+    expect(integrityRow.textContent).toContain("SQLite integrity_check reported corruption.");
+    expectNoCjk(container);
+  });
+
+  it("keeps polling a running market data download across a transient network error until completion", async () => {
+    vi.useFakeTimers();
+    try {
+      marketDataActions.loadMarketDataCoverage.mockResolvedValue([
+        {
+          symbol: "BTCUSDT",
+          file_bytes: 1024,
+          timeframes: [
+            {
+              timeframe: "1h",
+              covered_from: 1_700_000_000_000,
+              covered_to: 1_700_360_000_000,
+              missing_bars: 0,
+              earliest_known_epoch: null,
+              window_depth: null,
+            },
+          ],
+        },
+      ]);
+      vi.mocked(marketDataClient.startMarketDataDownload).mockResolvedValue({
+        job_id: "dl_resilient",
+        status: "running",
+        entries: [],
+        created_at: "2026-08-01T00:00:00Z",
+        updated_at: "2026-08-01T00:00:00Z",
+      });
+      vi.mocked(marketDataClient.loadMarketDataDownload)
+        .mockRejectedValueOnce(new Error("transient network glitch"))
+        .mockResolvedValueOnce({
+          job_id: "dl_resilient",
+          status: "done",
+          entries: [],
+          created_at: "2026-08-01T00:00:00Z",
+          updated_at: "2026-08-01T00:00:04Z",
+        });
+
+      const { result } = renderHook(() => useMarketDataDownload({ open: true }));
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      act(() => result.current.selectDepth("1y"));
+      await act(async () => {
+        await result.current.start();
+      });
+      expect(result.current.job?.status).toBe("running");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      expect(result.current.syncError).not.toBeNull();
+      expect(result.current.job?.status).toBe("running");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      expect(result.current.syncError).toBeNull();
+      expect(result.current.job?.status).toBe("done");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("SettingsPage · 诊断", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    const settings = makeSettings();
+    stubCoreActions(settings);
+    stubModelActions(settings);
+    stubDiagnosticsActions();
+  });
+
+  it("shows the data architecture and last migration inline instead of a migrations dialog", async () => {
+    render(<SettingsPage activeSection="diagnostics" onRuntimeSync={vi.fn()} />);
+
+    await screen.findByRole("heading", { name: "诊断" });
+    await waitFor(() => expect(actions.loadMigrations).toHaveBeenCalled());
+
+    expect(screen.getByText("数据架构与迁移")).toBeTruthy();
+    expect(screen.getByText("v1")).toBeTruthy();
+    expect(screen.getByText("最近迁移")).toBeTruthy();
+    expect(screen.queryByText("本地数据迁移")).toBeNull();
+    expect(screen.queryByRole("button", { name: "查看状态" })).toBeNull();
+  });
+
+  it("opens the licence and third-party inspector from the diagnostics page", async () => {
+    render(<SettingsPage activeSection="diagnostics" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "诊断" });
+
+    const licenseRow = screen.getByText("许可与第三方声明").closest(".settings-action-row");
+    fireEvent.click(within(licenseRow as HTMLElement).getByRole("button", { name: "查看说明" }));
+    expect(await screen.findByRole("dialog", { name: "许可与第三方声明" })).not.toBeNull();
+    expect(screen.getByText("Python 运行时")).toBeTruthy();
+    expect(screen.getByText("许可全文（项目 Apache-2.0 + 例外）")).toBeTruthy();
+    expect(screen.getAllByText(/KLineCharts/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/FastAPI/).length).toBeGreaterThan(0);
+  });
+
+  it("opens the disclaimer inspector from the diagnostics page", async () => {
+    render(<SettingsPage activeSection="diagnostics" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "诊断" });
+
+    const disclaimerRow = screen.getByText("免责声明").closest(".settings-action-row");
+    fireEvent.click(within(disclaimerRow as HTMLElement).getByRole("button", { name: "查看说明" }));
+    expect(await screen.findByRole("dialog", { name: "免责声明说明" })).not.toBeNull();
+  });
+});
+
+describe("SettingsPage · 草稿诚实性与在途守卫", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    const settings = makeSettings();
+    stubCoreActions(settings);
+    stubModelActions(settings);
+    stubDiagnosticsActions();
+  });
+
+  it("reflects candidate probe status on the model pill and clears dirty state when edits revert", async () => {
+    const saved = makeSettings({
+      model: { runtime_status: "connected", api_key_present: true, last_checked_at: "2026-07-01T00:00:00Z" },
+    });
+    stubCoreActions(saved);
+    actions.loadDiagnosticsSummary.mockResolvedValue({
+      overall_status: "ok",
+      updated_at: "2026-07-17T00:00:00Z",
+      checks: [{ check_id: "deepseek_model", status: "ok", detail: "ok", checked_at: "2026-07-17T00:00:00Z" }],
+    });
+    const unsavedChanges: boolean[] = [];
+
+    render(
+      <SettingsPage
+        activeSection="models"
+        onRuntimeSync={vi.fn()}
+        onUnsavedChange={(dirty) => unsavedChanges.push(dirty)}
+      />,
+    );
+    await screen.findByRole("heading", { name: "DeepSeek" });
+    expect(await screen.findByText("已连接")).toBeTruthy();
+
+    const keyInput = screen.getByLabelText("DeepSeek API 密钥");
+    fireEvent.change(keyInput, { target: { value: "sk-bad-candidate" } });
+    expect(screen.queryByText("已连接")).toBeNull();
+    expect(screen.getByText("模型检测中")).toBeTruthy();
+
+    actions.testModel.mockResolvedValueOnce({
+      ok: false,
+      message: "DeepSeek 连接测试失败",
+      section_id: "models",
+      runtime: {
+        ...saved.model,
+        runtime_status: "failed",
+        error_message: "http_401",
+        available_models: ["deepseek-flash"],
+        last_checked_at: "2026-07-18T00:00:00Z",
+      },
+      available_models: ["deepseek-flash"],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
+    expect(await screen.findByText("连接失败")).toBeTruthy();
+
+    fireEvent.change(keyInput, { target: { value: "" } });
+    await waitFor(() => expect(unsavedChanges.at(-1)).toBe(false));
+    expect(screen.getByRole("button", { name: "保存设置" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "放弃更改" })).toBeNull();
+    expect(screen.getByText("已连接")).toBeTruthy();
+  });
+
+  it("disables clear-key when no saved or draft key exists and enables discard on dirty editable tabs", async () => {
+    render(<SettingsPage activeSection="models" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "DeepSeek" });
+
+    const clearButton = screen.getByRole("button", { name: "清除密钥" });
+    expect(clearButton.hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "放弃更改" })).toBeNull();
+
+    const keyInput = screen.getByLabelText("DeepSeek API 密钥") as HTMLInputElement;
+    fireEvent.change(keyInput, { target: { value: "sk-temp-draft" } });
+    expect(clearButton.hasAttribute("disabled")).toBe(false);
+
+    const discardButton = screen.getByRole("button", { name: "放弃更改" });
+    fireEvent.click(discardButton);
+    expect(keyInput.value).toBe("");
+    expect(clearButton.hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "放弃更改" })).toBeNull();
+  });
+
+  it("reports in-flight mutation state during save and ignores aborted diagnostics on tab switch", async () => {
+    let resolveSave!: (value: ReturnType<typeof makeSettings>) => void;
+    actions.saveSettings.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    actions.loadDiagnosticsSummary.mockImplementation(
+      (_refresh?: boolean, options?: { signal?: AbortSignal }) =>
+        new Promise<DiagnosticsSummaryResponse>((_resolve, reject) => {
+          options?.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("The operation was aborted.", "AbortError")),
+            { once: true },
+          );
+        }),
+    );
+
+    const mutatingLog: boolean[] = [];
+    const { rerender } = render(
+      <SettingsPage
+        activeSection="diagnostics"
+        onMutatingChange={(mutating) => mutatingLog.push(mutating)}
+        onRuntimeSync={vi.fn()}
+      />,
+    );
+    await screen.findByRole("heading", { name: "诊断" });
+
+    rerender(
+      <SettingsPage
+        activeSection="about"
+        onMutatingChange={(mutating) => mutatingLog.push(mutating)}
+        onRuntimeSync={vi.fn()}
+      />,
+    );
+    rerender(
+      <SettingsPage
+        activeSection="models"
+        onMutatingChange={(mutating) => mutatingLog.push(mutating)}
+        onRuntimeSync={vi.fn()}
+      />,
+    );
+    await screen.findByRole("heading", { name: "DeepSeek" });
+
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(mutatingLog.at(-1)).toBe(true));
+
+    await act(async () => {
+      resolveSave(makeSettings());
+    });
+    await waitFor(() => expect(mutatingLog.at(-1)).toBe(false));
+  });
+});
+
+describe("SettingsPage · 使用说明", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    const settings = makeSettings({ model: { api_key_present: false } });
+    stubCoreActions(settings);
+    stubModelActions(settings);
+    stubDiagnosticsActions();
+  });
+
+  it("renders the read-only two-rail topology blueprint without save or reset buttons", async () => {
+    render(<SettingsPage activeSection="guide" onRuntimeSync={vi.fn()} />);
+
+    await screen.findByRole("heading", { name: "使用说明" });
+    expect(screen.getByTestId("guide-topology")).toBeTruthy();
+    expect(screen.getByTestId("guide-node-cockpit")).toBeTruthy();
+    expect(screen.getByTestId("guide-node-strategic_anchor")).toBeTruthy();
+    expect(screen.getByTestId("guide-node-canvas_recognition")).toBeTruthy();
+    expect(screen.getByTestId("guide-node-chat_alerts")).toBeTruthy();
+    expect(screen.getByText("为什么行情或期权提示地区受限（HTTP 451）或限流？")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "职责边界" })).toBeNull();
+
+    expect(screen.queryByRole("button", { name: "保存设置" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存更改" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "恢复默认" })).toBeNull();
+  });
+
+  it("switches scenario highlights, node details, and real navigation actions", async () => {
+    actions.loadDiagnosticsSummary.mockResolvedValue({
+      overall_status: "attention",
+      updated_at: "2026-12-11T10:00:00Z",
+      checks: [
+        { check_id: "deepseek_model", status: "fail", detail: "missing key", checked_at: "2026-12-11T10:00:00Z" },
+        { check_id: "market_live", status: "ok", detail: "ok", checked_at: "2026-12-11T10:00:00Z" },
+      ],
+    });
+    const onNavigateMode = vi.fn();
+    const onSelectSection = vi.fn();
+
+    render(
+      <SettingsPage
+        activeSection="guide"
+        onRuntimeSync={vi.fn()}
+        onNavigateMode={onNavigateMode}
+        onSelectSection={onSelectSection}
+      />,
+    );
+
+    await screen.findByRole("heading", { name: "使用说明" });
+    await waitFor(() => expect(screen.getByText("模型未就绪")).toBeTruthy());
+    expect(screen.getByText("行情已连通")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "单标的分析" }));
+    expect(screen.getByTestId("guide-node-cockpit").className).toContain("is-dimmed");
+    expect(screen.getByTestId("guide-node-canvas_recognition").getAttribute("aria-pressed")).toBe("true");
+    const detailCard = screen.getByTestId("guide-node-detail");
+    expect(within(detailCard).getByRole("heading", { name: "画布与识别" })).toBeTruthy();
+
+    fireEvent.click(within(detailCard).getByRole("button", { name: "前往工作台" }));
+    expect(onNavigateMode).toHaveBeenCalledWith("workspace");
+
+    fireEvent.click(screen.getByRole("button", { name: "配置模型" }));
+    expect(onSelectSection).toHaveBeenCalledWith("models");
+
+    fireEvent.click(within(detailCard).getByRole("button", { name: "下一环节" }));
+    expect(within(detailCard).getByRole("heading", { name: "多角色分析" })).toBeTruthy();
+  });
+});
+
+describe("SettingsPage · 动作通知与恢复默认", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    const settings = makeSettings();
+    stubCoreActions(settings);
+    stubModelActions(settings);
+  });
+
+  it("sends an explicit save result to the global notification", async () => {
+    render(<SettingsPage activeSection="models" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "DeepSeek" });
+
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(actions.saveSettings).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(notificationText()).toContain("设置已保存。"));
+  });
+
+  it("reports a save failure as a persistent notification instead of the old page footer", async () => {
+    actions.saveSettings.mockRejectedValueOnce(new Error("offline"));
+    render(<SettingsPage activeSection="models" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "DeepSeek" });
+
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() => expect(notificationText()).toContain("设置当前不可用"));
+    expect(screen.queryByRole("status")?.textContent ?? "").not.toContain("设置当前不可用");
+  });
+
+  it("keeps the clear-key dialog open on failure and puts the reason in the notification", async () => {
+    stubCoreActions(makeSettings({ model: { api_key_present: true } }));
+    actions.clearModelKey.mockRejectedValueOnce(new Error("key store offline"));
+    render(<SettingsPage activeSection="models" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "DeepSeek" });
+
+    fireEvent.click(screen.getByRole("button", { name: "清除密钥" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认继续" }));
+
+    expect(await screen.findByRole("dialog", { name: "清除 DeepSeek API 密钥" })).toBeTruthy();
+    await waitFor(() => expect(notificationText()).toContain("DeepSeek 当前不可用"));
+    expect(screen.getByRole("button", { name: "确认继续" })).toBeTruthy();
+  });
+
+  it("reports model test failure as a notification", async () => {
+    actions.testModel.mockRejectedValueOnce(new Error("probe down"));
+    render(<SettingsPage activeSection="models" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "DeepSeek" });
+
+    fireEvent.change(screen.getByLabelText("DeepSeek API 密钥"), {
+      target: { value: "sk-test-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
+    await waitFor(() => expect(notificationText()).toContain("DeepSeek 当前不可用"));
+  });
+
+  it("reports an unsuccessful model probe response as an error notification instead of success", async () => {
+    const settings = makeSettings({ model: { api_key_present: true } });
+    stubCoreActions(settings);
+    actions.testModel.mockResolvedValueOnce({
+      ok: false,
+      message: "DeepSeek 连接测试失败，请检查密钥与地址。",
+      section_id: "models",
+      runtime: { ...settings.model, runtime_status: "failed", error_message: "auth_failed" },
+      available_models: settings.model.available_models,
+    });
+    render(<SettingsPage activeSection="models" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "DeepSeek" });
+
+    fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
+    await waitFor(() => expect(screen.getByLabelText("错误通知").textContent).toContain("DeepSeek 连接测试失败"));
+  });
+
+  it("reports diagnostics export success with the path", async () => {
+    stubDiagnosticsActions();
+    render(<SettingsPage activeSection="diagnostics" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "诊断" });
+
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+    await waitFor(() => expect(actions.exportDiagnosticsBundle).toHaveBeenCalledWith());
+    await waitFor(() => expect(notificationText()).toContain("诊断摘要已导出"));
+    expect(notificationText()).toContain("/tmp/diag.zip");
+  });
+
+  it("confirms a reset before discarding all settings", async () => {
+    render(<SettingsPage activeSection="models" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "DeepSeek" });
+
+    fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+    expect(actions.resetSettings).not.toHaveBeenCalled();
+    expect(await screen.findByRole("dialog", { name: "恢复默认设置" })).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "确认继续" }));
+    await waitFor(() => expect(actions.resetSettings).toHaveBeenCalledWith());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "恢复默认设置" })).toBeNull());
+    await waitFor(() => expect(screen.getByTestId("notification-card").textContent).toContain("已恢复默认设置"));
+  });
+
+  it("keeps the confirm dialog open and reports the failure as a persistent toast", async () => {
+    actions.resetSettings.mockRejectedValueOnce(new Error("网关断了"));
+    render(<SettingsPage activeSection="models" onRuntimeSync={vi.fn()} />);
+    await screen.findByRole("heading", { name: "DeepSeek" });
+
+    fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认继续" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "恢复默认设置" });
+    expect(screen.getByRole("button", { name: "确认继续" })).toBeTruthy();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("notification-card").textContent).toContain("网关断了"));
   });
 });

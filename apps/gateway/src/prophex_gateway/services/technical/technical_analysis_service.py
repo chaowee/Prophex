@@ -45,6 +45,9 @@ from prophex_gateway.services.technical.indicators import (
     _numeric_indicator,
     _stddev,
 )
+from prophex_gateway.services.technical.indicators_extended import (
+    _midpoint as _rolling_midpoint,
+)
 from prophex_gateway.services.technical.swing_view import window_swings
 from prophex_gateway.services.technical.swing_window import (
     DEFAULT_WINDOW,
@@ -156,15 +159,7 @@ class TechnicalAnalysisService:
 
     @staticmethod
     def _midpoint(highs: list[float], lows: list[float], period: int) -> list[float | None]:
-        result: list[float | None] = []
-        for index in range(len(highs)):
-            if index + 1 < period:
-                result.append(None)
-                continue
-            window_high = max(highs[index + 1 - period : index + 1])
-            window_low = min(lows[index + 1 - period : index + 1])
-            result.append((window_high + window_low) / 2)
-        return result
+        return _rolling_midpoint(highs, lows, period)
 
     @staticmethod
     def _price_vs_average(

@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any, Final
 
@@ -22,18 +23,16 @@ from .primitives import (
     Bars,
     Reader,
     ReaderFlags,
+    anchor_pair_slope,
     coord_of,
     coord_to_price,
     distance_and_side_from_basis,
     index_of,
-    line_at,
-    line_at_time,
+    price_at_as_of,
     price_coord,
     quantize,
     quantum_for,
     require_indexed,
-    slope_between,
-    slope_per_bar_from_times,
     slope_text,
 )
 
@@ -143,7 +142,7 @@ def _ray_readout(
     direction: Anchor,
     bars: Bars,
 ) -> tuple[dict[str, Any], str | None, ReaderFlags]:
-    slope, collapsed, reason = _slope_for_pair(origin, direction, bars)
+    slope, collapsed, reason = anchor_pair_slope(origin, direction, bars)
     if reason is not None:
         return {}, reason, ReaderFlags()
     assert slope is not None
@@ -159,7 +158,7 @@ def _ray_readout(
     if origin.time >= bars.as_of_close_time or direction.time < origin.time:
         values.update(line_price=None, distance_pct=None, side=None)
         return values, "outside_ray_domain", flags
-    line_price = _price_at_as_of(origin, slope, bars, quantum, collapsed)
+    line_price = price_at_as_of(origin, slope, bars, quantum, collapsed)
     distance, side = distance_and_side_from_basis(bars, line_price, quantum)
     values.update(
         line_price=plain_decimal_str(line_price),
@@ -176,7 +175,7 @@ def _trend_readout(
     end: Anchor,
     bars: Bars,
 ) -> tuple[dict[str, Any], str | None, ReaderFlags]:
-    slope, collapsed, reason = _slope_for_pair(start, end, bars)
+    slope, collapsed, reason = anchor_pair_slope(start, end, bars)
     if reason is not None:
         return {}, reason, ReaderFlags()
     assert slope is not None
@@ -199,7 +198,7 @@ def _trend_readout(
     if high_time < bars.times[-1]:
         values.update(line_price=None, distance_pct=None, side=None)
         return values, "segment_ended", flags
-    line_price = _price_at_as_of(start, slope, bars, quantum, collapsed)
+    line_price = price_at_as_of(start, slope, bars, quantum, collapsed)
     distance, side = distance_and_side_from_basis(bars, line_price, quantum)
     values.update(
         line_price=plain_decimal_str(line_price),
@@ -217,7 +216,7 @@ def _channel_readout(
     boundary: Anchor,
     bars: Bars,
 ) -> tuple[dict[str, Any], str | None, ReaderFlags]:
-    slope, collapsed, reason = _slope_for_pair(start, end, bars)
+    slope, collapsed, reason = anchor_pair_slope(start, end, bars)
     if reason is not None:
         return {}, reason, ReaderFlags()
     assert slope is not None
@@ -231,14 +230,15 @@ def _channel_readout(
     if start_coord is None or boundary_coord is None:
         return {}, "non_positive_log_anchor", flags
     if collapsed:
-        baseline_at_boundary = line_at_time(
-            start, slope, boundary.time, bars.interval_ms, quantum, scale=scale
+        boundary_delta_ms = (boundary.time - start.time) // timedelta(milliseconds=1)
+        baseline_coord_at_boundary = start_coord + slope * (
+            Decimal(boundary_delta_ms) / Decimal(bars.interval_ms)
         )
-        baseline_coord_at_boundary = price_coord(baseline_at_boundary, scale)
-        assert baseline_coord_at_boundary is not None
-        base_at_as_of = _price_at_as_of(start, slope, bars, quantum, collapsed)
-        base_coord_at_as_of = price_coord(base_at_as_of, scale)
-        assert base_coord_at_as_of is not None
+        as_of_delta_ms = (bars.times[-1] - start.time) // timedelta(milliseconds=1)
+        base_coord_at_as_of = start_coord + slope * (
+            Decimal(as_of_delta_ms) / Decimal(bars.interval_ms)
+        )
+        base_at_as_of = quantize(coord_to_price(base_coord_at_as_of, scale), quantum)
     else:
         baseline_coord_at_boundary = start_coord + slope * (coord_of(boundary) - coord_of(start))
         base_coord_at_as_of = start_coord + slope * (Decimal(bars.last_index) - coord_of(start))
@@ -275,42 +275,6 @@ def _channel_readout(
         None if position is not None else NO_BASIS_PRICE,
         flags,
     )
-
-
-def _slope_for_pair(
-    first: Anchor,
-    second: Anchor,
-    bars: Bars,
-) -> tuple[Decimal | None, bool, str | None]:
-    """同一根分析 bar 用时间空间；不同 bar 用 bar index。"""
-    scale = bars.price_scale
-    if scale == "log" and (first.price <= 0 or second.price <= 0):
-        return None, False, "non_positive_log_anchor"
-    if first.index == second.index and first.exact_index == second.exact_index:
-        slope = slope_per_bar_from_times(first, second, bars.interval_ms, scale=scale)
-        if slope is None:
-            return None, False, "zero_time_span"
-        if not bars.is_contiguous:
-            return None, False, "non_contiguous_snapshot"
-        return slope, True, None
-    slope = slope_between(first, second, scale=scale)
-    if slope is None:
-        return None, False, "zero_time_span"
-    return slope, False, None
-
-
-def _price_at_as_of(
-    anchor: Anchor,
-    slope: Decimal,
-    bars: Bars,
-    quantum: Decimal,
-    collapsed: bool,
-) -> Decimal:
-    if collapsed:
-        return line_at_time(
-            anchor, slope, bars.times[-1], bars.interval_ms, quantum, scale=bars.price_scale
-        )
-    return line_at(anchor, slope, bars.last_index, quantum, scale=bars.price_scale)
 
 
 READERS: Final[dict[str, Reader]] = {

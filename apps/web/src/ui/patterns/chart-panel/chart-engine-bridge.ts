@@ -21,7 +21,7 @@ interface ChartDataLoaderDeps {
   forwardPrependedRef: MutableRefObject<boolean>;
   hasTrimmedRightEdgeRef?: MutableRefObject<boolean>;
   isDisposed: () => boolean;
-  loadNewerBarsRef: MutableRefObject<(() => void) | undefined>;
+  loadNewerBarsRef: MutableRefObject<((onSettled?: () => void) => void) | undefined>;
   loadOlderBarsRef: MutableRefObject<OlderBarsLoader | undefined>;
   /** 「回到最新」那次重载要停在最新，而不是中点锚定——数据同步 effect 读这个标记。 */
   returnToLatestRef: MutableRefObject<boolean>;
@@ -97,7 +97,7 @@ interface RightEdgeSyncDeps {
   isDisposed: () => boolean;
   lastAtLatestRef: MutableRefObject<boolean | null>;
   lastVisibleRangeRef: MutableRefObject<{ from: number; to: number } | null>;
-  loadNewerBarsRef: MutableRefObject<(() => void) | undefined>;
+  loadNewerBarsRef: MutableRefObject<((onSettled?: () => void) => void) | undefined>;
   rightEdgeLoadPendingRef: MutableRefObject<boolean>;
   viewportFollowingRef: MutableRefObject<((atLatest: boolean) => void) | undefined>;
 }
@@ -143,6 +143,12 @@ export function createRightEdgeSync({
       return;
     }
     rightEdgeLoadPendingRef.current = true;
-    loadNewerBarsRef.current?.();
+    if (loadNewerBarsRef.current) {
+      loadNewerBarsRef.current(() => {
+        rightEdgeLoadPendingRef.current = false;
+      });
+    } else {
+      rightEdgeLoadPendingRef.current = false;
+    }
   };
 }

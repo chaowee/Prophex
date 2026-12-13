@@ -34,6 +34,7 @@
     "allow-desktop-open-data-dir",
     "allow-desktop-sync-state",
     "allow-desktop-export-pdf",
+    "allow-desktop-save-text-export",
     "allow-desktop-quit"
   ]
 }

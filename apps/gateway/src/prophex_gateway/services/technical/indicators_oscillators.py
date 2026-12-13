@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
+import math
+from collections import deque
 from collections.abc import Sequence
 
-from prophex_gateway.services.technical.indicators import _ema, _sma
+from prophex_gateway.services.technical.indicators import _ema, _rolling_extrema, _sma
 
 
 def _sma_optional(values: Sequence[float | None], period: int) -> list[float | None]:
     """对允许前导空值的序列按有效窗口求算术平均（与前端 `rollingSma` 同源）。"""
-    import math
-
     n = max(1, period)
     out: list[float | None] = [None] * len(values)
-    window: list[float] = []
+    window: deque[float] = deque()
     running = 0.0
     for idx, val in enumerate(values):
         if val is None or not math.isfinite(val):
@@ -21,7 +21,10 @@ def _sma_optional(values: Sequence[float | None], period: int) -> list[float | N
         window.append(val)
         running += val
         if len(window) > n:
-            running -= window.pop(0)
+            old = window.popleft()
+            running -= old
+            if (idx & 255) == 0 or abs(old) > abs(running):
+                running = sum(window)
         if len(window) == n:
             out[idx] = running / n
     return out
@@ -65,16 +68,11 @@ def _dma(
 def _wr_single(
     highs: Sequence[float], lows: Sequence[float], closes: Sequence[float], period: int
 ) -> list[float | None]:
-    n = max(1, period)
-    out: list[float | None] = []
-    for idx in range(len(closes)):
-        if idx + 1 < n:
-            out.append(None)
-            continue
-        hh = max(highs[idx + 1 - n : idx + 1])
-        ll = min(lows[idx + 1 - n : idx + 1])
-        out.append(0.0 if hh == ll else (closes[idx] - hh) / (hh - ll) * 100.0)
-    return out
+    highs_n, lows_n = _rolling_extrema(highs, lows, max(1, period))
+    return [
+        None if hh is None or ll is None else (0.0 if hh == ll else (c - hh) / (hh - ll) * 100.0)
+        for hh, ll, c in zip(highs_n, lows_n, closes, strict=True)
+    ]
 
 
 def _bias_single(closes: list[float], period: int) -> list[float | None]:
@@ -110,12 +108,15 @@ def _psy(
     closes: Sequence[float], period: int = 12, signal: int = 6
 ) -> tuple[list[float | None], list[float | None]]:
     n = max(1, period)
-    up_flags = [0]
-    for idx in range(1, len(closes)):
-        up_flags.append(1 if closes[idx] > closes[idx - 1] else 0)
-    psy_vals: list[float | None] = [None] * len(closes)
-    for idx in range(n - 1, len(closes)):
-        psy_vals[idx] = sum(up_flags[idx + 1 - n : idx + 1]) / n * 100.0
+    length = len(closes)
+    up_flags = [0] + [1 if closes[idx] > closes[idx - 1] else 0 for idx in range(1, length)]
+    psy_vals: list[float | None] = [None] * length
+    if length >= n:
+        running = sum(up_flags[:n])
+        psy_vals[n - 1] = running / n * 100.0
+        for idx in range(n, length):
+            running += up_flags[idx] - up_flags[idx - n]
+            psy_vals[idx] = running / n * 100.0
     return psy_vals, _sma_optional(psy_vals, max(1, signal))
 
 
@@ -130,23 +131,42 @@ def _cr(
     n = max(1, period)
     length = len(closes)
     cr_series: list[float | None] = [None] * length
-    up_win: list[float] = []
-    dn_win: list[float] = []
+    up_win: deque[float] = deque()
+    dn_win: deque[float] = deque()
     sum_up = 0.0
     sum_dn = 0.0
+    up_nz = dn_nz = 0
     for idx in range(1, length):
         mid = (highs[idx - 1] + lows[idx - 1] + opens[idx - 1] + closes[idx - 1]) / 4.0
         up = max(0.0, highs[idx] - mid)
         dn = max(0.0, mid - lows[idx])
         up_win.append(up)
         dn_win.append(dn)
+        if up > 0.0:
+            up_nz += 1
+        if dn > 0.0:
+            dn_nz += 1
         sum_up += up
         sum_dn += dn
         if len(up_win) > n:
-            sum_up -= up_win.pop(0)
-            sum_dn -= dn_win.pop(0)
+            old_up = up_win.popleft()
+            old_dn = dn_win.popleft()
+            if old_up > 0.0:
+                up_nz -= 1
+            if old_dn > 0.0:
+                dn_nz -= 1
+            sum_up -= old_up
+            sum_dn -= old_dn
+            if up_nz == 0:
+                sum_up = 0.0
+            elif sum_up <= 0.0 or old_up > sum_up or (idx & 255) == 0:
+                sum_up = sum(up_win)
+            if dn_nz == 0:
+                sum_dn = 0.0
+            elif sum_dn <= 0.0 or old_dn > sum_dn or (idx & 255) == 0:
+                sum_dn = sum(dn_win)
         if len(up_win) == n:
-            cr_series[idx] = 100.0 if sum_dn == 0 else (sum_up / sum_dn) * 100.0
+            cr_series[idx] = 100.0 if dn_nz == 0 or sum_dn <= 0.0 else (sum_up / sum_dn) * 100.0
     shifted: list[list[float | None]] = []
     for ma_p in ma_periods:
         raw_ma = _sma_optional(cr_series, max(1, ma_p))
@@ -167,23 +187,70 @@ def _brar(
     length = len(closes)
     ar_vals: list[float | None] = [None] * length
     br_vals: list[float | None] = [None] * length
-    ho_list: list[float] = []
-    ol_list: list[float] = []
-    hcy_list: list[float] = []
-    cyl_list: list[float] = []
+    ho_win: deque[float] = deque()
+    ol_win: deque[float] = deque()
+    hcy_win: deque[float] = deque()
+    cyl_win: deque[float] = deque()
+    s_ho = s_ol = s_hcy = s_cyl = 0.0
+    ho_nz = ol_nz = hcy_nz = cyl_nz = 0
     for idx in range(length):
         prev_c = closes[idx - 1] if idx > 0 else closes[idx]
-        ho_list.append(max(0.0, highs[idx] - opens[idx]))
-        ol_list.append(max(0.0, opens[idx] - lows[idx]))
-        hcy_list.append(max(0.0, highs[idx] - prev_c))
-        cyl_list.append(max(0.0, prev_c - lows[idx]))
-        if idx + 1 >= n:
-            s_ho = sum(ho_list[idx + 1 - n : idx + 1])
-            s_ol = sum(ol_list[idx + 1 - n : idx + 1])
-            s_hcy = sum(hcy_list[idx + 1 - n : idx + 1])
-            s_cyl = sum(cyl_list[idx + 1 - n : idx + 1])
-            ar_vals[idx] = 0.0 if s_ol == 0 else s_ho / s_ol * 100.0
-            br_vals[idx] = 0.0 if s_cyl == 0 else s_hcy / s_cyl * 100.0
+        ho = max(0.0, highs[idx] - opens[idx])
+        ol = max(0.0, opens[idx] - lows[idx])
+        hcy = max(0.0, highs[idx] - prev_c)
+        cyl = max(0.0, prev_c - lows[idx])
+        ho_win.append(ho)
+        ol_win.append(ol)
+        hcy_win.append(hcy)
+        cyl_win.append(cyl)
+        if ho > 0.0:
+            ho_nz += 1
+        if ol > 0.0:
+            ol_nz += 1
+        if hcy > 0.0:
+            hcy_nz += 1
+        if cyl > 0.0:
+            cyl_nz += 1
+        s_ho += ho
+        s_ol += ol
+        s_hcy += hcy
+        s_cyl += cyl
+        if len(ho_win) > n:
+            old_ho = ho_win.popleft()
+            old_ol = ol_win.popleft()
+            old_hcy = hcy_win.popleft()
+            old_cyl = cyl_win.popleft()
+            if old_ho > 0.0:
+                ho_nz -= 1
+            if old_ol > 0.0:
+                ol_nz -= 1
+            if old_hcy > 0.0:
+                hcy_nz -= 1
+            if old_cyl > 0.0:
+                cyl_nz -= 1
+            s_ho -= old_ho
+            s_ol -= old_ol
+            s_hcy -= old_hcy
+            s_cyl -= old_cyl
+            if ho_nz == 0:
+                s_ho = 0.0
+            elif s_ho <= 0.0 or old_ho > s_ho or (idx & 255) == 0:
+                s_ho = sum(ho_win)
+            if ol_nz == 0:
+                s_ol = 0.0
+            elif s_ol <= 0.0 or old_ol > s_ol or (idx & 255) == 0:
+                s_ol = sum(ol_win)
+            if hcy_nz == 0:
+                s_hcy = 0.0
+            elif s_hcy <= 0.0 or old_hcy > s_hcy or (idx & 255) == 0:
+                s_hcy = sum(hcy_win)
+            if cyl_nz == 0:
+                s_cyl = 0.0
+            elif s_cyl <= 0.0 or old_cyl > s_cyl or (idx & 255) == 0:
+                s_cyl = sum(cyl_win)
+        if len(ho_win) == n:
+            ar_vals[idx] = 0.0 if ol_nz == 0 or s_ol <= 0.0 else s_ho / s_ol * 100.0
+            br_vals[idx] = 0.0 if cyl_nz == 0 or s_cyl <= 0.0 else s_hcy / s_cyl * 100.0
     return br_vals, ar_vals
 
 
@@ -228,29 +295,61 @@ def _vr(
 ) -> tuple[list[float | None], list[float | None]]:
     n = max(1, period)
     length = len(closes)
-    up_v: list[float] = []
-    dn_v: list[float] = []
-    fl_v: list[float] = []
+    up_w: deque[float] = deque()
+    dn_w: deque[float] = deque()
+    fl_w: deque[float] = deque()
+    uvs = dvs = pvs = 0.0
+    u_nz = d_nz = f_nz = 0
     vr_vals: list[float | None] = [None] * length
     for idx in range(length):
         prev_c = closes[idx - 1] if idx > 0 else closes[idx]
         vol = volumes[idx]
-        if closes[idx] > prev_c:
-            up_v.append(vol)
-            dn_v.append(0.0)
-            fl_v.append(0.0)
-        elif closes[idx] < prev_c:
-            up_v.append(0.0)
-            dn_v.append(vol)
-            fl_v.append(0.0)
-        else:
-            up_v.append(0.0)
-            dn_v.append(0.0)
-            fl_v.append(vol)
-        if idx + 1 >= n:
-            uvs = sum(up_v[idx + 1 - n : idx + 1])
-            dvs = sum(dn_v[idx + 1 - n : idx + 1])
-            half_pvs = sum(fl_v[idx + 1 - n : idx + 1]) / 2.0
+        u = vol if closes[idx] > prev_c else 0.0
+        d = vol if closes[idx] < prev_c else 0.0
+        f = vol if closes[idx] == prev_c else 0.0
+        up_w.append(u)
+        dn_w.append(d)
+        fl_w.append(f)
+        if u > 0.0:
+            u_nz += 1
+        if d > 0.0:
+            d_nz += 1
+        if f > 0.0:
+            f_nz += 1
+        uvs += u
+        dvs += d
+        pvs += f
+        if len(up_w) > n:
+            old_u = up_w.popleft()
+            old_d = dn_w.popleft()
+            old_f = fl_w.popleft()
+            if old_u > 0.0:
+                u_nz -= 1
+            if old_d > 0.0:
+                d_nz -= 1
+            if old_f > 0.0:
+                f_nz -= 1
+            uvs -= old_u
+            dvs -= old_d
+            pvs -= old_f
+            if u_nz == 0:
+                uvs = 0.0
+            elif uvs <= 0.0 or old_u > uvs or (idx & 255) == 0:
+                uvs = sum(up_w)
+            if d_nz == 0:
+                dvs = 0.0
+            elif dvs <= 0.0 or old_d > dvs or (idx & 255) == 0:
+                dvs = sum(dn_w)
+            if f_nz == 0:
+                pvs = 0.0
+            elif pvs <= 0.0 or old_f > pvs or (idx & 255) == 0:
+                pvs = sum(fl_w)
+        if len(up_w) == n:
+            half_pvs = pvs / 2.0
             denom = dvs + half_pvs
-            vr_vals[idx] = 0.0 if denom == 0 else (uvs + half_pvs) / denom * 100.0
+            vr_vals[idx] = (
+                0.0
+                if (d_nz == 0 and f_nz == 0) or denom <= 0.0
+                else (uvs + half_pvs) / denom * 100.0
+            )
     return vr_vals, _sma_optional(vr_vals, max(1, signal))

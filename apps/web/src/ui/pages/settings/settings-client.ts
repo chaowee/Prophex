@@ -314,6 +314,7 @@ export async function clearModelKey(options?: { signal?: AbortSignal }) {
  * 替网关判死。不刷新（`refresh=false`）的轮询仍走全局值——那条本来就该快。
  */
 export const DIAGNOSTICS_REFRESH_TIMEOUT_MS = 120_000;
+export const DIAGNOSTICS_EXPORT_TIMEOUT_MS = 60_000;
 
 export async function loadDiagnosticsSummary(
   refresh = false,
@@ -329,7 +330,7 @@ export async function loadDiagnosticsSummary(
   return (
     await fetchGatewayJson<{ data: DiagnosticsSummaryResponse }>(
       `/api/v1/diagnostics/summary${query ? `?${query}` : ""}`,
-      refresh ? { ...fetchOptions, timeoutMs: DIAGNOSTICS_REFRESH_TIMEOUT_MS } : fetchOptions,
+      refresh || probeModel ? { ...fetchOptions, timeoutMs: DIAGNOSTICS_REFRESH_TIMEOUT_MS } : fetchOptions,
     )
   ).data;
 }
@@ -345,6 +346,7 @@ export async function loadRuntimeStatus(options?: { signal?: AbortSignal }) {
 export async function exportDiagnosticsBundle(options?: { signal?: AbortSignal }) {
   return fetchGatewayJson<DiagnosticsExportResponse>("/api/v1/system/diagnostics/export", {
     method: "POST",
+    timeoutMs: DIAGNOSTICS_EXPORT_TIMEOUT_MS,
     ...options,
   });
 }

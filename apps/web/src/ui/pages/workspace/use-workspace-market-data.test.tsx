@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { factText } from "@/ui/testing/error-fact-assertions";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -28,6 +28,8 @@ vi.mock("@/ui/streams/market-stream-context", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/ui/streams/market-stream-context")>()),
   useMarketStream: streamMock.useMarketStream,
 }));
+
+import { applyUiPreferencesSnapshot, readUiPreferenceRaw } from "@/ui/lib/ui-preferences-store";
 
 import { useWorkspaceMarketData } from "./use-workspace-market-data";
 import { chartWindowBars } from "./workspace-controller-utils";
@@ -77,7 +79,8 @@ function setupStream() {
 
 describe("useWorkspaceMarketData", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    applyUiPreferencesSnapshot({});
     streamMock.captured = null;
     mocks.loadSettings.mockResolvedValue({
       system: { language: "zh-CN" },
@@ -470,5 +473,445 @@ describe("useWorkspaceMarketData", () => {
     const { result } = renderHook(() => useWorkspaceMarketData(makeOptions({ warmupBars: 60 })));
     await waitFor(() => expect(result.current.chart?.points).toHaveLength(120));
     expect(result.current.warmupShortfall).toBe(60);
+  });
+});
+
+describe("useWorkspaceMarketData context switch", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    applyUiPreferencesSnapshot({});
+    streamMock.captured = null;
+    mocks.loadSettings.mockResolvedValue({ system: { language: "zh-CN" } });
+    mocks.loadMarketDetail.mockResolvedValue(detailResponse);
+    setupStream();
+    streamMock.subscribeChart.mockReturnValue(() => {});
+  });
+  afterEach(() => {
+    cleanup();
+    applyUiPreferencesSnapshot({});
+    vi.useRealTimers();
+  });
+
+  it("opens at the saved chart timeframe and writes a change", async () => {
+    applyUiPreferencesSnapshot({
+      workspace_view: { version: 1, symbol: "BTCUSDT", chartTimeframe: "4h" },
+    });
+    mocks.loadMarketChart.mockImplementation((_symbol: string, timeframe: string) =>
+      Promise.resolve(chartResponse([point("2026-07-19T00:00:00Z")], timeframe)),
+    );
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+
+    await waitFor(() => {
+      expect(result.current.chart?.timeframe).toBe("4h");
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.detail).not.toBeNull();
+    });
+    expect(result.current.timeframe).toBe("4h");
+    expect(mocks.loadMarketChart).toHaveBeenCalledWith("BTCUSDT", "4h", expect.anything());
+
+    await act(async () => {
+      result.current.setTimeframe("1d");
+    });
+    await waitFor(() => {
+      expect(result.current.chart?.timeframe).toBe("1d");
+      expect(result.current.isLoading).toBe(false);
+    });
+    expect(result.current.timeframe).toBe("1d");
+    expect(readUiPreferenceRaw("workspace_view")).toEqual({
+      version: 1,
+      symbol: "BTCUSDT",
+      chartTimeframe: "1d",
+    });
+  });
+
+  it("paints a local first frame on the first mount too", async () => {
+    let resolveFull: ((value: unknown) => void) | undefined;
+    mocks.loadMarketChart.mockImplementation((_symbol: string, timeframe: string, options?: { fill?: boolean }) => {
+      if (options?.fill === false) {
+        return Promise.resolve(chartResponse([point("2026-07-19T00:00:00Z")], timeframe));
+      }
+      return new Promise((resolve) => {
+        resolveFull = resolve;
+      });
+    });
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+
+    await waitFor(() => {
+      expect(result.current.chart?.points).toHaveLength(1);
+      expect(result.current.detail).not.toBeNull();
+    });
+    expect(result.current.chart?.timeframe).toBe("1h");
+
+    await act(async () => {
+      resolveFull?.(chartResponse([point("2026-07-19T00:00:00Z"), point("2026-07-19T01:00:00Z")], "1h"));
+    });
+    await waitFor(() => {
+      expect(result.current.chart?.points).toHaveLength(2);
+      expect(result.current.isLoading).toBe(false);
+    });
+  });
+
+  it("paints a local first frame while the full window is still in flight", async () => {
+    let resolveFull: ((value: unknown) => void) | undefined;
+    mocks.loadMarketChart.mockImplementation(
+      (_symbol: string, timeframe: string, options?: { fill?: boolean; endTime?: string | null }) => {
+        if (options?.fill === false) {
+          return Promise.resolve(chartResponse([point("2026-07-19T00:00:00Z")], timeframe));
+        }
+        if (timeframe === "4h" && !options?.endTime) {
+          return new Promise((resolve) => {
+            resolveFull = resolve;
+          });
+        }
+        return Promise.resolve(chartResponse([point("2026-07-19T00:00:00Z")], timeframe));
+      },
+    );
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+    await waitFor(() => {
+      expect(result.current.chart?.timeframe).toBe("1h");
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.detail).not.toBeNull();
+    });
+
+    await act(async () => {
+      result.current.setTimeframe("4h");
+    });
+
+    await waitFor(() => expect(result.current.chart?.timeframe).toBe("4h"));
+    expect(result.current.chart?.points).toHaveLength(1);
+
+    await act(async () => {
+      resolveFull?.(chartResponse([point("2026-07-19T00:00:00Z"), point("2026-07-19T04:00:00Z")], "4h"));
+    });
+    await waitFor(() => {
+      expect(result.current.chart?.points).toHaveLength(2);
+      expect(result.current.isLoading).toBe(false);
+    });
+  });
+
+  it("ignores a stale chart response after a timeframe switch", async () => {
+    let resolveOld: ((value: unknown) => void) | null = null;
+    mocks.loadMarketChart.mockImplementation((_symbol: string, timeframe: string, options?: { fill?: boolean }) => {
+      if (timeframe === "1h" && options?.fill !== false) {
+        return new Promise((resolve) => {
+          resolveOld = resolve;
+        });
+      }
+      return Promise.resolve(chartResponse([point("2026-07-19T04:00:00Z")], timeframe));
+    });
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+    await waitFor(() => expect(resolveOld).not.toBeNull());
+    await act(async () => {
+      result.current.setTimeframe("4h");
+    });
+    await waitFor(() => {
+      expect(result.current.chart?.timeframe).toBe("4h");
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.detail).not.toBeNull();
+    });
+
+    await act(async () => {
+      resolveOld?.(chartResponse([point("2026-07-19T00:00:00Z")], "1h"));
+    });
+
+    expect(result.current.chart?.timeframe).toBe("4h");
+  });
+});
+
+describe("useWorkspaceMarketData realtime self-heal", () => {
+  const liveEvent = (ts: string, close: string) => ({
+    type: "kline",
+    symbol: "BTCUSDT",
+    timeframe: "1h",
+    event_at: ts,
+    point: point(ts, close),
+  });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    applyUiPreferencesSnapshot({});
+    streamMock.captured = null;
+    mocks.loadSettings.mockResolvedValue({ system: { language: "zh-CN" } });
+    mocks.loadMarketDetail.mockResolvedValue(detailResponse);
+    setupStream();
+    streamMock.subscribeChart.mockImplementation(
+      ({ onEvent }: { onEvent: (event: Record<string, unknown>) => void }) => {
+        streamMock.captured = onEvent;
+        return () => {};
+      },
+    );
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("asks the gateway for the latest window once when a live bar jumps a gap", async () => {
+    const newest = [point("2026-07-19T00:00:00Z"), point("2026-07-19T01:00:00Z")];
+    const older = [point("2026-07-18T23:00:00Z")];
+    mocks.loadMarketChart.mockImplementation((_symbol: string, _timeframe: string, options?: { endTime?: string }) =>
+      Promise.resolve(chartResponse(options?.endTime ? older : newest)),
+    );
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+    await waitFor(() => expect(result.current.chart?.points).toHaveLength(2));
+    await act(async () => {
+      await result.current.loadOlderBars();
+    });
+    await act(async () => {
+      result.current.setViewportFollowing(false);
+    });
+    expect(result.current.hasNewerBars).toBe(true);
+    mocks.loadMarketChart.mockClear();
+
+    await act(async () => {
+      streamMock.captured?.(liveEvent("2026-07-19T04:00:00Z", "104"));
+    });
+
+    expect(mocks.loadMarketChart).toHaveBeenCalledTimes(1);
+    expect(mocks.loadMarketChart.mock.calls[0]?.[2]).not.toHaveProperty("endTime");
+    expect(mocks.loadMarketChart.mock.calls[0]?.[2]).toHaveProperty("fill", false);
+    expect(result.current.hasNewerBars).toBe(true);
+    expect(result.current.chart?.points[0]?.ts).toBe("2026-07-18T23:00:00Z");
+
+    await act(async () => {
+      streamMock.captured?.(liveEvent("2026-07-19T04:00:00Z", "105"));
+    });
+    expect(mocks.loadMarketChart).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      streamMock.captured?.(liveEvent("2026-07-19T05:00:00Z", "106"));
+    });
+    expect(mocks.loadMarketChart).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats a single-bar window as a jump, since no interval can be derived", async () => {
+    mocks.loadMarketChart.mockResolvedValue(chartResponse([point("2026-07-19T00:00:00Z")]));
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+    await waitFor(() => expect(result.current.chart?.points).toHaveLength(1));
+    mocks.loadMarketChart.mockClear();
+
+    await act(async () => {
+      streamMock.captured?.(liveEvent("2026-07-19T01:00:00Z", "101"));
+    });
+
+    expect(mocks.loadMarketChart).toHaveBeenCalledTimes(1);
+    expect(result.current.chart?.points).toHaveLength(1);
+  });
+
+  it("moves the price on the same frame the chart draws, even when that bar is dropped", async () => {
+    mocks.loadMarketChart.mockResolvedValue(chartResponse([point("2026-07-19T00:00:00Z", "100")]));
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+    await waitFor(() => expect(result.current.detail?.market.price).toBe("100"));
+
+    await act(async () => {
+      streamMock.captured?.(liveEvent("2026-07-19T00:00:00Z", "101.5"));
+    });
+    expect(result.current.livePriceStore.getSnapshot()).toBe("101.5");
+
+    await act(async () => {
+      streamMock.captured?.(liveEvent("2026-07-19T09:00:00Z", "103.25"));
+    });
+    expect(result.current.chart?.points).toHaveLength(1);
+    expect(result.current.livePriceStore.getSnapshot()).toBe("103.25");
+  });
+
+  it("merges a frame whose ts uses the stream serialization into the REST-keyed window", async () => {
+    mocks.loadMarketChart.mockResolvedValue(chartResponse([point("2026-07-19T00:00:00Z", "100")]));
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+    await waitFor(() => expect(result.current.chart?.points).toHaveLength(1));
+
+    await act(async () => {
+      streamMock.captured?.({
+        type: "kline",
+        symbol: "BTCUSDT",
+        timeframe: "1h",
+        event_at: "2026-07-19T00:00:05Z",
+        point: point("2026-07-19T00:00:00+00:00", "101.25"),
+      });
+    });
+
+    expect(result.current.chart?.points).toHaveLength(1);
+    expect(result.current.chart?.points[0]?.ts).toBe("2026-07-19T00:00:00Z");
+    expect(result.current.chart?.points[0]?.close).toBe("101.25");
+  });
+
+  it("does not yank the window on a reconnect once the viewport has left the right edge", async () => {
+    const newest = [point("2026-07-19T00:00:00Z"), point("2026-07-19T01:00:00Z")];
+    mocks.loadMarketChart.mockResolvedValue(chartResponse(newest));
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+    await waitFor(() => expect(result.current.chart?.points).toHaveLength(2));
+
+    await act(async () => {
+      result.current.setViewportFollowing(false);
+    });
+    expect(result.current.hasNewerBars).toBe(true);
+
+    mocks.loadMarketChart.mockClear();
+    await act(async () => {
+      streamMock.captured?.({ type: "connection", status: "disconnected" });
+      streamMock.captured?.({ type: "connection", status: "connected" });
+    });
+
+    expect(mocks.loadMarketChart).not.toHaveBeenCalled();
+    expect(result.current.chart?.points).toHaveLength(2);
+  });
+
+  it("offers more history at the window budget, and stops only when the server has nothing older", async () => {
+    const budget = chartWindowBars(0);
+    const atBudget = Array.from({ length: budget }, (_, index) =>
+      point(new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString()),
+    );
+    mocks.loadMarketChart
+      .mockResolvedValueOnce(chartResponse(atBudget))
+      .mockResolvedValue(chartResponse([point("2025-12-31T23:00:00Z")]));
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+    await waitFor(() => expect(result.current.chart?.points).toHaveLength(budget));
+    await act(async () => {
+      result.current.setViewportFollowing(false);
+    });
+
+    await act(async () => {
+      expect((await result.current.loadOlderBars()).hasMore).toBe(true);
+    });
+
+    await act(async () => {
+      const outcome = await result.current.loadOlderBars();
+      expect(outcome.points).toHaveLength(0);
+      expect(outcome.hasMore).toBe(false);
+    });
+  });
+
+  it("retries the history segment that failed instead of the latest window", async () => {
+    const newest = [point("2026-07-19T00:00:00Z"), point("2026-07-19T01:00:00Z")];
+    mocks.loadMarketChart.mockImplementation((_symbol: string, _timeframe: string, options?: { endTime?: string }) =>
+      options?.endTime ? Promise.reject(new Error("offline")) : Promise.resolve(chartResponse(newest)),
+    );
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+    await waitFor(() => expect(result.current.chart?.points).toHaveLength(2));
+    await act(async () => {
+      await result.current.loadOlderBars();
+    });
+    expect(factText(result.current.chartRefreshMessage)).toContain("历史");
+
+    mocks.loadMarketChart.mockClear();
+    await act(async () => {
+      result.current.retryChartFailure();
+    });
+
+    expect(mocks.loadMarketChart).toHaveBeenCalledTimes(1);
+    expect(mocks.loadMarketChart.mock.calls[0]?.[2]).toHaveProperty("endTime");
+  });
+
+  it("retries the latest window when that is what failed", async () => {
+    mocks.loadMarketChart.mockRejectedValue(new Error("offline"));
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+    await waitFor(() => expect(factText(result.current.chartRefreshMessage)).toContain("K 线这次没取到"));
+
+    mocks.loadMarketChart.mockClear();
+    await act(async () => {
+      result.current.retryChartFailure();
+    });
+
+    expect(mocks.loadMarketChart).toHaveBeenCalledTimes(1);
+    expect(mocks.loadMarketChart.mock.calls[0]?.[2]).not.toHaveProperty("endTime");
+  });
+
+  it("reconciles once on entering chart-stalled state instead of re-polling every second", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-07-19T04:00:00Z"));
+    const staleCached = [point("2026-07-19T00:00:00Z"), point("2026-07-19T01:00:00Z")];
+    mocks.loadMarketChart.mockResolvedValue(chartResponse(staleCached));
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+    await waitFor(() => expect(result.current.chart?.points).toHaveLength(2));
+
+    const withClosed = [...staleCached, point("2026-07-19T02:00:00Z", "102")];
+    mocks.loadMarketChart.mockResolvedValue(chartResponse(withClosed));
+    await act(async () => {
+      streamMock.captured?.({
+        type: "kline",
+        symbol: "BTCUSDT",
+        timeframe: "1h",
+        event_at: "2026-07-19T04:00:00Z",
+        point: point("2026-07-19T02:00:00Z", "102"),
+      });
+    });
+    mocks.loadMarketChart.mockClear();
+
+    for (const sec of [6, 7, 8, 9, 10, 11]) {
+      const padded = String(sec).padStart(2, "0");
+      await act(async () => {
+        vi.setSystemTime(new Date(`2026-07-19T04:00:${padded}Z`));
+        vi.advanceTimersByTime(1_000);
+        streamMock.captured?.({
+          type: "kline",
+          symbol: "BTCUSDT",
+          timeframe: "1h",
+          event_at: `2026-07-19T04:00:${padded}Z`,
+          point: point("2026-07-19T04:00:00Z", String(100 + sec)),
+        });
+      });
+    }
+
+    expect(mocks.loadMarketChart.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it("falls back to a full window sync when a deltaOnly tail poll is disjoint from the loaded window", async () => {
+    vi.useFakeTimers();
+    streamMock.useMarketStream.mockReturnValue({
+      status: "disconnected",
+      subscribeChart: streamMock.subscribeChart,
+    });
+    const initialBars = [point("2026-07-19T00:00:00Z"), point("2026-07-19T01:00:00Z")];
+    const disjointDelta = [point("2026-07-25T00:00:00Z", "120"), point("2026-07-25T01:00:00Z", "121")];
+    const fullReplacement = [
+      point("2026-07-24T23:00:00Z", "119"),
+      point("2026-07-25T00:00:00Z", "120"),
+      point("2026-07-25T01:00:00Z", "121"),
+    ];
+    let phase: "init" | "disjoint" = "init";
+    mocks.loadMarketChart.mockImplementation(
+      (_symbol: string, _timeframe: string, options?: { limit?: number; fill?: boolean }) => {
+        if (phase === "init") return Promise.resolve(chartResponse(initialBars));
+        if (options?.limit === 100 && options?.fill === false) {
+          return Promise.resolve(chartResponse(disjointDelta));
+        }
+        return Promise.resolve(chartResponse(fullReplacement));
+      },
+    );
+
+    const { result } = renderHook(() => useWorkspaceMarketData(makeOptions()));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.chart?.points.map((item) => item.ts)).toEqual(initialBars.map((item) => item.ts));
+
+    phase = "disjoint";
+    mocks.loadMarketChart.mockClear();
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // 第一次是 100 根增量拉取，发现与旧右端 07-19 不重叠后拒绝拼接，自动回退全窗替换，绝不制造 6 天中部空洞
+    expect(mocks.loadMarketChart.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(mocks.loadMarketChart.mock.calls[0]?.[2]).toMatchObject({ limit: 100, fill: false });
+    expect(mocks.loadMarketChart.mock.calls[1]?.[2]?.limit).toBeGreaterThan(100);
+    expect(result.current.chart?.points.map((item) => item.ts)).toEqual(fullReplacement.map((item) => item.ts));
   });
 });

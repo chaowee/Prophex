@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import "@/ui/lib/i18n/en-copy";
+import "@/ui/testing/preload-en-copy";
 import type { ReportRecordResponse } from "./report-client";
 import {
   planBoxSuggestionsFromReport,

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import "@/ui/testing/preload-en-copy";
 import {
   EXPORT_DOCUMENT_ADAPTATIONS,
   REPORT_PRINT_COLLAPSE_SELECTOR,
@@ -169,7 +170,7 @@ describe("报告导出", () => {
     expect(html).not.toContain("</style><script>");
   });
 
-  it("exports the live preview without the action buttons", () => {
+  it("exports the live preview without the action buttons", async () => {
     document.body.innerHTML = `
       <article class="report-page">
         <div class="page-head">
@@ -192,24 +193,21 @@ describe("报告导出", () => {
     });
 
     vi.useFakeTimers();
-    const ok = exportReportFile({ fileName: "BTCUSDT_x.html", title: "BTCUSDT 报告" });
-
-    expect(ok).toBe(true);
+    const res = await exportReportFile({ fileName: "BTCUSDT_x.html", title: "BTCUSDT 报告" });
+    expect(res).toEqual({ saved: true, path: null, via: "browser" });
     expect(clicks).toEqual(["BTCUSDT_x.html"]);
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(60_000);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock");
-    // 内容断言不走 Blob（jsdom 的 Blob 没有 .text()）：同一个构建函数产出的字符串就是
-    // 下载件的内容，直接读它。
     const html = buildReportExportHtml("BTCUSDT 报告") ?? "";
     expect(html).toContain("结论正文");
     expect(html).not.toContain("page-head__actions");
   });
 
-  it("reports failure instead of downloading when no report page is on screen", () => {
+  it("reports failure instead of downloading when no report page is on screen", async () => {
     document.body.innerHTML = "";
-    expect(exportReportFile({ fileName: "x.html", title: "x" })).toBe(false);
+    expect(await exportReportFile({ fileName: "x.html", title: "x" })).toEqual({ saved: false });
   });
 
   it("replaces in-app reference link buttons with plain text spans and strips transient outcome loading nodes", () => {
@@ -275,7 +273,7 @@ describe("报告导出", () => {
     expect(detailsNode?.open).toBe(true);
   });
 
-  it("builds and downloads a clean zero-HTML Markdown report with plan, outcome, readings and converted emphasis", () => {
+  it("builds and downloads a clean zero-HTML Markdown report with plan, outcome, readings and converted emphasis", async () => {
     const report = reportRecord("r_md", {
       document_no: "PX-TA-20261023-001",
       updated_at: "2026-10-23T08:00:00Z",
@@ -381,10 +379,14 @@ describe("报告导出", () => {
     });
 
     vi.useFakeTimers();
-    expect(exportReportMarkdownFile({ fileName: "BTCUSDT_2026-10-23_r_md.md", report })).toBe(true);
+    expect(await exportReportMarkdownFile({ fileName: "BTCUSDT_2026-10-23_r_md.md", report })).toEqual({
+      saved: true,
+      path: null,
+      via: "browser",
+    });
     expect(clicks).toEqual(["BTCUSDT_2026-10-23_r_md.md"]);
     expect(revokeObjectURL).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(60_000);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:md");
   });
 

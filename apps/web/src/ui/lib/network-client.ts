@@ -17,11 +17,13 @@ type NetworkReconnectResult = {
  * 它只负责"建立/重建"，不返回一份新的界面状态：行情与模型的最终结论仍由随后的
  * 诊断轮次给出，避免这里与诊断各说一套。
  */
-export async function reconnectUpstreams(): Promise<NetworkReconnectResult | null> {
+export const NETWORK_RECONNECT_TIMEOUT_MS = 120_000;
+
+export async function reconnectUpstreams(options?: { signal?: AbortSignal }): Promise<NetworkReconnectResult | null> {
   const response = await fetchGatewayJson<{ data: NetworkReconnectResult }>(
     "/api/v1/network/reconnect",
-    // 后端会同步做一次模型连通性探测；默认 30s 可能先于网关的 provider 超时。
-    { method: "POST", timeoutMs: 90_000 },
+    // 后端会同步做行情与模型连通性探测；给足 120s 避免先于网关超时。
+    { method: "POST", timeoutMs: NETWORK_RECONNECT_TIMEOUT_MS, signal: options?.signal },
   );
   return response.data ?? null;
 }

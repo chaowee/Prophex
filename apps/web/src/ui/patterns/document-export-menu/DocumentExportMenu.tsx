@@ -1,12 +1,17 @@
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ChevronDown } from "lucide-react";
 
+import { notifyExportSaveOutcome, type ExportSaveOutcome } from "@/ui/lib/export-save";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { useOptionalNotify } from "@/ui/notifications/notification-contract";
 import { Button } from "@/ui/primitives/button";
 import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
 
-export type DocumentExportActionResult = boolean | void | Promise<boolean | void>;
+export type DocumentExportActionResult =
+  | boolean
+  | ExportSaveOutcome
+  | void
+  | Promise<boolean | ExportSaveOutcome | void>;
 
 export interface DocumentExportMenuProps {
   menuLabel?: string;
@@ -118,14 +123,12 @@ export function DocumentExportMenu({ menuLabel, onExportHtml, onExportMarkdown, 
     if (busy) return;
     setOpen(false);
     triggerRef.current?.focus();
-    const finish = (result: boolean | void) => {
-      if (result === false) {
-        notify?.error(errorMessage, { key: "document-export" });
-      } else if (result === undefined && options?.silentOnUndefined) {
-        return;
-      } else {
-        notify?.success(successMessage, { key: "document-export" });
-      }
+    const finish = (result: boolean | ExportSaveOutcome | void) => {
+      notifyExportSaveOutcome(notify, t, result, {
+        successMessage,
+        errorMessage,
+        silentOnUndefined: options?.silentOnUndefined,
+      });
     };
     try {
       const result = action();

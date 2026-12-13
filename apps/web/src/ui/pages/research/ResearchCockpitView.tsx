@@ -9,8 +9,9 @@ import { PulseMicroMeter } from "./ResearchCharts";
 import { ResearchHeaderBar } from "./ResearchHeaderBar";
 import { ResearchPulseDetail } from "./ResearchPulseDetail";
 import { ResearchWarmupBanner, type ResearchCockpitWarmupConfig } from "./ResearchWarmupBanner";
-import { FOCUSED_LENS_OPTIONS, MACRO_PRESSURE_LABELS, macroPressureTone, type SemanticTone } from "./research-labels";
-import { RESEARCH_SOURCE_HEALTH_LABELS, type ResearchCockpitResponse } from "./research-types";
+import { buildPulseSummaryModel } from "./research-cockpit-model";
+import { FOCUSED_LENS_OPTIONS, MACRO_PRESSURE_LABELS } from "./research-labels";
+import type { ResearchCockpitResponse, ResearchSyncJob } from "./research-types";
 
 export interface ResearchCockpitViewProps {
   focusSymbol: string | null;
@@ -25,13 +26,18 @@ export interface ResearchCockpitViewProps {
   onLookbackDaysChange: (days: 90 | 180 | 365) => void;
   webEnabled: boolean;
   onWebEnabledChange: (next: boolean) => void;
+  syncJob?: ResearchSyncJob | null;
+  syncCancelling?: boolean;
+  syncPollError?: boolean;
   syncingMacro: boolean;
   fillingDaily: boolean;
   scanningBreadth: boolean;
   isRunning: boolean;
-  onSyncMacro: () => void;
+  onSyncMacro: (force?: boolean) => void;
+  onRequestForceSyncMacro?: () => void;
   onFillDailyHistory: () => void;
   onScanBreadth: () => void;
+  onCancelSyncJob?: () => void;
   onStartRun: (lens: ResearchLensId, question?: string) => void;
   onCopyExternalBundle: () => void;
   onOpenImportModal: () => void;
@@ -52,13 +58,18 @@ export function ResearchCockpitView({
   onLookbackDaysChange,
   webEnabled,
   onWebEnabledChange,
+  syncJob = null,
+  syncCancelling = false,
+  syncPollError = false,
   syncingMacro,
   fillingDaily,
   scanningBreadth,
   isRunning,
   onSyncMacro,
+  onRequestForceSyncMacro,
   onFillDailyHistory,
   onScanBreadth,
+  onCancelSyncJob,
   onStartRun,
   onCopyExternalBundle,
   onOpenImportModal,
@@ -78,132 +89,7 @@ export function ResearchCockpitView({
     }
   }, [cockpit]);
 
-  const macroTone: SemanticTone = macroPressureTone(cockpit?.macro.pressure);
-  const macroMetricHeadline = (() => {
-    const nl = cockpit?.macro.metrics.find((m) => m.series_id === "FED_NET_LIQ");
-    if (nl?.value) return `${t("净流动性")} ${nl.value} ${nl.unit ?? ""}`.trim();
-    const tips = cockpit?.macro.metrics.find((m) => m.series_id === "DFII10");
-    if (tips?.value) return `10Y TIPS ${tips.value}%`;
-    return t("尚未同步");
-  })();
-
-  const structureTone: SemanticTone = (() => {
-    const vp = cockpit?.volume_profile;
-    if (!vp || vp.status !== "ok") return "neutral";
-    if (vp.current_in_lvn) return "warn";
-    if (cockpit?.session_flow.dominant_side === "buy") return "bull";
-    if (cockpit?.session_flow.dominant_side === "sell") return "bear";
-    return "neutral";
-  })();
-
-  const structureHeadline = (() => {
-    const vp = cockpit?.volume_profile;
-    if (!vp || vp.status !== "ok" || !vp.poc_price || !vp.current_price) return t("待读取本地筹码");
-    if (vp.current_in_lvn) return t("处于 LVN 真空带");
-    const gap = ((vp.current_price - vp.poc_price) / vp.poc_price) * 100;
-    return `${gap >= 0 ? t("高于") : t("低于")} POC ${Math.abs(gap).toFixed(1)}%`;
-  })();
-
-  const structureSub = (() => {
-    const sf = cockpit?.session_flow;
-    if (!sf || sf.status !== "ok") return t("主动流数据不足");
-    return `${sf.dominant_session ?? t("全时段")} · ${
-      sf.dominant_side === "buy" ? t("偏主动买盘") : sf.dominant_side === "sell" ? t("偏主动卖压") : t("多空均衡")
-    }`;
-  })();
-
-  const analogTone: SemanticTone = (() => {
-    const an = cockpit?.historical_analogs;
-    if (!an || an.status !== "ok") return "neutral";
-    if ((an.retest_rate_30d_pct ?? 0) >= 65) return "warn";
-    if ((an.win_rate_30d_pct ?? 0) >= 55) return "bull";
-    return "neutral";
-  })();
-
-  const analogHeadline = (() => {
-    const an = cockpit?.historical_analogs;
-    if (!an) return "--";
-    if (an.status === "ok" && an.win_rate_30d_pct !== null && an.win_rate_30d_pct !== undefined) {
-      return t("30D 胜率 {pct}%", { pct: an.win_rate_30d_pct });
-    }
-    if (an.status === "insufficient_history") return t("需补齐 1D 历史");
-    return t("样本不足");
-  })();
-
-  const analogSub = (() => {
-    const an = cockpit?.historical_analogs;
-    if (!an) return "--";
-    if (an.status === "ok" && an.retest_rate_30d_pct !== null && an.retest_rate_30d_pct !== undefined) {
-      return t("{n} 次样本 · 30D 二探率 {retest}%", { n: an.sample_count, retest: an.retest_rate_30d_pct });
-    }
-    return t("已覆盖 {days} 天日线", { days: an.history_days_covered });
-  })();
-
-  const breadthTone: SemanticTone = (() => {
-    const br = cockpit?.market_breadth;
-    if (!br || br.status === "not_scanned") return "neutral";
-    if (br.status === "region_restricted" || br.status === "rate_limited" || br.status === "upstream_unavailable") {
-      return "warn";
-    }
-    if (br.status === "ok") {
-      if ((br.advancing_pct ?? 0) >= 60) return "bull";
-      if ((br.advancing_pct ?? 100) <= 35) return "bear";
-    }
-    return "neutral";
-  })();
-
-  const breadthBadge = (() => {
-    const status = cockpit?.market_breadth.status;
-    if (status === "ok") return t("已扫描");
-    if (status === "region_restricted") return t("出口受限");
-    if (status === "rate_limited") return t("限流冷却");
-    if (status === "upstream_unavailable") return t("扫描失败");
-    return t("内存按需");
-  })();
-
-  const breadthHeadline = (() => {
-    const br = cockpit?.market_breadth;
-    if (!br || br.status === "not_scanned") return t("尚未扫描");
-    if (br.status === "ok" && br.advancing_pct !== null && br.advancing_pct !== undefined) {
-      return t("上涨占比 {pct}%", { pct: br.advancing_pct });
-    }
-    if (br.status === "region_restricted") return t("当前出口受限");
-    if (br.status === "rate_limited") return t("上游限流冷却");
-    return t("扫描失败");
-  })();
-
-  const breadthSub = (() => {
-    const br = cockpit?.market_breadth;
-    if (br?.status === "ok" && br.btc_volume_share_pct !== null && br.btc_volume_share_pct !== undefined) {
-      return t("BTC 成交占比 {pct}%", { pct: br.btc_volume_share_pct });
-    }
-    if (br?.status === "region_restricted" || br?.status === "rate_limited" || br?.status === "upstream_unavailable") {
-      return t("点击重试或检查网络出口");
-    }
-    return t("按需内存扫描");
-  })();
-
-  const macroMeterPct = (() => {
-    const nl = cockpit?.macro.metrics.find((m) => m.series_id === "FED_NET_LIQ");
-    if (nl?.percentile_252d !== null && nl?.percentile_252d !== undefined) return nl.percentile_252d;
-    const tips = cockpit?.macro.metrics.find((m) => m.series_id === "DFII10");
-    return tips?.percentile_252d ?? null;
-  })();
-
-  const structureFlowDelta = (() => {
-    const sessions = cockpit?.session_flow.sessions ?? [];
-    if (cockpit?.session_flow.status !== "ok" || sessions.length === 0) return null;
-    const ratios = sessions
-      .map((row) => row.buy_ratio)
-      .filter((r): r is number => r !== null && r !== undefined && Number.isFinite(r));
-    if (ratios.length === 0) return null;
-    const avg = ratios.reduce((acc, v) => acc + v, 0) / ratios.length;
-    return avg - 0.5;
-  })();
-
-  const analogMeterPct =
-    cockpit?.historical_analogs.status === "ok" ? cockpit.historical_analogs.win_rate_30d_pct : null;
-  const breadthMeterPct = cockpit?.market_breadth.status === "ok" ? cockpit.market_breadth.advancing_pct : null;
+  const pulse = buildPulseSummaryModel(cockpit, t);
 
   const togglePillar = (pillar: ResearchPulsePillar) => {
     userToggledPillarRef.current = true;
@@ -236,8 +122,13 @@ export function ResearchCockpitView({
         marketRuntimeAlert={marketRuntimeAlert}
         webEnabled={webEnabled}
         onWebEnabledChange={onWebEnabledChange}
+        syncJob={syncJob}
+        syncCancelling={syncCancelling}
+        syncPollError={syncPollError}
         syncingMacro={syncingMacro}
         onSyncMacro={onSyncMacro}
+        onRequestForceSyncMacro={onRequestForceSyncMacro}
+        onCancelSyncJob={onCancelSyncJob}
         onCopyExternalBundle={onCopyExternalBundle}
         onOpenImportModal={onOpenImportModal}
       />
@@ -291,17 +182,17 @@ export function ResearchCockpitView({
                   <span className="research-pulse-card__label">{t("宏观水龙头")}</span>
                   <span className="research-pulse-card__meta">
                     <span className="research-status-tag">
-                      <span className={`research-dot research-dot--${macroTone}`} aria-hidden="true" />
+                      <span className={`research-dot research-dot--${pulse.macroTone}`} aria-hidden="true" />
                       <span>{t(MACRO_PRESSURE_LABELS[cockpit?.macro.pressure ?? "unknown"])}</span>
                     </span>
                     <ChevronDown size={13} className="research-pulse-card__chevron" aria-hidden="true" />
                   </span>
                 </div>
-                <strong className="research-pulse-card__value tabular-nums">{macroMetricHeadline}</strong>
+                <strong className="research-pulse-card__value tabular-nums">{pulse.macroMetricHeadline}</strong>
                 <span className="research-pulse-card__sub">
                   {cockpit?.macro.summary ?? t("FRED 与跨资产日线未缓存")}
                 </span>
-                <PulseMicroMeter pct={macroMeterPct} tone={macroTone} showMidTick />
+                <PulseMicroMeter pct={pulse.macroMeterPct} tone={pulse.macroTone} showMidTick />
               </button>
 
               <button
@@ -314,15 +205,15 @@ export function ResearchCockpitView({
                   <span className="research-pulse-card__label">{t("大盘筹码与资金流")}</span>
                   <span className="research-pulse-card__meta">
                     <span className="research-status-tag">
-                      <span className={`research-dot research-dot--${structureTone}`} aria-hidden="true" />
+                      <span className={`research-dot research-dot--${pulse.structureTone}`} aria-hidden="true" />
                       <span>{cockpit?.symbol ?? "BTCUSDT"}</span>
                     </span>
                     <ChevronDown size={13} className="research-pulse-card__chevron" aria-hidden="true" />
                   </span>
                 </div>
-                <strong className="research-pulse-card__value tabular-nums">{structureHeadline}</strong>
-                <span className="research-pulse-card__sub">{structureSub}</span>
-                <PulseMicroMeter centeredDelta={structureFlowDelta} tone={structureTone} />
+                <strong className="research-pulse-card__value tabular-nums">{pulse.structureHeadline}</strong>
+                <span className="research-pulse-card__sub">{pulse.structureSub}</span>
+                <PulseMicroMeter centeredDelta={pulse.structureFlowDelta} tone={pulse.structureTone} />
               </button>
 
               <button
@@ -335,19 +226,15 @@ export function ResearchCockpitView({
                   <span className="research-pulse-card__label">{t("周期基率与期权墙")}</span>
                   <span className="research-pulse-card__meta">
                     <span className="research-status-tag">
-                      <span className={`research-dot research-dot--${analogTone}`} aria-hidden="true" />
-                      <span>
-                        {cockpit?.option_wall.status === "ok" || cockpit?.option_wall.status === "cached"
-                          ? t("期权就绪")
-                          : t(RESEARCH_SOURCE_HEALTH_LABELS[cockpit?.option_wall.status ?? "never_synced"])}
-                      </span>
+                      <span className={`research-dot research-dot--${pulse.analogTone}`} aria-hidden="true" />
+                      <span>{pulse.analogBadge}</span>
                     </span>
                     <ChevronDown size={13} className="research-pulse-card__chevron" aria-hidden="true" />
                   </span>
                 </div>
-                <strong className="research-pulse-card__value tabular-nums">{analogHeadline}</strong>
-                <span className="research-pulse-card__sub">{analogSub}</span>
-                <PulseMicroMeter pct={analogMeterPct} tone={analogTone} showMidTick />
+                <strong className="research-pulse-card__value tabular-nums">{pulse.analogHeadline}</strong>
+                <span className="research-pulse-card__sub">{pulse.analogSub}</span>
+                <PulseMicroMeter pct={pulse.analogMeterPct} tone={pulse.analogTone} showMidTick />
               </button>
 
               <button
@@ -360,15 +247,15 @@ export function ResearchCockpitView({
                   <span className="research-pulse-card__label">{t("全市场广度与轮动")}</span>
                   <span className="research-pulse-card__meta">
                     <span className="research-status-tag">
-                      <span className={`research-dot research-dot--${breadthTone}`} aria-hidden="true" />
-                      <span>{breadthBadge}</span>
+                      <span className={`research-dot research-dot--${pulse.breadthTone}`} aria-hidden="true" />
+                      <span>{pulse.breadthBadge}</span>
                     </span>
                     <ChevronDown size={13} className="research-pulse-card__chevron" aria-hidden="true" />
                   </span>
                 </div>
-                <strong className="research-pulse-card__value tabular-nums">{breadthHeadline}</strong>
-                <span className="research-pulse-card__sub">{breadthSub}</span>
-                <PulseMicroMeter pct={breadthMeterPct} tone={breadthTone} showMidTick />
+                <strong className="research-pulse-card__value tabular-nums">{pulse.breadthHeadline}</strong>
+                <span className="research-pulse-card__sub">{pulse.breadthSub}</span>
+                <PulseMicroMeter pct={pulse.breadthMeterPct} tone={pulse.breadthTone} showMidTick />
               </button>
             </div>
 
@@ -380,6 +267,8 @@ export function ResearchCockpitView({
                 onAnalogPresetChange={onAnalogPresetChange}
                 lookbackDays={lookbackDays}
                 onLookbackDaysChange={onLookbackDaysChange}
+                syncJob={syncJob}
+                syncCancelling={syncCancelling}
                 syncingMacro={syncingMacro}
                 fillingDaily={fillingDaily}
                 scanningBreadth={scanningBreadth}
@@ -387,6 +276,7 @@ export function ResearchCockpitView({
                 onSyncMacro={onSyncMacro}
                 onFillDailyHistory={onFillDailyHistory}
                 onScanBreadth={onScanBreadth}
+                onCancelSyncJob={onCancelSyncJob}
                 onDeepDiveLens={(lens) => onStartRun(lens)}
                 onClose={() => {
                   userToggledPillarRef.current = true;

@@ -269,6 +269,15 @@ export function useWorkspaceMarketData({
     marketUnavailable === true ||
     (!marketLive && chart?.market_available === false && detail?.market_available === false);
 
+  const hasLoadedWindowRef = useRef(false);
+  hasLoadedWindowRef.current =
+    chart !== null && chart.symbol === selectedSymbolId && chart.timeframe === timeframe && chart.points.length > 0;
+  const currentTailTsRef = useRef<string | null>(null);
+  currentTailTsRef.current =
+    chart !== null && chart.symbol === selectedSymbolId && chart.timeframe === timeframe
+      ? (chart.points.at(-1)?.ts ?? null)
+      : null;
+
   const { syncTail, chartStalledSeconds } = useChartTailSync({
     isActive,
     selectedSymbolId,
@@ -280,6 +289,8 @@ export function useWorkspaceMarketData({
     streamLastEventAt,
     chartAdvancedAt,
     refreshDetail,
+    hasLoadedWindowRef,
+    currentTailTsRef,
     marketOffline,
   });
 

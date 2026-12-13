@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react";
 
+import { isDesktopHost, openDesktopDataDir } from "@/ui/lib/desktop-bridge";
 import { formatErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { formatMarketDiagnosticDetail } from "@/ui/lib/market-diagnostics";
@@ -159,14 +160,21 @@ export function SettingsDiagnosticsSection({
         />
         <SettingsActionRow
           action={
-            <Button
-              size="compact"
-              variant="quiet"
-              onClick={() => void exportDiagnostics()}
-              disabled={busyAction !== null}
-            >
-              {busyAction === "export" ? t("导出中…") : t("导出")}
-            </Button>
+            <div className="settings-diagnostics-status">
+              {isDesktopHost() ? (
+                <Button size="compact" variant="quiet" onClick={() => openDesktopDataDir()}>
+                  {t("打开数据目录")}
+                </Button>
+              ) : null}
+              <Button
+                size="compact"
+                variant="quiet"
+                onClick={() => void exportDiagnostics()}
+                disabled={busyAction !== null}
+              >
+                {busyAction === "export" ? t("导出中…") : t("导出")}
+              </Button>
+            </div>
           }
           description={t("内容已脱敏。")}
           title={t("导出诊断包")}

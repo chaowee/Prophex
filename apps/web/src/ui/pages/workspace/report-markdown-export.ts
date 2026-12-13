@@ -2,7 +2,8 @@
  * 报告结构化 Markdown 导出：从 `ReportRecordResponse` 直接装配干净的买方战术备忘录，不带任何 HTML 标签。
  */
 import { DIGEST_UNCOVERED_SENTINEL, type OutputLanguage } from "@/generated/gateway-contracts";
-import { joinList, translate, zhKey } from "@/ui/lib/i18n/ui-language";
+import { saveTextExport, type ExportSaveOutcome } from "@/ui/lib/export-save";
+import { ensureEnCopyLoaded, joinList, translate, zhKey } from "@/ui/lib/i18n/ui-language";
 import { normalizeOutputLanguage } from "@/ui/lib/output-language";
 import {
   formatDirectionLabel,
@@ -470,27 +471,24 @@ export function buildReportExportMarkdown(
   return `${sections.join("\n\n")}\n`;
 }
 
-export function exportReportMarkdownFile(options: {
+export async function exportReportMarkdownFile(options: {
   fileName: string;
   report: ReportRecordResponse;
   language?: OutputLanguage;
   outcomeState?: OutcomeLoadState;
-}): boolean {
+}): Promise<ExportSaveOutcome> {
+  const language = normalizeOutputLanguage(options.language ?? options.report.output_language);
+  if (language === "en-US") await ensureEnCopyLoaded();
   const markdown = buildReportExportMarkdown(options.report, {
-    language: options.language,
+    language,
     outcomeState: options.outcomeState,
   });
   if (!markdown.trim()) {
-    return false;
+    return { saved: false };
   }
-  const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = options.fileName;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return true;
+  return saveTextExport({
+    fileName: options.fileName,
+    contents: markdown,
+    format: "markdown",
+  });
 }

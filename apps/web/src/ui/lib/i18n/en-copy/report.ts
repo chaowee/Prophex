@@ -150,7 +150,6 @@ export const EN_COPY_REPORT: Record<string, string> = {
   "{count} 个锚点": "{count} anchors",
   "备注：{note}": "Note: {note}",
   "{status}（{reason}）": "{status} ({reason})",
-  建议操作: "Suggested actions",
   多头计划: "Long plan",
   空头计划: "Short plan",
   通用条件: "Generic condition",
@@ -182,7 +181,6 @@ export const EN_COPY_REPORT: Record<string, string> = {
   数据栏: "Data panel",
   "已忽略 · {count} 条": "Ignored · {count}",
   "{count} 条待处理": "{count} pending",
-  "建议操作未保存，请重试。": "The suggestion action was not saved; retry.",
   "另一条建议正在处理，请等它结束后再操作这一条。":
     "Another suggestion is being processed; wait for it before acting on this one.",
   "这条建议已经不在当前列表里，请重新打开报告后再看。":
@@ -202,4 +200,8 @@ export const EN_COPY_REPORT: Record<string, string> = {
   "Markdown 导出失败，请稍后重试。": "Markdown export failed; please retry shortly.",
   "已导出 PDF 文档": "Exported PDF document",
   "PDF 导出失败，请稍后重试。": "PDF export failed; please retry shortly.",
+  "已导出到 {path}": "Exported to {path}",
+  已下载到浏览器默认下载目录: "Downloaded to browser default Downloads folder",
+  "导出失败：无法写入所选位置": "Export failed: unable to write to the selected location",
+  "导出失败：桌面宿主不支持保存对话框": "Export failed: desktop host does not support native save dialogs",
 };

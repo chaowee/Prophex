@@ -147,6 +147,38 @@ def plan_structure_penalty_for(
     )
 
 
+def finalize_actionable_plan(
+    plan: ExecutionPlan,
+    *,
+    technical_facts: TechnicalFacts,
+    technical_assessment: TechnicalAssessmentBlock,
+    sentiment_assessment: SentimentAssessmentBlock,
+    current_price: float | None,
+    forming_bar: MarketSnapshotCandle | None = None,
+    output_language: str = "zh-CN",
+) -> ExecutionPlan:
+    """对可执行方案统一落结构扣分并按冻结现价与盘中影线做风控复核。"""
+    if plan.status != "actionable":
+        return plan
+    penalized = apply_structure_penalty(
+        plan,
+        plan_structure_penalty_for(
+            plan=plan,
+            technical_facts=technical_facts,
+            output_language=output_language,
+        ),
+    )
+    return _with_current_pricing(
+        penalized,
+        price=current_price,
+        technical_facts=technical_facts,
+        technical_assessment=technical_assessment,
+        sentiment_assessment=sentiment_assessment,
+        windows=technical_facts.multi_window_structure,
+        forming_bar=forming_bar,
+    )
+
+
 def apply_structure_penalty(plan: ExecutionPlan, penalty: PlanStructurePenalty) -> ExecutionPlan:
     """把扣分落到方案上：降档 + 理由写进 `rationale`；已在末档 C 时记为同档结构警示。"""
     if penalty.steps == 0:
@@ -315,25 +347,15 @@ def build_direction_plan(
     )
     # 结构扣分只碰**可执行**的方案：另外两条早退路的 `watch` 不在降档梯子上，而它们各自的
     # `watch_only_reason` 已经把那件事说清楚了（"止损距离无效"比"结构扣分"更具体）。
-    if status == "actionable":
-        plan = apply_structure_penalty(
-            plan,
-            plan_structure_penalty_for(
-                plan=plan,
-                technical_facts=technical_facts,
-                output_language=output_language,
-            ),
-        )
-        return _with_current_pricing(
-            plan,
-            price=current_price,
-            technical_facts=technical_facts,
-            technical_assessment=technical_assessment,
-            sentiment_assessment=sentiment_assessment,
-            windows=windows,
-            forming_bar=forming_bar,
-        )
-    return plan
+    return finalize_actionable_plan(
+        plan,
+        technical_facts=technical_facts,
+        technical_assessment=technical_assessment,
+        sentiment_assessment=sentiment_assessment,
+        current_price=current_price,
+        forming_bar=forming_bar,
+        output_language=output_language,
+    )
 
 
 def _forming_bar_breached_stop(

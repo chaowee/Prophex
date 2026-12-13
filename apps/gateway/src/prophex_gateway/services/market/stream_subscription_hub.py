@@ -125,6 +125,10 @@ class StreamSubscriptionHub:
             client_queue.put_nowait(event)
         return True
 
+    def is_kline_subscribed(self, symbol: str, timeframe: str) -> bool:
+        with self._lock:
+            return self._kline_is_subscribed_locked(symbol, timeframe)
+
     def record_and_publish_kline(
         self, symbol: str, timeframe: str, event: StreamEvent, *, closed: bool
     ) -> bool:

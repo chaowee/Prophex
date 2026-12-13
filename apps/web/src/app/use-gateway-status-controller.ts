@@ -284,8 +284,8 @@ export function useGatewayStatusController({
         logger.warn("load settings interval failed, using default", { error: String(error) });
         // Keep the default interval when settings are unavailable.
       }
-      await syncGatewayState({ strictFailure: true, replaceInFlight: true, probeModel: true });
       if (disposed) return;
+      await syncGatewayState({ strictFailure: true, replaceInFlight: true, probeModel: true });
     }
 
     void hydrate();

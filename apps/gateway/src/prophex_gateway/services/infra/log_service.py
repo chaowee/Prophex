@@ -174,15 +174,19 @@ class LogService:
                 entry_context[key] = normalized
             elif key not in _RESERVED_ENTRY_KEYS:
                 extra_context[key] = normalized
-        entry = SystemLogEntry(
-            ts=datetime.now(timezone.utc),
-            level=level,
-            source=source,
-            message=message,
-            context=extra_context,
-            **entry_context,
-        )
-        line = json.dumps(entry.model_dump(mode="json"), ensure_ascii=True) + "\n"
+        record: dict[str, object] = {
+            "ts": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "level": level,
+            "source": source,
+            "message": message,
+            "task_id": entry_context.get("task_id"),
+            "persona": entry_context.get("persona"),
+            "symbol": entry_context.get("symbol"),
+            "report_id": entry_context.get("report_id"),
+            "request_id": entry_context.get("request_id"),
+            "context": extra_context,
+        }
+        line = json.dumps(record, ensure_ascii=True) + "\n"
         encoded_len = len(line.encode("utf-8"))
         with self._lock:
             self._rotate_if_needed()
@@ -196,11 +200,12 @@ class LogService:
 
     def _rotate_if_needed(self) -> None:
         try:
-            size = (
-                self._bytes_written
-                if self._stream is not None and not self._stream.closed
-                else (self._log_file.stat().st_size if self._log_file.exists() else 0)
-            )
+            if self._stream is not None and not self._stream.closed:
+                if self._bytes_written < self._max_bytes:
+                    return
+                size = self._bytes_written
+            else:
+                size = self._log_file.stat().st_size if self._log_file.exists() else 0
             if size < self._max_bytes or not self._log_file.exists():
                 return
             self._close_stream_locked()

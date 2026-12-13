@@ -5,7 +5,12 @@ import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button";
 import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
 
-import { RESEARCH_SOURCE_HEALTH_LABELS, type MacroSourceStatusItem } from "./research-types";
+import {
+  RESEARCH_SOURCE_HEALTH_LABELS,
+  RESEARCH_SYNC_JOB_SOURCE_LABELS,
+  type MacroSourceStatusItem,
+  type ResearchSyncJob,
+} from "./research-types";
 
 export interface ResearchHeaderBarProps {
   focusSymbol: string | null;
@@ -15,8 +20,13 @@ export interface ResearchHeaderBarProps {
   marketRuntimeAlert?: string | null;
   webEnabled: boolean;
   onWebEnabledChange: (next: boolean) => void;
+  syncJob?: ResearchSyncJob | null;
+  syncCancelling?: boolean;
+  syncPollError?: boolean;
   syncingMacro: boolean;
-  onSyncMacro: () => void;
+  onSyncMacro: (force?: boolean) => void;
+  onRequestForceSyncMacro?: () => void;
+  onCancelSyncJob?: () => void;
   onCopyExternalBundle: () => void;
   onOpenImportModal: () => void;
 }
@@ -29,8 +39,13 @@ export function ResearchHeaderBar({
   marketRuntimeAlert = null,
   webEnabled,
   onWebEnabledChange,
+  syncJob = null,
+  syncCancelling = false,
+  syncPollError = false,
   syncingMacro,
   onSyncMacro,
+  onRequestForceSyncMacro,
+  onCancelSyncJob,
   onCopyExternalBundle,
   onOpenImportModal,
 }: ResearchHeaderBarProps) {
@@ -73,12 +88,34 @@ export function ResearchHeaderBar({
   const okCount = sources.filter((s) => s.health === "ok" || s.health === "cached").length;
   const restrictedCount = sources.filter((s) => s.health === "region_restricted").length;
   const rateLimitedCount = sources.filter((s) => s.health === "rate_limited").length;
+  const macroJob = syncJob?.kind === "macro" ? syncJob : null;
+  const macroJobSourceMap = new Map((macroJob?.sources ?? []).map((item) => [item.source, item]));
+  const hasMacroErrors =
+    Boolean(macroJob && (macroJob.status === "failed" || macroJob.sources.some((s) => s.status === "error"))) ||
+    sources.some((s) => s.health === "error" || s.health === "region_restricted" || s.health === "rate_limited");
   const sourcePopoverHint =
     restrictedCount > 0
       ? t("存在地区受限源：衍生品接口常限制美/加/英/荷/新/港/日出口，建议切至台湾或非受限欧洲节点后点「刷新外部源」。")
       : rateLimitedCount > 0
         ? t("存在限流冷却源：热门共享出口易触发 429，建议切换较冷门节点后点「刷新外部源」清除等待。")
         : t("切换系统代理出口后，受限源冷却会自动失效；重新点「刷新外部源」即可恢复。");
+
+  const sourcesTriggerLabel = syncingMacro
+    ? t("同步中 {done}/{total}", {
+        done: macroJob?.progress.done ?? 0,
+        total: Math.max(macroJob?.progress.total ?? 3, 1),
+      })
+    : restrictedCount > 0
+      ? t("数据源 · {count} 项受限", { count: restrictedCount })
+      : t("数据源 {ok}/{total}", { ok: okCount, total: Math.max(sources.length, 3) });
+
+  const sourceRows: MacroSourceStatusItem[] =
+    sources.length > 0
+      ? sources
+      : (["fred", "yahoo", "deribit"] as const).map((source) => ({
+          source,
+          health: "never_synced",
+        }));
 
   return (
     <header className="page-head research-cockpit__head" ref={wrapRef}>
@@ -145,9 +182,7 @@ export function ResearchHeaderBar({
             trailingIcon={<ChevronDown size={13} aria-hidden="true" className="research-popover-trigger__chevron" />}
             onClick={() => setOpenMenu((cur) => (cur === "sources" ? null : "sources"))}
           >
-            {restrictedCount > 0
-              ? t("数据源 · {count} 项受限", { count: restrictedCount })
-              : t("数据源 {ok}/{total}", { ok: okCount, total: Math.max(sources.length, 3) })}
+            {sourcesTriggerLabel}
           </Button>
           <OverlayPresence open={openMenu === "sources"}>
             <div
@@ -157,13 +192,40 @@ export function ResearchHeaderBar({
               aria-label={t("外部公开数据源健康状态")}
             >
               <div className="research-popover__title">{t("免费公开数据源状态")}</div>
+              {syncingMacro && macroJob ? (
+                <div className="research-popover__sync-status" role="status">
+                  <span className="shimmer-text">
+                    {t("同步中 · {detail}", {
+                      detail: macroJob.detail ?? `${macroJob.progress.done}/${macroJob.progress.total}`,
+                    })}
+                  </span>
+                  {syncPollError ? (
+                    <span className="research-popover__poll-warn">{t("进度获取失败，正在重试")}</span>
+                  ) : null}
+                </div>
+              ) : null}
               <ul className="research-source-list">
-                {sources.map((src) => (
-                  <li key={src.source} className="research-source-list__row">
-                    <span>{src.source.toUpperCase()}</span>
-                    <em>{t(RESEARCH_SOURCE_HEALTH_LABELS[src.health])}</em>
-                  </li>
-                ))}
+                {sourceRows.map((src) => {
+                  const jobSrc = macroJobSourceMap.get(src.source);
+                  const jobLabel = jobSrc
+                    ? jobSrc.status === "skipped" && jobSrc.detail === "cooldown"
+                      ? t("限流冷却中")
+                      : jobSrc.status === "running" && jobSrc.detail
+                        ? `${t(RESEARCH_SYNC_JOB_SOURCE_LABELS[jobSrc.status])} · ${jobSrc.detail}`
+                        : jobSrc.error_code
+                          ? `${t(RESEARCH_SYNC_JOB_SOURCE_LABELS[jobSrc.status])} (${jobSrc.error_code})`
+                          : t(RESEARCH_SYNC_JOB_SOURCE_LABELS[jobSrc.status])
+                    : null;
+                  const healthLabel = src.last_error_code
+                    ? `${t(RESEARCH_SOURCE_HEALTH_LABELS[src.health])} (${src.last_error_code})`
+                    : t(RESEARCH_SOURCE_HEALTH_LABELS[src.health]);
+                  return (
+                    <li key={src.source} className="research-source-list__row">
+                      <span>{src.source.toUpperCase()}</span>
+                      <em>{syncingMacro || jobSrc?.status === "error" ? (jobLabel ?? healthLabel) : healthLabel}</em>
+                    </li>
+                  );
+                })}
               </ul>
               {marketRuntimeAlert ? (
                 <p className="research-popover__alert" role="alert">
@@ -186,6 +248,42 @@ export function ResearchHeaderBar({
                 </Button>
               </div>
               <p className="research-popover__hint">{sourcePopoverHint}</p>
+              <div className="research-popover__sync-actions">
+                {syncingMacro && onCancelSyncJob ? (
+                  <Button size="dense" variant="quiet" disabled={syncCancelling} onClick={onCancelSyncJob}>
+                    {syncCancelling ? t("正在取消…") : t("取消同步")}
+                  </Button>
+                ) : (
+                  <>
+                    {hasMacroErrors ? (
+                      <Button
+                        size="dense"
+                        variant="quiet"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          onSyncMacro(false);
+                        }}
+                      >
+                        {t("重试失败源")}
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="dense"
+                      variant="quiet"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        if (onRequestForceSyncMacro) {
+                          onRequestForceSyncMacro();
+                        } else {
+                          onSyncMacro(true);
+                        }
+                      }}
+                    >
+                      {t("强制全量重拉")}
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
           </OverlayPresence>
         </div>
@@ -239,7 +337,7 @@ export function ResearchHeaderBar({
           </OverlayPresence>
         </div>
 
-        <Button size="dense" variant="quiet" disabled={syncingMacro} onClick={onSyncMacro}>
+        <Button size="dense" variant="quiet" disabled={syncingMacro} onClick={() => onSyncMacro(false)}>
           {syncingMacro ? t("正在刷新…") : t("刷新外部源")}
         </Button>
       </div>

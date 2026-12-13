@@ -386,3 +386,27 @@ def test_sub_bar_anchor_inside_last_closed_bar_stays_in_domain_and_fractional_pr
     assert frac["projected"] is True
     assert frac["values"]["slope_per_bar"] == "10.00000000"
     assert frac["values"]["line_price"] == "110.00"
+
+
+def test_collapsed_parallel_channel_projects_at_last_bar_open_time() -> None:
+    """日内坍缩锚点的平行通道与趋势线共享同一末根投影基准 `bars.times[-1]`，不偏多 1 根 bar。"""
+    # 日线 bar 0 (00:00) → bar 1 (次日 00:00)；通道两锚点在 bar 0 的 00:00 与 12:00（每 bar +20）
+    snap = snapshot(["100", "120"])
+    trend = one(
+        asset("ray", [(bar_time(0, 0), "100.00"), (bar_time(0, 12), "110.00")]),
+        snap,
+    )
+    channel = one(
+        asset(
+            "parallel_channel",
+            [
+                (bar_time(0, 0), "100.00"),
+                (bar_time(0, 12), "110.00"),
+                (bar_time(0, 0), "105.00"),
+            ],
+        ),
+        snap,
+    )
+    assert channel["time_span_collapsed"] is True
+    assert channel["values"]["base_line_price"] == trend["values"]["line_price"] == "120.00"
+    assert channel["values"]["parallel_line_price"] == "125.00"

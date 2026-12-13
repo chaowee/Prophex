@@ -52,6 +52,10 @@ ReportUpstreamEmpty = Callable[[int, int], None]
 ShouldStop = Callable[[], bool]
 
 
+#: 每完成一次分页取数后的进度回调（收当前累计页数）。
+OnPageFetched = Callable[[int], None]
+
+
 def fill_gaps(
     *,
     symbol: str,
@@ -64,6 +68,7 @@ def fill_gaps(
     report_upstream_end: ReportUpstreamEnd,
     report_upstream_empty: ReportUpstreamEmpty | None = None,
     should_stop: ShouldStop | None = None,
+    on_page: OnPageFetched | None = None,
 ) -> bool:
     """按给定缺口取数落库；返回**这次是否真的取到了数据**。
 
@@ -93,6 +98,8 @@ def fill_gaps(
             expected_start = max(gap_start, aligned_cursor - (needed - 1) * interval_ms)
             fetched = fetch_and_store(cursor, needed, expected_start)
             pages += 1
+            if on_page is not None:
+                on_page(pages)
             if not fetched and last_fetched_oldest is None:
                 # 第一页为空：同段再取一次，只有两次都空才敢记"上游确认空"。
                 if max_pages is not None and pages >= max_pages:
@@ -101,6 +108,8 @@ def fill_gaps(
                     break
                 fetched = fetch_and_store(cursor, needed, expected_start)
                 pages += 1
+                if on_page is not None:
+                    on_page(pages)
             if not fetched:
                 if last_fetched_oldest is not None:
                     before_prev = last_fetched_oldest - interval_ms
@@ -113,6 +122,8 @@ def fill_gaps(
                         return fetched_any
                     prior = fetch_and_store(before_prev, 1, None)
                     pages += 1
+                    if on_page is not None:
+                        on_page(pages)
                     if not prior:
                         report_upstream_end(last_fetched_oldest)
                         break
@@ -149,6 +160,8 @@ def fill_gaps(
                     return fetched_any
                 prior = fetch_and_store(before_oldest, 1, None)
                 pages += 1
+                if on_page is not None:
+                    on_page(pages)
                 if not prior:
                     report_upstream_end(oldest)
                     break

@@ -16,6 +16,7 @@ from typing import cast
 from uuid import uuid4
 
 import pytest
+from chat_harness import FakeSummarizer
 
 from prophex_gateway.services.chat import compaction as compaction_module
 from prophex_gateway.services.chat.compaction import (
@@ -52,26 +53,6 @@ def storage(tmp_path: Path) -> Iterator[SQLiteStorage]:
 
 def _window(monkeypatch: pytest.MonkeyPatch, tokens: int) -> None:
     monkeypatch.setattr(compaction_module, "context_window_for", lambda _model: tokens)
-
-
-class FakeSummarizer:
-    def __init__(self, summary: str | Exception = "摘要：用户在看 BTC") -> None:
-        self.summary = summary
-        self.prompts: list[str] = []
-        self.should_stops: list[Callable[[], bool] | None] = []
-
-    def summarize(
-        self,
-        prompt: str,
-        *,
-        model: str,
-        should_stop: Callable[[], bool] | None = None,
-    ) -> str:
-        self.prompts.append(prompt)
-        self.should_stops.append(should_stop)
-        if isinstance(self.summary, Exception):
-            raise self.summary
-        return self.summary
 
 
 class CancellingSummarizer:

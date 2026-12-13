@@ -174,3 +174,52 @@ def test_the_long_fan_is_unavailable_without_540_bars_but_near_ma_still_reads() 
     assert ma_r.fan.order == "unknown"
     assert ma_r.fan.spread_atr is None
     assert ma_r.lines[0].price_vs_line == "above"
+
+
+def test_sliding_window_indicators_recover_exact_precision_after_massive_spike_exits() -> None:
+    """巨量异常 K 线滑出滚动窗口后，后续零量/平稳窗口不得残留浮点抵消漂移或极端爆炸值。"""
+    from prophex_gateway.services.technical.indicators import _sma
+    from prophex_gateway.services.technical.indicators_extended import _cvd, _mfi, _vwap
+    from prophex_gateway.services.technical.indicators_oscillators import _brar, _cr, _vr
+
+    length = 45
+    opens = [100.0] * length
+    highs = [100.0] * length
+    lows = [100.0] * length
+    closes = [100.0] * length
+    volumes = [0.0] * length
+    taker_buys: list[float | None] = [0.0] * length
+
+    # 第 2 根放巨量下行尖刺（1e14），滑出窗口后全为平稳或零量 K 线
+    opens[1] = highs[1] = lows[1] = closes[1] = 110.0
+    opens[2] = 100.0
+    highs[2] = 100.0
+    lows[2] = 90.0
+    closes[2] = 90.0
+    volumes[2] = 1e14
+    taker_buys[2] = 2e13
+
+    mfi = _mfi(highs, lows, closes, volumes, period=14)
+    assert mfi[-1] == 50.0
+
+    vr, _ = _vr(closes, volumes, period=14, signal=6)
+    assert vr[-1] == 0.0
+
+    br, ar = _brar(opens, highs, lows, closes, period=14)
+    assert br[-1] == 0.0
+    assert ar[-1] == 0.0
+
+    cr, _ = _cr(opens, highs, lows, closes, period=14)
+    assert cr[-1] == 100.0
+
+    mid, upper, lower = _vwap(highs, lows, closes, volumes, period=14)
+    assert mid[-1] == pytest.approx(100.0, abs=1e-9)
+    assert upper[-1] == pytest.approx(100.0, abs=1e-9)
+    assert lower[-1] == pytest.approx(100.0, abs=1e-9)
+
+    _, _, _, delta_ratio = _cvd(volumes, taker_buys, ma_period=14)
+    assert delta_ratio[-1] is None
+
+    spike_prices = [1e15] + [1.0] * 30
+    sma = _sma(spike_prices, 10)
+    assert sma[-1] == pytest.approx(1.0, abs=1e-9)

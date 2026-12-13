@@ -116,6 +116,7 @@ class RecognitionService:
             latest_atr=ctx.latest_atr,
             price_digits=ctx.price_digits,
             language=resolved_lang,
+            as_of=as_of,
         )
         return RecognitionScanResponse(
             symbol=symbol,

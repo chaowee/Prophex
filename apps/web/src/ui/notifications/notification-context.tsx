@@ -50,6 +50,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         const updated: NotificationItem = {
           ...existing,
           message,
+          title: options?.title,
           tone,
           revision: (existing.revision ?? 0) + 1,
           dismissAfterMs: tone === "success" ? (options?.dismissAfterMs ?? SUCCESS_DURATION_MS) : null,
@@ -68,6 +69,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         scope,
         tone,
         message,
+        title: options?.title,
         createdAt: Date.now(),
         dismissAfterMs: tone === "success" ? (options?.dismissAfterMs ?? SUCCESS_DURATION_MS) : null,
       };

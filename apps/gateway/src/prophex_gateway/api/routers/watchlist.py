@@ -24,6 +24,7 @@ router = APIRouter(
 @router.get("", response_model=ListEnvelope[MarketSymbolListItem])
 def list_watchlist(
     runtime: GatewayRuntime = Depends(get_runtime),
+    language: OutputLanguage = Depends(get_output_language),
 ) -> ListEnvelope[MarketSymbolListItem]:
     """自选列表是**本地事实**：行情源不可用时仍返回本地行，报价逐项标注 `unavailable`。
 
@@ -33,7 +34,7 @@ def list_watchlist(
     try:
         items = runtime.watchlist_service.list_items()
     except ValueError as exc:
-        raise_market_unavailable(exc)
+        raise_market_unavailable(exc, language)
     return ListEnvelope(items=items, total=len(items))
 
 

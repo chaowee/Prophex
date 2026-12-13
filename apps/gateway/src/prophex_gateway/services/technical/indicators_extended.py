@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Sequence
 
 from prophex_gateway.models.technical import IndicatorSpec
@@ -17,6 +18,7 @@ from prophex_gateway.services.technical.indicators import (
     _kdj,
     _macd,
     _obv,
+    _rolling_extrema,
     _rolling_std,
     _rsi,
     _sma,
@@ -63,26 +65,72 @@ def _vwap(
 ) -> tuple[list[float | None], list[float | None], list[float | None]]:
     """滚动成交量加权平均价及标准差上下轨 `(vwap, upper, lower)`。"""
     n = max(1, period)
+    length = len(closes)
+    if length < n:
+        empty: list[float | None] = [None] * length
+        return empty, list(empty), list(empty)
     tps = [(h + l_ + c) / 3.0 for h, l_, c in zip(highs, lows, closes, strict=True)]
-    mid: list[float | None] = []
-    upper: list[float | None] = []
-    lower: list[float | None] = []
-    for idx in range(len(closes)):
+    mid: list[float | None] = [None] * (n - 1)
+    upper: list[float | None] = [None] * (n - 1)
+    lower: list[float | None] = [None] * (n - 1)
+    anchor = tps[0]
+    sum_v = 0.0
+    sum_vu = 0.0
+    sum_vu2 = 0.0
+    sum_u = 0.0
+    sum_u2 = 0.0
+    vol_nz = 0
+    for idx in range(length):
+        v_new = volumes[idx]
+        if v_new > 0.0:
+            vol_nz += 1
+        v_old = 0.0
+        if idx >= n:
+            v_old = volumes[idx - n]
+            if v_old > 0.0:
+                vol_nz -= 1
+        need_reanchor = idx >= n and (idx & 255) == 0
+        if not need_reanchor:
+            u_new = tps[idx] - anchor
+            sum_v += v_new
+            sum_vu += v_new * u_new
+            sum_vu2 += v_new * u_new * u_new
+            sum_u += u_new
+            sum_u2 += u_new * u_new
+            if idx >= n:
+                u_old = tps[idx - n] - anchor
+                sum_v -= v_old
+                sum_vu -= v_old * u_old
+                sum_vu2 -= v_old * u_old * u_old
+                sum_u -= u_old
+                sum_u2 -= u_old * u_old
+                if vol_nz == 0:
+                    sum_v = sum_vu = sum_vu2 = 0.0
+                elif sum_v <= 0.0 or v_old > sum_v:
+                    need_reanchor = True
+                if not need_reanchor and (sum_u2 < 0.0 or u_old * u_old > sum_u2):
+                    need_reanchor = True
+        if need_reanchor:
+            anchor = tps[idx]
+            sum_v = sum_vu = sum_vu2 = sum_u = sum_u2 = 0.0
+            for j in range(idx + 1 - n, idx + 1):
+                u = tps[j] - anchor
+                v = volumes[j]
+                sum_v += v
+                sum_vu += v * u
+                sum_vu2 += v * u * u
+                sum_u += u
+                sum_u2 += u * u
         if idx + 1 < n:
-            mid.append(None)
-            upper.append(None)
-            lower.append(None)
             continue
-        w_tp = tps[idx + 1 - n : idx + 1]
-        w_vol = volumes[idx + 1 - n : idx + 1]
-        vol_sum = sum(w_vol)
-        if vol_sum > 0:
-            mean = sum(tp * v for tp, v in zip(w_tp, w_vol, strict=True)) / vol_sum
-            var = sum(v * ((tp - mean) ** 2) for tp, v in zip(w_tp, w_vol, strict=True)) / vol_sum
+        if vol_nz > 0 and sum_v > 0.0:
+            mean_u = sum_vu / sum_v
+            var = sum_vu2 / sum_v - mean_u * mean_u
         else:
-            mean = sum(w_tp) / n
-            var = sum((tp - mean) ** 2 for tp in w_tp) / n
-        std = math.sqrt(max(0.0, var))
+            mean_u = sum_u / n
+            var = sum_u2 / n - mean_u * mean_u
+        mean = anchor + mean_u
+        std = math.sqrt(var) if var > 0.0 else 0.0
         mid.append(mean)
         upper.append(mean + mult * std)
         lower.append(mean - mult * std)
@@ -114,21 +162,11 @@ def _dc(
     period: int = 20,
 ) -> tuple[list[float | None], list[float | None], list[float | None]]:
     """唐奇安通道 `(mid, upper, lower)`。"""
-    n = max(1, period)
-    mid: list[float | None] = []
-    upper: list[float | None] = []
-    lower: list[float | None] = []
-    for idx in range(len(highs)):
-        if idx + 1 < n:
-            mid.append(None)
-            upper.append(None)
-            lower.append(None)
-            continue
-        hh = max(highs[idx + 1 - n : idx + 1])
-        ll = min(lows[idx + 1 - n : idx + 1])
-        upper.append(hh)
-        lower.append(ll)
-        mid.append((hh + ll) / 2.0)
+    upper, lower = _rolling_extrema(highs, lows, max(1, period))
+    mid = [
+        None if hh is None or ll is None else (hh + ll) / 2.0
+        for hh, ll in zip(upper, lower, strict=True)
+    ]
     return mid, upper, lower
 
 
@@ -143,17 +181,32 @@ def _stoch_rsi(
     rsi_vals = _rsi(closes, rsi_period)
     stoch: list[float | None] = [None] * len(closes)
     n = max(1, stoch_period)
-    for idx in range(len(closes)):
-        if idx + 1 < n:
+    max_q: deque[int] = deque()
+    min_q: deque[int] = deque()
+    valid_run = 0
+    for idx, cur_r in enumerate(rsi_vals):
+        if cur_r is None:
+            valid_run = 0
+            max_q.clear()
+            min_q.clear()
             continue
-        window = rsi_vals[idx + 1 - n : idx + 1]
-        if any(v is None for v in window):
-            continue
-        valid = [float(v) for v in window if v is not None]
-        low_r = min(valid)
-        high_r = max(valid)
-        cur_r = valid[-1]
-        stoch[idx] = 0.0 if high_r == low_r else (cur_r - low_r) / (high_r - low_r) * 100.0
+        valid_run += 1
+        while max_q and (rsi_vals[max_q[-1]] or 0.0) <= cur_r:
+            max_q.pop()
+        max_q.append(idx)
+        while min_q and (rsi_vals[min_q[-1]] or 0.0) >= cur_r:
+            min_q.pop()
+        min_q.append(idx)
+        expired = idx - n
+        if max_q[0] <= expired:
+            max_q.popleft()
+        if min_q[0] <= expired:
+            min_q.popleft()
+        if valid_run >= n:
+            high_r = rsi_vals[max_q[0]]
+            low_r = rsi_vals[min_q[0]]
+            if high_r is not None and low_r is not None:
+                stoch[idx] = 0.0 if high_r == low_r else (cur_r - low_r) / (high_r - low_r) * 100.0
     k_vals = _sma_optional(stoch, max(1, k_smooth))
     d_vals = _sma_optional(k_vals, max(1, d_smooth))
     return k_vals, d_vals
@@ -181,11 +234,40 @@ def _mfi(
         elif tps[idx] < tps[idx - 1]:
             neg_flow[idx] = mf
     out: list[float | None] = [None] * length
-    for idx in range(n, length):
-        p_sum = sum(pos_flow[idx + 1 - n : idx + 1])
-        n_sum = sum(neg_flow[idx + 1 - n : idx + 1])
-        if n_sum == 0.0:
-            out[idx] = 100.0 if p_sum > 0.0 else 50.0
+    p_sum = sum(pos_flow[1 : n + 1])
+    n_sum = sum(neg_flow[1 : n + 1])
+    pos_nz = sum(1 for val in pos_flow[1 : n + 1] if val > 0.0)
+    neg_nz = sum(1 for val in neg_flow[1 : n + 1] if val > 0.0)
+    out[n] = (
+        (100.0 if pos_nz > 0 and p_sum > 0.0 else 50.0)
+        if neg_nz == 0 or n_sum <= 0.0
+        else 100.0 - 100.0 / (1.0 + p_sum / n_sum)
+    )
+    for idx in range(n + 1, length):
+        p_in = pos_flow[idx]
+        p_out = pos_flow[idx - n]
+        n_in = neg_flow[idx]
+        n_out = neg_flow[idx - n]
+        if p_in > 0.0:
+            pos_nz += 1
+        if p_out > 0.0:
+            pos_nz -= 1
+        if n_in > 0.0:
+            neg_nz += 1
+        if n_out > 0.0:
+            neg_nz -= 1
+        p_sum += p_in - p_out
+        n_sum += n_in - n_out
+        if pos_nz == 0:
+            p_sum = 0.0
+        elif p_sum <= 0.0 or p_out > p_sum or (idx & 255) == 0:
+            p_sum = sum(pos_flow[idx + 1 - n : idx + 1])
+        if neg_nz == 0:
+            n_sum = 0.0
+        elif n_sum <= 0.0 or n_out > n_sum or (idx & 255) == 0:
+            n_sum = sum(neg_flow[idx + 1 - n : idx + 1])
+        if neg_nz == 0 or n_sum <= 0.0:
+            out[idx] = 100.0 if pos_nz > 0 and p_sum > 0.0 else 50.0
         else:
             out[idx] = 100.0 - 100.0 / (1.0 + p_sum / n_sum)
     return out
@@ -230,13 +312,47 @@ def _cvd(
     )
     ratio_window = max(1, ma_period if ma_period is not None and ma_period >= 1 else 20)
     delta_ratio: list[float | None] = [None] * length
-    for idx in range(ratio_window - 1, length):
-        sub_delta = delta[idx + 1 - ratio_window : idx + 1]
-        if any(item is None for item in sub_delta):
+    valid_run = 0
+    sum_delta = 0.0
+    sum_vol = 0.0
+    vol_nz = 0
+    for idx in range(length):
+        cur_d = delta[idx]
+        if cur_d is None:
+            valid_run = 0
+            sum_delta = 0.0
+            sum_vol = 0.0
+            vol_nz = 0
             continue
-        vol_sum = sum(volumes[idx + 1 - ratio_window : idx + 1])
-        if vol_sum > 0:
-            delta_ratio[idx] = sum(float(item) for item in sub_delta if item is not None) / vol_sum
+        valid_run += 1
+        cur_vol = volumes[idx]
+        if cur_vol > 0.0:
+            vol_nz += 1
+        sum_delta += cur_d
+        sum_vol += cur_vol
+        if valid_run > ratio_window:
+            old_idx = idx - ratio_window
+            old_d = delta[old_idx]
+            old_vol = volumes[old_idx]
+            if old_vol > 0.0:
+                vol_nz -= 1
+            if old_d is not None:
+                sum_delta -= old_d
+            sum_vol -= old_vol
+            if vol_nz == 0:
+                sum_vol = 0.0
+                sum_delta = 0.0
+            elif (
+                sum_vol <= 0.0
+                or old_vol > sum_vol
+                or (old_d is not None and abs(old_d) > abs(sum_delta))
+                or (idx & 255) == 0
+            ):
+                start = idx + 1 - ratio_window
+                sum_vol = sum(volumes[start : idx + 1])
+                sum_delta = sum(d for d in delta[start : idx + 1] if d is not None)
+        if valid_run >= ratio_window and vol_nz > 0 and sum_vol > 0.0:
+            delta_ratio[idx] = sum_delta / sum_vol
     return delta, cvd_vals, ma_cvd, delta_ratio
 
 

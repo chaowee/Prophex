@@ -33,13 +33,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from decimal import InvalidOperation, Overflow
 from typing import Any, Final, get_args
 
 from prophex_gateway.models.chart_objects import ChartAssetKind
 from prophex_gateway.models.technical import MarketAnalysisSnapshot
 
 from . import box_family, fan_family, line_family, pattern_family
-from .primitives import PriceScale, Reader, bars_from_snapshot, parse_anchors
+from .primitives import PriceScale, Reader, ReaderFlags, bars_from_snapshot, parse_anchors
 
 BASIS_SOURCE: Final = "analysis_main"
 
@@ -122,7 +123,10 @@ def geometry_readouts_for(
             )
             readouts.append(entry)
             continue
-        values, reason, flags = READERS[kind](anchors, bars)
+        try:
+            values, reason, flags = READERS[kind](anchors, bars)
+        except (InvalidOperation, Overflow):
+            values, reason, flags = {}, "numeric_overflow", ReaderFlags()
         entry.update(
             values=values,
             readout_status=_readout_status(values, reason),

@@ -1,8 +1,10 @@
 import { useEffect, useRef } from "react";
 
 import type { OutputLanguage } from "@/generated/gateway-contracts";
-import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
+import { notifyDesktopPdfExportSettled } from "@/ui/lib/export-save";
+import { translate, useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { normalizeOutputLanguage } from "@/ui/lib/output-language";
+import { useOptionalNotify } from "@/ui/notifications/notification-contract";
 import {
   formatReportStatusLabel,
   formatStageLabel,
@@ -99,6 +101,7 @@ export function ReportMasthead({
   onAskInChat?: (reportId: string) => void;
 }) {
   const t = useT();
+  const notify = useOptionalNotify();
   const language = useUiLanguage();
   const headerRef = useRef<HTMLElement | null>(null);
   const partialCopy = report ? partialReasonCopy(report, t, language) : null;
@@ -107,8 +110,13 @@ export function ReportMasthead({
 
   useEffect(() => {
     if (!printBaseName) return;
-    return registerPrintLifecycle(REPORT_PRINT_COLLAPSE_SELECTOR, printBaseName, () => headerRef.current);
-  }, [printBaseName]);
+    return registerPrintLifecycle(
+      REPORT_PRINT_COLLAPSE_SELECTOR,
+      printBaseName,
+      () => headerRef.current,
+      (settled) => notifyDesktopPdfExportSettled(notify, t, settled),
+    );
+  }, [notify, printBaseName, t]);
 
   return (
     <header className="page-head" ref={headerRef}>
@@ -151,7 +159,7 @@ export function ReportMasthead({
               return exportReportFile({
                 fileName: `${reportExportBaseName(report)}.html`,
                 language: reportLang,
-                title: t("{symbol} 报告", { symbol: report.symbol }, "report.title"),
+                title: translate("{symbol} 报告", reportLang, { symbol: report.symbol }, "report.title"),
               });
             }}
             onExportMarkdown={() =>

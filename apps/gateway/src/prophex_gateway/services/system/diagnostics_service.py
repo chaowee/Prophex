@@ -4,10 +4,13 @@ import contextlib
 import os
 import sqlite3
 import tempfile
+import threading
+import time
 from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from prophex_gateway.localization import normalize_output_language, resolve_error_message
 from prophex_gateway.models.settings import SettingsData
@@ -25,6 +28,8 @@ from prophex_gateway.services.system.readiness_service import ReadinessService
 
 
 class DiagnosticsService:
+    _LOCAL_CHECK_CACHE_TTL_SECONDS = 60.0
+
     def __init__(
         self,
         settings_service: SettingsService,
@@ -48,6 +53,9 @@ class DiagnosticsService:
         self._proxy_runtime = proxy_runtime
         self._storage = storage
         self._market_error_source = market_error_source
+        self._local_check_lock = threading.Lock()
+        self._db_check_cache: tuple[float, tuple[int, int], str] | None = None
+        self._state_dir_ok_at: float | None = None
 
     @property
     def migration_state(self) -> MigrationState:
@@ -57,15 +65,15 @@ class DiagnosticsService:
         """诊断 detail 的语言面：读当前 `system.language`（归一化，缺省 zh-CN）。"""
         return normalize_output_language(self._settings_service.get_internal().system.language)
 
-    def build_summary(self) -> DiagnosticsSummary:
+    def build_summary(self, *, force_local_checks: bool = False) -> DiagnosticsSummary:
         settings = self._settings_service.get_internal()
         language = self._language()
         plan = self._proxy_runtime.current()
         checks = [
             self._check_gateway_runtime(language),
             self._check_settings_integrity(settings, language),
-            self._check_state_directory(language),
-            self._check_database_storage(language),
+            self._check_state_directory(language, force=force_local_checks),
+            self._check_database_storage(language, force=force_local_checks),
             self._check_log_file(language),
             DiagnosticCheck(
                 check_id="migration_state",
@@ -128,21 +136,37 @@ class DiagnosticsService:
             detail=resolve_error_message("settings_integrity_ok", language, count=template_count),
         )
 
-    def _check_state_directory(self, language: str = "zh-CN") -> DiagnosticCheck:
-        """实际测试 state_dir 是否可写（使用唯一临时文件名，杜绝并发探针互删误报）。"""
+    def _check_state_directory(
+        self, language: str = "zh-CN", *, force: bool = False
+    ) -> DiagnosticCheck:
+        """实际测试 state_dir 是否可写；高频心跳下 60s 内复用最近一次成功探测，避免反复写删探针文件。"""
         state_path = Path(self._state_dir)
+        now_mono = time.monotonic()
+        if not force and state_path.is_dir():
+            with self._local_check_lock:
+                ok_at = self._state_dir_ok_at
+            if ok_at is not None and (now_mono - ok_at) < self._LOCAL_CHECK_CACHE_TTL_SECONDS:
+                return DiagnosticCheck(
+                    check_id="state_directory",
+                    status="ok",
+                    detail=resolve_error_message("state_directory_ok", language),
+                )
         tmp_path: str | None = None
         try:
             state_path.mkdir(parents=True, exist_ok=True)
             fd, tmp_path = tempfile.mkstemp(dir=state_path, prefix=".diag-")
             os.close(fd)
             Path(tmp_path).unlink(missing_ok=True)
+            with self._local_check_lock:
+                self._state_dir_ok_at = now_mono
             return DiagnosticCheck(
                 check_id="state_directory",
                 status="ok",
                 detail=resolve_error_message("state_directory_ok", language),
             )
         except OSError as exc:
+            with self._local_check_lock:
+                self._state_dir_ok_at = None
             if tmp_path is not None:
                 with contextlib.suppress(OSError):
                     Path(tmp_path).unlink(missing_ok=True)
@@ -155,10 +179,14 @@ class DiagnosticsService:
                 ),
             )
 
-    def _check_database_storage(self, language: str = "zh-CN") -> DiagnosticCheck:
-        """检查 SQLite 数据库文件是否存在、可读写且通过快速完整性校验。"""
+    def _check_database_storage(
+        self, language: str = "zh-CN", *, force: bool = False
+    ) -> DiagnosticCheck:
+        """检查 SQLite 数据库文件是否存在、可读写且通过快速完整性校验；文件未变时 60s 内复用校验结论。"""
         db_path = Path(self._database_file)
         if not db_path.exists() or not os.access(str(db_path), os.R_OK | os.W_OK):
+            with self._local_check_lock:
+                self._db_check_cache = None
             return DiagnosticCheck(
                 check_id="database_storage",
                 status="fail",
@@ -166,12 +194,32 @@ class DiagnosticsService:
                 detail=resolve_error_message("database_storage_fail", language),
             )
         try:
-            uri = f"file:{db_path.resolve().as_posix()}?mode=ro"
-            with closing(sqlite3.connect(uri, uri=True, timeout=2.0)) as conn:
-                row = conn.execute("PRAGMA quick_check(1)").fetchone()
-                verdict = str(row[0]).strip().lower() if row else "unknown"
-        except sqlite3.DatabaseError:
-            verdict = "corrupt"
+            stat = db_path.stat()
+            file_sig = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            file_sig = (-1, -1)
+        now_mono = time.monotonic()
+        verdict: str | None = None
+        if not force and file_sig != (-1, -1):
+            with self._local_check_lock:
+                cached = self._db_check_cache
+            if (
+                cached is not None
+                and cached[1] == file_sig
+                and (now_mono - cached[0]) < self._LOCAL_CHECK_CACHE_TTL_SECONDS
+            ):
+                verdict = cached[2]
+        if verdict is None:
+            try:
+                encoded = quote(db_path.resolve().as_posix(), safe="/:")
+                uri = f"file:{encoded}?mode=ro"
+                with closing(sqlite3.connect(uri, uri=True, timeout=2.0)) as conn:
+                    row = conn.execute("PRAGMA quick_check(1)").fetchone()
+                    verdict = str(row[0]).strip().lower() if row else "unknown"
+            except sqlite3.DatabaseError:
+                verdict = "corrupt"
+            with self._local_check_lock:
+                self._db_check_cache = (now_mono, file_sig, verdict)
         if verdict != "ok":
             return DiagnosticCheck(
                 check_id="database_storage",

@@ -25,10 +25,17 @@ export function registerEnCopy(table: EnCopy): void {
   enCopyLoaded = true;
 }
 
-/** 按需加载英文词典分包；已注册时立即兑现。 */
+/** 按需加载英文词典分包；已注册时立即兑现，失败时释放缓存 promise 允许后续重试。 */
 export function ensureEnCopyLoaded(): Promise<void> {
   if (enCopyLoaded) return Promise.resolve();
-  enCopyPromise ??= import("./en-copy").then(() => undefined);
+  enCopyPromise ??= import("./en-copy")
+    .then((module) => {
+      registerEnCopy(module.EN_COPY);
+    })
+    .catch((error: unknown) => {
+      enCopyPromise = null;
+      throw error;
+    });
   return enCopyPromise;
 }
 
@@ -122,11 +129,15 @@ export function UiLanguageProvider({ children, loadLanguage, initialLanguage = "
     const next = normalizeOutputLanguage(value);
     const seq = ++langSwitchSeqRef.current;
     if (next === "en-US" && !enCopyLoaded) {
-      void ensureEnCopyLoaded().then(() => {
-        if (langSwitchSeqRef.current === seq) {
-          setLanguage("en-US");
-        }
-      });
+      void ensureEnCopyLoaded()
+        .then(() => {
+          if (langSwitchSeqRef.current === seq) {
+            setLanguage("en-US");
+          }
+        })
+        .catch((error: unknown) => {
+          logger.warn("load en-copy bundle failed; keeping current UI language", { error: String(error) });
+        });
       return;
     }
     setLanguage(next);

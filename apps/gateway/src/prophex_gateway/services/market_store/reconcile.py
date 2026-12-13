@@ -17,6 +17,7 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 from prophex_gateway._utils import utc_now_iso
 from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
@@ -42,7 +43,7 @@ class CoverageReconcileResult:
 
 
 def _open_readonly_reconcile(db_path: Path) -> sqlite3.Connection:
-    uri_base = f"file:{db_path.resolve().as_posix()}?mode=ro"
+    uri_base = f"file:{quote(db_path.resolve().as_posix(), safe='/:')}?mode=ro"
     try:
         connection = sqlite3.connect(uri_base, uri=True)
         connection.execute("PRAGMA busy_timeout = 5000")

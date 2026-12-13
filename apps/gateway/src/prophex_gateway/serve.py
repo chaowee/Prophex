@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import socket
 import sys
 
 import uvicorn
@@ -24,6 +25,25 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["critical", "error", "warning", "info", "debug", "trace"],
     )
     return parser
+
+
+_DEFAULT_UVICORN_SERVER = uvicorn.Server
+
+
+class _ReadySignalingServer(uvicorn.Server):
+    """在监听套接字绑定并完成 lifespan 启动后立即向 stdout 输出就绪标记，避免宿主盲等探测。"""
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets=sockets)
+        if self.started and not self.should_exit:
+            sys.stdout.write("\nPROPHEX_GATEWAY_READY\n")
+            sys.stdout.flush()
+
+
+def _create_server(config: uvicorn.Config) -> uvicorn.Server:
+    if uvicorn.Server is _DEFAULT_UVICORN_SERVER:
+        return _ReadySignalingServer(config)
+    return uvicorn.Server(config)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -65,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
             ws_ping_interval=20.0,
             ws_ping_timeout=20.0,
         )
-        server = uvicorn.Server(config)
+        server = _create_server(config)
         if runtime is not None:
             runtime.set_server_exit_trigger(lambda: setattr(server, "should_exit", True))
         server.run()

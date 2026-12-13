@@ -440,9 +440,13 @@ def subtract_written_span(
             remaining.append((hole_start, hole_end))
             continue
         if hole_start < start_epoch:
-            remaining.append((hole_start, start_epoch - interval_ms))
+            left_end = start_epoch - interval_ms
+            if hole_start <= left_end:
+                remaining.append((hole_start, left_end))
         if hole_end > end_epoch:
-            remaining.append((end_epoch + interval_ms, hole_end))
+            right_start = end_epoch + interval_ms
+            if right_start <= hole_end:
+                remaining.append((right_start, hole_end))
     return tuple(sorted(remaining))
 
 

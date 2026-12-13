@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 
 import type { AnalysisTimeframe, ChartAssetKind } from "@/generated/gateway-contracts";
 import type { KLineData } from "klinecharts";
@@ -33,6 +33,7 @@ export function useSelectedAssetAlert({
   setNotice: (fact: MessageFact | null) => void;
 }) {
   const allAlerts = usePriceAlerts();
+  const busyRef = useRef(false);
   const activeAssetAlert = selectedAsset
     ? allAlerts.find(
         (item) =>
@@ -41,14 +42,18 @@ export function useSelectedAssetAlert({
     : undefined;
 
   const toggleSelectedAssetAlert = useCallback(() => {
-    if (!selectedAsset) return;
+    if (!selectedAsset || busyRef.current) return;
     if (activeAssetAlert) {
+      busyRef.current = true;
       void deletePriceAlert(activeAssetAlert.alert_id)
         .then(() => {
           setNotice(keyFact("已取消图层触价提醒"));
         })
         .catch((error: unknown) => {
           setNotice(gatewayErrorFact(error, "触价提醒"));
+        })
+        .finally(() => {
+          busyRef.current = false;
         });
       return;
     }
@@ -84,6 +89,7 @@ export function useSelectedAssetAlert({
     const label = selectedAsset.note?.trim()
       ? `${chartToolLabel(selectedAsset.kind)} · ${selectedAsset.note.trim().slice(0, 24)}`
       : chartToolLabel(selectedAsset.kind);
+    busyRef.current = true;
     void createPriceAlert({
       symbol,
       timeframe: timeframe as AnalysisTimeframe,
@@ -101,6 +107,9 @@ export function useSelectedAssetAlert({
       })
       .catch((error: unknown) => {
         setNotice(gatewayErrorFact(error, "触价提醒"));
+      })
+      .finally(() => {
+        busyRef.current = false;
       });
   }, [activeAssetAlert, dataPricePrecision, klineData, selectedAsset, setNotice, symbol, timeframe]);
 

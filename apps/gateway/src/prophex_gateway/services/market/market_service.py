@@ -672,13 +672,7 @@ class MarketService:
             self._market_data_store.close()
 
     def start_snapshot_refresher(self) -> None:
-        """启动后台快照刷新（幂等；由 `GatewayRuntime.startup` 调用）。
-
-        没有这条后台线，快照就停在启动那一刻：`_cache_expired` 一旦为真便永远为真，
-        最新的那一屏会被闸门稳定拒掉。它也是断连后唯一的自动恢复线：出口换新、限流
-        冷却过期后的第一次成功都在这里收尾（发恢复事件、清丢失标记）。停机由
-        `shutdown` 负责。
-        """
+        """启动后台快照刷新（幂等），维持快照新鲜并在出口换新或限流过期后自动恢复。"""
         if self._refresher_thread is not None and self._refresher_thread.is_alive():
             return
         self._stop_refresher_event.clear()
@@ -742,5 +736,12 @@ class MarketService:
     def apply_stream_kline(
         self, symbol: str, timeframe: str, point: Mapping[str, object], closed: bool
     ) -> None:
+        self._symbol_service.apply_stream_kline_price(symbol, price=point.get("close"))
         if self._market_data_store is not None:
             self._market_data_store.apply_realtime_kline(symbol, timeframe, point, closed)
+
+    def persist_closed_stream_kline(
+        self, symbol: str, timeframe: str, point: Mapping[str, object]
+    ) -> None:
+        if self._market_data_store is not None:
+            self._market_data_store.apply_realtime_kline(symbol, timeframe, point, True)

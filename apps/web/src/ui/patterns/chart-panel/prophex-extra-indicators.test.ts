@@ -2,7 +2,7 @@ import type { KLineData } from "klinecharts";
 import { describe, expect, it } from "vitest";
 
 import { resolveIndicatorPrecision, validateIndicatorParams } from "./indicator-param-schema";
-import { calcCr, calcEmv, calcObv, calcPvt, calcSar } from "./prophex-extra-indicators";
+import { calcCci, calcCr, calcEmv, calcObv, calcPvt, calcSar } from "./prophex-extra-indicators";
 
 function bar(index: number, open: number, high: number, low: number, close: number, volume = 100): KLineData {
   return {
@@ -99,5 +99,14 @@ describe("prophex-extra-indicators & indicator-param-schema", () => {
     expect(resolveIndicatorPrecision("macd", 8)).toBe(10);
     expect(resolveIndicatorPrecision("atr", 8)).toBeUndefined();
     expect(resolveIndicatorPrecision("rsi", 8)).toBe(2);
+  });
+
+  it("computes exact zero CCI on flat bars after a huge price spike leaves the window", () => {
+    const bars: KLineData[] = [bar(0, 1e14, 1e14, 1e14, 1e14)];
+    for (let i = 1; i < 30; i += 1) {
+      bars.push(bar(i, 100, 100, 100, 100));
+    }
+    const cci = calcCci(bars, [14]);
+    expect(cci[29]?.cci).toBe(0);
   });
 });

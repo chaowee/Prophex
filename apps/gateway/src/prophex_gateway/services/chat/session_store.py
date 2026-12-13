@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import re
 import sqlite3
@@ -52,6 +51,21 @@ MAX_CACHED_SESSIONS = 16
 _CacheValueT = TypeVar("_CacheValueT")
 #: 写侧事件类型门（与 `ChatEventType` 同源）：拼错的事件类型不能静默进日志。
 _EVENT_TYPES = frozenset(get_args(ChatEventType))
+
+
+def _clone_model_messages(messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    """浅克隆消息列表及顶层字典，避免对含数 MB 不可变 Base64 data URL 的多模态消息执行 deepcopy。"""
+    cloned: list[dict[str, object]] = []
+    for msg in messages:
+        copied = dict(msg)
+        content = copied.get("content")
+        if isinstance(content, list):
+            copied["content"] = [dict(part) if isinstance(part, dict) else part for part in content]
+        tool_calls = copied.get("tool_calls")
+        if isinstance(tool_calls, list):
+            copied["tool_calls"] = [dict(tc) if isinstance(tc, dict) else tc for tc in tool_calls]
+        cloned.append(copied)
+    return cloned
 
 
 def _lru_get(cache: OrderedDict[str, _CacheValueT], key: str) -> _CacheValueT | None:
@@ -160,6 +174,7 @@ class ChatSessionStore:
         self._max_cached_sessions = max(1, max_cached_sessions)
         self._append_lock = threading.Lock()
         self._projection_lock = threading.Lock()
+        self._delete_epoch = 0
         self._events_cache: OrderedDict[str, list[ChatEventRecord]] = OrderedDict()
         self._attachment_url_cache: OrderedDict[str, dict[str, str]] = OrderedDict()
         self._ui_cache: OrderedDict[str, tuple[int, str | None, ChatMessagesResponse]] = (
@@ -246,6 +261,7 @@ class ChatSessionStore:
             return False
         self._storage.delete_chat_session(session_id)
         with self._projection_lock:
+            self._delete_epoch += 1
             self._events_cache.pop(session_id, None)
             self._attachment_url_cache.pop(session_id, None)
             self._ui_cache.pop(session_id, None)
@@ -324,6 +340,7 @@ class ChatSessionStore:
                 for row in self._storage.list_chat_events(session_id, after_seq)
             ]
         with self._projection_lock:
+            epoch = self._delete_epoch
             cached = _lru_get(self._events_cache, session_id)
             prefix = list(cached) if cached is not None else []
         last_cached_seq = prefix[-1].seq if prefix else 0
@@ -334,12 +351,13 @@ class ChatSessionStore:
         combined = prefix + delta
         if combined:
             with self._projection_lock:
-                _lru_put(
-                    self._events_cache,
-                    session_id,
-                    list(combined),
-                    max_entries=self._max_cached_sessions,
-                )
+                if self._delete_epoch == epoch:
+                    _lru_put(
+                        self._events_cache,
+                        session_id,
+                        list(combined),
+                        max_entries=self._max_cached_sessions,
+                    )
         return combined
 
     def retry_source(self, session_id: str, turn_id: str) -> ChatRetrySource:
@@ -370,6 +388,12 @@ class ChatSessionStore:
         if version > CHAT_EVENT_FORMAT_VERSION:
             raise ChatEventFormatUnsupported(session_id=session_id or "", seq=0, version=version)
         if session_id is None:
+            unknown_finder = getattr(self._storage, "find_unknown_chat_event", None)
+            if callable(unknown_finder):
+                unknown = unknown_finder(tuple(sorted(_EVENT_TYPES)))
+                if unknown is not None:
+                    bad_sid, bad_seq, bad_type = unknown
+                    raise ChatEventUnknownType(session_id=bad_sid, seq=bad_seq, event_type=bad_type)
             return
         for row in self._storage.list_chat_event_types(session_id):
             ignorable = bool(row["ignorable"]) if "ignorable" in row.keys() else False
@@ -425,17 +449,20 @@ class ChatSessionStore:
         """启动收口（设计 §4.2）：进程崩溃时没有 `turn/end` 的 turn 补一条
         `status="interrupted"`，不自动重跑。返回 `[(session_id, turn_id)]` 供调用方记日志。
 
-        先收齐全部会话再逐个处理：收口追加会把 `updated_at` 顶到最前，边分页边处理
-        会跳过/重访会话。"""
+        通过单条 SQL 直接筛出存在未闭合 turn 的会话，避免正常冷启动遍历全部历史会话。"""
         closed: list[tuple[str, str]] = []
-        session_ids: list[str] = []
-        offset = 0
-        while True:
-            page = self.list_sessions(limit=_SESSION_PAGE_SIZE, offset=offset)
-            session_ids.extend(session.session_id for session in page)
-            if len(page) < _SESSION_PAGE_SIZE:
-                break
-            offset += _SESSION_PAGE_SIZE
+        open_sessions_reader = getattr(self._storage, "list_open_turn_session_ids", None)
+        if callable(open_sessions_reader):
+            session_ids = list(open_sessions_reader())
+        else:
+            session_ids = []
+            offset = 0
+            while True:
+                page = self.list_sessions(limit=_SESSION_PAGE_SIZE, offset=offset)
+                session_ids.extend(session.session_id for session in page)
+                if len(page) < _SESSION_PAGE_SIZE:
+                    break
+                offset += _SESSION_PAGE_SIZE
         for session_id in session_ids:
             rows = self._storage.list_chat_event_types(session_id)
             self._assert_rows_format(rows, session_id=session_id)
@@ -476,6 +503,7 @@ class ChatSessionStore:
         """UI 历史投影；按 (日志最大 seq, 语言) 有界 LRU 缓存，事件追加走增量事件拉取。"""
         last_seq = self._storage.max_chat_event_seq(session_id)
         with self._projection_lock:
+            delete_epoch = self._delete_epoch
             cached = _lru_get(self._ui_cache, session_id)
             if cached is not None and cached[0] == last_seq and cached[1] == language:
                 return cached[2].model_copy(deep=True)
@@ -483,12 +511,13 @@ class ChatSessionStore:
         effective_seq = events[-1].seq if events else last_seq
         response = build_ui_projection(events, language=language)
         with self._projection_lock:
-            _lru_put(
-                self._ui_cache,
-                session_id,
-                (effective_seq, language, response.model_copy(deep=True)),
-                max_entries=self._max_cached_sessions,
-            )
+            if self._delete_epoch == delete_epoch:
+                _lru_put(
+                    self._ui_cache,
+                    session_id,
+                    (effective_seq, language, response.model_copy(deep=True)),
+                    max_entries=self._max_cached_sessions,
+                )
         return response
 
     def attachment_data_urls_for_events(
@@ -509,6 +538,7 @@ class ChatSessionStore:
                     self._attachment_url_cache.pop(session_id, None)
             return {}
         with self._projection_lock:
+            delete_epoch = self._delete_epoch
             existing_urls = _lru_get(self._attachment_url_cache, session_id)
             cached_urls = dict(existing_urls) if existing_urls is not None else {}
         missing_ids = [item for item in ids if item not in cached_urls]
@@ -518,12 +548,13 @@ class ChatSessionStore:
         if prune_cache or missing_ids:
             stored = dict(active_urls) if prune_cache else dict(cached_urls)
             with self._projection_lock:
-                _lru_put(
-                    self._attachment_url_cache,
-                    session_id,
-                    stored,
-                    max_entries=self._max_cached_sessions,
-                )
+                if self._delete_epoch == delete_epoch:
+                    _lru_put(
+                        self._attachment_url_cache,
+                        session_id,
+                        stored,
+                        max_entries=self._max_cached_sessions,
+                    )
         return active_urls
 
     def project_model_history(
@@ -538,6 +569,7 @@ class ChatSessionStore:
         lang_key = normalize_output_language(language)
         last_seq = self._storage.max_chat_event_seq(session_id)
         with self._projection_lock:
+            delete_epoch = self._delete_epoch
             cached = _lru_get(self._model_cache, session_id)
             if (
                 cached is not None
@@ -546,7 +578,7 @@ class ChatSessionStore:
                 and cached[2] == thinking_enabled
                 and cached[3] == lang_key
             ):
-                return copy.deepcopy(cached[4])
+                return _clone_model_messages(cached[4])
         events = self.list_events(session_id)
         effective_seq = events[-1].seq if events else last_seq
         attachment_data_urls = self.attachment_data_urls_for_events(
@@ -563,18 +595,19 @@ class ChatSessionStore:
             language=lang_key,
         )
         with self._projection_lock:
-            _lru_put(
-                self._model_cache,
-                session_id,
-                (
-                    effective_seq,
-                    supports_vision,
-                    thinking_enabled,
-                    lang_key,
-                    copy.deepcopy(messages),
-                ),
-                max_entries=self._max_cached_sessions,
-            )
+            if self._delete_epoch == delete_epoch:
+                _lru_put(
+                    self._model_cache,
+                    session_id,
+                    (
+                        effective_seq,
+                        supports_vision,
+                        thinking_enabled,
+                        lang_key,
+                        _clone_model_messages(messages),
+                    ),
+                    max_entries=self._max_cached_sessions,
+                )
         return messages
 
     # --- 内部 ---

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GatewayRequestError, gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { logger } from "@/ui/lib/logger";
 import type { MarketDownloadScope } from "@/ui/lib/market-data-entry";
+import { useVisibilityIntervalPoll } from "@/ui/lib/use-polling";
 import {
   MARKET_DATA_BARS_MAX,
   MARKET_DATA_BARS_MIN,
@@ -142,6 +143,9 @@ export function useMarketDataDownload({
         // 问到了——答案是"没有在跑的"也是一个结论，它把"问不到"那一格清掉。
         setActiveJobUnknown(false);
         if (active === null) {
+          setJob((current) => (current && !isMarketDownloadFinished(current.status) ? null : current));
+          setPollingActive(false);
+          setCancelRequested(false);
           onJobChangeRef.current?.(null);
           return;
         }
@@ -311,46 +315,37 @@ export function useMarketDataDownload({
   // 轮询：只在"有任务且未到终态"时开表；瞬时网络抖动保留 syncError 提示并继续续轮询，直至任务终态或 404 不存在。
   const polledJobId = job?.job_id ?? null;
   const polledJobStatus = job?.status ?? null;
-  useEffect(() => {
-    if (!polledJobId || !polledJobStatus || !pollingActive || isMarketDownloadFinished(polledJobStatus)) return;
-    let disposed = false;
-    let pollInFlight = false;
-    const pollOnce = () => {
-      if (pollInFlight) return;
-      pollInFlight = true;
-      void loadMarketDataDownload(polledJobId)
-        .then((next) => {
-          if (disposed) return;
-          setJob(next);
-          onJobChangeRef.current?.(next);
-          setSyncError(null);
-          if (isMarketDownloadFinished(next.status)) setPollingActive(false);
-        })
-        .catch((error: unknown) => {
-          if (disposed) return;
-          setSyncError(gatewayErrorFact(error, "下载进度"));
-          if (error instanceof GatewayRequestError && error.status === 404) {
-            setPollingActive(false);
-          }
-        })
-        .finally(() => {
-          pollInFlight = false;
-        });
-    };
-    const interval = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      pollOnce();
-    }, DOWNLOAD_POLL_INTERVAL_MS);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") pollOnce();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      disposed = true;
-      document.removeEventListener("visibilitychange", onVisible);
-      window.clearInterval(interval);
-    };
-  }, [polledJobId, polledJobStatus, pollingActive]);
+  const shouldPollDownload =
+    open &&
+    polledJobId !== null &&
+    polledJobStatus !== null &&
+    pollingActive &&
+    !isMarketDownloadFinished(polledJobStatus);
+  useVisibilityIntervalPoll({
+    active: shouldPollDownload,
+    intervalMs: DOWNLOAD_POLL_INTERVAL_MS,
+    resetKey: polledJobId,
+    poll: async (isDisposed) => {
+      if (!polledJobId) return;
+      try {
+        const next = await loadMarketDataDownload(polledJobId);
+        if (isDisposed()) return;
+        setJob(next);
+        onJobChangeRef.current?.(next);
+        setSyncError(null);
+        if (isMarketDownloadFinished(next.status)) setPollingActive(false);
+      } catch (error: unknown) {
+        if (isDisposed()) return;
+        setSyncError(gatewayErrorFact(error, "下载进度"));
+        if (error instanceof GatewayRequestError && error.status === 404) {
+          setJob(null);
+          onJobChangeRef.current?.(null);
+          setPollingActive(false);
+          setCancelRequested(false);
+        }
+      }
+    },
+  });
 
   // 任务到终态后重查一次覆盖：列表上的"覆盖跨度/缺口/占用"是这次下载的结果，
   // 不重查就是在给用户看下载前的旧账。

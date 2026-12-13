@@ -14,6 +14,16 @@ export interface DesktopPdfExportResult {
   path: string | null;
 }
 
+export type DesktopTextExportFormat = "html" | "markdown";
+export type DesktopSaveExportResult = DesktopPdfExportResult;
+
+let activeDesktopPdfExports = 0;
+
+/** 桌面原生 PDF 导出是否正在进行（含保存对话框打开与 WebView2 打印阶段）。 */
+export function isDesktopPdfExporting(): boolean {
+  return activeDesktopPdfExports > 0;
+}
+
 interface TauriGlobal {
   core?: {
     invoke?: <T = unknown>(command: string, args?: Record<string, unknown>) => Promise<T>;
@@ -94,6 +104,10 @@ export function hideDesktopWindowToTray(): void {
   void invokeDesktop("desktop_window_hide_to_tray");
 }
 
+export function openDesktopDataDir(): void {
+  void invokeDesktop("desktop_open_data_dir");
+}
+
 /** 提醒列表、静音开关或语言变化后即时通知托盘刷新状态与徽章。 */
 export function notifyDesktopStateChanged(): void {
   if (!isDesktopHost()) return;
@@ -105,11 +119,34 @@ export function canExportDesktopPdf(): boolean {
   return typeof getTauriGlobal()?.core?.invoke === "function";
 }
 
+/** 当前宿主是否支持通过 Tauri IPC 弹出原生保存对话框写入 HTML/Markdown。 */
+export function canSaveDesktopExport(): boolean {
+  return typeof getTauriGlobal()?.core?.invoke === "function";
+}
+
 /** 在桌面壳中弹出原生保存框并调用 WebView2 `PrintToPdf` 导出纵向 A4 PDF。 */
 export async function exportDesktopPdf(suggestedFileName: string): Promise<DesktopPdfExportResult | null> {
   const invoke = getTauriGlobal()?.core?.invoke;
   if (typeof invoke !== "function") return null;
-  return invoke<DesktopPdfExportResult>("desktop_export_pdf", { suggestedFileName });
+  activeDesktopPdfExports += 1;
+  try {
+    return await invoke<DesktopPdfExportResult>("desktop_export_pdf", { suggestedFileName });
+  } finally {
+    activeDesktopPdfExports = Math.max(0, activeDesktopPdfExports - 1);
+  }
+}
+
+/** 在桌面壳中弹出原生保存框（默认目录为便携 data/exports）并落盘 UTF-8 文本文件。 */
+export async function saveDesktopExport(args: {
+  suggestedFileName: string;
+  contents: string;
+  format: DesktopTextExportFormat;
+}): Promise<DesktopSaveExportResult> {
+  const invoke = getTauriGlobal()?.core?.invoke;
+  if (typeof invoke !== "function") {
+    throw new Error("desktop_save_unsupported");
+  }
+  return invoke<DesktopSaveExportResult>("desktop_save_text_export", args);
 }
 
 function subscribeDesktopEvent<T>(eventName: string, handler: (payload: T) => void): () => void {

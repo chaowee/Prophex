@@ -172,6 +172,10 @@ export type MacroRegimeLabel =
 export type MacroPressureLabel = "tailwind" | "tightening" | "credit_stress" | "unknown";
 export type ResearchUpstreamSource = "binance" | "deribit" | "fred" | "yahoo";
 export type ResearchSourceHealth = "ok" | "cached" | "region_restricted" | "rate_limited" | "error" | "never_synced";
+export type ResearchSyncJobKind = "macro" | "breadth" | "daily_history";
+export type ResearchSyncJobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+export type ResearchSyncJobStage = "queued" | "catalog" | "daily" | "macro_source" | "daily_history" | "done";
+export type ResearchSyncJobSourceStatus = "pending" | "running" | "ok" | "skipped" | "error" | "cancelled";
 export type AnalogPresetId =
   | "extreme_oversold_volume"
   | "extreme_overbought_volume"

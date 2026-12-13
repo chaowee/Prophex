@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 import traceback
 from collections import deque
 from datetime import datetime, timedelta, timezone
@@ -33,6 +34,7 @@ from prophex_gateway.services.task.task_state import (
 
 _RUNTIME_TASK_HISTORY_LIMIT = 20
 _FALLBACK_TIMEOUT_SECONDS = 600
+_EXPIRE_PRUNE_INTERVAL_SECONDS = 60.0
 
 
 def _normalize_symbol(symbol: str) -> str:
@@ -499,13 +501,25 @@ class TaskService:
         return self._shutting_down.is_set()
 
     def _monitor_loop(self) -> None:
+        last_expire_check = time.monotonic() - _EXPIRE_PRUNE_INTERVAL_SECONDS
         while not self._stop_event.wait(timeout=self._monitor_interval_seconds):
-            with self._lock:
-                launched_task_id = self._reconcile_locked()
-                self._expire_old_tasks_locked()
-            if launched_task_id is not None:
-                self._launch_execution(launched_task_id)
-            self.check_queue_timeout()
+            try:
+                now_mono = time.monotonic()
+                should_expire = (now_mono - last_expire_check) >= _EXPIRE_PRUNE_INTERVAL_SECONDS
+                with self._lock:
+                    launched_task_id = self._reconcile_locked()
+                    if should_expire:
+                        self._expire_old_tasks_locked()
+                        last_expire_check = now_mono
+                if launched_task_id is not None:
+                    self._launch_execution(launched_task_id)
+                self.check_queue_timeout()
+            except Exception as exc:
+                if self._log_service:
+                    self._log_service.warning(
+                        "gateway.tasks",
+                        f"Task monitor iteration failed: {exc}",
+                    )
 
     def _reconcile_locked(self, now: datetime | None = None) -> str | None:
         if self._shutting_down.is_set():

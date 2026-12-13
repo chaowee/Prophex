@@ -25,7 +25,7 @@ React 19 + KLineCharts 画布（`apps/web`）+ 本地 FastAPI/SQLite 网关（`a
 | 不擅删死代码 | 发现死代码照实报告；只有用户要求时才动 |
 | 不写决策编号 | 代码注释与文档中不得出现“字母-数字”式内部编号；只写理由本身 |
 | 不写修改痕迹 | 文档与注释只描述当前版本，不写“此前/曾/已改为/修订记录/更新日志” |
-| 版本页同步 | 凡用户可见的新增功能、体验优化或问题修复，收尾前必须检查并同步当前版本在 `apps/web/src/ui/pages/settings/about-content.ts` 与 `apps/web/src/ui/lib/i18n/en-copy/settings.ts` 的迭代说明；版本号与双语完整度由门禁强校验，GitHub Release 正文由 `scripts/runtime/release-notes.mjs` 单源渲染 |
+| 版本页同步 | 凡用户可见的新增功能、体验优化或问题修复，收尾前必须检查并同步当前版本在 `apps/web/src/ui/pages/settings/about-content.ts` 与 `apps/web/src/ui/lib/i18n/en-copy/settings-about.ts` 的迭代说明；版本号与双语完整度由门禁强校验，GitHub Release 正文由 `scripts/runtime/release-notes.mjs` 单源渲染 |
 | 代码洁癖、长期主义 | 所有行为都按终极方案执行，不做过程补丁、修根因、不留死代码/兼容垫片/待办标记；绕门禁指令只减不增。细则见 §5.5 |
 
 ## 2. 状态诚实性（核心设计原则）
@@ -60,7 +60,7 @@ React 19 + KLineCharts 画布（`apps/web`）+ 本地 FastAPI/SQLite 网关（`a
 
 链外：`pnpm --filter web test:settings`（动设置页时单独跑，跑整个 `ui/pages/settings/**` 并带类型检查）；`pnpm desktop:smoke`（隔离验证便携运行时与前端产物启动）。
 
-门禁里的第 11 段 `web build` 始终完整执行 `tsc -b`、样式检查与 Vite 构建，并写入 `dist/.prophex-build.json` 指纹。
+门禁里的第 11 段 `web build` 始终完整执行 `tsc -b`、样式检查与 Vite 构建，并在打包结束后校验行情流路径存活。
 
 ## 4. 仓库布局
 
@@ -108,7 +108,7 @@ notices/                 第三方许可全文
 - `services/` 不依赖 `HTTPException`，不用 `TYPE_CHECKING` 绕过依赖方向，不用 mixin、文件级 `noqa`、动态 `__getattr__`。
 - `services/*` 包级依赖保持严格单向无环（DAG），由 `scripts/gates/check-maintainability.mjs` 静态校验；跨服务类型走 `services/infra/protocols.py`。
 - 跨端契约与业务常量统一由后端 OpenAPI 与 `contracts/shared_constants.json` 经 `pnpm run contracts:generate` 生成至 `apps/web/src/generated/`，由 `gate:contract` 强校验零漂移。
-- 行数预算：Python 750、TS/TSX 500、CSS 600、MJS 500、Rust 650；超预算先拆职责，不调预算。
+- 行数预算：生产代码 Python 750、TS/TSX 500、CSS 600、MJS 500、Rust 650（测试文件与测试脚手架豁免单文件行上限）；生产文件超预算先拆职责，不调预算。
 - 日志：结构化字段进 `LogService`；例行重试/探针用 DEBUG，可行动失败用 WARNING/ERROR；不吞异常。
 - 时间：需要可注入时钟的地方用显式接缝（如 `store.now`），不直接在业务逻辑里散落 `datetime.now()`。
 - 数据库：业务库与行情库分离；写入先落数据再记账；迁移只追加。

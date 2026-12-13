@@ -3,18 +3,85 @@ import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, t
 import { logger } from "@/ui/lib/logger";
 import { useChartStreamLiveness } from "@/ui/patterns/chart-panel/use-chart-stream-liveness";
 import type { StreamStatus } from "@/ui/streams/market-stream-context";
-import type { MarketTimeframe } from "./constants";
+import { timeframeMs, type MarketTimeframe } from "./constants";
 import { loadMarketChart, type MarketChartResponse } from "./market-client";
 import { mergeWindow, windowCoverageOf, type ChartWindow } from "./chart-window-coverage";
 import { chartRequestLimit, chartWindowBars } from "./workspace-controller-utils";
 
 /** 断流兜底轮询的节拍：流不在时按它把屏对到库的当下。纯本机读（fill=false），一秒一拍不伤任何上游。 */
 const FALLBACK_POLL_MS = 1_000;
+/** 已有窗口时的尾部增量对账根数：满足网关路由下限（100）且避免每秒重复传整窗。 */
+const TAIL_DELTA_LIMIT = 100;
 /** 断流期间的周期性 REST 补洞节拍：行情源未完全离线时每 15 秒向网关请求 `fill=true` 拉取新 K 线。 */
 const REST_BACKFILL_INTERVAL_MS = 15_000;
 
 interface SyncTailOptions {
   fill?: boolean;
+  deltaOnly?: boolean;
+}
+
+function sameTailCoverage(current: ChartWindow, incoming: MarketChartResponse): boolean {
+  const incomingFirstTs = incoming.points[0]?.ts;
+  const curMissing = (current.coverage?.missing ?? []).filter(
+    (gap) => !incomingFirstTs || gap.start >= incomingFirstTs,
+  );
+  const incMissing = incoming.coverage?.missing ?? [];
+  if (curMissing.length !== incMissing.length) return false;
+  for (let i = 0; i < curMissing.length; i += 1) {
+    const a = curMissing[i]!;
+    const b = incMissing[i]!;
+    if (a.start !== b.start || a.missing !== b.missing || a.reason !== b.reason) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isDisjointTailDelta(
+  currentTailTs: string | null,
+  incoming: MarketChartResponse,
+  timeframe: MarketTimeframe,
+): boolean {
+  if (!currentTailTs || incoming.points.length === 0) return false;
+  const curLastMs = Date.parse(currentTailTs);
+  const nextFirstMs = Date.parse(incoming.points[0]!.ts);
+  const intervalMs = timeframeMs(timeframe);
+  return (
+    Number.isFinite(curLastMs) && Number.isFinite(nextFirstMs) && intervalMs > 0 && nextFirstMs > curLastMs + intervalMs
+  );
+}
+
+function sameTailSlice(current: ChartWindow, incoming: MarketChartResponse): boolean {
+  if (
+    current.symbol !== incoming.symbol ||
+    current.timeframe !== incoming.timeframe ||
+    current.data_source !== incoming.data_source ||
+    current.market_available !== incoming.market_available ||
+    current.status_message !== incoming.status_message ||
+    !sameTailCoverage(current, incoming)
+  ) {
+    return false;
+  }
+  const incLen = incoming.points.length;
+  const curLen = current.points.length;
+  if (incLen === 0 || curLen < incLen) return false;
+  const offset = curLen - incLen;
+  for (let i = 0; i < incLen; i += 1) {
+    const a = current.points[offset + i]!;
+    const b = incoming.points[i]!;
+    if (
+      a.ts !== b.ts ||
+      a.open !== b.open ||
+      a.high !== b.high ||
+      a.low !== b.low ||
+      a.close !== b.close ||
+      a.volume !== b.volume ||
+      a.taker_buy_base_volume !== b.taker_buy_base_volume
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 interface UseChartTailSyncOptions {
@@ -30,6 +97,10 @@ interface UseChartTailSyncOptions {
   streamLastEventAt: string | null;
   chartAdvancedAt: string | null;
   refreshDetail: () => void;
+  /** 当前是否已有该交易对/周期的已载入窗口（用于兜底轮询走最小尾部增量而非全窗重拉）。 */
+  hasLoadedWindowRef?: MutableRefObject<boolean>;
+  /** 当前窗口最右一根 K 线的时间戳（用于判断增量尾部切片是否与现有窗口重叠）。 */
+  currentTailTsRef?: MutableRefObject<string | null>;
   /** 网关或上游行情源已确认不可用时暂停周期性 `fill=true` 补洞。 */
   marketOffline?: boolean;
 }
@@ -49,6 +120,8 @@ export function useChartTailSync({
   streamLastEventAt,
   chartAdvancedAt,
   refreshDetail,
+  hasLoadedWindowRef,
+  currentTailTsRef,
   marketOffline = false,
 }: UseChartTailSyncOptions): {
   syncTail: (jumpKey?: string, options?: SyncTailOptions) => void;
@@ -107,8 +180,11 @@ export function useChartTailSync({
       const controller = new AbortController();
       inFlightControllerRef.current = controller;
       const wasBrowsing = !viewportAtLatestRef.current;
+      const useTailDelta =
+        Boolean(options?.deltaOnly) && !shouldFill && jumpKey === undefined && Boolean(hasLoadedWindowRef?.current);
+      const requestLimit = useTailDelta ? TAIL_DELTA_LIMIT : chartRequestLimit(warmupBarsRef.current ?? 0);
       void loadMarketChart(requestSymbol, requestTimeframe, {
-        limit: chartRequestLimit(warmupBarsRef.current ?? 0),
+        limit: requestLimit,
         fill: shouldFill,
         signal: controller.signal,
       })
@@ -132,7 +208,16 @@ export function useChartTailSync({
           ) {
             unbridgedJumpKeyRef.current = null;
           }
+          if (useTailDelta && isDisjointTailDelta(currentTailTsRef?.current ?? null, next, requestTimeframe)) {
+            tailSyncDirtyRef.current = true;
+            pendingJumpKeyRef.current = undefined;
+            pendingFillRef.current = false;
+            return;
+          }
           setChart((current) => {
+            if (!shouldFill && current && sameTailSlice(current, next)) {
+              return current;
+            }
             const effectiveNext =
               !shouldFill &&
               current &&
@@ -143,7 +228,17 @@ export function useChartTailSync({
                 ? { ...next, snapshot_at: current.snapshot_at, refreshed_at: current.refreshed_at }
                 : next;
             if (!current) return { ...effectiveNext, windowCoverage: windowCoverageOf(effectiveNext) };
-            if (wasBrowsing) return mergeWindow(current, effectiveNext);
+            if (
+              useTailDelta &&
+              isDisjointTailDelta(current.points.at(-1)?.ts ?? null, effectiveNext, requestTimeframe)
+            ) {
+              return current;
+            }
+            if (wasBrowsing || useTailDelta) {
+              return mergeWindow(current, effectiveNext, {
+                budget: useTailDelta ? chartWindowBars(warmupBarsRef.current ?? 0) : undefined,
+              });
+            }
             return mergeWindow(current, effectiveNext, {
               replace: true,
               budget: chartWindowBars(warmupBarsRef.current ?? 0),
@@ -175,7 +270,7 @@ export function useChartTailSync({
           }
         });
     },
-    [selectedSymbolId, setChart, timeframe, viewportAtLatestRef, warmupBarsRef],
+    [currentTailTsRef, hasLoadedWindowRef, selectedSymbolId, setChart, timeframe, viewportAtLatestRef, warmupBarsRef],
   );
   syncTailRef.current = syncTail;
 
@@ -202,14 +297,14 @@ export function useChartTailSync({
   }, [isActive, refreshDetail, selectedSymbolId, streamStatus, syncTail, viewportAtLatestRef]);
 
   useEffect(() => {
-    if (!isActive || !selectedSymbolId || streamStatus === "connected") return;
+    if (!isActive || !selectedSymbolId || streamStatus === "connected" || marketOffline) return;
     const interval = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (viewportAtLatestRef.current) syncTail();
+      if (viewportAtLatestRef.current) syncTail(undefined, { deltaOnly: true });
       refreshDetail();
     }, FALLBACK_POLL_MS);
     return () => window.clearInterval(interval);
-  }, [isActive, refreshDetail, selectedSymbolId, streamStatus, syncTail, viewportAtLatestRef]);
+  }, [isActive, marketOffline, refreshDetail, selectedSymbolId, streamStatus, syncTail, viewportAtLatestRef]);
 
   useEffect(() => {
     if (!isActive || !selectedSymbolId || streamStatus === "connected" || marketOffline) return;

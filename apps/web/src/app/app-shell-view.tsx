@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 
 import { ErrorBoundary } from "./error-boundary";
 import type { MessageFact } from "@/ui/lib/gateway-client";
@@ -63,7 +63,7 @@ type AppShellViewProps = {
   /** 拖动/键盘调整自选顺序（完整新顺序）。缺省时列表不提供排序入口。 */
   onReorderSymbols?: (symbols: string[]) => void;
   /** 点候选即添加：候选本身来自网关目录，是完整代码。 */
-  onAddCandidate?: (symbol: string) => void;
+  onAddCandidate?: (symbol: string) => void | boolean | Promise<void | boolean>;
   /** 输入片段的目录候选（`doge` → `DOGEUSDT`）；已加进自选的会标注出来。 */
   symbolCandidates?: Array<{ symbol: string; inWatchlist: boolean }>;
   /** 这一次问目录**没读到**答案：浮层不许空着让人以为"目录里没有这个代码"。 */
@@ -106,6 +106,11 @@ type AppShellViewProps = {
   watchlistSymbols?: readonly string[];
 };
 
+const EMPTY_WATCHLIST_SYMBOLS: readonly string[] = [];
+const EMPTY_SYMBOL_CANDIDATES: Array<{ symbol: string; inWatchlist: boolean }> = [];
+const NOOP_OPEN_REPORT = () => undefined;
+const NOOP_ADD_CANDIDATE = () => undefined;
+
 export function AppShellView(props: AppShellViewProps) {
   const {
     appShellClassName,
@@ -118,14 +123,14 @@ export function AppShellView(props: AppShellViewProps) {
     isReordering = false,
     mode,
     openReportId = null,
-    onOpenReport = () => undefined,
+    onOpenReport = NOOP_OPEN_REPORT,
     onCloseReport,
     onSettingsUnsavedChange,
     onSettingsMutatingChange,
     onAddSymbol: handleAddSymbol,
     onReorderSymbols,
-    onAddCandidate = () => undefined,
-    symbolCandidates = [],
+    onAddCandidate = NOOP_ADD_CANDIDATE,
+    symbolCandidates = EMPTY_SYMBOL_CANDIDATES,
     symbolCandidatesUnavailable = false,
     searchingSymbols = false,
     onRemoveSymbol: handleRemoveSymbol,
@@ -156,31 +161,34 @@ export function AppShellView(props: AppShellViewProps) {
   const t = useT();
   const notify = useOptionalNotify();
   const workspaceActive = mode === "workspace";
-  const allWatchlistSymbols = watchlistSymbols ?? [];
+  const allWatchlistSymbols = watchlistSymbols ?? EMPTY_WATCHLIST_SYMBOLS;
   const globalMarketData = useGlobalMarketData({
     gatewayConnected,
     marketLiveReady: marketSourceLiveStatus === "ok",
     watchlistSymbols: allWatchlistSymbols,
     selectedSymbolId,
   });
+  const { openModal: openGlobalMarketDataModal, startQuickWarmup } = globalMarketData;
   const [marketDataModalMounted, setMarketDataModalMounted] = useState(false);
   const openGlobalMarketData = useCallback(
-    (options?: Parameters<typeof globalMarketData.openModal>[0]) => {
+    (options?: Parameters<typeof openGlobalMarketDataModal>[0]) => {
       setMarketDataModalMounted(true);
-      globalMarketData.openModal(options);
+      openGlobalMarketDataModal(options);
     },
-    [globalMarketData],
+    [openGlobalMarketDataModal],
   );
-  const sidebarMarketDataStatus = {
-    coverageChecked: globalMarketData.coverage !== null,
-    isColdWatchlist: globalMarketData.readiness.isColdWatchlist,
-    hasUnwarmedSymbols: globalMarketData.readiness.hasUnwarmedSymbols,
-    coldCount: globalMarketData.readiness.coldSymbols.length,
-    jobRunning: globalMarketData.readiness.jobRunning,
-    doneSegments: globalMarketData.readiness.doneSegments,
-    totalSegments: globalMarketData.readiness.totalSegments,
-    runningSegment: globalMarketData.readiness.runningSegment,
-  };
+  const handleOpenGlobalMarketData = useCallback(() => {
+    openGlobalMarketData();
+  }, [openGlobalMarketData]);
+  const handleQuickWarmupSidebar = useCallback(() => {
+    void startQuickWarmup();
+  }, [startQuickWarmup]);
+  const handleQuickWarmupResearch = useCallback(
+    (symbols?: readonly string[]) => {
+      void startQuickWarmup(symbols);
+    },
+    [startQuickWarmup],
+  );
   // Chat：报告页「在会话中提问」的预置引用。状态在外壳（报告页与工作台
   // 是它的两个子层），工作台消费后清空。
   const [chatReferenceRequest, setChatReferenceRequest] = useState<string | null>(null);
@@ -202,11 +210,16 @@ export function AppShellView(props: AppShellViewProps) {
   );
   const handleAskResearchInChat = useCallback(
     (researchId: string, symbol: string | null) => {
-      const targetSym = symbol ?? (selectedSymbolId || filteredSymbols[0]?.symbol || null);
+      const targetSym = symbol ?? (selectedSymbolId || allWatchlistSymbols[0] || filteredSymbols[0]?.symbol || null);
       if (!targetSym && searchQuery.trim()) {
         onSearchQueryChange("");
       }
-      if (!targetSym && (watchlistCount ?? 0) === 0 && filteredSymbols.length === 0) {
+      if (
+        !targetSym &&
+        (watchlistCount ?? 0) === 0 &&
+        allWatchlistSymbols.length === 0 &&
+        filteredSymbols.length === 0
+      ) {
         notify?.error(t("请先在左栏添加一个自选交易对后再在会话中提问。"), { key: "research-ask-chat" });
         setMode("workspace");
         window.requestAnimationFrame(() => symbolSearchRef.current?.focus());
@@ -217,6 +230,7 @@ export function AppShellView(props: AppShellViewProps) {
       setMode("workspace");
     },
     [
+      allWatchlistSymbols,
       filteredSymbols,
       handleSelectSymbol,
       notify,
@@ -238,11 +252,28 @@ export function AppShellView(props: AppShellViewProps) {
     researchDeleteRef.current?.(researchId);
   }, []);
   const handleNewResearch = useCallback(() => setSelectedResearchId(null), []);
+  const researchSidebar = useMemo(
+    () => ({
+      documents: researchDocuments,
+      activeDocId: selectedResearchId,
+      activeAnchor: researchActiveAnchor,
+      onNewResearch: handleNewResearch,
+      onSelectDocument: setSelectedResearchId,
+      onDeleteDocument: handleDeleteResearchDocument,
+    }),
+    [handleDeleteResearchDocument, handleNewResearch, researchActiveAnchor, researchDocuments, selectedResearchId],
+  );
+  const researchWatchlistSymbols = useMemo(
+    () => (allWatchlistSymbols.length > 0 ? [...allWatchlistSymbols] : filteredSymbols.map((item) => item.symbol)),
+    [allWatchlistSymbols, filteredSymbols],
+  );
   const handleAddAndInspectSymbol = useCallback(
     (sym: string) => {
-      onAddCandidate(sym);
-      handleSelectSymbol(sym);
-      setMode("workspace");
+      void Promise.resolve(onAddCandidate(sym)).then((added) => {
+        if (added === false) return;
+        handleSelectSymbol(sym);
+        setMode("workspace");
+      });
     },
     [handleSelectSymbol, onAddCandidate, setMode],
   );
@@ -320,20 +351,13 @@ export function AppShellView(props: AppShellViewProps) {
           setMode={setMode}
           watchlistFeedback={watchlistFeedback}
           watchlistPending={watchlistPending}
-          researchSidebar={{
-            documents: researchDocuments,
-            activeDocId: selectedResearchId,
-            activeAnchor: researchActiveAnchor,
-            onNewResearch: handleNewResearch,
-            onSelectDocument: setSelectedResearchId,
-            onDeleteDocument: handleDeleteResearchDocument,
-          }}
-          marketDataStatus={sidebarMarketDataStatus}
+          researchSidebar={researchSidebar}
+          marketDataStatus={globalMarketData.sidebarStatus}
           showWarmupCard={globalMarketData.showOnboardingStrip}
           startingQuickWarmup={globalMarketData.startingQuickWarmup}
-          onQuickWarmup={() => void globalMarketData.startQuickWarmup()}
+          onQuickWarmup={handleQuickWarmupSidebar}
           onDismissWarmup={globalMarketData.dismissOnboarding}
-          onOpenMarketData={() => openGlobalMarketData()}
+          onOpenMarketData={handleOpenGlobalMarketData}
         />
 
         <main id="main-content" className="workspace">
@@ -382,7 +406,7 @@ export function AppShellView(props: AppShellViewProps) {
                 <ErrorBoundary compact resetKey="research">
                   <Suspense fallback={null}>
                     <LazyResearchPage
-                      watchlistSymbols={filteredSymbols.map((item) => item.symbol)}
+                      watchlistSymbols={researchWatchlistSymbols}
                       selectedResearchId={selectedResearchId}
                       marketRuntimeAlert={runtimeAlert}
                       marketLiveReady={marketSourceLiveStatus === "ok"}
@@ -391,7 +415,7 @@ export function AppShellView(props: AppShellViewProps) {
                       coldSymbols={globalMarketData.readiness.coldSymbols}
                       marketDataJobRunning={globalMarketData.readiness.jobRunning}
                       startingQuickWarmup={globalMarketData.startingQuickWarmup}
-                      onQuickWarmup={(symbols) => void globalMarketData.startQuickWarmup(symbols)}
+                      onQuickWarmup={handleQuickWarmupResearch}
                       onDismissWarmup={globalMarketData.dismissOnboarding}
                       onOpenMarketData={openGlobalMarketData}
                       onSidebarSync={handleResearchSidebarSync}
@@ -414,7 +438,7 @@ export function AppShellView(props: AppShellViewProps) {
                       onMutatingChange={onSettingsMutatingChange}
                       onNavigateMode={setMode}
                       onSelectSection={setActiveSettingsSection}
-                      onOpenMarketData={() => openGlobalMarketData()}
+                      onOpenMarketData={handleOpenGlobalMarketData}
                     />
                   </Suspense>
                 </ErrorBoundary>

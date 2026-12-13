@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 
 from prophex_gateway.models.tasks import TaskCreateRequest
 from prophex_gateway.models.technical import MarketAnalysisSnapshot, TechnicalFacts
@@ -38,6 +39,45 @@ def reference(
     snapshots: Sequence[MarketAnalysisSnapshot],
 ) -> list[TechnicalFacts]:
     return [facts(service, request, snapshot) for snapshot in snapshots]
+
+
+def load_reference_snapshots(
+    timeframes: Sequence[str],
+    load_one: Callable[[str], MarketAnalysisSnapshot],
+    abort_check: Callable[[], bool],
+) -> list[MarketAnalysisSnapshot] | None:
+    """并发拉取多个参考周期快照，中止时立即取消尚未启动的队列且不吞掉真实错误。"""
+    if not timeframes:
+        return []
+    if abort_check():
+        return None
+    if len(timeframes) == 1:
+        try:
+            return [load_one(timeframes[0])]
+        except Exception:
+            if abort_check():
+                return None
+            raise
+    pool = ThreadPoolExecutor(max_workers=min(4, len(timeframes)))
+    aborted = False
+    snapshots: list[MarketAnalysisSnapshot] = []
+    try:
+        futures = [pool.submit(load_one, tf) for tf in timeframes]
+        for fut in futures:
+            if abort_check():
+                aborted = True
+                return None
+            try:
+                snapshots.append(fut.result())
+            except Exception:
+                if abort_check():
+                    aborted = True
+                    return None
+                aborted = True
+                raise
+        return snapshots
+    finally:
+        pool.shutdown(wait=not aborted, cancel_futures=aborted)
 
 
 def align_snapshot_anchor(

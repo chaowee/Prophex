@@ -90,6 +90,8 @@ export async function loadMarketSymbols(
   return response.items;
 }
 
+export const MARKET_DETAIL_TIMEOUT_MS = 45_000;
+
 export async function loadMarketDetail(
   symbol: string,
   options: { signal?: AbortSignal } = {},
@@ -98,6 +100,7 @@ export async function loadMarketDetail(
     `/api/v1/market/symbol/${encodeURIComponent(symbol)}`,
     {
       signal: options.signal,
+      timeoutMs: MARKET_DETAIL_TIMEOUT_MS,
     },
   );
   return response.data;

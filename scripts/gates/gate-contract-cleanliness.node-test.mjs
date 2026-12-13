@@ -44,20 +44,36 @@ function walk(directory, files = []) {
   return files;
 }
 
-function offendingLines(file) {
-  const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
+const SELF = path.resolve(repoRoot, "scripts/gates/gate-contract-cleanliness.node-test.mjs");
+let cachedSourceEntries = null;
+
+function sourceEntries() {
+  if (cachedSourceEntries) return cachedSourceEntries;
+  const entries = [];
+  for (const root of SOURCE_ROOTS) {
+    for (const file of walk(path.join(repoRoot, root))) {
+      const relative = path.relative(repoRoot, file).split(path.sep).join("/");
+      entries.push({ file, relative, isSelf: path.resolve(file) === SELF, content: fs.readFileSync(file, "utf8") });
+    }
+  }
+  cachedSourceEntries = entries;
+  return cachedSourceEntries;
+}
+
+function offendingContent(relative, content) {
+  const lines = content.split(/\r?\n/);
   return lines
     .map((line, index) => ({ line, number: index + 1 }))
     .filter(({ line }) => hasDecisionId(line) || DEAD_DOC_PATH.test(line))
-    .map(({ line, number }) => `${path.relative(repoRoot, file).split(path.sep).join("/")}:${number}: ${line.trim()}`);
+    .map(({ line, number }) => `${relative}:${number}: ${line.trim()}`);
 }
 
 test("shipped sources and docs carry no internal decision IDs", () => {
   const offenders = [];
-  for (const root of SOURCE_ROOTS) {
-    for (const file of walk(path.join(repoRoot, root))) offenders.push(...offendingLines(file));
+  for (const entry of sourceEntries()) offenders.push(...offendingContent(entry.relative, entry.content));
+  for (const relative of DOC_FILES) {
+    offenders.push(...offendingContent(relative, fs.readFileSync(path.join(repoRoot, relative), "utf8")));
   }
-  for (const relative of DOC_FILES) offenders.push(...offendingLines(path.join(repoRoot, relative)));
   assert.deepEqual(offenders, [], "内部决策编号或已废弃的文档路径不允许出现在产品里：把理由写成散文，不写编号。");
 });
 
@@ -103,18 +119,6 @@ test("the product document set exists", () => {
   }
 });
 
-const SELF = path.resolve(repoRoot, "scripts/gates/gate-contract-cleanliness.node-test.mjs");
-
-function sourceFiles() {
-  const files = [];
-  for (const root of SOURCE_ROOTS) {
-    for (const file of walk(path.join(repoRoot, root))) {
-      if (path.resolve(file) !== SELF) files.push(file);
-    }
-  }
-  return files;
-}
-
 const PENDING_MARKERS = new RegExp(`\\b(?:${["TO" + "DO", "FIX" + "ME", "H" + "ACK", "X" + "XX"].join("|")})\\b`);
 const DEBUG_RESIDUE = /\bdebugger\b|\bbreakpoint\(/;
 const EMPTY_EXCEPT_MULTILINE = /except[^\n:]*:\s*(?:#[^\n]*)?(?:\r?\n[ \t]*)?pass\b/g;
@@ -126,9 +130,9 @@ const TS_NOCHECK = /@ts-nocheck\b/;
 
 test("no pending-work markers, debugger residue, empty except, or silent catch in shipped code", () => {
   const offenders = [];
-  for (const file of sourceFiles()) {
-    const relative = path.relative(repoRoot, file).split(path.sep).join("/");
-    const content = fs.readFileSync(file, "utf8");
+  for (const entry of sourceEntries()) {
+    if (entry.isSelf) continue;
+    const { relative, content } = entry;
     const lines = content.split(/\r?\n/);
     const isTestOrMock = /\.test\.|node-test\.|\/testing\//.test(relative);
     const isTsSource = /\.(?:ts|tsx)$/.test(relative);
@@ -172,11 +176,11 @@ const ESCAPE_BUDGETS = [
 ];
 
 test("escape hatches only shrink", () => {
+  const entries = sourceEntries().filter((entry) => !entry.isSelf);
   for (const { name, pattern, budget } of ESCAPE_BUDGETS) {
     let count = 0;
-    for (const file of sourceFiles()) {
-      const text = fs.readFileSync(file, "utf8");
-      count += text.match(pattern)?.length ?? 0;
+    for (const entry of entries) {
+      count += entry.content.match(pattern)?.length ?? 0;
     }
     assert.ok(
       count <= budget,

@@ -351,7 +351,7 @@ class MaxBodySizeMiddleware:
         # Content-Length 头可被伪造或省略，仅检查头不够。
         # 所有可写请求均流式读取并累计实际字节，超限立即终止并返回 413。
         if method in {"POST", "PUT", "PATCH"}:
-            body = b""
+            chunks = bytearray()
             more_body = True
             while more_body:
                 message = await receive()
@@ -359,8 +359,8 @@ class MaxBodySizeMiddleware:
                     # http.disconnect 等：直接透传给下游处理
                     await self.app(scope, receive, send)
                     return
-                body += message.get("body", b"")
-                if len(body) > self._max_bytes:
+                chunks.extend(message.get("body", b""))
+                if len(chunks) > self._max_bytes:
                     await self._reject(
                         scope,
                         receive,
@@ -371,6 +371,7 @@ class MaxBodySizeMiddleware:
                     )
                     return
                 more_body = message.get("more_body", False)
+            body = bytes(chunks)
 
             # 将缓存的 body 通过新的 receive 回放给下游，避免写入 request._body 私有属性。
             # 回放完之后必须把 receive 交还给真实连接：StreamingResponse 会并发监听

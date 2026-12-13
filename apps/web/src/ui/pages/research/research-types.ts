@@ -9,6 +9,10 @@ import type {
   ResearchLensId,
   ResearchPulsePillar,
   ResearchSourceHealth,
+  ResearchSyncJobKind,
+  ResearchSyncJobSourceStatus,
+  ResearchSyncJobStage,
+  ResearchSyncJobStatus,
   ResearchUpstreamSource,
   StrategicGuardrailStatus,
 } from "@/generated/gateway-contracts";
@@ -20,6 +24,21 @@ export const RESEARCH_SOURCE_HEALTH_LABELS: Record<ResearchSourceHealth, string>
   rate_limited: "限流冷却中",
   error: "同步异常",
   never_synced: "尚未同步",
+};
+
+export const RESEARCH_SYNC_JOB_SOURCE_LABELS: Record<ResearchSyncJobSourceStatus, string> = {
+  pending: "等待",
+  running: "进行中",
+  ok: "完成",
+  skipped: "已是最新",
+  error: "失败",
+  cancelled: "已取消",
+};
+
+export const RESEARCH_SYNC_JOB_KIND_LABELS: Record<ResearchSyncJobKind, string> = {
+  macro: "外部源同步",
+  breadth: "全市场广度扫描",
+  daily_history: "1D 全历史补齐",
 };
 
 export interface MacroSourceStatusItem {
@@ -400,17 +419,45 @@ export interface ResearchRunStatusResponse {
   updated_at: string;
 }
 
-export interface MacroSyncResponse {
-  synced_at: string;
-  sources: MacroSourceStatusItem[];
-  macro: MacroRegimeSnapshot;
-  option_wall?: DeribitOptionWallSnapshot | null;
-}
-
 export interface DailyHistoryFillResponse {
   symbol: string;
   status: "ok" | "upstream_unavailable" | "already_sufficient";
   bars_stored: number;
   history_days_covered: number;
   detail?: string | null;
+}
+
+export interface ResearchSyncJobProgress {
+  done: number;
+  total: number;
+}
+
+export interface ResearchSyncJobSource {
+  source: string;
+  status: ResearchSyncJobSourceStatus;
+  detail?: string | null;
+  error_code?: string | null;
+}
+
+export interface ResearchSyncJobResult {
+  macro_sources?: MacroSourceStatusItem[] | null;
+  breadth?: MarketBreadthSummary | null;
+  daily_history?: DailyHistoryFillResponse | null;
+}
+
+export interface ResearchSyncJob {
+  job_id: string;
+  kind: ResearchSyncJobKind;
+  symbol?: string | null;
+  force: boolean;
+  status: ResearchSyncJobStatus;
+  stage: ResearchSyncJobStage;
+  detail?: string | null;
+  progress: ResearchSyncJobProgress;
+  sources: ResearchSyncJobSource[];
+  result?: ResearchSyncJobResult | null;
+  error_code?: string | null;
+  error_detail?: string | null;
+  started_at: string;
+  updated_at: string;
 }

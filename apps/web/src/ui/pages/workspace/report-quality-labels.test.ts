@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import "@/ui/testing/preload-en-copy";
 import {
   CONDITIONAL_NOT_TRIGGERED_NOTE,
   formatIssueLocation,

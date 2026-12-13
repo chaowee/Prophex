@@ -85,6 +85,12 @@ jobs:
         if: ${{ inputs.skip_quality_gates && !startsWith(github.ref, 'refs/tags/v') }}
         run: pnpm --filter web build
 
+      - name: Run Rust desktop checks and tests
+        if: ${{ !inputs.skip_quality_gates || startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+
       - name: Build Tauri v2 desktop executable
         run: cargo build --release --manifest-path apps/desktop/src-tauri/Cargo.toml
 

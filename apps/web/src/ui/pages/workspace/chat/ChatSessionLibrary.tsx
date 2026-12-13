@@ -256,6 +256,7 @@ export function ChatSessionLibrary({
                 <li
                   className="chat-session-library__row"
                   data-confirming={confirming ? "true" : undefined}
+                  data-session-id={session.session_id}
                   key={session.session_id}
                 >
                   <button

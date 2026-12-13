@@ -25,6 +25,7 @@ token 估算按语言分档：CJK 约 1 字/token，其余按 3 字符/token（�
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable, Sequence
 
@@ -75,22 +76,16 @@ PRUNE_TAIL_CHARS = 1024
 _MESSAGE_OVERHEAD_TOKENS = 8
 
 
-def _is_cjk(char: str) -> bool:
-    code = ord(char)
-    return (
-        0x3400 <= code <= 0x4DBF  # CJK 扩展 A
-        or 0x4E00 <= code <= 0x9FFF  # CJK 基本区
-        or 0xF900 <= code <= 0xFAFF  # CJK 兼容
-        or 0x3040 <= code <= 0x30FF  # 日文假名
-        or 0xAC00 <= code <= 0xD7AF  # 韩文音节
-    )
+_CJK_RE = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u3040-\u30FF\uAC00-\uD7AF]")
 
 
 def estimate_text_tokens(text: str) -> int:
     """文本 token 保守估算：CJK 约 1 字/token，其余 3 字符/token。"""
     if not text:
         return 0
-    cjk = sum(1 for char in text if _is_cjk(char))
+    if text.isascii():
+        return (len(text) + 2) // 3
+    cjk = len(_CJK_RE.findall(text))
     return cjk + (len(text) - cjk + 2) // 3
 
 
@@ -242,6 +237,10 @@ class ChatCompactionService:
             if sse is None:
                 return _with_system(system_message, projection), last_sse
             last_sse = sse
+            post_summary = _with_system(system_message, projection)
+            estimate = estimate_tokens(post_summary) + extra_input_tokens
+            if estimate <= threshold:
+                return post_summary, last_sse
         return (
             _with_system(
                 system_message,

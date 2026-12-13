@@ -82,7 +82,7 @@ test("keeps report PDF print styles on portrait A4 margins, two-column readings,
   );
 });
 
-test("keeps desktop_export_pdf registered across Rust handler, build manifest, and capability permissions", () => {
+test("keeps desktop export commands registered across Rust handler, build manifest, and capability permissions", () => {
   const libRs = readFileSync(new URL("../../desktop/src-tauri/src/lib.rs", import.meta.url), "utf8");
   const buildRs = readFileSync(new URL("../../desktop/src-tauri/build.rs", import.meta.url), "utf8");
   const capJson = readFileSync(new URL("../../desktop/src-tauri/capabilities/default.json", import.meta.url), "utf8");
@@ -90,4 +90,16 @@ test("keeps desktop_export_pdf registered across Rust handler, build manifest, a
   assert.match(libRs, /fn desktop_export_pdf\b/, "lib.rs 必须注册 desktop_export_pdf 命令");
   assert.match(buildRs, /"desktop_export_pdf"/, "build.rs 的 APP_COMMANDS 必须导出 desktop_export_pdf 权限");
   assert.match(capJson, /"allow-desktop-export-pdf"/, "default.json 必须授权远端页面调用 desktop_export_pdf");
+
+  assert.match(libRs, /fn desktop_save_text_export\b/, "lib.rs 必须注册 desktop_save_text_export 命令");
+  assert.match(
+    buildRs,
+    /"desktop_save_text_export"/,
+    "build.rs 的 APP_COMMANDS 必须导出 desktop_save_text_export 权限",
+  );
+  assert.match(
+    capJson,
+    /"allow-desktop-save-text-export"/,
+    "default.json 必须授权远端页面调用 desktop_save_text_export",
+  );
 });

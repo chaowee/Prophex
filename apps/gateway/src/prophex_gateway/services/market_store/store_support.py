@@ -51,6 +51,7 @@ class StoreFetchInFlight:
 
     event: threading.Event = field(default_factory=threading.Event)
     error: Exception | None = None
+    stopped: bool = False
 
 
 #: symbol 会被当作文件名用，所以它必须先被证明只含安全字符——路径穿越是真实风险，不只是洁癖。

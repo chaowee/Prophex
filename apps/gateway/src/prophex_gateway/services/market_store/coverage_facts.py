@@ -158,29 +158,42 @@ class CoverageFacts:
             connection.commit()
         return True
 
+    def trim_upstream_empty_in_conn(
+        self,
+        connection: sqlite3.Connection,
+        timeframe: str,
+        spans: list[tuple[int, int]] | tuple[tuple[int, int], ...],
+    ) -> None:
+        """在调用方已持有的写事务内收缩与新写入区间重叠的上游空段观察。"""
+        if not spans:
+            return
+        interval_ms = TIMEFRAME_MS[timeframe]
+        rows = connection.execute(
+            "SELECT start_epoch, end_epoch FROM coverage_upstream_empty"
+            " WHERE timeframe = ? ORDER BY start_epoch",
+            (timeframe,),
+        ).fetchall()
+        if not rows:
+            return
+        existing = tuple(_rows_to_spans(rows))
+        remaining = existing
+        for start_epoch, end_epoch in spans:
+            remaining = subtract_written_span(remaining, start_epoch, end_epoch, interval_ms)
+        if remaining == tuple(sorted(existing)):
+            return
+        connection.execute("DELETE FROM coverage_upstream_empty WHERE timeframe = ?", (timeframe,))
+        connection.executemany(
+            "INSERT INTO coverage_upstream_empty (timeframe, start_epoch, end_epoch)"
+            " VALUES (?, ?, ?)",
+            [(timeframe, span_start, span_end) for span_start, span_end in remaining],
+        )
+
     def trim_upstream_empty(
         self, symbol: str, timeframe: str, start_epoch: int, end_epoch: int
     ) -> None:
         """K 线写入后失效/收缩重叠的空段观察：事实已经被新数据推翻。"""
-        interval_ms = TIMEFRAME_MS[timeframe]
         with self._database.write_session(symbol) as connection:
-            rows = connection.execute(
-                "SELECT start_epoch, end_epoch FROM coverage_upstream_empty"
-                " WHERE timeframe = ? ORDER BY start_epoch",
-                (timeframe,),
-            ).fetchall()
-            existing = _rows_to_spans(rows)
-            remaining = subtract_written_span(tuple(existing), start_epoch, end_epoch, interval_ms)
-            if remaining == tuple(sorted(existing)):
-                return
-            connection.execute(
-                "DELETE FROM coverage_upstream_empty WHERE timeframe = ?", (timeframe,)
-            )
-            connection.executemany(
-                "INSERT INTO coverage_upstream_empty (timeframe, start_epoch, end_epoch)"
-                " VALUES (?, ?, ?)",
-                [(timeframe, span_start, span_end) for span_start, span_end in remaining],
-            )
+            self.trim_upstream_empty_in_conn(connection, timeframe, [(start_epoch, end_epoch)])
             connection.commit()
 
     def replace_coverage_spans(

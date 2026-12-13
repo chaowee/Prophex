@@ -1,6 +1,8 @@
 import type { OutputLanguage } from "@/generated/gateway-contracts";
-import { canExportDesktopPdf, exportDesktopPdf } from "@/ui/lib/desktop-bridge";
+import { canExportDesktopPdf, exportDesktopPdf, isDesktopPdfExporting } from "@/ui/lib/desktop-bridge";
+import { saveTextExport, type DesktopPdfPrintSettled, type ExportSaveOutcome } from "@/ui/lib/export-save";
 import { currentUiLanguage } from "@/ui/lib/i18n/ui-language";
+import { logger } from "@/ui/lib/logger";
 import { normalizeOutputLanguage } from "@/ui/lib/output-language";
 
 /**
@@ -28,15 +30,11 @@ const FONT_FACE_BLOCK_RE = /@font-face\s*\{[^}]*\}/gi;
 
 function resolveSameOriginWoff2Url(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
-  if (!trimmed || trimmed.startsWith("data:")) {
-    return null;
-  }
+  if (!trimmed || trimmed.startsWith("data:")) return null;
   try {
     const base = typeof window !== "undefined" ? window.location.href : "http://127.0.0.1/";
     const parsed = new URL(trimmed, base);
-    if (typeof window !== "undefined" && parsed.origin !== window.location.origin) {
-      return null;
-    }
+    if (typeof window !== "undefined" && parsed.origin !== window.location.origin) return null;
     return parsed.href;
   } catch {
     return null;
@@ -44,13 +42,9 @@ function resolveSameOriginWoff2Url(rawUrl: string): string | null {
 }
 
 function isExtensionSheet(sheet: CssSheetLike): boolean {
-  if (sheet.href && EXTENSION_URL_RE.test(sheet.href)) {
-    return true;
-  }
+  if (sheet.href && EXTENSION_URL_RE.test(sheet.href)) return true;
   const node = sheet.ownerNode;
-  if (!(node instanceof Element)) {
-    return false;
-  }
+  if (!(node instanceof Element)) return false;
   const id = node.getAttribute("id") ?? "";
   const cls = node.getAttribute("class") ?? "";
   if (
@@ -61,32 +55,22 @@ function isExtensionSheet(sheet: CssSheetLike): boolean {
   ) {
     return true;
   }
-  if (node.tagName === "STYLE" && node.parentElement && node.parentElement.tagName !== "HEAD") {
-    return true;
-  }
-  return false;
+  return node.tagName === "STYLE" && Boolean(node.parentElement) && node.parentElement!.tagName !== "HEAD";
 }
 
 function shouldSkipFontFace(ruleText: string): boolean {
-  if (!ruleText.trimStart().startsWith("@font-face")) {
-    return false;
-  }
-  return /Noto Sans SC Variable|noto-sans-sc-/i.test(ruleText);
+  return ruleText.trimStart().startsWith("@font-face") && /Noto Sans SC Variable|noto-sans-sc-/i.test(ruleText);
 }
 
 export function sanitizeCssRuleText(ruleText: string): string {
-  if (!ruleText || EXTENSION_URL_RE.test(ruleText) || shouldSkipFontFace(ruleText)) {
-    return "";
-  }
+  if (!ruleText || EXTENSION_URL_RE.test(ruleText) || shouldSkipFontFace(ruleText)) return "";
   return ruleText.replace(EMPTY_DECLARATION_RE, "");
 }
 
 /** 跨源样式表的 `cssRules` 会抛 SecurityError——跳过；对 `@property` 与 `@font-face` 全局去重。 */
 function serializeSheet(sheet: CssSheetLike, seenGlobalAtRules: Set<string>): string {
   const rules = sheet.cssRules;
-  if (!rules) {
-    return "";
-  }
+  if (!rules) return "";
   const out: string[] = [];
   for (const rule of Array.from(rules)) {
     let rawText = rule.cssText;
@@ -95,18 +79,12 @@ function serializeSheet(sheet: CssSheetLike, seenGlobalAtRules: Set<string>): st
         .map((nested) => sanitizeCssRuleText(nested.cssText))
         .filter(Boolean)
         .join("\n");
-      if (inner) {
-        rawText = `${rawText.slice(0, -1)}${inner}}`;
-      }
+      if (inner) rawText = `${rawText.slice(0, -1)}${inner}}`;
     }
     const cleaned = sanitizeCssRuleText(rawText).trim();
-    if (!cleaned) {
-      continue;
-    }
+    if (!cleaned) continue;
     if (cleaned.startsWith("@property ") || cleaned.startsWith("@font-face")) {
-      if (seenGlobalAtRules.has(cleaned)) {
-        continue;
-      }
+      if (seenGlobalAtRules.has(cleaned)) continue;
       seenGlobalAtRules.add(cleaned);
     }
     out.push(cleaned);
@@ -118,17 +96,11 @@ export function collectAppCss(sheets: ArrayLike<CssSheetLike> = document.styleSh
   const out: string[] = [];
   const seenGlobalAtRules = new Set<string>();
   for (const sheet of Array.from(sheets)) {
-    if (isExtensionSheet(sheet)) {
-      continue;
-    }
-    if (sheet.href && !sheet.href.startsWith(window.location.origin)) {
-      continue;
-    }
+    if (isExtensionSheet(sheet)) continue;
+    if (sheet.href && !sheet.href.startsWith(window.location.origin)) continue;
     try {
       const text = serializeSheet(sheet, seenGlobalAtRules);
-      if (text.trim()) {
-        out.push(text);
-      }
+      if (text.trim()) out.push(text);
     } catch {
       // 读不到规则的样式表（跨源或被策略拦截）跳过：导出不假装拿到了它没有的东西。
     }
@@ -155,11 +127,12 @@ export function hasInlinableWoff2Urls(css: string): boolean {
   return false;
 }
 
+const inlinedWoff2Cache = new Map<string, string>();
+
 /** 将样式中保留的同源 `.woff2`（开发态、生产态与绝对同源 URL 均支持）转为内联 base64 Data URI；拉取失败时整块移除失效 `@font-face`。 */
-export async function inlineExportFonts(
-  css: string,
-  fetcher: typeof fetch | undefined = typeof fetch === "function" ? fetch : undefined,
-): Promise<string> {
+export async function inlineExportFonts(css: string, fetcher?: typeof fetch): Promise<string> {
+  const effectiveFetcher = fetcher ?? (typeof fetch === "function" ? fetch : undefined);
+  const useCache = fetcher === undefined;
   const rawToResolved = new Map<string, string>();
   for (const match of css.matchAll(WOFF2_URL_RE)) {
     const raw = match[1];
@@ -169,7 +142,7 @@ export async function inlineExportFonts(
       rawToResolved.set(raw, resolvedUrl);
     }
   }
-  if (rawToResolved.size === 0 || !fetcher) {
+  if (rawToResolved.size === 0 || !effectiveFetcher) {
     return css;
   }
 
@@ -177,14 +150,23 @@ export async function inlineExportFonts(
   const uniqueHrefs = Array.from(new Set(rawToResolved.values()));
   await Promise.all(
     uniqueHrefs.map(async (href) => {
+      if (useCache) {
+        const cached = inlinedWoff2Cache.get(href);
+        if (cached !== undefined) {
+          dataUriByHref.set(href, cached);
+          return;
+        }
+      }
       try {
-        const response = await fetcher(href);
+        const response = await effectiveFetcher(href);
         if (!response.ok) {
           dataUriByHref.set(href, null);
           return;
         }
         const buffer = await response.arrayBuffer();
-        dataUriByHref.set(href, `data:font/woff2;base64,${arrayBufferToBase64(buffer)}`);
+        const dataUri = `data:font/woff2;base64,${arrayBufferToBase64(buffer)}`;
+        if (useCache) inlinedWoff2Cache.set(href, dataUri);
+        dataUriByHref.set(href, dataUri);
       } catch {
         dataUriByHref.set(href, null);
       }
@@ -315,38 +297,44 @@ export function buildReportExportHtml(title: string, language: OutputLanguage = 
   return buildReportExportDocument(pageHtml, title, collectAppCss(), language);
 }
 
-function triggerHtmlDownload(html: string, fileName: string): void {
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = fileName;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+/** 共享 HTML 文档导出入口：战术报告与战略研报共用样式收集、字体内联与保存路径。 */
+export function saveExportHtmlDocument(options: {
+  fileName: string;
+  title: string;
+  pageHtml: string;
+  language?: OutputLanguage;
+}): ExportSaveOutcome | Promise<ExportSaveOutcome> {
+  const css = collectAppCss();
+  if (hasInlinableWoff2Urls(css)) {
+    return inlineExportFonts(css).then((inlinedCss) =>
+      saveTextExport({
+        fileName: options.fileName,
+        contents: buildReportExportDocument(options.pageHtml, options.title, inlinedCss, options.language),
+        format: "html",
+      }),
+    );
+  }
+  return saveTextExport({
+    fileName: options.fileName,
+    contents: buildReportExportDocument(options.pageHtml, options.title, css, options.language),
+    format: "html",
+  });
 }
 
 export function exportReportFile(options: {
   fileName: string;
   title: string;
   language?: OutputLanguage;
-}): boolean | Promise<boolean> {
+}): ExportSaveOutcome | Promise<ExportSaveOutcome> {
   const pageHtml = cloneCleanReportPageHtml();
   if (pageHtml === null) {
-    return false;
+    return { saved: false };
   }
-  const css = collectAppCss();
-  if (!hasInlinableWoff2Urls(css)) {
-    triggerHtmlDownload(buildReportExportDocument(pageHtml, options.title, css, options.language), options.fileName);
-    return true;
-  }
-  return inlineExportFonts(css).then((inlinedCss) => {
-    triggerHtmlDownload(
-      buildReportExportDocument(pageHtml, options.title, inlinedCss, options.language),
-      options.fileName,
-    );
-    return true;
+  return saveExportHtmlDocument({
+    fileName: options.fileName,
+    title: options.title,
+    pageHtml,
+    language: options.language,
   });
 }
 
@@ -414,6 +402,7 @@ export function registerPrintLifecycle(
   selector: string,
   printTitle?: string | null,
   getTargetElement?: () => Element | null,
+  onDesktopPdfSettled?: (settled: DesktopPdfPrintSettled) => void,
 ): () => void {
   const owner = Symbol("print-lifecycle");
   const onBeforePrint = () => {
@@ -423,11 +412,30 @@ export function registerPrintLifecycle(
   const onAfterPrint = () => {
     endPrintSession();
   };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!canExportDesktopPdf()) return;
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "p") {
+      return;
+    }
+    if (!isPrintTargetActive(getTargetElement?.())) return;
+    event.preventDefault();
+    if (event.repeat || isDesktopPdfExporting()) return;
+    void Promise.resolve(printWithCollapsedDetails(selector, printTitle))
+      .then((outcome) => {
+        onDesktopPdfSettled?.({ outcome });
+      })
+      .catch((error: unknown) => {
+        logger.warn("desktop Ctrl+P PDF export failed", { error: String(error) });
+        onDesktopPdfSettled?.({ error });
+      });
+  };
   window.addEventListener("beforeprint", onBeforePrint);
   window.addEventListener("afterprint", onAfterPrint);
+  window.addEventListener("keydown", onKeyDown);
   return () => {
     window.removeEventListener("beforeprint", onBeforePrint);
     window.removeEventListener("afterprint", onAfterPrint);
+    window.removeEventListener("keydown", onKeyDown);
     endPrintSession(owner);
   };
 }
@@ -446,20 +454,20 @@ function nextAnimationFrame(): Promise<void> {
 export function printWithCollapsedDetails(
   selector: string,
   printTitle?: string | null,
-): void | Promise<boolean | void> {
+): void | Promise<ExportSaveOutcome | void> {
   const owner = Symbol("print-action");
   beginPrintSession(owner, selector, printTitle);
   if (canExportDesktopPdf()) {
     const trimmedTitle = printTitle?.trim() || "Prophex";
     const fileName = trimmedTitle.toLowerCase().endsWith(".pdf") ? trimmedTitle : `${trimmedTitle}.pdf`;
-    return (async () => {
+    return (async (): Promise<ExportSaveOutcome> => {
       try {
         await nextAnimationFrame();
         await nextAnimationFrame();
         const result = await exportDesktopPdf(fileName);
-        if (result?.saved) return true;
-        if (result?.cancelled) return undefined;
-        return false;
+        if (result?.saved) return { saved: true, path: result.path, via: "desktop" };
+        if (result?.cancelled) return { saved: false, cancelled: true, path: null, via: "desktop" };
+        return { saved: false, path: null, via: "desktop", errorKind: "write_failed" };
       } finally {
         endPrintSession(owner);
       }

@@ -6,7 +6,6 @@ import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import type { ChartAssetSaveState } from "@/ui/patterns/chart-panel/chart-types";
 import {
   ChartSaveConflictError,
-  decisionOperationLabel,
   isPreferenceKey,
   localChartAssetId,
   refreshFailedLatestOperations,
@@ -44,9 +43,6 @@ function operationLabel(operation: ChartSaveOperation, keys: string[]) {
   // 样式偏好走的是同一条队列、同一个 `op="update"`，但它不是图层：
   // 说成"更新图层未保存"会把人支去画布上找那个并没有变的东西。
   if (keys.length > 0 && keys.every(isPreferenceKey)) return zhKey("工具样式偏好");
-  // 建议操作同理：它自己还有行内失败出口，两处说的必须是同一件事。
-  const decisionLabel = decisionOperationLabel(keys);
-  if (decisionLabel !== null) return decisionLabel;
   if (operation === "create") return zhKey("新建图层");
   if (operation === "delete") return zhKey("删除图层");
   return zhKey("更新图层");

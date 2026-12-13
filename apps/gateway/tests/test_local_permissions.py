@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import subprocess
@@ -18,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from prophex_gateway import local_runtime_core, local_runtime_permissions
-from prophex_gateway.local_runtime_core import _unlink_if_exists, _write_json
+from prophex_gateway.local_runtime_core import _unlink_if_exists
 from prophex_gateway.local_runtime_permissions import (
     _apply_acl,
     _current_process_user_sid,
@@ -46,54 +45,6 @@ def _ace_lines(target: Path) -> list[str]:
     completed = subprocess.run(["icacls", str(target)], capture_output=True, check=False)
     text = _decode_icacls_stream(completed.stdout)
     return [line.strip() for line in text.splitlines() if ":(" in line]
-
-
-def test_the_retry_happens_once_and_only_when_the_repair_reported_success(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target = tmp_path / "local-control.json"
-    target.write_text("{}", encoding="utf-8")
-    calls = {"replace": 0, "repair": 0}
-    real_replace = os.replace
-
-    def flaky_replace(src: Path, dst: Path) -> None:
-        calls["replace"] += 1
-        if calls["replace"] == 1:
-            raise PermissionError(5, "拒绝访问。")
-        real_replace(src, dst)
-
-    def repair(path: Path) -> bool:
-        calls["repair"] += 1
-        return True
-
-    monkeypatch.setattr(os, "replace", flaky_replace)
-    monkeypatch.setattr(local_runtime_core, "ensure_owner_can_replace", repair)
-
-    _write_json(target, {"gateway_pid": 202})
-
-    # 一次拒绝 → 一次修复 → 一次重试；修完不再多试。
-    assert calls == {"replace": 2, "repair": 1}
-    assert json.loads(target.read_text(encoding="utf-8")) == {"gateway_pid": 202}
-
-
-def test_a_repair_that_reports_failure_propagates_and_leaves_no_temp_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target = tmp_path / "local-control.json"
-    target.write_text("{}", encoding="utf-8")
-
-    def always_denied(src: Path, dst: Path) -> None:
-        raise PermissionError(5, "拒绝访问。")
-
-    monkeypatch.setattr(os, "replace", always_denied)
-    monkeypatch.setattr(local_runtime_core, "ensure_owner_can_replace", lambda _path: False)
-
-    with pytest.raises(PermissionError):
-        _write_json(target, {"gateway_pid": 202})
-
-    # 修不动就是修不动：异常照抛，且 mkstemp 留下的临时文件必须清掉（否则状态目录里堆残渣）。
-    assert list(tmp_path.glob(".tmp-*")) == []
-    assert target.read_text(encoding="utf-8") == "{}"
 
 
 def test_the_repair_reports_it_did_nothing_when_the_target_is_absent(tmp_path: Path) -> None:
@@ -204,9 +155,9 @@ def test_a_file_left_read_only_is_repaired_in_place(tmp_path: Path) -> None:
     _icacls(target, "/inheritance:r", "/grant:r", f"{_owner_trustee()}:R")
     assert any("(R)" in line for line in _ace_lines(target))
 
-    _write_json(target, {"gateway_pid": 202})
-
-    assert json.loads(target.read_text(encoding="utf-8")) == {"gateway_pid": 202}
+    assert ensure_owner_can_replace(target) is True
+    target.write_text('{"gateway_pid": 202}', encoding="utf-8")
+    assert target.read_text(encoding="utf-8") == '{"gateway_pid": 202}'
 
 
 @windows_only
@@ -246,7 +197,7 @@ def test_a_restricted_control_file_stays_owner_only_and_still_rewritable(tmp_pat
     state_dir.mkdir()
     target = state_dir / "local-control.json"
 
-    _write_json(target, {"gateway_pid": 202})
+    target.write_text('{"gateway_pid": 202}', encoding="utf-8")
     restrict_to_owner(target)
 
     lines = _ace_lines(target)
@@ -254,8 +205,8 @@ def test_a_restricted_control_file_stays_owner_only_and_still_rewritable(tmp_pat
     assert _owner_account().lower() in lines[0].lower()
     assert "(M)" in lines[0]
 
-    _write_json(target, {"gateway_pid": 303})
-    assert json.loads(target.read_text(encoding="utf-8")) == {"gateway_pid": 303}
+    target.write_text('{"gateway_pid": 303}', encoding="utf-8")
+    assert target.read_text(encoding="utf-8") == '{"gateway_pid": 303}'
     assert _unlink_if_exists(target) is True
 
 

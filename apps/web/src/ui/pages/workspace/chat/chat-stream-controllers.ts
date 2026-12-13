@@ -19,6 +19,121 @@ export function isNonRetryableStreamError(error: unknown): boolean {
   );
 }
 
+export interface SseDeltaBatcher {
+  enqueue(line: ChatSseLine): void;
+  flush(): void;
+  cancel(): void;
+}
+
+const NOOP_ERROR = (): void => undefined;
+const NOOP_NOTICE = (): void => undefined;
+
+function commitSseLines(
+  batch: ChatSseLine[],
+  setStreaming: Dispatch<SetStateAction<ChatStreamingDraft | null>>,
+  setStreamError: Dispatch<SetStateAction<ErrorFact | null>>,
+  setStreamNotice: Dispatch<SetStateAction<string | null>>,
+  allowInitWhenNull: boolean,
+): void {
+  if (batch.length === 0) return;
+  const errors: ErrorFact[] = [];
+  const notices: string[] = [];
+  const draftLines: ChatSseLine[] = [];
+  for (const item of batch) {
+    if (item.event.type === "notice") {
+      notices.push(item.event.message);
+    } else if (item.event.type === "error") {
+      if (item.event.recoverable) {
+        notices.push(item.event.message || item.event.code);
+      } else {
+        errors.push(
+          item.event.message
+            ? gatewayErrorFact(new Error(item.event.message), "会话")
+            : { kind: "key", zh: item.event.code },
+        );
+      }
+    } else {
+      draftLines.push(item);
+    }
+  }
+  if (draftLines.length > 0) {
+    setStreaming((current) => {
+      if (current === null && !allowInitWhenNull) return null;
+      let next = current ?? emptyDraft();
+      for (const item of draftLines) {
+        next = applySseLine(next, item, NOOP_ERROR, NOOP_NOTICE);
+      }
+      return next;
+    });
+  }
+  for (const notice of notices) setStreamNotice(notice);
+  for (const error of errors) setStreamError(error);
+}
+
+/**
+ * 首包直通、同帧合批的 SSE 增量调度器：首个 delta 零延迟上屏，同一动画帧内后续连续
+ * token 合并为一次 React 状态提交；遇到非增量事件或流收口时立即同步冲刷以保序。
+ */
+export function createSseDeltaBatcher(
+  setStreaming: Dispatch<SetStateAction<ChatStreamingDraft | null>>,
+  setStreamError: Dispatch<SetStateAction<ErrorFact | null>>,
+  setStreamNotice: Dispatch<SetStateAction<string | null>>,
+): SseDeltaBatcher {
+  let pending: ChatSseLine[] = [];
+  let rafId: number | null = null;
+  let frameArmed = false;
+
+  const commitBatch = (batch: ChatSseLine[]) => {
+    commitSseLines(batch, setStreaming, setStreamError, setStreamNotice, false);
+  };
+
+  const flush = () => {
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    frameArmed = false;
+    if (pending.length === 0) return;
+    const batch = pending;
+    pending = [];
+    commitBatch(batch);
+  };
+
+  const cancel = () => {
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    frameArmed = false;
+    pending = [];
+  };
+
+  const enqueue = (line: ChatSseLine) => {
+    const isDelta = line.event.type === "text_delta" || line.event.type === "thinking_delta";
+    if (!isDelta) {
+      pending.push(line);
+      flush();
+      return;
+    }
+    if (!frameArmed) {
+      commitBatch([line]);
+      frameArmed = true;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        frameArmed = false;
+        if (pending.length === 0) return;
+        const batch = pending;
+        pending = [];
+        commitBatch(batch);
+      });
+      return;
+    }
+    pending.push(line);
+  };
+
+  return { enqueue, flush, cancel };
+}
+
 export function routeActiveSseEvent({
   line,
   overflowedRef,
@@ -30,6 +145,7 @@ export function routeActiveSseEvent({
   setStreamStatus,
   setStreaming,
   setStreamError,
+  deltaBatcher,
   onFinalizeTurn,
 }: {
   line: ChatSseLine;
@@ -42,6 +158,7 @@ export function routeActiveSseEvent({
   setStreamStatus: Dispatch<SetStateAction<ChatStreamStatus>>;
   setStreaming: Dispatch<SetStateAction<ChatStreamingDraft | null>>;
   setStreamError: Dispatch<SetStateAction<ErrorFact | null>>;
+  deltaBatcher?: SseDeltaBatcher;
   onFinalizeTurn: () => void;
 }): void {
   if (line.event.type === "error") {
@@ -52,6 +169,7 @@ export function routeActiveSseEvent({
     reconnectAttemptsRef.current = 0;
   }
   if (line.event.type === "context") {
+    deltaBatcher?.flush();
     setContext(line.event);
     return;
   }
@@ -60,6 +178,7 @@ export function routeActiveSseEvent({
     reconnectAttemptsRef.current = 0;
   }
   if (line.event.type === "turn_end") {
+    deltaBatcher?.flush();
     sawTurnEndRef.current = true;
     if (finalizedTurnRef.current !== line.event.turn_id) {
       finalizedTurnRef.current = line.event.turn_id;
@@ -67,7 +186,11 @@ export function routeActiveSseEvent({
     }
     return;
   }
-  setStreaming((current) => applySseLine(current ?? emptyDraft(), line, setStreamError, setStreamNotice));
+  if (deltaBatcher) {
+    deltaBatcher.enqueue(line);
+    return;
+  }
+  commitSseLines([line], setStreaming, setStreamError, setStreamNotice, true);
 }
 
 export async function consumeSessionStream({
@@ -86,6 +209,8 @@ export async function consumeSessionStream({
   setStreaming,
   setStreamStatus,
   setIsStopping,
+  onBeforeSettle,
+  onCancelPending,
 }: {
   promise: Promise<number | null>;
   sessionId: string;
@@ -102,10 +227,13 @@ export async function consumeSessionStream({
   setStreaming: Dispatch<SetStateAction<ChatStreamingDraft | null>>;
   setStreamStatus: Dispatch<SetStateAction<ChatStreamStatus>>;
   setIsStopping: Dispatch<SetStateAction<boolean>>;
+  onBeforeSettle?: () => void;
+  onCancelPending?: () => void;
 }): Promise<void> {
   try {
     await promise;
     if (controller.signal.aborted || !isCurrent(sessionId, epoch)) return;
+    onBeforeSettle?.();
     if (overflowedRef.current) {
       overflowedRef.current = false;
       setStreamStatus("reconnecting");
@@ -122,6 +250,7 @@ export async function consumeSessionStream({
   } catch (err) {
     if (controller.signal.aborted || !isCurrent(sessionId, epoch)) return;
     if (err instanceof DOMException && err.name === "AbortError") return;
+    onCancelPending?.();
     if (isNonRetryableStreamError(err)) {
       setStreamError(gatewayErrorFact(err, "会话"));
       setStreaming(null);

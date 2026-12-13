@@ -8,6 +8,7 @@ import { Button } from "@/ui/primitives/button";
 import { IconButton } from "@/ui/primitives/icon-button";
 
 import { buildSidebarSummary, modelRuntimeDotTone } from "./app-utils";
+import { useSymbolLiveQuote } from "./live-quote-store";
 import type { WatchlistDropEdge } from "./use-watchlist-reorder";
 
 export interface SidebarMarketDataStatus {
@@ -168,8 +169,8 @@ export interface SymbolCardProps {
 }
 
 /**
- * 自选行：报价 tick 只让**价格真的变了**的那一行换身份（`applyStreamQuotes` 对未变的项返回原对象），
- * memo 因此能把其余行的重排停在边界外。
+ * 自选行：实时报价经 `LiveQuoteStore` 按标的细粒度订阅，tick 只触发对应标的卡片更新，
+ * 避免牵连整棵应用树与其他自选行。
  */
 export const SymbolCard = memo(function SymbolCard({
   item,
@@ -189,6 +190,9 @@ export const SymbolCard = memo(function SymbolCard({
   onMoveByKey,
 }: SymbolCardProps) {
   const t = useT();
+  const liveQuote = useSymbolLiveQuote(item.symbol);
+  const displayPrice = liveQuote?.price ?? item.price;
+  const displayChange24h = liveQuote?.change_24h ?? item.change_24h;
   const summary = buildSidebarSummary(item);
   const className = [
     "symbol-card",
@@ -240,8 +244,8 @@ export const SymbolCard = memo(function SymbolCard({
         <div className="symbol-card__market" aria-hidden={showQuotes ? undefined : true}>
           {showQuotes ? (
             <>
-              <strong className="symbol-card__price">{item.price}</strong>
-              <span className="symbol-card__change">24h {item.change_24h}</span>
+              <strong className="symbol-card__price">{displayPrice}</strong>
+              <span className="symbol-card__change">24h {displayChange24h}</span>
             </>
           ) : (
             <span className="symbol-card__price">{"\u00A0"}</span>

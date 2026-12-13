@@ -244,15 +244,23 @@ class ChatToolRegistry:
         budget.should_stop = should_stop
         pool = ThreadPoolExecutor(max_workers=self._max_parallel)
         try:
+            deadline = time.monotonic() + self._tool_timeout_seconds
             futures: dict[Future[ChatToolOutcome], ChatToolCallPlan] = {
                 pool.submit(self._execute_one, call, web_enabled, budget, should_stop): call
                 for call in calls
             }
             outcomes: list[ChatToolOutcome] = []
             for future, call in futures.items():
+                if future.done():
+                    outcomes.append(future.result())
+                    continue
+                if should_stop() and future.cancel():
+                    outcomes.append(_error_outcome("cancelled", "turn 已停止，工具未执行"))
+                    continue
                 try:
-                    outcomes.append(future.result(timeout=self._tool_timeout_seconds))
+                    outcomes.append(future.result(timeout=max(0.0, deadline - time.monotonic())))
                 except FutureTimeoutError:
+                    future.cancel()
                     outcomes.append(
                         _error_outcome(
                             "tool_timeout",
@@ -261,7 +269,6 @@ class ChatToolRegistry:
                     )
             return outcomes
         finally:
-            # 不等已超时的工具线程跑完（它们被 HTTP 超时兜底）；不取消已开始的执行。
             pool.shutdown(wait=False)
 
     def _execute_one(

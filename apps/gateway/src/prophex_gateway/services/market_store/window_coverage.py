@@ -29,10 +29,7 @@ from prophex_gateway.services.market_store.observed_coverage import (
     upstream_empty_bar_count,
 )
 from prophex_gateway.services.market_store.store_support import window_bounds
-from prophex_gateway.services.market_store.time_utils import (
-    datetime_to_epoch_ms,
-    iso_to_epoch_ms,
-)
+from prophex_gateway.services.market_store.time_utils import datetime_to_epoch_ms
 
 
 class WindowCoverageReader:
@@ -42,13 +39,13 @@ class WindowCoverageReader:
         self,
         *,
         coverage: Callable[[str, str], CoverageRecord | None],
-        read_window: Callable[[str, str, int, int], list[dict[str, object]]],
+        read_window_timestamps: Callable[[str, str, int, int], list[int]],
         now: Callable[[], int],
         auto_fill_limit: int,
         log_service: LogService | None,
     ) -> None:
         self._coverage = coverage
-        self._read_window = read_window
+        self._read_window_timestamps = read_window_timestamps
         self._now = now
         self._auto_fill_limit = auto_fill_limit
         self._log_service = log_service
@@ -100,8 +97,7 @@ class WindowCoverageReader:
         )
         record = self._coverage(symbol, timeframe)
         if bar_opens is None:
-            rows = self._read_window(symbol, timeframe, start_epoch, end_epoch)
-            bar_opens = [iso_to_epoch_ms(str(row["ts"])) for row in rows]
+            bar_opens = self._read_window_timestamps(symbol, timeframe, start_epoch, end_epoch)
         gaps = self.observed_gaps_for_span(
             symbol,
             timeframe,
@@ -140,14 +136,14 @@ class WindowCoverageReader:
         self, symbol: str, timeframe: str, start_epoch: int, end_epoch: int
     ) -> list[WindowGap]:
         """指定闭区间内的实测缺口（分析重判/补数用，不受图表 auto-fill 上限约束）。"""
-        rows = self._read_window(symbol, timeframe, start_epoch, end_epoch)
+        bar_opens = self._read_window_timestamps(symbol, timeframe, start_epoch, end_epoch)
         return self.observed_gaps_for_span(
             symbol,
             timeframe,
             start_epoch,
             end_epoch,
             record=self._coverage(symbol, timeframe),
-            bar_opens=[iso_to_epoch_ms(str(row["ts"])) for row in rows],
+            bar_opens=bar_opens,
             now_ms=self._now(),
             apply_auto_fill_limit=False,
         )

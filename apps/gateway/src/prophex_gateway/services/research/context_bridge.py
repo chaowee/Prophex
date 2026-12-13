@@ -196,11 +196,20 @@ def render_context_markdown(
     an = cockpit.historical_analogs
     lines.append(f"- Preset `{an.preset}`: {an.rule_description}")
     if an.status == "ok":
+        win30 = f"{an.win_rate_30d_pct}%" if an.win_rate_30d_pct is not None else "--"
+        med30 = (
+            f"{an.median_return_30d_pct:+.1f}%" if an.median_return_30d_pct is not None else "--"
+        )
+        win90 = f"{an.win_rate_90d_pct}%" if an.win_rate_90d_pct is not None else "--"
+        med90 = (
+            f"{an.median_return_90d_pct:+.1f}%" if an.median_return_90d_pct is not None else "--"
+        )
+        retest30 = f"{an.retest_rate_30d_pct}%" if an.retest_rate_30d_pct is not None else "--"
         lines.append(
             f"  - Samples: `{an.sample_count}` ({an.history_days_covered}d) | "
-            f"30D win `{an.win_rate_30d_pct}%` (med `{an.median_return_30d_pct:+.1f}%`) | "
-            f"90D win `{an.win_rate_90d_pct}%` (med `{an.median_return_90d_pct:+.1f}%`) | "
-            f"30D retest `{an.retest_rate_30d_pct}%`"
+            f"30D win `{win30}` (med `{med30}`) | "
+            f"90D win `{win90}` (med `{med90}`) | "
+            f"30D retest `{retest30}`"
         )
         if an.failed_sample_dates:
             lines.append(f"  - Failed 90D Dates: {', '.join(an.failed_sample_dates)}")
@@ -352,6 +361,7 @@ class ResearchContextBridgeService:
         cards, provenance = self._cockpit.collect_lens_evidence(
             lens=request.lens,
             symbol=benchmark_sym,
+            allow_live_breadth=False,
             language=request.output_language,
         )
         en_import = request.output_language == "en-US"

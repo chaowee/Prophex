@@ -1,31 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { AnalogPresetId, OutputLanguage, ResearchLensId } from "@/generated/gateway-contracts";
+import type {
+  AnalogPresetId,
+  OutputLanguage,
+  ResearchLensId,
+  ResearchSyncJobKind,
+} from "@/generated/gateway-contracts";
 import { formatErrorFact, gatewayErrorFact } from "@/ui/lib/gateway-client";
-import { useT } from "@/ui/lib/i18n/ui-language";
+import { useT, zhKey } from "@/ui/lib/i18n/ui-language";
 import { useOptionalNotify } from "@/ui/notifications/notification-contract";
 
 import {
-  cancelResearchRun,
   deleteResearchDocument,
-  fillResearchDailyHistory,
   importExternalResearch,
   listResearchDocuments,
   loadResearchCockpit,
   loadResearchContextBundle,
   loadResearchDocument,
-  pollResearchRun,
-  startResearchRun,
-  syncResearchMacro,
   updateStrategicAnchor,
 } from "./research-client";
+import { describeResearchSyncOutcome } from "./research-cockpit-model";
 import type {
   ResearchCockpitResponse,
   ResearchDocument,
   ResearchDocumentSummaryItem,
-  ResearchRunStatusResponse,
+  ResearchSyncJob,
   StrategicAnchorCard,
 } from "./research-types";
+import { useResearchRunPolling } from "./use-research-run-polling";
+import { useResearchSyncJob } from "./use-research-sync-job";
 
 export interface ResearchNotice {
   tone: "info" | "success" | "warning" | "error";
@@ -37,6 +40,10 @@ export interface ResearchSidebarSyncPayload {
   activeDocId: string | null;
   activeAnchor: StrategicAnchorCard | null;
   onDeleteDocument?: (researchId: string) => void;
+}
+
+function isAbortError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "AbortError";
 }
 
 export function useResearchController({
@@ -62,16 +69,16 @@ export function useResearchController({
   const [activeDocLoading, setActiveDocLoading] = useState(false);
   const [analogPreset, setAnalogPreset] = useState<AnalogPresetId>("extreme_oversold_volume");
   const [webEnabled, setWebEnabled] = useState(true);
-  const [syncingMacro, setSyncingMacro] = useState(false);
-  const [fillingDaily, setFillingDaily] = useState(false);
-  const [scanningBreadth, setScanningBreadth] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [updatingAnchor, setUpdatingAnchor] = useState(false);
   const [importingExternal, setImportingExternal] = useState(false);
   const [snapshotDir, setSnapshotDir] = useState<string | null>(null);
-  const [runStatus, setRunStatus] = useState<ResearchRunStatusResponse | null>(null);
   const [notice, setNotice] = useState<ResearchNotice | null>(null);
-  const pollTimerRef = useRef<number | null>(null);
+
+  const refreshSeqRef = useRef(0);
+  const refreshAbortRef = useRef<AbortController | null>(null);
+  const openDocSeqRef = useRef(0);
+  const syncJobActiveRef = useRef(false);
 
   const reportFeedback = useCallback(
     (tone: ResearchNotice["tone"], text: string, key = "research-action") => {
@@ -88,61 +95,36 @@ export function useResearchController({
     [notify],
   );
 
-  const clearPoll = useCallback(() => {
-    if (pollTimerRef.current !== null) {
-      window.clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
-  }, []);
-
   const refreshCockpit = useCallback(
-    async (opts: { includeBreadth?: boolean; preset?: AnalogPresetId; days?: 90 | 180 | 365 } = {}) => {
+    async (opts: { preset?: AnalogPresetId; days?: 90 | 180 | 365 } = {}) => {
       const targetPreset = opts.preset ?? analogPreset;
       const targetDays = opts.days ?? lookbackDays;
-      if (opts.includeBreadth) setScanningBreadth(true);
-      else setCockpitLoading(true);
+      const seq = ++refreshSeqRef.current;
+      refreshAbortRef.current?.abort();
+      const controller = new AbortController();
+      refreshAbortRef.current = controller;
+      setCockpitLoading(true);
       try {
-        const data = await loadResearchCockpit({
-          symbol: benchmarkSymbol,
-          analog_preset: targetPreset,
-          lookback_days: targetDays,
-          include_breadth: Boolean(opts.includeBreadth),
-        });
+        const data = await loadResearchCockpit(
+          {
+            symbol: benchmarkSymbol,
+            analog_preset: targetPreset,
+            lookback_days: targetDays,
+          },
+          { signal: controller.signal },
+        );
+        if (seq !== refreshSeqRef.current || controller.signal.aborted) return;
         setCockpit(data);
-        if (opts.includeBreadth) {
-          const br = data.market_breadth;
-          if (br.status === "region_restricted") {
-            reportFeedback(
-              "error",
-              t(
-                "Binance 合约全市场接口在当前出口受限（HTTP 451），切换至台湾或非受限欧洲节点后可重新扫描；其余本地研究算子不受影响。",
-              ),
-              "research-breadth",
-            );
-          } else if (br.status === "rate_limited") {
-            reportFeedback(
-              "error",
-              t("Binance 合约全市场接口触发限流，请稍后再试或切换代理节点后重扫。"),
-              "research-breadth",
-            );
-          } else if (br.status === "upstream_unavailable") {
-            reportFeedback(
-              "error",
-              br.error_detail
-                ? t("全市场扫描失败：{detail}（请检查网络出口后重试）。", { detail: br.error_detail })
-                : t("全市场扫描失败，请检查网络出口后重试。"),
-              "research-breadth",
-            );
-          }
-        }
       } catch (err) {
+        if (seq !== refreshSeqRef.current || controller.signal.aborted || isAbortError(err)) return;
         reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "研究态势舱")), "research-cockpit");
       } finally {
-        setCockpitLoading(false);
-        setScanningBreadth(false);
+        if (seq === refreshSeqRef.current) {
+          setCockpitLoading(false);
+        }
       }
     },
-    [analogPreset, benchmarkSymbol, lookbackDays, reportFeedback, t],
+    [analogPreset, benchmarkSymbol, lookbackDays, reportFeedback],
   );
 
   const refreshDocuments = useCallback(async () => {
@@ -156,10 +138,89 @@ export function useResearchController({
 
   useEffect(() => {
     void refreshCockpit();
-    void refreshDocuments();
-  }, [refreshCockpit, refreshDocuments]);
+  }, [refreshCockpit]);
 
-  useEffect(() => () => clearPoll(), [clearPoll]);
+  useEffect(() => {
+    void refreshDocuments();
+  }, [refreshDocuments]);
+
+  useEffect(
+    () => () => {
+      refreshAbortRef.current?.abort();
+      refreshAbortRef.current = null;
+    },
+    [],
+  );
+
+  const openDocument = useCallback(
+    async (researchId: string) => {
+      const seq = ++openDocSeqRef.current;
+      setActiveDocLoading(true);
+      try {
+        const doc = await loadResearchDocument(researchId);
+        if (seq !== openDocSeqRef.current) return;
+        setActiveDoc(doc);
+      } catch (err) {
+        if (seq !== openDocSeqRef.current) return;
+        reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "研究备忘录")), "research-open");
+      } finally {
+        if (seq === openDocSeqRef.current) {
+          setActiveDocLoading(false);
+        }
+      }
+    },
+    [reportFeedback],
+  );
+
+  const handleSyncTerminal = useCallback(
+    async (finished: ResearchSyncJob) => {
+      await refreshCockpit();
+      const feedback = describeResearchSyncOutcome(finished, t);
+      if (feedback) reportFeedback(feedback.tone, feedback.text, feedback.key);
+    },
+    [refreshCockpit, reportFeedback, t],
+  );
+
+  const syncSubjectForKind = (kind: ResearchSyncJobKind): string =>
+    kind === "macro" ? zhKey("同步宏观数据") : kind === "breadth" ? zhKey("扫描全市场广度") : zhKey("补齐日线历史");
+
+  const sync = useResearchSyncJob({
+    onTerminal: handleSyncTerminal,
+    onAdopted: () => {
+      reportFeedback("info", t("已有同步任务正在运行，已接管当前进度。"), "research-sync");
+    },
+    onLost: () => {
+      reportFeedback("warning", t("同步任务已中断（网关可能已重启），请重新发起。"), "research-sync");
+      void refreshCockpit();
+    },
+    onStartError: (err, kind) => {
+      reportFeedback("error", formatErrorFact(gatewayErrorFact(err, syncSubjectForKind(kind))), "research-sync");
+    },
+    onCancelError: (err) => {
+      reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "取消同步任务")), "research-sync");
+    },
+  });
+  syncJobActiveRef.current = sync.isActive;
+
+  const runPolling = useResearchRunPolling({
+    onCompleted: async (researchId) => {
+      await refreshDocuments();
+      await openDocument(researchId);
+      await refreshCockpit();
+    },
+    onErrorMessage: (message) => {
+      reportFeedback("error", message, "research-run");
+    },
+    onStartError: (err) => {
+      reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "启动研究")), "research-run");
+    },
+    onCancelError: (err) => {
+      reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "取消研究")), "research-run");
+    },
+    onLost: () => {
+      reportFeedback("warning", t("研报任务已丢失（网关可能已重启），请重新发起。"), "research-run");
+    },
+  });
 
   const handleDeleteDocument = useCallback(
     async (researchId: string): Promise<boolean> => {
@@ -189,22 +250,8 @@ export function useResearchController({
     });
   }, [activeDoc?.research_id, cockpit?.active_anchor, documents, onSidebarSync]);
 
-  const openDocument = useCallback(
-    async (researchId: string) => {
-      setActiveDocLoading(true);
-      try {
-        const doc = await loadResearchDocument(researchId);
-        setActiveDoc(doc);
-      } catch (err) {
-        reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "研究备忘录")), "research-open");
-      } finally {
-        setActiveDocLoading(false);
-      }
-    },
-    [reportFeedback],
-  );
-
-  const prevSelectedIdRef = useRef<string | null>(selectedResearchId);
+  // 初次挂载即响应非空 selectedResearchId，避免从其他页切回研究页时选中研报丢失。
+  const prevSelectedIdRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     if (prevSelectedIdRef.current === selectedResearchId) return;
     prevSelectedIdRef.current = selectedResearchId;
@@ -217,131 +264,46 @@ export function useResearchController({
     }
   }, [activeDoc?.research_id, openDocument, selectedResearchId]);
 
-  // 全局后台行情预热完成后静默刷新态势舱，使筹码与历史基率立刻就绪。
+  // 全局后台行情预热完成后静默刷新态势舱；同步任务运行期间跳过，任务结束时统一刷新一次。
   const prevMarketDataVersionRef = useRef(marketDataVersion);
   useEffect(() => {
     if (prevMarketDataVersionRef.current === marketDataVersion) return;
     prevMarketDataVersionRef.current = marketDataVersion;
-    if (marketDataVersion > 0) {
+    if (marketDataVersion > 0 && !syncJobActiveRef.current) {
       void refreshCockpit();
     }
   }, [marketDataVersion, refreshCockpit]);
 
   const handleSyncMacro = useCallback(
     async (force = false) => {
-      setSyncingMacro(true);
-      try {
-        const res = await syncResearchMacro(benchmarkSymbol, { force });
-        await refreshCockpit();
-        const blocked = res.sources.filter((s) => s.health === "region_restricted").map((s) => s.source.toUpperCase());
-        if (blocked.length > 0) {
-          reportFeedback(
-            "warning",
-            t(
-              "宏观数据已同步；{sources} 在当前出口受地区限制（建议切至台湾或非受限欧洲节点后刷新），其余源正常可用。",
-              {
-                sources: blocked.join(", "),
-              },
-            ),
-            "research-sync",
-          );
-        } else {
-          reportFeedback("success", t("宏观与期权缓存已更新。"), "research-sync");
-        }
-      } catch (err) {
-        reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "同步宏观数据")), "research-sync");
-      } finally {
-        setSyncingMacro(false);
-      }
+      await sync.startJob({ kind: "macro", symbol: benchmarkSymbol, force });
     },
-    [benchmarkSymbol, refreshCockpit, reportFeedback, t],
+    [benchmarkSymbol, sync],
   );
 
+  const handleScanBreadth = useCallback(async () => {
+    await sync.startJob({ kind: "breadth", symbol: benchmarkSymbol, force: true });
+  }, [benchmarkSymbol, sync]);
+
   const handleFillDailyHistory = useCallback(async () => {
-    setFillingDaily(true);
-    try {
-      const res = await fillResearchDailyHistory(benchmarkSymbol);
-      if (res.status === "upstream_unavailable") {
-        reportFeedback("warning", res.detail ?? t("日线全历史补齐失败。"), "research-fill");
-      } else {
-        reportFeedback(
-          "success",
-          t("{symbol} 本地 1D 历史已就绪（共 {days} 天）。", {
-            symbol: res.symbol,
-            days: res.history_days_covered,
-          }),
-          "research-fill",
-        );
-        await refreshCockpit();
-      }
-    } catch (err) {
-      reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "补齐日线历史")), "research-fill");
-    } finally {
-      setFillingDaily(false);
-    }
-  }, [benchmarkSymbol, refreshCockpit, reportFeedback, t]);
+    await sync.startJob({ kind: "daily_history", symbol: benchmarkSymbol, force: false });
+  }, [benchmarkSymbol, sync]);
 
   const handleStartRun = useCallback(
     async (lens: ResearchLensId, question?: string) => {
-      clearPoll();
       setNotice(null);
-      try {
-        const initial = await startResearchRun({
-          lens,
-          symbol: focusSymbol,
-          question: question?.trim() || null,
-          analog_preset: analogPreset,
-          lookback_days: lookbackDays,
-          web_enabled: webEnabled,
-          output_language: language,
-        });
-        setRunStatus(initial);
-        pollTimerRef.current = window.setInterval(() => {
-          void pollResearchRun(initial.run_id)
-            .then(async (next) => {
-              setRunStatus(next);
-              if (next.status === "completed" && next.research_id) {
-                clearPoll();
-                await refreshDocuments();
-                await openDocument(next.research_id);
-                await refreshCockpit();
-              } else if (next.status === "failed" || next.status === "cancelled") {
-                clearPoll();
-                if (next.error) reportFeedback("error", next.error, "research-run");
-              }
-            })
-            .catch(() => {
-              clearPoll();
-            });
-        }, 1200);
-      } catch (err) {
-        reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "启动研究")), "research-run");
-      }
+      await runPolling.startRun({
+        lens,
+        symbol: focusSymbol,
+        question: question?.trim() || null,
+        analog_preset: analogPreset,
+        lookback_days: lookbackDays,
+        web_enabled: webEnabled,
+        output_language: language,
+      });
     },
-    [
-      analogPreset,
-      clearPoll,
-      focusSymbol,
-      language,
-      lookbackDays,
-      openDocument,
-      refreshCockpit,
-      refreshDocuments,
-      reportFeedback,
-      webEnabled,
-    ],
+    [analogPreset, focusSymbol, language, lookbackDays, runPolling, webEnabled],
   );
-
-  const handleCancelRun = useCallback(async () => {
-    if (!runStatus || runStatus.status !== "running") return;
-    clearPoll();
-    try {
-      const next = await cancelResearchRun(runStatus.run_id);
-      setRunStatus(next);
-    } catch (err) {
-      reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "取消研究")), "research-run");
-    }
-  }, [clearPoll, reportFeedback, runStatus]);
 
   const handleToggleAnchor = useCallback(
     async (anchorId: string, nextActive: boolean, patch?: { title?: string; invalidation_price?: string | null }) => {
@@ -352,7 +314,7 @@ export function useResearchController({
           is_active: nextActive,
           ...patch,
         });
-        setActiveDoc((prev) => (prev ? { ...prev, anchor: updated } : prev));
+        setActiveDoc((prev) => (prev?.anchor?.anchor_id === anchorId ? { ...prev, anchor: updated } : prev));
         await refreshCockpit();
         await refreshDocuments();
         if (nextActive && !updated.is_active) {
@@ -388,15 +350,24 @@ export function useResearchController({
       });
       setSnapshotDir(bundle.snapshot_dir);
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(bundle.markdown);
-        reportFeedback(
-          "success",
-          t("已复制完整确定性事实包与导入规范，同步落盘至 {dir}", { dir: bundle.snapshot_dir }),
-          "research-bundle",
-        );
-      } else {
-        reportFeedback("info", t("最新战略事实快照已落盘至 {dir}", { dir: bundle.snapshot_dir }), "research-bundle");
+        try {
+          await navigator.clipboard.writeText(bundle.markdown);
+          reportFeedback(
+            "success",
+            t("已复制完整确定性事实包与导入规范，同步落盘至 {dir}", { dir: bundle.snapshot_dir }),
+            "research-bundle",
+          );
+          return;
+        } catch {
+          reportFeedback(
+            "info",
+            t("最新战略事实快照已落盘至 {dir}（剪贴板写入受限）", { dir: bundle.snapshot_dir }),
+            "research-bundle",
+          );
+          return;
+        }
       }
+      reportFeedback("info", t("最新战略事实快照已落盘至 {dir}", { dir: bundle.snapshot_dir }), "research-bundle");
     } catch (err) {
       reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "导出事实包")), "research-bundle");
     }
@@ -438,15 +409,16 @@ export function useResearchController({
     [refreshCockpit, refreshDocuments, reportFeedback, t],
   );
 
+  const syncingMacro = sync.isActive && sync.job?.kind === "macro";
+  const scanningBreadth = sync.isActive && sync.job?.kind === "breadth";
+  const fillingDaily = sync.isActive && sync.job?.kind === "daily_history";
+
   return {
     focusSymbol,
     setFocusSymbol,
     benchmarkSymbol,
     lookbackDays,
-    setLookbackDays: (days: 90 | 180 | 365) => {
-      setLookbackDays(days);
-      void refreshCockpit({ days });
-    },
+    setLookbackDays,
     cockpit,
     cockpitLoading,
     documents,
@@ -454,12 +426,13 @@ export function useResearchController({
     activeDocLoading,
     setActiveDoc,
     analogPreset,
-    setAnalogPreset: (preset: AnalogPresetId) => {
-      setAnalogPreset(preset);
-      void refreshCockpit({ preset });
-    },
+    setAnalogPreset,
     webEnabled,
     setWebEnabled,
+    syncJob: sync.job,
+    syncJobActive: sync.isActive,
+    syncCancelling: sync.cancelling,
+    syncPollError: sync.pollError,
     syncingMacro,
     fillingDaily,
     scanningBreadth,
@@ -467,16 +440,21 @@ export function useResearchController({
     updatingAnchor,
     importingExternal,
     snapshotDir,
-    runStatus,
+    runStatus: runPolling.runStatus,
+    startingRun: runPolling.startingRun,
+    cancellingRun: runPolling.cancellingRun,
+    runPollError: runPolling.pollError,
     notice,
     dismissNotice: () => setNotice(null),
     refreshCockpit,
     openDocument,
     handleDeleteDocument,
     handleSyncMacro,
+    handleScanBreadth,
     handleFillDailyHistory,
+    handleCancelSyncJob: sync.cancelJob,
     handleStartRun,
-    handleCancelRun,
+    handleCancelRun: runPolling.cancelRun,
     handleToggleAnchor,
     handleCopyExternalBundle,
     handleImportExternal,

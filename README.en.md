@@ -82,7 +82,7 @@ In the **Workbench**, single-symbol analysis runs through `Recognition → Analy
 
 - **Deterministic structure recognition**: scans closed local candles for trendlines and channels, horizontal S/R flips, POC / value areas / HVN bands, AVWAP retests, range boxes, Fibonacci, classic patterns, 8 harmonic families, squeezes, divergences, and key-level signals; dashed hover previews never clutter the canvas, with one-click promote-to-chart or ask-in-chat.
 - **Multi-role tactical analysis & reports (`PX-TA`)**: choose from four indicator presets, a custom plan, or zero-indicator price action to produce a 1260px dual-column broadsheet — final verdict, strategic anchor tension notice, execution plan (structure deductions + one-click price alerts), four-chapter memo with restrained inline semantic highlights, spatial price ladder, post-hoc replay verification, and optional personal decision stamp (stored separately without mutating the report).
-- **Numbered archival & native export**: both tactical reports (`PX-TA`) and strategic memos (`PX-SR`) receive daily read-only serial numbers and share a unified **Export** menu for standalone offline HTML, Markdown, and portrait A4 PDF (native WebView2 PDF export in the desktop app, with audit drawers collapsed by default in HTML and PDF).
+- **Numbered archival & native export**: both tactical reports (`PX-TA`) and strategic memos (`PX-SR`) receive daily read-only serial numbers and share a unified **Export** menu for standalone offline HTML, Markdown, and portrait A4 PDF (in the desktop app, all three use the native Windows Save As dialog defaulting to sibling `data/exports/` with customizable folder selection, PDF uses native WebView2 export, and audit drawers default to collapsed in HTML and PDF).
 - **Chat position drills & system-tray alerts**: Workbench Chat natively references both tactical reports and strategic memos with read-only deterministic tools (report-to-now diff, stop/TP/add-on position simulation, profile/analog lookups, and ephemeral market breadth); local price alerts support intraday touch and close confirmation, native Windows notifications, and background tray monitoring.
 
 <a href=".github/assets/readme/en/report-body.png"><img src=".github/assets/readme/en/report-body.png" alt="Tactical report body" width="100%"></a>
@@ -203,6 +203,7 @@ Default data directory: sibling `data/` next to `Prophex.exe` (`.runtime/local-s
 | Business database (settings, reports, strategic memos & anchors, tasks, canvas, alerts, watchlist, UI prefs) | `prophex.db` |
 | Read-only macro & options cache DB (FRED / Yahoo Finance / Stooq fallback / Deribit) | `macro-data.db` |
 | Zero-secret deterministic strategic fact snapshots (for external AI collaboration) | `research-context/` |
+| Default export directory for HTML / Markdown / PDF reports and memos (customizable in Save As) | `exports/` |
 | Per-symbol market data (candles, coverage ledger, derivatives history & snapshots) | `market-data/<SYMBOL>.db` |
 | Chat attachments & WebView2 local cache | `chat-attachments/`, `webview/` |
 | Local access token & settings encryption key | `.token`, `encryption.key` |
@@ -270,7 +271,7 @@ notices         third-party license texts
 
 ## Status, security & license
 
-- **Project status**: `0.4.0` Beta. Interfaces and database schemas may still change before 1.0; back up `data/` (`.runtime/local-state/` in dev mode) before upgrading.
+- **Project status**: `0.4.1` Beta. Interfaces and database schemas may still change before 1.0; back up `data/` (`.runtime/local-state/` in dev mode) before upgrading.
 - **Security**: report vulnerabilities privately via **Security → Advisories → Report a vulnerability** rather than public issues. See [`SECURITY.md`](SECURITY.md) for scope (latest release only).
 - **Sponsor**: if Prophex helps your workflow, you can find the sponsor entry under **Settings → About**; sponsorship never gates features.
 - **Disclaimer**: Prophex is a research and analysis tool, not investment advice, and carries no return guarantees. Software is provided "as is" under Apache-2.0 without warranty.

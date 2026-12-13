@@ -363,22 +363,26 @@ def _try_build_channel(
     if len(valid_offsets) < 2:
         return None
 
+    # 单趟计算收盘相对基准斜线的包络极值，避免对每个候选偏移量重复遍历全窗口 K 线
+    if is_rising:
+        limit_residual = max(
+            ctx.closes[k] - (p1 + slope * (k - i1)) - 0.12 * ctx.atr_at(k)
+            for k in range(i1, last_idx + 1)
+        )
+    else:
+        limit_residual = min(
+            ctx.closes[k] - (p1 + slope * (k - i1)) + 0.12 * ctx.atr_at(k)
+            for k in range(i1, last_idx + 1)
+        )
+
     # 寻找对侧最贴合外包络且至少有 2 个摆动点共振的平行偏移量
     best_offset: float | None = None
     best_anchor_idx = valid_offsets[0][0]
     best_touches = 0
     for anchor_idx, candidate_off in valid_offsets:
-        # 检查中间收盘是否越过该平行边界
-        violated = False
-        for k in range(i1, last_idx + 1):
-            opp_y = p1 + slope * (k - i1) + candidate_off
-            if is_rising and ctx.closes[k] > opp_y + 0.12 * ctx.atr_at(k):
-                violated = True
-                break
-            if not is_rising and ctx.closes[k] < opp_y - 0.12 * ctx.atr_at(k):
-                violated = True
-                break
-        if violated:
+        if (is_rising and limit_residual > candidate_off) or (
+            not is_rising and limit_residual < candidate_off
+        ):
             continue
         touch_band = max(0.32 * atr, abs(candidate_off) * 0.14)
         matched = [

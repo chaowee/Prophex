@@ -147,3 +147,23 @@ class DiagnosticsExportResponse(BaseModel):
     ok: bool = True
     message: str
     file_path: str
+
+
+class TrayUnreadAlertBrief(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    alert_id: str
+    symbol: str
+    label: str
+    price: str
+
+
+class TraySummaryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: str
+    sound_muted: bool
+    armed_count: int
+    unread_count: int
+    offline_unread_ids: list[str] = Field(default_factory=list)
+    latest_unread: TrayUnreadAlertBrief | None = None

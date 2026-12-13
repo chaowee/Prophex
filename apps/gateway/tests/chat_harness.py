@@ -141,15 +141,24 @@ class FakeCompaction:
 
 
 class FakeSettingsSource:
+    def __init__(
+        self,
+        *,
+        thinking_enabled: bool = False,
+        default_model: str = "deepseek-flash",
+    ) -> None:
+        self.thinking_enabled = thinking_enabled
+        self.default_model = default_model
+
     def resolve_run_params(self, session_model: str | None) -> ChatRunParams:
-        model = session_model or "deepseek-flash"
+        model = session_model or self.default_model
         return ChatRunParams(
             model=model,
             base_url="https://mock",
             api_key="sk-test",
             max_tokens=100,
-            thinking_enabled=False,
-            reasoning_effort=None,
+            thinking_enabled=self.thinking_enabled,
+            reasoning_effort="high" if self.thinking_enabled else None,
             supports_vision=model in DEEPSEEK_VISION_MODELS,
         )
 
@@ -157,6 +166,26 @@ class FakeSettingsSource:
 class FakeReferenceLoader:
     def load_reference(self, report_id: str) -> dict[str, object]:
         return {"report_id": report_id, "report": {"title": f"T-{report_id}"}, "inputs": {}}
+
+
+class FakeSummarizer:
+    def __init__(self, summary: str | Exception = "摘要：用户在看 BTC") -> None:
+        self.summary = summary
+        self.prompts: list[str] = []
+        self.should_stops: list[Callable[[], bool] | None] = []
+
+    def summarize(
+        self,
+        prompt: str,
+        *,
+        model: str,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> str:
+        self.prompts.append(prompt)
+        self.should_stops.append(should_stop)
+        if isinstance(self.summary, Exception):
+            raise self.summary
+        return self.summary
 
 
 def _text_result(text: str, *, thinking: str = "") -> ChatStreamResult:

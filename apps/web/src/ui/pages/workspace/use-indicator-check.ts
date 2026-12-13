@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { IndicatorId, IndicatorMode, IndicatorPresetId } from "@/generated/gateway-contracts";
 import { tWarn } from "@/ui/lib/i18n/ui-language";
 import { createLogger } from "@/ui/lib/logger";
@@ -34,6 +34,7 @@ export function useIndicatorCheck(
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorRetryable, setErrorRetryable] = useState(false);
+  const activeControllerRef = useRef<AbortController | null>(null);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -74,18 +75,30 @@ export function useIndicatorCheck(
     [symbol, timeframe, enabled, indicatorMode, indicatorPreset, specs],
   );
 
-  const retry = useCallback(() => void load(), [load]);
+  const retry = useCallback(() => {
+    activeControllerRef.current?.abort();
+    const controller = new AbortController();
+    activeControllerRef.current = controller;
+    void load(controller.signal);
+  }, [load]);
 
   useEffect(() => {
     if (!enabled) {
+      activeControllerRef.current?.abort();
+      activeControllerRef.current = null;
       setData(null);
       setError(null);
       setIsLoading(false);
       return;
     }
+    activeControllerRef.current?.abort();
     const controller = new AbortController();
+    activeControllerRef.current = controller;
     void load(controller.signal);
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (activeControllerRef.current === controller) activeControllerRef.current = null;
+    };
   }, [enabled, load]);
 
   useEffect(() => {

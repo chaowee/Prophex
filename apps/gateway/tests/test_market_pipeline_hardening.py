@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import queue
 import sqlite3
 import threading
 import time
@@ -644,8 +645,11 @@ def test_stream_resubscribe_retains_closed_kline_suppresses_rejected_loop_and_sp
     client_id, client_queue = stream.open_client()
     stream.subscribe(client_id, symbol="BTCUSDT", timeframe="1h", watchlist_symbols=["BTCUSDT"])
     # 排空初始 connection + snapshot
-    while stream.get_event(client_queue, timeout=0.0) is not None:
-        pass
+    while True:
+        try:
+            client_queue.get(timeout=0.0)
+        except queue.Empty:
+            break
 
     closed_ts = NOW_MS
     open_ts = NOW_MS + HOUR_MS
@@ -665,8 +669,11 @@ def test_stream_resubscribe_retains_closed_kline_suppresses_rejected_loop_and_sp
         watchlist_symbols=["BTCUSDT", "BADUSDT"],
     )
     events: list[dict[str, object]] = []
-    while (ev := stream.get_event(client_queue, timeout=0.0)) is not None:
-        events.append(ev)
+    while True:
+        try:
+            events.append(client_queue.get(timeout=0.0))
+        except queue.Empty:
+            break
     queued_closed = [ev for ev in events if ev.get("type") == "kline" and ev.get("closed") is True]
     assert len(queued_closed) == 1
     assert cast(dict[str, object], queued_closed[0]["point"])["ts"] == epoch_ms_to_iso(closed_ts)

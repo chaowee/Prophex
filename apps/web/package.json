@@ -1,7 +1,7 @@
 {
   "name": "web",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "scripts": {
     "predev": "pnpm tokens:generate",
@@ -10,7 +10,7 @@
     "build": "tsc -b && vite build --config vite.config.ts --configLoader runner",
     "test": "vitest run --config vite.config.ts --configLoader runner",
     "test:settings": "vitest run --config ./vitest.settings.config.ts --configLoader runner src/ui/pages/settings",
-    "lint": "eslint .",
+    "lint": "eslint --cache --cache-location node_modules/.cache/eslint .",
     "typecheck": "tsc -b --noEmit",
     "check:typography": "node ./scripts/check-typography.mjs",
     "styles:test": "node --test ./scripts/check-style-usage.node-test.mjs ./scripts/check-ui-alignment.node-test.mjs",

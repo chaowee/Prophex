@@ -19,6 +19,7 @@ import type { SelectionBoxState } from "./use-box-selection";
 
 type Options = {
   chartRef: MutableRefObject<Chart | null>;
+  symbol?: string;
   layersHidden?: boolean;
   magnetMode?: ChartMagnetMode;
   lockDrawing?: boolean;
@@ -120,6 +121,7 @@ function buildOverlayHandlers(
 
 export function useDrawingTool({
   chartRef,
+  symbol,
   layersHidden,
   magnetMode = "normal",
   lockDrawing = false,
@@ -139,6 +141,13 @@ export function useDrawingTool({
   const [activeTool, setActiveTool] = useState<ChartTool | null>(null);
   const [drawingStep, setDrawingStep] = useState(1);
   const activeDrawingOverlayIdRef = useRef<string | null>(null);
+  const symbolRef = useRef(symbol);
+  symbolRef.current = symbol;
+  const prevSymbolRef = useRef(symbol);
+  const onCreateAssetRef = useRef(onCreateAsset);
+  onCreateAssetRef.current = onCreateAsset;
+  const onSavePreferenceRef = useRef(onSavePreference);
+  onSavePreferenceRef.current = onSavePreference;
   const magnetModeRef = useRef(magnetMode);
   magnetModeRef.current = magnetMode;
   const modifierInvertedRef = useRef(false);
@@ -148,6 +157,7 @@ export function useDrawingTool({
   pricePrecisionRef.current = pricePrecision;
   const preferencesRef = useRef(preferences);
   preferencesRef.current = preferences;
+  const spawnToolOverlayRef = useRef<(tool: ChartTool) => boolean>(() => false);
 
   const effectiveOverlayMode = useCallback((): OverlayMode => {
     const base = magnetModeRef.current;
@@ -200,18 +210,25 @@ export function useDrawingTool({
     setDrawingStep(1);
   }, [chartRef]);
 
-  const persistDraft = useCallback(
-    (draft: ChartAssetDraft) => {
-      onCreateAsset?.(draft);
-      onSavePreference?.(draft.kind, draft.style);
-    },
-    [onCreateAsset, onSavePreference],
-  );
+  const persistDraft = useCallback((draft: ChartAssetDraft) => {
+    onCreateAssetRef.current?.(draft);
+    onSavePreferenceRef.current?.(draft.kind, draft.style);
+  }, []);
+
+  // 切换交易对时撤销进行中的绘制与未提交批注，防止画布回调把新标的点位写进旧标的数据库。
+  useEffect(() => {
+    if (prevSymbolRef.current === symbol) return;
+    prevSymbolRef.current = symbol;
+    cancelActiveDrawing();
+    setPendingAnnotation(null);
+    setAnnotationDiscardRequest(null);
+  }, [cancelActiveDrawing, setAnnotationDiscardRequest, setPendingAnnotation, symbol]);
 
   const spawnToolOverlay = useCallback(
     (tool: ChartTool): boolean => {
       const chart = chartRef.current;
       if (!chart) return false;
+      const spawnSymbol = symbolRef.current;
       const style = preferencesRef.current.find((item) => item.tool === tool)?.style ?? {};
       const overlayId = chart.createOverlay(
         buildOverlayHandlers(
@@ -225,10 +242,10 @@ export function useDrawingTool({
             onCancel: cancelActiveDrawing,
             onDrawCleanup: (allowRearm) => {
               activeDrawingOverlayIdRef.current = null;
-              if (allowRearm && lockDrawingRef.current) {
+              if (allowRearm && lockDrawingRef.current && symbolRef.current === spawnSymbol) {
                 queueMicrotask(() => {
-                  if (!lockDrawingRef.current) return;
-                  spawnToolOverlay(tool);
+                  if (!lockDrawingRef.current || symbolRef.current !== spawnSymbol) return;
+                  spawnToolOverlayRef.current(tool);
                 });
                 return;
               }
@@ -237,9 +254,14 @@ export function useDrawingTool({
             },
             onDrawingStep: setDrawingStep,
             onLockedSkip: setLockedSkipMessage,
-            onPendingAnnotation: (draft, position) =>
-              setPendingAnnotation({ tool: tool as "text" | "marker", draft, position }),
-            onPersistDraft: persistDraft,
+            onPendingAnnotation: (draft, position) => {
+              if (symbolRef.current !== spawnSymbol) return;
+              setPendingAnnotation({ tool: tool as "text" | "marker", draft, position });
+            },
+            onPersistDraft: (draft) => {
+              if (symbolRef.current !== spawnSymbol) return;
+              persistDraft(draft);
+            },
           },
         ),
       );
@@ -255,6 +277,7 @@ export function useDrawingTool({
     },
     [cancelActiveDrawing, chartRef, effectiveOverlayMode, persistDraft, setLockedSkipMessage, setPendingAnnotation],
   );
+  spawnToolOverlayRef.current = spawnToolOverlay;
 
   const activateTool = useCallback(
     (tool: ChartTool, discardPending: boolean) => {

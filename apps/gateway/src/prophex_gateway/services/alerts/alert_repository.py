@@ -71,11 +71,18 @@ class AlertRepository:
                 existing = conn.execute(
                     """
                     SELECT * FROM price_alerts
-                    WHERE source_kind = 'report_plan' AND report_id = ? AND target_role = ?
-                      AND trigger_mode = ? AND deleted_at IS NULL
+                    WHERE source_kind = 'report_plan' AND report_id = ?
+                      AND ((plan_id IS NULL AND ? IS NULL) OR plan_id = ?)
+                      AND target_role = ? AND trigger_mode = ? AND deleted_at IS NULL
                     LIMIT 1
                     """,
-                    (payload.report_id, payload.target_role, payload.trigger_mode),
+                    (
+                        payload.report_id,
+                        payload.plan_id,
+                        payload.plan_id,
+                        payload.target_role,
+                        payload.trigger_mode,
+                    ),
                 ).fetchone()
             if existing is not None:
                 existing_id = str(existing["alert_id"])
@@ -292,12 +299,15 @@ class AlertRepository:
             ).fetchall()
         return [(str(row["alert_id"]), str(row["timeframe"])) for row in rows]
 
-    def update_vwap_bounds(self, updates: Sequence[tuple[str, str, str | None, str, str]]) -> None:
+    def update_vwap_bounds(
+        self, updates: Sequence[tuple[str, str, str, str | None, str, str]]
+    ) -> None:
         with self._storage.write_connection() as conn:
             conn.executemany(
                 """
                 UPDATE price_alerts
-                SET price_low = ?, price_high = ?, last_seen_price = COALESCE(?, last_seen_price),
+                SET timeframe = ?, price_low = ?, price_high = ?,
+                    last_seen_price = COALESCE(?, last_seen_price),
                     updated_at = ?
                 WHERE alert_id = ? AND status IN ('armed', 'paused') AND deleted_at IS NULL
                 """,
@@ -375,13 +385,13 @@ class AlertRepository:
             ).fetchone()
             return row_to_alert_model(row) if row is not None else None
 
-    def flush_seen_prices(self, pending: Sequence[tuple[str, str]]) -> None:
+    def flush_seen_prices(self, pending: Sequence[tuple[str, str]], *, now: str) -> None:
         with self._storage.write_connection() as conn:
             conn.executemany(
                 """
-                UPDATE price_alerts SET last_seen_price = ?
+                UPDATE price_alerts SET last_seen_price = ?, updated_at = ?
                 WHERE alert_id = ? AND status = 'armed' AND deleted_at IS NULL
                 """,
-                [(price_str, alert_id) for alert_id, price_str in pending],
+                [(price_str, now, alert_id) for alert_id, price_str in pending],
             )
             conn.commit()

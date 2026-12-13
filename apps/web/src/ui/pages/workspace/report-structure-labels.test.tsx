@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import "@/ui/testing/preload-en-copy";
 import { ReportDataRail } from "./report-rail-sections";
 import { PersonaViewsRail } from "./report-signal-sections";
 import {

@@ -38,6 +38,12 @@ export function useChartWarmupRefill({
   warmupBarsRef,
 }: Options): { warmupShortfall: number } {
   const warmupRetryAtRef = useRef(0);
+  const activeSymbolRef = useRef(selectedSymbolId);
+  activeSymbolRef.current = selectedSymbolId;
+
+  useEffect(() => {
+    warmupRetryAtRef.current = 0;
+  }, [selectedSymbolId]);
 
   useEffect(() => {
     if (!selectedSymbolId) return;
@@ -47,11 +53,17 @@ export function useChartWarmupRefill({
     // **失败要退避**：这条 effect 的依赖里有"已加载根数"，而它每根实时 K 线都变——不退避就是
     // 跟着行情节奏每 0.3 秒打一次上游（成功那条路靠 `sizedWarmupRef` 推进自然就停了）。
     if (Date.now() < warmupRetryAtRef.current) return;
-    // **成功后才推进**"已按多大预热取过数"：失败会被 `loadOlderBatch` 吞成 hasMore=true、
-    // 不会冒泡到这里；若先推进，这个预热值就再也不会补拉（除改参数外没有补救路径）。
+    const requestSymbol = selectedSymbolId;
+    // **成功后才推进**"已按多大预热取过数"：单次受接口上限 1000 钳制时只推进实际取回的根数，
+    // 剩余缺口随 `chartPointCount` 推进自动续拉下一批；仅触达库首（`!hasMore`）时一步封顶。
     void loadOlderBatch(missing).then((outcome) => {
-      if (outcome.points.length > 0 || !outcome.hasMore) {
+      if (activeSymbolRef.current !== requestSymbol) return;
+      if (!outcome.hasMore) {
         sizedWarmupRef.current = Math.max(sizedWarmupRef.current, target);
+        return;
+      }
+      if (outcome.points.length > 0) {
+        sizedWarmupRef.current = Math.min(target, sizedWarmupRef.current + outcome.points.length);
         return;
       }
       warmupRetryAtRef.current = Date.now() + WARMUP_RETRY_COOLDOWN_MS;

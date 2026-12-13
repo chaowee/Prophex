@@ -135,6 +135,7 @@ class AnalysisOrchestratorService:
 
         timeout_event = threading.Event()
         timer = threading.Timer(self._global_timeout_seconds, lambda: timeout_event.set())
+        timer.daemon = True
         run = ExecutionRunContext(
             report_id=report_id,
             stage_specs=stage_specs,

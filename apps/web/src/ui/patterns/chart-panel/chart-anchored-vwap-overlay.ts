@@ -86,6 +86,82 @@ export function computeAnchoredVwapSeries(
   return series;
 }
 
+interface VwapCacheEntry {
+  length: number;
+  firstTs: number;
+  lastTs: number;
+  lastHigh: number;
+  lastLow: number;
+  lastClose: number;
+  lastVolume: number;
+  series: AnchoredVwapPoint[];
+}
+
+const anchoredVwapCache = new WeakMap<ReadonlyArray<KLineData>, Map<string, VwapCacheEntry>>();
+
+function computeAnchoredVwapCached(
+  bars: ReadonlyArray<KLineData>,
+  anchorTimestamp: number,
+  periodMs: number | null,
+): AnchoredVwapPoint[] {
+  const len = bars.length;
+  if (len === 0) return [];
+  const first = bars[0]!;
+  const last = bars[len - 1]!;
+  const lastVol = typeof last.volume === "number" && Number.isFinite(last.volume) ? last.volume : 0;
+  const key = `${anchorTimestamp}|${periodMs ?? ""}`;
+  let byKey = anchoredVwapCache.get(bars);
+  if (byKey) {
+    const hit = byKey.get(key);
+    if (
+      hit &&
+      hit.length === len &&
+      hit.firstTs === first.timestamp &&
+      hit.lastTs === last.timestamp &&
+      hit.lastHigh === last.high &&
+      hit.lastLow === last.low &&
+      hit.lastClose === last.close &&
+      hit.lastVolume === lastVol
+    ) {
+      return hit.series;
+    }
+  } else {
+    byKey = new Map();
+    anchoredVwapCache.set(bars, byKey);
+  }
+  const series = computeAnchoredVwapSeries(bars, anchorTimestamp, periodMs);
+  if (byKey.size >= 32) byKey.clear();
+  byKey.set(key, {
+    length: len,
+    firstTs: first.timestamp,
+    lastTs: last.timestamp,
+    lastHigh: last.high,
+    lastLow: last.low,
+    lastClose: last.close,
+    lastVolume: lastVol,
+    series,
+  });
+  return series;
+}
+
+function sliceSeriesByTimestamp(series: AnchoredVwapPoint[], fromTs: number, toTs: number): AnchoredVwapPoint[] {
+  let lo = 0;
+  let hi = series.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (series[mid]!.timestamp < fromTs) lo = mid + 1;
+    else hi = mid;
+  }
+  const start = lo;
+  hi = series.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (series[mid]!.timestamp <= toTs) lo = mid + 1;
+    else hi = mid;
+  }
+  return start < lo ? series.slice(start, lo) : [];
+}
+
 export function projectAnchoredVwapPixels(
   chart: Pick<Chart, "getDataList" | "convertToPixel"> & Partial<Pick<Chart, "getPeriod" | "getVisibleRange">>,
   anchorTimestamp: number | undefined,
@@ -95,16 +171,20 @@ export function projectAnchoredVwapPixels(
   if (!bars.length) return [];
   const periodMs =
     typeof chart.getPeriod === "function" ? periodMsFromChart({ getPeriod: () => chart.getPeriod!() }) : null;
-  const series = computeAnchoredVwapSeries(bars, anchorTimestamp, periodMs);
+  const series = computeAnchoredVwapCached(bars, anchorTimestamp, periodMs);
   if (!series.length) return [];
 
   let slice = series;
   if (typeof chart.getVisibleRange === "function") {
     const visible = chart.getVisibleRange();
     if (visible && Number.isFinite(visible.from) && Number.isFinite(visible.to)) {
-      const fromTs = bars[Math.max(0, visible.from - 1)]?.timestamp ?? Number.NEGATIVE_INFINITY;
-      const toTs = bars[Math.min(bars.length - 1, visible.to + 1)]?.timestamp ?? Number.POSITIVE_INFINITY;
-      slice = series.filter((item) => item.timestamp >= fromTs && item.timestamp <= toTs);
+      if (visible.from >= bars.length || visible.to < 0) return [];
+      const fromIdx = Math.min(bars.length - 1, Math.max(0, Math.floor(visible.from) - 1));
+      const toIdx = Math.min(bars.length - 1, Math.max(0, Math.ceil(visible.to) + 1));
+      if (fromIdx > toIdx) return [];
+      const fromTs = bars[fromIdx]?.timestamp ?? Number.NEGATIVE_INFINITY;
+      const toTs = bars[toIdx]?.timestamp ?? Number.POSITIVE_INFINITY;
+      slice = sliceSeriesByTimestamp(series, fromTs, toTs);
     }
   }
   if (!slice.length) return [];

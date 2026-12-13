@@ -8,6 +8,7 @@
  */
 
 import { fetchGatewayJson, GatewayRequestError, KeyedError } from "@/ui/lib/gateway-client";
+import { zhKey } from "@/ui/lib/i18n/ui-language";
 import { getGatewayOrigin, getLocalToken } from "@/ui/lib/runtime-config";
 import { listResearchDocuments } from "../../research/research-client";
 import { loadReports } from "../report-client";
@@ -146,6 +147,37 @@ export async function stopChatTurn(sessionId: string): Promise<void> {
 
 // --- SSE 流打开 ---
 
+function unpackSseErrorMessage(errorBody: unknown): { message: string; detail?: unknown } {
+  const outer = typeof errorBody === "object" && errorBody !== null ? (errorBody as Record<string, unknown>) : {};
+  const nested =
+    typeof outer.detail === "object" &&
+    outer.detail !== null &&
+    typeof (outer.detail as { message?: unknown }).message === "string"
+      ? (outer.detail as Record<string, unknown>)
+      : outer;
+  return {
+    message: typeof nested.message === "string" ? nested.message : "",
+    detail: nested.detail ?? outer.detail,
+  };
+}
+
+async function throwSseHttpError(response: Response, fallbackKey: string): Promise<never> {
+  let errorBody: unknown = null;
+  try {
+    errorBody = await response.json();
+  } catch (err) {
+    errorBody = { detail: String(err) };
+  }
+  const { message, detail } = unpackSseErrorMessage(errorBody);
+  const status = response.status;
+  const kind =
+    status === 401 || status === 403 ? "auth" : status === 404 ? "not_found" : status >= 500 ? "server" : "unknown";
+  if (message || status === 401 || status === 403 || status === 404 || status === 409 || status === 422) {
+    throw new GatewayRequestError(message || `HTTP ${status}`, { status, kind, detail });
+  }
+  throw new KeyedError(fallbackKey);
+}
+
 /** 打开发消息的 SSE 流（服务器在同一个响应里启动 turn）。 */
 export async function openChatMessageStream(
   sessionId: string,
@@ -167,11 +199,7 @@ export async function openChatMessageStream(
     signal,
   });
   if (!response.ok) {
-    const errorBody: unknown = await response.json().catch(() => ({}));
-    if (typeof (errorBody as { message?: unknown }).message === "string") {
-      throw new Error((errorBody as { message: string }).message);
-    }
-    throw new KeyedError("发送失败");
+    await throwSseHttpError(response, zhKey("发送失败"));
   }
   return readChatSseStream(response, onEvent, signal);
 }
@@ -188,11 +216,7 @@ export async function retryChatTurn(
     { method: "POST", headers: sseHeaders(), body: "{}", signal },
   );
   if (!response.ok) {
-    const errorBody: unknown = await response.json().catch(() => ({}));
-    if (typeof (errorBody as { message?: unknown }).message === "string") {
-      throw new Error((errorBody as { message: string }).message);
-    }
-    throw new KeyedError("重试失败");
+    await throwSseHttpError(response, zhKey("重试失败"));
   }
   return readChatSseStream(response, onEvent, signal);
 }
@@ -219,27 +243,9 @@ export async function editChatTurn(
     },
   );
   if (!response.ok) {
-    const errorBody: unknown = await response.json().catch(() => ({}));
-    if (typeof (errorBody as { message?: unknown }).message === "string") {
-      throw new Error((errorBody as { message: string }).message);
-    }
-    throw new KeyedError("编辑重发失败");
+    await throwSseHttpError(response, zhKey("编辑重发失败"));
   }
   return readChatSseStream(response, onEvent, signal);
-}
-
-function unpackSseErrorMessage(errorBody: unknown): { message: string; detail?: unknown } {
-  const outer = typeof errorBody === "object" && errorBody !== null ? (errorBody as Record<string, unknown>) : {};
-  const nested =
-    typeof outer.detail === "object" &&
-    outer.detail !== null &&
-    typeof (outer.detail as { message?: unknown }).message === "string"
-      ? (outer.detail as Record<string, unknown>)
-      : outer;
-  return {
-    message: typeof nested.message === "string" ? nested.message : "",
-    detail: nested.detail ?? outer.detail,
-  };
 }
 
 /** 打开重连/续传的 SSE 流（`after_seq` 之后的落库事件 + 实时流）。 */
@@ -254,20 +260,7 @@ export async function openChatReplayStream(
     signal,
   });
   if (!response.ok) {
-    let errorBody: unknown = null;
-    try {
-      errorBody = await response.json();
-    } catch (err) {
-      errorBody = { detail: String(err) };
-    }
-    const { message, detail } = unpackSseErrorMessage(errorBody);
-    const status = response.status;
-    const kind =
-      status === 401 || status === 403 ? "auth" : status === 404 ? "not_found" : status >= 500 ? "server" : "unknown";
-    if (message || status === 401 || status === 403 || status === 404 || status === 409 || status === 422) {
-      throw new GatewayRequestError(message || `HTTP ${status}`, { status, kind, detail });
-    }
-    throw new KeyedError("续传失败");
+    await throwSseHttpError(response, zhKey("续传失败"));
   }
   return readChatSseStream(response, onEvent, signal);
 }

@@ -7,7 +7,7 @@
  */
 
 import { Pencil, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { ErrorFact } from "@/ui/lib/gateway-client";
 import { useT } from "@/ui/lib/i18n/ui-language";
@@ -19,7 +19,7 @@ import { Textarea } from "@/ui/primitives/textarea/Textarea";
 
 import type { ChatUiItem } from "./chat-types";
 import { ChatDisclosure } from "./ChatDisclosure";
-import { ChatMarkdown } from "./ChatMarkdown";
+import { StreamingChatMarkdown } from "./ChatMarkdown";
 import { ChatMessageRow } from "./ChatMessage";
 import { captureChatScroll, restoreChatScroll, type ChatScrollPosition } from "./chat-scroll-memory";
 import {
@@ -31,7 +31,7 @@ import {
 import { draftHasContent, type ChatStreamStatus, type ChatStreamingDraft } from "./chat-stream";
 import { useChatSessionFade } from "./use-chat-session-fade";
 
-export function ChatMessageList({
+export const ChatMessageList = memo(function ChatMessageList({
   items,
   referencedReports,
   retryableTurnId,
@@ -344,7 +344,7 @@ export function ChatMessageList({
             ) : null}
             <div className="chat-message__bubble">
               {streaming.text.length > 0 ? (
-                <ChatMarkdown text={streaming.text} />
+                <StreamingChatMarkdown text={streaming.text} />
               ) : (
                 <span className="chat-message__bubble--muted shimmer-text">
                   {streamStatus === "connecting"
@@ -425,4 +425,4 @@ export function ChatMessageList({
       ) : null}
     </div>
   );
-}
+});

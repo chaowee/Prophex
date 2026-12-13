@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { loadReports, type ReportRecordResponse } from "./report-client";
@@ -31,7 +31,10 @@ export function useWorkspaceReports({
   // 不并进列表级的失败态——那会把"列表读不到"与"下一页读不到"说成同一件事。
   const [loadMoreReportsError, setLoadMoreReportsError] = useState<ErrorFact | null>(null);
   const [selectedReportId, setSelectedReportId] = useState("");
-  const [referenceReports, setReferenceReports] = useState<ReportRecordResponse[]>([]);
+  const referenceReports = useMemo(
+    () => reports.filter((item) => item.status === "completed" || item.status === "partial"),
+    [reports],
+  );
   const requestSequenceRef = useRef(0);
   const activeSymbolRef = useRef(selectedSymbolId);
   const loadingMoreRef = useRef(false);
@@ -39,16 +42,16 @@ export function useWorkspaceReports({
 
   const refreshReports = useCallback(
     (selectLatest = false) => {
-      if (!selectedSymbolId) return;
+      if (!selectedSymbolId || activeSymbolRef.current !== selectedSymbolId) return;
+      const requestSymbol = selectedSymbolId;
       const sequence = ++requestSequenceRef.current;
-      void loadReports({ symbol: selectedSymbolId, limit: 100 })
+      void loadReports({ symbol: requestSymbol, limit: 100 })
         .then((page) => {
-          if (requestSequenceRef.current !== sequence) return;
+          if (activeSymbolRef.current !== requestSymbol || requestSequenceRef.current !== sequence) return;
           setReportsError(null);
-          setReportsLoadedSymbol(selectedSymbolId);
+          setReportsLoadedSymbol(requestSymbol);
           setReports(page.items);
           setReportsTotal(page.total);
-          setReferenceReports(page.items.filter((item) => item.status === "completed" || item.status === "partial"));
           // 选中项只在这里写状态：详情读取由 `use-workspace-report-details` 里那条复读效应统一发起
           // （判据 `shouldLoadReportDetail`），这里再"顺手"读一次就是一次挂载白跑一份详情。
           setSelectedReportId((current) => {
@@ -60,10 +63,9 @@ export function useWorkspaceReports({
           });
         })
         .catch((error: unknown) => {
-          if (requestSequenceRef.current === sequence) {
+          if (activeSymbolRef.current === requestSymbol && requestSequenceRef.current === sequence) {
             setReports([]);
             setReportsTotal(0);
-            setReferenceReports([]);
             setSelectedReportId("");
             onListLost();
             setReportsError(gatewayErrorFact(error, "报告列表"));
@@ -94,9 +96,7 @@ export function useWorkspaceReports({
         setReportsTotal(page.total);
         setReports((current) => {
           const known = new Set(current.map((item) => item.report_id));
-          const nextItems = [...current, ...page.items.filter((item) => !known.has(item.report_id))];
-          setReferenceReports(nextItems.filter((item) => item.status === "completed" || item.status === "partial"));
-          return nextItems;
+          return [...current, ...page.items.filter((item) => !known.has(item.report_id))];
         });
       })
       .catch((error: unknown) => {
@@ -115,7 +115,6 @@ export function useWorkspaceReports({
   // 失败句或在飞旗标带过来），然后立刻读新币的列表。
   useEffect(() => {
     loadingMoreRef.current = false;
-    setReferenceReports([]);
     setReports([]);
     setReportsError(null);
     setReportsTotal(0);

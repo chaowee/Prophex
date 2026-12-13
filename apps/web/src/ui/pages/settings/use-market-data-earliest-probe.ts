@@ -45,8 +45,8 @@ export function useMarketDataEarliestProbe({ open, onFinished }: { open: boolean
   }, [abort]);
 
   useEffect(() => {
-    if (!open) abort();
-  }, [open, abort]);
+    if (!open) cancel();
+  }, [open, cancel]);
 
   useEffect(() => abort, [abort]);
 
@@ -86,6 +86,8 @@ export function useMarketDataEarliestProbe({ open, onFinished }: { open: boolean
         setBatch((current) => ({ ...current, running: false }));
         // 边界可能刚被问早：覆盖读数要跟着重读，否则屏幕上还是旧的那一套。
         onFinishedRef.current();
+      } else {
+        setBatch((current) => (current.running ? { ...current, running: false } : current));
       }
     }
   }, []);

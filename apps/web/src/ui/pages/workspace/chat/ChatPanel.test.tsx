@@ -1,17 +1,21 @@
 /**
- * ChatPanel 的壳层行为：非模态面板、会话页签、会话库、每页签草稿、
- * 报告引用入口与 Escape 分层。消息流/重试的细节分别在 `.messages` / `.retry` 测试里。
+ * ChatPanel 完整面板测试：壳层、会话页签与会话库、消息投影与流式续传、重试/编辑重发、
+ * 附件回滚与边界交互。
  */
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { GatewayRequestError } from "@/ui/lib/gateway-client";
+
+import { ChatContextMeter } from "./ChatContextMeter";
 import { ChatPanel } from "./ChatPanel";
-import type { ChatMessagesResponse } from "./chat-types";
+import type { ChatMessagesResponse, ChatSseLine } from "./chat-types";
 
 const clientMocks = vi.hoisted(() => ({
   listChatSessions: vi.fn(),
+  getChatSession: vi.fn(),
   createChatSession: vi.fn(),
   patchChatSession: vi.fn(),
   deleteChatSession: vi.fn(),
@@ -24,9 +28,19 @@ const clientMocks = vi.hoisted(() => ({
   listChatReferenceCandidates: vi.fn(),
 }));
 
+const attachmentMocks = vi.hoisted(() => ({
+  uploadChatAttachment: vi.fn(),
+  clearChatAttachmentUrls: vi.fn(),
+}));
+
 vi.mock("./chat-client", async (importOriginal) => {
   const original = await importOriginal<typeof import("./chat-client")>();
   return { ...original, ...clientMocks };
+});
+
+vi.mock("./chat-attachment-client", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./chat-attachment-client")>();
+  return { ...original, ...attachmentMocks };
 });
 
 const SESSION = {
@@ -80,8 +94,10 @@ async function openLibrary() {
 
 describe("ChatPanel", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    window.localStorage.clear();
     clientMocks.listChatSessions.mockResolvedValue({ items: [SESSION, OTHER], total: 2 });
+    clientMocks.getChatSession.mockResolvedValue(SESSION);
     clientMocks.fetchChatMessages.mockResolvedValue(projection());
     clientMocks.createChatSession.mockImplementation(async (input: { sessionId?: string } = {}) => ({
       ...NEW,
@@ -483,5 +499,951 @@ describe("ChatPanel", () => {
     });
 
     expect((screen.getByLabelText("聊天输入") as HTMLTextAreaElement).value).toBe("等待期间新敲的追问");
+  });
+});
+
+describe("ChatPanel messages", () => {
+  const MESSAGE_SESSION = {
+    session_id: "chat_1",
+    title: "测试会话",
+    model: "deepseek-flash",
+    web_enabled: false,
+    created_at: "2026-11-07T00:00:00+00:00",
+    updated_at: "2026-11-07T00:00:00+00:00",
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    window.localStorage.clear();
+    clientMocks.listChatSessions.mockResolvedValue({ items: [MESSAGE_SESSION], total: 1 });
+    clientMocks.getChatSession.mockResolvedValue(MESSAGE_SESSION);
+    clientMocks.fetchChatMessages.mockResolvedValue(projection());
+    clientMocks.stopChatTurn.mockResolvedValue(undefined);
+    clientMocks.listChatReferenceCandidates.mockResolvedValue({ items: [], total: 0, hasMore: false, nextOffset: 0 });
+  });
+
+  it("renders projected messages with chips and the compaction separator", async () => {
+    clientMocks.fetchChatMessages.mockResolvedValue(
+      projection({
+        items: [
+          {
+            kind: "user",
+            seq: 1,
+            message_id: "m1",
+            content: "看看 BTC",
+            referenced_report_ids: ["rpt_a"],
+          },
+          { kind: "compaction", seq: 2, summary: "此前讨论了 BTC", shadowed_count: 3 },
+          {
+            kind: "assistant",
+            seq: 3,
+            message_id: "a1",
+            turn_id: "t1",
+            text: "BTC 当前 68000",
+            thinking: "先看价格",
+            tool_trace: [],
+            finish_reason: "stop",
+          },
+        ],
+        referenced_reports: { rpt_a: "BTC 日报" },
+      }),
+    );
+    renderPanel();
+
+    expect(await screen.findByText("看看 BTC")).toBeTruthy();
+    expect(screen.getByText("BTC 日报")).toBeTruthy();
+    expect(screen.queryByText(/\(rpt_a\)/)).toBeNull();
+    expect(screen.getByText(/早期对话已压缩（3 条）/)).toBeTruthy();
+    expect(screen.getByText("BTC 当前 68000")).toBeTruthy();
+    fireEvent.click(screen.getByText("思考过程"));
+    expect(screen.getByText("先看价格")).toBeTruthy();
+  });
+
+  it("shows the generating placeholder for an open turn and re-subscribes via replay", async () => {
+    clientMocks.fetchChatMessages.mockResolvedValue(
+      projection({
+        items: [
+          {
+            kind: "generating",
+            seq: 4,
+            turn_id: "t-live",
+            model: "deepseek-flash",
+            text: "",
+            thinking: "",
+            text_revision: 0,
+            thinking_revision: 0,
+          },
+        ],
+      }),
+    );
+    clientMocks.openChatReplayStream.mockResolvedValue(4);
+    renderPanel();
+
+    expect(await screen.findByText(/正在生成（模型 deepseek-flash）……/)).toBeTruthy();
+    await waitFor(() => {
+      expect(clientMocks.openChatReplayStream).toHaveBeenCalledWith("chat_1", 4, expect.anything(), expect.anything());
+    });
+    expect(clientMocks.openChatMessageStream).not.toHaveBeenCalled();
+  });
+
+  it("loads reference candidates across symbols, with status and time", async () => {
+    clientMocks.listChatReferenceCandidates.mockResolvedValue({
+      items: [
+        {
+          report_id: "rpt_eth",
+          symbol: "ETHUSDT",
+          updated_at: "2026-11-07T00:00:00Z",
+          status: "completed",
+        },
+      ],
+      total: 1,
+      hasMore: false,
+      nextOffset: 1,
+    });
+    renderPanel();
+    await screen.findByRole("tab", { name: "测试会话" });
+    await waitFor(() => expect(screen.queryByText("正在载入会话……")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "引用报告" }));
+
+    expect(await screen.findByText("ETHUSDT")).toBeTruthy();
+    expect(screen.getByText(/完成 ·/)).toBeTruthy();
+    expect(screen.queryByText(/rpt_eth/)).toBeNull();
+  });
+
+  it("renders completed answers as safe Markdown", async () => {
+    clientMocks.fetchChatMessages.mockResolvedValue(
+      projection({
+        items: [
+          {
+            kind: "assistant",
+            seq: 2,
+            message_id: "a1",
+            turn_id: "t1",
+            text: "**重点**\n\n| 指标 | 值 |\n| --- | --- |\n| 价格 | 68000 |",
+            thinking: null,
+            tool_trace: [],
+            finish_reason: "stop",
+          },
+        ],
+      }),
+    );
+    renderPanel();
+
+    const strong = await screen.findByText("重点");
+    expect(strong.tagName).toBe("STRONG");
+    expect(screen.getByText("68000")).toBeTruthy();
+  });
+
+  it("shows a projection read failure as a retryable state, not as a stalled stream", async () => {
+    clientMocks.fetchChatMessages.mockRejectedValue(new Error("会话内容读取失败"));
+    renderPanel();
+
+    expect(await screen.findByText("会话内容读取失败")).toBeTruthy();
+    expect(screen.getByText("会话内容没读到")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重试" })).toBeTruthy();
+  });
+
+  it("renders a partial answer and a cancelled turn notice as durable facts", async () => {
+    clientMocks.fetchChatMessages.mockResolvedValue(
+      projection({
+        items: [
+          { kind: "user", seq: 1, message_id: "u1", content: "问", referenced_report_ids: [] },
+          {
+            kind: "assistant",
+            seq: 2,
+            message_id: "a1",
+            turn_id: "t1",
+            text: "半截回答",
+            thinking: null,
+            tool_trace: [],
+            finish_reason: "cancelled",
+            partial: true,
+          },
+          {
+            kind: "turn_notice",
+            seq: 3,
+            turn_id: "t1",
+            status: "cancelled",
+            message: "已停止生成；本轮没有已流出的正文。",
+          },
+        ],
+      }),
+    );
+    renderPanel();
+
+    expect(await screen.findByText("半截回答")).toBeTruthy();
+    expect(screen.getByText("已停止生成；以下为已生成内容。")).toBeTruthy();
+    expect(screen.getByText("已停止生成；本轮没有已流出的正文。")).toBeTruthy();
+  });
+
+  it("finalizes on turn_end while the stream itself stays open", async () => {
+    clientMocks.fetchChatMessages.mockResolvedValueOnce(projection()).mockResolvedValueOnce(
+      projection({
+        items: [
+          {
+            kind: "assistant",
+            seq: 3,
+            message_id: "a1",
+            turn_id: "t1",
+            text: "最终回答",
+            thinking: null,
+            tool_trace: [],
+            finish_reason: "stop",
+          },
+        ],
+      }),
+    );
+    clientMocks.openChatMessageStream.mockImplementation(
+      async (
+        _sessionId: string,
+        _body: unknown,
+        onEvent: (line: {
+          seq: number | null;
+          event: { type: string; turn_id?: string; model?: string; text?: string; status?: string };
+        }) => void,
+      ) => {
+        onEvent({ seq: 1, event: { type: "turn_start", turn_id: "t1", model: "m" } });
+        onEvent({ seq: null, event: { type: "text_delta", text: "流式回答" } });
+        onEvent({ seq: 3, event: { type: "turn_end", turn_id: "t1", status: "completed" } });
+        await new Promise(() => {});
+      },
+    );
+    renderPanel();
+
+    await screen.findByRole("tab", { name: "测试会话" });
+    await waitFor(() => expect(screen.queryByText("正在载入会话……")).toBeNull());
+    const input = screen.getByLabelText("聊天输入");
+    fireEvent.change(input, { target: { value: "问题" } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
+    });
+    expect(screen.getByText("最终回答")).toBeTruthy();
+    expect(screen.queryByText("流式回答")).toBeNull();
+    expect(clientMocks.fetchChatMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows provider usage pushed by the live send stream", async () => {
+    clientMocks.openChatMessageStream.mockImplementation(
+      async (_sessionId: string, _body: unknown, onEvent: (line: ChatSseLine) => void) => {
+        onEvent({ seq: 1, event: { type: "turn_start", turn_id: "t1", model: "deepseek-flash" } });
+        onEvent({
+          seq: null,
+          event: {
+            type: "context",
+            model: "deepseek-flash",
+            context_window: 1_048_576,
+            max_output_tokens: 256_000,
+            projection_threshold_tokens: 582_860,
+            projected_tokens: 125_829,
+            percent: 12,
+            basis: "provider+delta",
+            breakdown: {
+              system_tokens: 1_000,
+              tools_tokens: 500,
+              message_tokens: 2_000,
+              other_tokens: 10,
+            },
+            cache_hit_pct: 80,
+            measured: {
+              seq: 1,
+              turn_id: "t1",
+              step: 1,
+              prompt_tokens: 125_000,
+              cache_hit_tokens: 100_000,
+              cache_miss_tokens: 25_000,
+              completion_tokens: 10,
+              total_tokens: 125_010,
+            },
+          },
+        });
+        await new Promise(() => {});
+      },
+    );
+    renderPanel();
+
+    await screen.findByRole("tab", { name: "测试会话" });
+    await waitFor(() => expect(screen.queryByText("正在载入会话……")).toBeNull());
+    const input = screen.getByLabelText("聊天输入");
+    fireEvent.change(input, { target: { value: "问题" } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    expect(await screen.findByRole("button", { name: "上下文容量 12%" })).toBeTruthy();
+  });
+
+  it("renders the flushed live baseline for an open turn", async () => {
+    clientMocks.fetchChatMessages.mockResolvedValue(
+      projection({
+        items: [
+          {
+            kind: "generating",
+            seq: 4,
+            turn_id: "t-live",
+            model: "deepseek-flash",
+            text: "已流出的正文",
+            thinking: "",
+            text_revision: 3,
+            thinking_revision: 0,
+          },
+        ],
+      }),
+    );
+    clientMocks.openChatReplayStream.mockImplementation(() => new Promise<number | null>(() => {}));
+    renderPanel();
+
+    expect(await screen.findByText("已流出的正文")).toBeTruthy();
+    expect(screen.queryByText(/正在生成（模型/)).toBeNull();
+  });
+
+  it("shows a recoverable overflow as a status notice and clears it on the next event", async () => {
+    let onEvent: ((line: ChatSseLine) => void) | null = null;
+    clientMocks.fetchChatMessages.mockResolvedValue(
+      projection({
+        items: [
+          {
+            kind: "generating",
+            seq: 4,
+            turn_id: "t-live",
+            model: "deepseek-flash",
+            text: "",
+            thinking: "",
+            text_revision: 0,
+            thinking_revision: 0,
+          },
+        ],
+      }),
+    );
+    clientMocks.openChatReplayStream.mockImplementation(
+      async (_sessionId: string, _afterSeq: number, callback: (line: ChatSseLine) => void) => {
+        onEvent = callback;
+        return new Promise<number | null>(() => {});
+      },
+    );
+    renderPanel();
+    await waitFor(() => expect(onEvent).not.toBeNull());
+
+    act(() => {
+      onEvent?.({
+        seq: null,
+        event: {
+          type: "error",
+          code: "stream_overflow",
+          message: "连接积压，正在从日志续传。",
+          recoverable: true,
+        },
+      });
+    });
+    expect(await screen.findByText("连接积压，正在从日志续传。")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    act(() => {
+      onEvent?.({ seq: null, event: { type: "text_delta", text: "继续", revision: 1 } });
+    });
+    await waitFor(() => expect(screen.queryByText("连接积压，正在从日志续传。")).toBeNull());
+    expect(screen.getByText("继续")).toBeTruthy();
+  });
+
+  it("recovers a stream that ends without turn_end instead of declaring it stalled", async () => {
+    clientMocks.fetchChatMessages.mockResolvedValueOnce(projection()).mockResolvedValue(
+      projection({
+        items: [
+          {
+            kind: "generating",
+            seq: 4,
+            turn_id: "t-live",
+            model: "deepseek-flash",
+            text: "",
+            thinking: "",
+            text_revision: 0,
+            thinking_revision: 0,
+          },
+        ],
+      }),
+    );
+    clientMocks.openChatMessageStream.mockResolvedValue(null);
+    clientMocks.openChatReplayStream.mockImplementation(() => new Promise<number | null>(() => {}));
+    renderPanel();
+
+    await screen.findByRole("tab", { name: "测试会话" });
+    await waitFor(() => expect(screen.queryByText("正在载入会话……")).toBeNull());
+    const input = screen.getByLabelText("聊天输入");
+    fireEvent.change(input, { target: { value: "问题" } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    await waitFor(
+      () => {
+        expect(clientMocks.openChatReplayStream).toHaveBeenCalledWith(
+          "chat_1",
+          4,
+          expect.anything(),
+          expect.anything(),
+        );
+      },
+      { timeout: 2000 },
+    );
+    expect(screen.queryByText("连接已断开，本轮可能仍在生成。")).toBeNull();
+  });
+
+  it("surfaces SSE error events as the failure reason", async () => {
+    clientMocks.openChatMessageStream.mockImplementation(
+      async (
+        _sessionId: string,
+        _body: unknown,
+        onEvent: (line: {
+          seq: number | null;
+          event: { type: string; code?: string; message?: string; turn_id?: string; status?: string };
+        }) => void,
+      ) => {
+        onEvent({
+          seq: 1,
+          event: {
+            type: "error",
+            code: "context_window_exceeded",
+            message: "上下文超限，请减少引用或开新会话。",
+          },
+        });
+        onEvent({ seq: 2, event: { type: "turn_end", turn_id: "t1", status: "failed" } });
+        await new Promise(() => {});
+      },
+    );
+    renderPanel();
+
+    await screen.findByRole("tab", { name: "测试会话" });
+    await waitFor(() => expect(screen.queryByText("正在载入会话……")).toBeNull());
+    const input = screen.getByLabelText("聊天输入");
+    fireEvent.change(input, { target: { value: "问题" } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    expect(await screen.findByText("上下文超限，请减少引用或开新会话。")).toBeTruthy();
+  });
+});
+
+describe("ChatPanel retry", () => {
+  const RETRY_SESSION = {
+    session_id: "chat_1",
+    title: "测试会话",
+    model: "deepseek-flash",
+    web_enabled: false,
+    created_at: "2026-11-07T00:00:00+00:00",
+    updated_at: "2026-11-07T00:00:00+00:00",
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    window.localStorage.clear();
+    clientMocks.listChatSessions.mockResolvedValue({ items: [RETRY_SESSION], total: 1 });
+    clientMocks.getChatSession.mockResolvedValue(RETRY_SESSION);
+    clientMocks.fetchChatMessages.mockResolvedValue(projection());
+    clientMocks.listChatReferenceCandidates.mockResolvedValue({ items: [], total: 0, hasMore: false, nextOffset: 0 });
+    clientMocks.retryChatTurn.mockResolvedValue(null);
+    clientMocks.editChatTurn.mockResolvedValue(null);
+  });
+
+  it("replaces the old answer after regenerate", async () => {
+    clientMocks.fetchChatMessages
+      .mockResolvedValueOnce(
+        projection({
+          items: [
+            { kind: "user", seq: 1, message_id: "u1", content: "问", referenced_report_ids: [] },
+            {
+              kind: "assistant",
+              seq: 2,
+              message_id: "a1",
+              turn_id: "t1",
+              text: "旧回答",
+              thinking: null,
+              tool_trace: [],
+              finish_reason: "stop",
+            },
+          ],
+          retryable_turn_id: "t1",
+        }),
+      )
+      .mockResolvedValue(
+        projection({
+          items: [
+            { kind: "user", seq: 1, message_id: "u1", content: "问", referenced_report_ids: [] },
+            {
+              kind: "assistant",
+              seq: 4,
+              message_id: "a2",
+              turn_id: "t2",
+              text: "新回答",
+              thinking: null,
+              tool_trace: [],
+              finish_reason: "stop",
+            },
+          ],
+          retryable_turn_id: "t2",
+        }),
+      );
+    clientMocks.retryChatTurn.mockImplementation(
+      async (_sessionId: string, _turnId: string, onEvent: (line: unknown) => void) => {
+        onEvent({ seq: 3, event: { type: "turn_start", turn_id: "t2", model: "m" } });
+        onEvent({ seq: 5, event: { type: "turn_end", turn_id: "t2", status: "completed" } });
+        return 5;
+      },
+    );
+
+    render(
+      <ChatPanel
+        availableModels={["deepseek-flash"]}
+        isVisible
+        pendingReferenceFromReport={null}
+        onClose={vi.fn()}
+        onPendingReferenceConsumed={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("旧回答")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重新生成" }));
+    await waitFor(() =>
+      expect(clientMocks.retryChatTurn).toHaveBeenCalledWith(
+        "chat_1",
+        "t1",
+        expect.any(Function),
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(await screen.findByText("新回答")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("旧回答")).toBeNull());
+  });
+
+  it("edits the last user message in place", async () => {
+    clientMocks.fetchChatMessages
+      .mockResolvedValueOnce(
+        projection({
+          items: [
+            {
+              kind: "user",
+              seq: 1,
+              message_id: "u1",
+              turn_id: "t1",
+              content: "旧问题",
+              referenced_report_ids: [],
+            },
+            {
+              kind: "assistant",
+              seq: 2,
+              message_id: "a1",
+              turn_id: "t1",
+              text: "旧回答",
+              thinking: null,
+              tool_trace: [],
+              finish_reason: "stop",
+            },
+          ],
+          retryable_turn_id: "t1",
+        }),
+      )
+      .mockResolvedValue(
+        projection({
+          items: [
+            {
+              kind: "user",
+              seq: 4,
+              message_id: "u2",
+              turn_id: "t2",
+              content: "新问题",
+              referenced_report_ids: [],
+              edited: true,
+            },
+            {
+              kind: "assistant",
+              seq: 5,
+              message_id: "a2",
+              turn_id: "t2",
+              text: "新回答",
+              thinking: null,
+              tool_trace: [],
+              finish_reason: "stop",
+            },
+          ],
+          retryable_turn_id: "t2",
+        }),
+      );
+    clientMocks.editChatTurn.mockImplementation(
+      async (_sessionId: string, _turnId: string, _content: string, onEvent: (line: unknown) => void) => {
+        onEvent({ seq: 3, event: { type: "turn_start", turn_id: "t2", model: "m" } });
+        onEvent({ seq: 6, event: { type: "turn_end", turn_id: "t2", status: "completed" } });
+        return 6;
+      },
+    );
+
+    render(
+      <ChatPanel
+        availableModels={["deepseek-flash"]}
+        isVisible
+        pendingReferenceFromReport={null}
+        onClose={vi.fn()}
+        onPendingReferenceConsumed={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("旧问题")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "编辑重发" }));
+    const input = screen.getByRole("textbox", { name: "编辑最后一条消息" });
+    expect((input as HTMLTextAreaElement).value).toBe("旧问题");
+    fireEvent.change(input, { target: { value: "新问题" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存并重发" }));
+
+    await waitFor(() =>
+      expect(clientMocks.editChatTurn).toHaveBeenCalledWith(
+        "chat_1",
+        "t1",
+        "新问题",
+        expect.any(Function),
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(await screen.findByText("新问题")).toBeTruthy();
+    expect(await screen.findByText("已编辑")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("旧问题")).toBeNull());
+  });
+});
+
+describe("ChatPanel interactions", () => {
+  const INTERACTION_SESSION = {
+    session_id: "chat_000000000001",
+    title: "主会话",
+    model: "deepseek-flash",
+    web_enabled: false,
+    has_active_turn: false,
+    created_at: "2026-11-07T00:00:00+00:00",
+    updated_at: "2026-11-07T00:00:03+00:00",
+  };
+
+  function renderInteractionPanel(overrides: Partial<ComponentProps<typeof ChatPanel>> = {}) {
+    return renderPanel({
+      availableModels: ["deepseek-flash", "deepseek-v4-pro"],
+      visionModels: ["deepseek-flash"],
+      ...overrides,
+    });
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    window.localStorage.clear();
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn(() => "blob:draft-img"),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: vi.fn(),
+    });
+    clientMocks.listChatSessions.mockResolvedValue({ items: [INTERACTION_SESSION], total: 1 });
+    clientMocks.getChatSession.mockResolvedValue(INTERACTION_SESSION);
+    clientMocks.fetchChatMessages.mockResolvedValue(projection());
+    clientMocks.createChatSession.mockImplementation(async (input: { sessionId?: string } = {}) => ({
+      ...INTERACTION_SESSION,
+      session_id: input.sessionId ?? "chat_000000000099",
+      title: "",
+    }));
+    clientMocks.deleteChatSession.mockResolvedValue(undefined);
+    clientMocks.stopChatTurn.mockResolvedValue(undefined);
+    clientMocks.openChatMessageStream.mockResolvedValue(null);
+    clientMocks.openChatReplayStream.mockResolvedValue(null);
+    clientMocks.retryChatTurn.mockResolvedValue(null);
+    clientMocks.editChatTurn.mockResolvedValue(null);
+    clientMocks.listChatReferenceCandidates.mockResolvedValue({
+      items: [],
+      total: 0,
+      hasMore: false,
+      nextOffset: 0,
+    });
+  });
+
+  it("resets uploaded draft attachments on first-send rollback so the next retry re-uploads cleanly", async () => {
+    clientMocks.listChatSessions.mockResolvedValue({ items: [], total: 0 });
+    attachmentMocks.uploadChatAttachment
+      .mockResolvedValueOnce({
+        attachment_id: "att_first_deleted",
+        mime: "image/png",
+        width: 100,
+        height: 100,
+        bytes: 64,
+        name: "chart.png",
+      })
+      .mockResolvedValueOnce({
+        attachment_id: "att_second_fresh",
+        mime: "image/png",
+        width: 100,
+        height: 100,
+        bytes: 64,
+        name: "chart.png",
+      });
+    clientMocks.openChatMessageStream.mockRejectedValueOnce(new Error("首次发消息网络中断")).mockResolvedValueOnce(1);
+
+    renderInteractionPanel();
+    await screen.findByRole("tab", { name: "新会话" });
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const pngFile = new File(["png"], "chart.png", { type: "image/png" });
+    fireEvent.change(fileInput, { target: { files: [pngFile] } });
+
+    const input = screen.getByLabelText("聊天输入");
+    fireEvent.change(input, { target: { value: "帮我看图" } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    await waitFor(() => expect(clientMocks.deleteChatSession).toHaveBeenCalledTimes(1));
+    expect(attachmentMocks.uploadChatAttachment).toHaveBeenCalledTimes(1);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+    await waitFor(() => expect(attachmentMocks.uploadChatAttachment).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(clientMocks.openChatMessageStream).toHaveBeenLastCalledWith(
+        expect.any(String),
+        expect.objectContaining({ attachment_ids: ["att_second_fresh"] }),
+        expect.any(Function),
+        expect.any(AbortSignal),
+      ),
+    );
+  });
+
+  it("revokes attachment preview URLs when a session tab is pruned during reconcile", async () => {
+    renderInteractionPanel();
+    await screen.findByRole("tab", { name: "主会话" });
+
+    attachmentMocks.uploadChatAttachment.mockResolvedValue({
+      attachment_id: "att_1",
+      mime: "image/png",
+      width: 10,
+      height: 10,
+      bytes: 8,
+      name: "p.png",
+    });
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(fileInput, {
+      target: { files: [new File(["x"], "p.png", { type: "image/png" })] },
+    });
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
+
+    clientMocks.listChatSessions.mockResolvedValueOnce({ items: [], total: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "全部会话" }));
+
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:draft-img"));
+  });
+
+  it("halts immediately on a 409 replay stream error instead of retrying into stalled", async () => {
+    clientMocks.fetchChatMessages.mockResolvedValue(
+      projection({
+        items: [
+          {
+            kind: "compaction",
+            seq: 10,
+            summary: "早期摘要",
+            shadowed_count: 5,
+          },
+          {
+            kind: "generating",
+            seq: 2,
+            turn_id: "t_live",
+            model: "deepseek-flash",
+            text: "",
+            thinking: "",
+            text_revision: 0,
+            thinking_revision: 0,
+          },
+        ],
+      }),
+    );
+    clientMocks.openChatReplayStream.mockRejectedValue(
+      new GatewayRequestError("会话事件格式比当前网关更新，请升级网关后再续传。", {
+        status: 409,
+        kind: "unknown",
+      }),
+    );
+
+    renderInteractionPanel();
+
+    expect(await screen.findByText("会话事件格式比当前网关更新，请升级网关后再续传。")).toBeTruthy();
+    const replayCalls = clientMocks.openChatReplayStream.mock.calls.filter(
+      ([sessionId]) => sessionId === "chat_000000000001",
+    );
+    expect(replayCalls).toHaveLength(1);
+    expect(clientMocks.openChatReplayStream).toHaveBeenCalledWith(
+      "chat_000000000001",
+      2,
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
+    expect(screen.queryByText("连接已断开，本轮可能仍在生成。")).toBeNull();
+  });
+
+  it("removes the original user bubble when editing after a regenerate turn", async () => {
+    clientMocks.fetchChatMessages.mockResolvedValueOnce(
+      projection({
+        items: [
+          {
+            kind: "user",
+            seq: 1,
+            message_id: "u_orig",
+            turn_id: "t1",
+            content: "最初的问题",
+            referenced_report_ids: [],
+          },
+          {
+            kind: "assistant",
+            seq: 5,
+            message_id: "a_regen",
+            turn_id: "t2",
+            text: "重试后的回答",
+            thinking: null,
+            tool_trace: [],
+            finish_reason: "stop",
+          },
+        ],
+        retryable_turn_id: "t2",
+      }),
+    );
+    clientMocks.editChatTurn.mockImplementation(
+      async (_sid: string, _tid: string, _content: string, onEvent: (line: unknown) => void) => {
+        onEvent({ seq: 6, event: { type: "turn_start", turn_id: "t3", model: "deepseek-flash" } });
+        return new Promise<number | null>(() => {});
+      },
+    );
+
+    renderInteractionPanel();
+    expect(await screen.findByText("重试后的回答")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑重发" }));
+    const editBox = screen.getByRole("textbox", { name: "编辑最后一条消息" });
+    fireEvent.change(editBox, { target: { value: "改写后的问题" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存并重发" }));
+
+    expect(await screen.findByText("改写后的问题")).toBeTruthy();
+    expect(screen.queryByText("最初的问题")).toBeNull();
+  });
+
+  it("refreshes sessions on opening the library and settles 409 stop without error", async () => {
+    const bgGenerating = {
+      ...INTERACTION_SESSION,
+      session_id: "chat_000000000002",
+      title: "后台会话",
+      updated_at: "2026-11-07T00:00:02+00:00",
+      has_active_turn: true,
+    };
+    const bgSettled = { ...bgGenerating, has_active_turn: false };
+    clientMocks.listChatSessions
+      .mockResolvedValueOnce({ items: [INTERACTION_SESSION], total: 1 })
+      .mockResolvedValueOnce({ items: [INTERACTION_SESSION, bgGenerating], total: 2 })
+      .mockResolvedValueOnce({ items: [INTERACTION_SESSION, bgSettled], total: 2 });
+    clientMocks.stopChatTurn.mockRejectedValueOnce(
+      new GatewayRequestError("会话当前没有进行中的生成", { status: 409, kind: "unknown" }),
+    );
+
+    renderInteractionPanel();
+    await screen.findByRole("tab", { name: "主会话" });
+
+    fireEvent.click(screen.getByRole("button", { name: "全部会话" }));
+    const library = await screen.findByRole("region", { name: "全部会话" });
+    expect(await within(library).findByText(/正在生成/)).toBeTruthy();
+
+    fireEvent.click(within(library).getByRole("button", { name: "停止" }));
+    await waitFor(() => expect(within(library).queryByText(/正在生成/)).toBeNull());
+    expect(within(library).queryByRole("alert")).toBeNull();
+  });
+
+  it("paginates reference candidates honestly and renders settings load retry banner", async () => {
+    clientMocks.listChatReferenceCandidates
+      .mockResolvedValueOnce({
+        items: [{ report_id: "rpt_1", symbol: "BTCUSDT", updated_at: "2026-11-07T00:00:00Z", status: "completed" }],
+        total: 2,
+        hasMore: true,
+        nextOffset: 1,
+      })
+      .mockResolvedValueOnce({
+        items: [{ report_id: "rpt_1", symbol: "BTCUSDT", updated_at: "2026-11-07T00:00:00Z", status: "completed" }],
+        total: 2,
+        hasMore: true,
+        nextOffset: 1,
+      })
+      .mockResolvedValueOnce({
+        items: [{ report_id: "rpt_2", symbol: "ETHUSDT", updated_at: "2026-11-06T00:00:00Z", status: "completed" }],
+        total: 2,
+        hasMore: false,
+        nextOffset: 2,
+      });
+
+    const onRetrySettings = vi.fn();
+    clientMocks.listChatSessions.mockResolvedValue({ items: [], total: 0 });
+    const view = renderInteractionPanel({ defaultModel: "", settingsLoadFailed: true, onRetrySettings });
+
+    expect(await screen.findByText("默认会话模型配置没读到，暂时无法发送。")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(onRetrySettings).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <ChatPanel
+        availableModels={["deepseek-flash", "deepseek-v4-pro"]}
+        visionModels={["deepseek-flash"]}
+        defaultModel="deepseek-flash"
+        settingsLoadFailed={false}
+        onRetrySettings={onRetrySettings}
+        isVisible
+        pendingReferenceFromReport={null}
+        onClose={vi.fn()}
+        onPendingReferenceConsumed={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.queryByText("默认会话模型配置没读到，暂时无法发送。")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "引用报告" }));
+    const picker = await screen.findByRole("region", { name: "引用报告" });
+    expect(await within(picker).findByText("已载入 1 份（共 2 份）")).toBeTruthy();
+
+    fireEvent.click(within(picker).getByRole("button", { name: "加载更早的" }));
+    expect(await within(picker).findByText("ETHUSDT")).toBeTruthy();
+    await waitFor(() => expect(within(picker).queryByRole("button", { name: "加载更早的" })).toBeNull());
+  });
+
+  it("does not hijack Escape in ChatContextMeter when focus is outside .chat-panel", () => {
+    render(
+      <div>
+        <button type="button">画布外部按钮</button>
+        <div className="chat-panel">
+          <ChatContextMeter
+            model="deepseek-flash"
+            context={{
+              model: "deepseek-flash",
+              context_window: 1_000_000,
+              max_output_tokens: 256_000,
+              projection_threshold_tokens: 544_000,
+              projected_tokens: 200_000,
+              percent: 20,
+              basis: "provider+delta",
+              breakdown: { system_tokens: 100, tools_tokens: 100, message_tokens: 100, other_tokens: 0 },
+              cache_hit_pct: null,
+              measured: {
+                seq: 1,
+                turn_id: "t1",
+                step: 1,
+                prompt_tokens: 200_000,
+                cache_hit_tokens: null,
+                cache_miss_tokens: null,
+                completion_tokens: 10,
+                total_tokens: 200_010,
+              },
+            }}
+          />
+        </div>
+      </div>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "上下文容量 20%" }));
+    expect(screen.getByRole("dialog", { name: "上下文容量" })).toBeTruthy();
+
+    const outsideButton = screen.getByRole("button", { name: "画布外部按钮" });
+    act(() => {
+      outsideButton.focus();
+    });
+    const escapeOutside = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    outsideButton.dispatchEvent(escapeOutside);
+    expect(escapeOutside.defaultPrevented).toBe(false);
+    expect(screen.getByRole("dialog", { name: "上下文容量" })).toBeTruthy();
   });
 });

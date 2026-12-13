@@ -86,6 +86,8 @@ class DeepSeekProviderClient:
         self._timeout = httpx.Timeout(self.request_timeout_seconds)
         self._proxy_runtime = proxy_runtime or ProxyRuntime()
         self._client_factory = client_factory
+        self._direct_clients: set[httpx.Client] = set()
+        self._closed = False
         self._pool = HttpClientPool(
             self._build_client, generation=lambda: self._proxy_runtime.generation
         )
@@ -103,6 +105,12 @@ class DeepSeekProviderClient:
 
     def shutdown(self) -> None:
         self._pool.close()
+        with self._client_lock:
+            self._closed = True
+            active_direct = list(self._direct_clients)
+            self._direct_clients.clear()
+        for client in active_direct:
+            client.close()
 
     @contextmanager
     def _lease_for_url(self, target_url: str) -> Iterator[httpx.Client]:
@@ -113,12 +121,22 @@ class DeepSeekProviderClient:
         default_plan = self._proxy_runtime.current()
         target_plan = self._proxy_runtime.current_for(target_url)
         if target_plan.egress_fingerprint != default_plan.egress_fingerprint:
+            with self._client_lock:
+                if self._closed:
+                    raise RuntimeError("http_client_pool_closed")
             direct_client = self._proxy_runtime.build_client(
                 timeout=self._timeout, target_url=target_url
             )
+            with self._client_lock:
+                if self._closed:
+                    direct_client.close()
+                    raise RuntimeError("http_client_pool_closed")
+                self._direct_clients.add(direct_client)
             try:
                 yield direct_client
             finally:
+                with self._client_lock:
+                    self._direct_clients.discard(direct_client)
                 direct_client.close()
             return
         with self._pool.lease() as pooled:

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import "@/ui/testing/preload-en-copy";
 import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
 import * as alertsClient from "@/ui/lib/alerts-client";
 import { UiLanguageProvider } from "@/ui/lib/i18n/ui-language";

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 
 
 def upsert_chat_session_in_conn(
@@ -165,3 +166,51 @@ def max_chat_event_format_version_in_conn(
             (session_id,),
         ).fetchone()
     return int(row["version"])
+
+
+def list_open_turn_session_ids_in_conn(conn: sqlite3.Connection) -> list[str]:
+    """单条 SQL 筛选存在未闭合 turn（最后一条 `turn/start` 晚于最后一条 `turn/end`）的会话 ID。"""
+    rows = conn.execute(
+        """
+        SELECT s.session_id
+        FROM chat_sessions s
+        WHERE EXISTS (
+            SELECT 1 FROM chat_events e
+            WHERE e.session_id = s.session_id
+              AND e.type = 'turn/start'
+              AND e.seq > COALESCE(
+                  (
+                      SELECT MAX(e2.seq) FROM chat_events e2
+                      WHERE e2.session_id = s.session_id AND e2.type = 'turn/end'
+                  ),
+                  0
+              )
+        )
+        """
+    ).fetchall()
+    return [str(row["session_id"]) for row in rows]
+
+
+def find_unknown_chat_event_in_conn(
+    conn: sqlite3.Connection,
+    known_types: Sequence[str],
+) -> tuple[str, int, str] | None:
+    """单条 SQL 检索任意未标记 `ignorable=1` 的未知事件类型，支撑冷启动快速格式门。"""
+    unique = tuple(dict.fromkeys(known_types))
+    if not unique:
+        return None
+    placeholders = ", ".join("?" for _ in unique)
+    row = conn.execute(
+        f"""
+        SELECT session_id, seq, type
+        FROM chat_events
+        WHERE COALESCE(ignorable, 0) = 0
+          AND type NOT IN ({placeholders})
+        ORDER BY session_id ASC, seq ASC
+        LIMIT 1
+        """,
+        unique,
+    ).fetchone()
+    if row is None:
+        return None
+    return (str(row["session_id"]), int(row["seq"]), str(row["type"]))

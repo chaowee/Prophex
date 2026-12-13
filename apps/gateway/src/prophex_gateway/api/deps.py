@@ -19,6 +19,9 @@ def output_language_of_runtime(runtime: GatewayRuntime) -> OutputLanguage:
     service = runtime.settings_service
     if service is None:
         return "zh-CN"
+    reader = getattr(service, "output_language", None)
+    if callable(reader):
+        return cast(OutputLanguage, reader())
     return normalize_output_language(service.get().system.language)
 
 

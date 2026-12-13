@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import "@/ui/lib/i18n/en-copy";
+import "@/ui/testing/preload-en-copy";
 import { reportRowConclusionLabel, reportRowPlanLabel } from "./report-row-meta";
 
 const base = { status: "completed" as const };

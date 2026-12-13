@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Plus } from "lucide-react";
 
 import { usePriceAlerts } from "@/ui/lib/alerts-client";
@@ -27,6 +27,9 @@ const UTILITY_ITEMS: Array<{ id: AppMode; label: string }> = [
 ];
 
 const MARKET_OWNED_ALERT_KINDS = new Set(["market_live", "market_network", "upstream_stream"]);
+const EMPTY_SYMBOL_CANDIDATES: Array<{ symbol: string; inWatchlist: boolean }> = [];
+const NOOP_ADD_CANDIDATE = () => undefined;
+const NOOP_REORDER = () => undefined;
 
 interface AppSidebarProps {
   mode: AppMode;
@@ -72,7 +75,7 @@ interface AppSidebarProps {
 }
 
 /** 左侧栏：自选搜索/列表、设置菜单、辅助入口与运行状态。外壳只负责把 props 交进来。 */
-export function AppSidebar({
+export const AppSidebar = memo(function AppSidebar({
   mode,
   activeSettingsSection,
   filteredSymbols,
@@ -83,8 +86,8 @@ export function AppSidebar({
   showQuotes,
   onAddSymbol,
   onReorderSymbols,
-  onAddCandidate = () => undefined,
-  symbolCandidates = [],
+  onAddCandidate = NOOP_ADD_CANDIDATE,
+  symbolCandidates = EMPTY_SYMBOL_CANDIDATES,
   symbolCandidatesUnavailable = false,
   searchingSymbols = false,
   onRemoveSymbol,
@@ -161,12 +164,9 @@ export function AppSidebar({
       buttons[currentIndex <= 0 ? buttons.length - 1 : currentIndex - 1]?.focus();
     }
   };
-  useFlip(
-    symbolListRef,
-    filteredSymbols.map((item) => item.symbol).join(","),
-    ".symbol-card",
-    (node) => node.dataset.symbol ?? "",
-  );
+  const filteredSymbolNames = useMemo(() => filteredSymbols.map((item) => item.symbol), [filteredSymbols]);
+  const filteredSymbolsKey = useMemo(() => filteredSymbolNames.join(","), [filteredSymbolNames]);
+  useFlip(symbolListRef, filteredSymbolsKey, ".symbol-card", (node) => node.dataset.symbol ?? "");
   // 过滤中的列表只是完整列表的一个子序列，拖动它没法表达"隐藏项该留在哪"；增删/排序
   // 在飞时顺序也还不是一个稳定事实。这三种时候不提供排序入口。
   const reorderEnabled =
@@ -177,9 +177,9 @@ export function AppSidebar({
     removingSymbols.size === 0 &&
     searchQuery.trim() === "";
   const reorder = useWatchlistReorder({
-    symbols: filteredSymbols.map((item) => item.symbol),
+    symbols: filteredSymbolNames,
     enabled: reorderEnabled,
-    onReorder: onReorderSymbols ?? (() => undefined),
+    onReorder: onReorderSymbols ?? NOOP_REORDER,
   });
   const priceAlerts = usePriceAlerts();
   const alertStateBySymbol = useMemo(() => {
@@ -403,4 +403,4 @@ export function AppSidebar({
       </div>
     </aside>
   );
-}
+});

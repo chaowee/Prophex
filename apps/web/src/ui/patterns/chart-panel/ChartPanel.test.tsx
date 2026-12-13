@@ -1,5 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { applyUiPreferencesSnapshot } from "@/ui/lib/ui-preferences-store";
+import { rawDesignTokens } from "@/ui/tokens/raw";
 
 vi.mock("klinecharts", async () => {
   const { klinechartsModule } = await import("./chart-panel-test-harness");
@@ -7,8 +10,51 @@ vi.mock("klinecharts", async () => {
 });
 
 import { ChartPanel } from "./ChartPanel";
+import { CHART_POPOVER_MARKER } from "./chart-interaction-scope";
 import type { ChartIndicatorInstance } from "./chart-types";
-import { chart, data, overlayHandler, reportSuggestion, setupChartPanelTest } from "./chart-panel-test-harness";
+import {
+  chart,
+  chartAsset,
+  data,
+  fireChartAction,
+  latestOverlayHandler,
+  overlayHandler,
+  pressWithRealGesture,
+  reportSuggestion,
+  setupChartPanelTest,
+} from "./chart-panel-test-harness";
+
+const maInstance = { id: "ma-1", type: "ma" as const, params: [5, 20] };
+
+async function openIndicatorMenu() {
+  await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+  fireEvent.click(screen.getByTestId("indicator-menu-trigger"));
+  return screen.findByTestId("indicator-menu");
+}
+
+async function selectFirstAsset() {
+  await waitFor(() => expect(chart.createOverlay).toHaveBeenCalled());
+  act(() => overlayHandler(chartAsset.asset_id, "onSelected")());
+}
+
+const contextMenu = () => screen.queryByRole("group", { name: "图层操作菜单" });
+const assetToolbar = () => screen.queryByRole("toolbar", { name: "已选图层操作" });
+const chartCanvas = () => {
+  const node = document.querySelector(".chart-panel__canvas");
+  if (!node) throw new Error("expected the chart canvas");
+  return node;
+};
+
+const makeBars = (timestamps: string[]) =>
+  timestamps.map((ts) => ({ ts, open: "100", high: "102", low: "99", close: "101", volume: "10" }));
+const makeEngineBars = (timestamps: string[]) => timestamps.map((ts) => ({ timestamp: Date.parse(ts) }));
+const NEXT_BARS = makeBars(["2026-07-20T00:00:00Z", "2026-07-20T04:00:00Z"]);
+const clearViewportCalls = () => {
+  chart.resetData.mockClear();
+  chart.scrollToRealTime.mockClear();
+  chart.scrollToTimestamp.mockClear();
+  chart.scrollToDataIndex.mockClear();
+};
 
 describe("ChartPanel", () => {
   setupChartPanelTest();
@@ -459,5 +505,938 @@ describe("ChartPanel", () => {
 
     expect(() => overlayHandler("suggestion:report-1:condition-1", "onClick")).toThrow(/onClick' handler/);
     expect(screen.queryByRole("group", { name: "报告建议操作" })).toBeNull();
+  });
+
+  it("opens at the stored right margin and caps dragging at 80% of the plot", async () => {
+    applyUiPreferencesSnapshot({ chart_right_margin: { percent: 20 } });
+
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} />);
+
+    await waitFor(() => expect(chart.setOffsetRightDistance).toHaveBeenCalledWith(192));
+    expect(chart.setMaxOffsetRightDistance).toHaveBeenCalledWith(768);
+    applyUiPreferencesSnapshot({});
+  });
+});
+
+describe("ChartPanel indicator menu", () => {
+  setupChartPanelTest();
+
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("counts enabled indicators on the capsule", async () => {
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        indicatorInstances={[maInstance, { id: "rsi-1", type: "rsi", params: [7] }]}
+      />,
+    );
+
+    await waitFor(() => expect(chart.createIndicator).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("indicator-menu-count").textContent).toBe("指标 2");
+    expect(screen.queryByTestId("indicator-menu")).toBeNull();
+    expect(screen.getByTestId("indicator-menu-trigger").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("closes on Escape with focus back on the capsule", async () => {
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} indicatorInstances={[]} />);
+    const menu = await openIndicatorMenu();
+    expect(screen.getByTestId("indicator-menu-trigger").getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(menu);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("indicator-menu")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("indicator-menu-trigger"));
+  });
+
+  it("does not capture Tab: the panel is a group you can walk out of", async () => {
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} indicatorInstances={[]} />);
+    const menu = await openIndicatorMenu();
+    expect(menu.getAttribute(CHART_POPOVER_MARKER)).toBe("");
+    const items = Array.from(
+      menu.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'),
+    );
+    const first = items[0];
+    const last = items[items.length - 1];
+    expect(first).toBeDefined();
+    expect(last).toBeDefined();
+    if (!first || !last) return;
+
+    last.focus();
+    expect(fireEvent.keyDown(document, { key: "Tab" })).toBe(true);
+    expect(document.activeElement).toBe(last);
+
+    first.focus();
+    expect(fireEvent.keyDown(document, { key: "Tab", shiftKey: true })).toBe(true);
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("gives Escape to the open panel instead of cancelling the mode behind it", async () => {
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} />);
+    fireEvent.click(screen.getByRole("button", { name: "批量选择" }));
+    await openIndicatorMenu();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("indicator-menu")).toBeNull());
+    expect(screen.getByRole("button", { name: "批量选择" }).getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "批量选择" })).toBeTruthy());
+  });
+
+  it("closes on an outside click without stealing focus", async () => {
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} indicatorInstances={[]} />);
+    await openIndicatorMenu();
+
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => expect(screen.queryByTestId("indicator-menu")).toBeNull());
+  });
+
+  it("adds a type and keeps the menu open so several can be added in one pass", async () => {
+    const onChange = vi.fn();
+    render(
+      <ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} indicatorInstances={[]} onIndicatorsChange={onChange} />,
+    );
+    const menu = await openIndicatorMenu();
+
+    fireEvent.click(within(menu).getByRole("button", { name: /^MA / }));
+    fireEvent.click(within(menu).getByRole("button", { name: /^BOLL / }));
+
+    expect(onChange).toHaveBeenNthCalledWith(1, [expect.objectContaining({ type: "ma" })]);
+    expect(onChange).toHaveBeenNthCalledWith(2, [expect.objectContaining({ type: "boll" })]);
+    expect(screen.queryByTestId("indicator-menu")).toBeTruthy();
+  });
+
+  it("removes a type by clicking its highlighted entry again", async () => {
+    const onChange = vi.fn();
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        indicatorInstances={[maInstance]}
+        onIndicatorsChange={onChange}
+      />,
+    );
+    const menu = await openIndicatorMenu();
+
+    const entry = within(menu).getByRole("button", { name: /^MA / });
+    expect(entry.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(entry);
+    expect(onChange).toHaveBeenCalledWith([]);
+  });
+
+  it("edits params of an enabled indicator and offers no second removal entry", async () => {
+    const onChange = vi.fn();
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        indicatorInstances={[maInstance]}
+        onIndicatorsChange={onChange}
+      />,
+    );
+    const menu = await openIndicatorMenu();
+
+    const params = within(menu).getByLabelText(/参数（逗号分隔）/);
+    expect(within(menu).queryByRole("button", { name: /移除/ })).toBeNull();
+
+    fireEvent.change(params, { target: { value: "5, 60" } });
+    fireEvent.blur(params);
+    expect(onChange).toHaveBeenCalledWith([expect.objectContaining({ id: "ma-1", params: [5, 60] })]);
+  });
+
+  it("rejects an oversized param and says why instead of silently reverting", async () => {
+    const onChange = vi.fn();
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        indicatorInstances={[maInstance]}
+        onIndicatorsChange={onChange}
+      />,
+    );
+    const menu = await openIndicatorMenu();
+    const params = within(menu).getByLabelText(/参数（逗号分隔）/) as HTMLInputElement;
+
+    fireEvent.change(params, { target: { value: "5, 20000" } });
+    fireEvent.blur(params);
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(params.value).toBe("5, 20");
+    expect(within(menu).getByText(/参数无效/).textContent).toContain("2000");
+  });
+
+  it("keeps selection on the left column and settings on the right", async () => {
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        indicatorInstances={[maInstance]}
+        onIndicatorsChange={vi.fn()}
+      />,
+    );
+    const menu = await openIndicatorMenu();
+
+    const catalog = within(menu).getByLabelText("指标目录");
+    const settings = within(menu).getByLabelText("已启用指标");
+    expect(within(catalog).getByRole("button", { name: /^MA / })).toBeTruthy();
+    expect(within(settings).getByLabelText(/参数（逗号分隔）/)).toBeTruthy();
+    expect(within(catalog).queryByLabelText(/参数（逗号分隔）/)).toBeNull();
+    expect(within(settings).queryByRole("button", { name: /^MA / })).toBeNull();
+  });
+
+  it("points the empty state at the left column", async () => {
+    render(
+      <ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} indicatorInstances={[]} onIndicatorsChange={vi.fn()} />,
+    );
+    const menu = await openIndicatorMenu();
+
+    expect(within(menu).getByText("尚未启用任何指标。从左边点一个。")).toBeTruthy();
+  });
+
+  it("marks each catalog entry with where it will render", async () => {
+    render(
+      <ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} indicatorInstances={[]} onIndicatorsChange={vi.fn()} />,
+    );
+    const catalog = within(await openIndicatorMenu()).getByLabelText("指标目录");
+
+    expect(within(catalog).getByRole("button", { name: /^MA / }).textContent).toContain("主图");
+    expect(within(catalog).getByRole("button", { name: /^MACD / }).textContent).toContain("副图");
+  });
+
+  it("shows how many panes the enabled indicators occupy", async () => {
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        indicatorInstances={[maInstance, { id: "macd-1", type: "macd", params: [12, 26, 9] }]}
+        onIndicatorsChange={vi.fn()}
+      />,
+    );
+    const menu = await openIndicatorMenu();
+
+    expect(within(menu).getByText("已启用（2）· 主图 1 / 副图 1")).toBeTruthy();
+  });
+
+  it("closes again when the capsule itself is pressed ", async () => {
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} />);
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+    const trigger = screen.getByTestId("indicator-menu-trigger");
+
+    pressWithRealGesture(trigger);
+    expect(await screen.findByTestId("indicator-menu")).toBeTruthy();
+
+    pressWithRealGesture(trigger);
+    await waitFor(() => expect(screen.queryByTestId("indicator-menu")).toBeNull());
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("gives the focus back to the capsule when Escape closes it", async () => {
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} />);
+    await openIndicatorMenu();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("indicator-menu")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("indicator-menu-trigger"));
+  });
+});
+
+describe("ChartPanel layers hidden", () => {
+  setupChartPanelTest();
+
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("starts drawn, with the toggle reading its real state", async () => {
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} />);
+    await waitFor(() => expect(chart.state.overlays.has("obj-1")).toBe(true));
+
+    const toggle = screen.getByRole("button", { name: "隐藏图层" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("title")).toBe("共 1 个图层");
+  });
+
+  it("hides every layer and the unaccepted previews, then brings them back", async () => {
+    render(
+      <ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} suggestions={[reportSuggestion]} />,
+    );
+    await waitFor(() => expect(chart.state.overlays.size).toBeGreaterThan(0));
+
+    fireEvent.click(screen.getByRole("button", { name: "隐藏图层" }));
+
+    expect(chart.state.overlays.size).toBe(0);
+    const shown = screen.getByRole("button", { name: "显示图层" });
+    expect(shown.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(shown);
+
+    await waitFor(() => expect(chart.state.overlays.size).toBeGreaterThan(0));
+    expect(screen.getByRole("button", { name: "隐藏图层" })).toBeTruthy();
+  });
+
+  it("keeps the preference across remounts", async () => {
+    const first = render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} />);
+    await waitFor(() => expect(chart.state.overlays.has("obj-1")).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "隐藏图层" }));
+    first.unmount();
+
+    chart.state.overlays.clear();
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} />);
+
+    expect(screen.getByRole("button", { name: "显示图层" })).toBeTruthy();
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+    expect(chart.state.overlays.size).toBe(0);
+  });
+
+  it("draws nothing while the chart has no bars yet", async () => {
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={[]} assets={[chartAsset]} />);
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+    expect(chart.state.overlays.size).toBe(0);
+  });
+});
+
+describe("ChartPanel object editor", () => {
+  setupChartPanelTest();
+
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("edits an existing layer's note, colour and line type", async () => {
+    const onUpdateAsset = vi.fn();
+    const purple = rawDesignTokens.color.chart.indicatorLines[1];
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        assets={[{ ...chartAsset, note: "旧备注" }]}
+        onUpdateAsset={onUpdateAsset}
+      />,
+    );
+    await selectFirstAsset();
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑图层" }));
+    const dialog = await screen.findByRole("dialog", { name: "编辑图层" });
+    const note = within(dialog).getByTestId("object-editor-note") as HTMLTextAreaElement;
+    expect(note.value).toBe("旧备注");
+    expect(note.className).not.toContain("chart-object-editor__note");
+
+    fireEvent.change(note, { target: { value: "判断会演化，备注要能改。" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "颜色 紫" }));
+    fireEvent.click(within(dialog).getByTestId("object-editor-line-dashed"));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByTestId("object-editor-submit"));
+    });
+
+    expect(onUpdateAsset).toHaveBeenCalledWith(
+      expect.objectContaining({
+        asset_id: chartAsset.asset_id,
+        note: "判断会演化，备注要能改。",
+        style: expect.objectContaining({ color: purple, lineType: "dashed" }),
+      }),
+    );
+  });
+
+  it("clears the note when it is emptied", async () => {
+    const onUpdateAsset = vi.fn();
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        assets={[{ ...chartAsset, note: "要删掉的备注" }]}
+        onUpdateAsset={onUpdateAsset}
+      />,
+    );
+    await selectFirstAsset();
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑图层" }));
+    const dialog = await screen.findByRole("dialog", { name: "编辑图层" });
+    fireEvent.change(within(dialog).getByTestId("object-editor-note"), { target: { value: "   " } });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByTestId("object-editor-submit"));
+    });
+
+    expect(onUpdateAsset).toHaveBeenCalledWith(expect.objectContaining({ note: null }));
+  });
+
+  it("refuses to delete a locked layer and says why", async () => {
+    const onDeleteAsset = vi.fn();
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        assets={[{ ...chartAsset, style: { locked: true } }]}
+        onDeleteAsset={onDeleteAsset}
+      />,
+    );
+    await selectFirstAsset();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "删除图层" }));
+    });
+
+    expect(onDeleteAsset).not.toHaveBeenCalled();
+    expect(screen.getByTestId("chart-feedback-primary").textContent).toContain("图层已锁定，请先解锁后删除。");
+  });
+});
+
+describe("ChartPanel object context menu", () => {
+  setupChartPanelTest();
+
+  it("keeps the right-clicked layer on the chart and opens its menu there", async () => {
+    const onDeleteAsset = vi.fn();
+    render(
+      <ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} onDeleteAsset={onDeleteAsset} />,
+    );
+    await waitFor(() => expect(chart.createOverlay).toHaveBeenCalled());
+
+    const preventDefault = vi.fn();
+    act(() => overlayHandler("obj-1", "onRightClick")({ x: 120, y: 80, preventDefault }));
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(chart.state.overlays.has("obj-1")).toBe(true);
+    expect(onDeleteAsset).not.toHaveBeenCalled();
+    expect(contextMenu()).toBeTruthy();
+    expect(assetToolbar()).toBeTruthy();
+    expect(screen.getByRole("button", { name: "属性…" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "删除" })).toBeTruthy();
+  });
+
+  it("offers 解锁 and explains why 删除 is refused while the layer is locked", async () => {
+    const onDeleteAsset = vi.fn();
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        assets={[{ ...chartAsset, style: { ...chartAsset.style, locked: true } }]}
+        onDeleteAsset={onDeleteAsset}
+      />,
+    );
+    await waitFor(() => expect(chart.createOverlay).toHaveBeenCalled());
+
+    act(() => overlayHandler("obj-1", "onRightClick")({ x: 10, y: 10, preventDefault: vi.fn() }));
+    expect(screen.getByRole("button", { name: "解锁" })).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    });
+    expect(onDeleteAsset).not.toHaveBeenCalled();
+    expect(screen.getAllByText("图层已锁定，请先解锁后删除。").length).toBeGreaterThan(0);
+  });
+
+  it("runs each action once and closes the menu after it", async () => {
+    const onCreateAsset = vi.fn();
+    const onUpdateAsset = vi.fn();
+    const onDeleteAsset = vi.fn();
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        assets={[chartAsset]}
+        onCreateAsset={onCreateAsset}
+        onDeleteAsset={onDeleteAsset}
+        onUpdateAsset={onUpdateAsset}
+      />,
+    );
+    await waitFor(() => expect(chart.createOverlay).toHaveBeenCalled());
+    const openMenu = () =>
+      act(() => overlayHandler("obj-1", "onRightClick")({ x: 10, y: 10, preventDefault: vi.fn() }));
+
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "复制" }));
+    expect(onCreateAsset).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(contextMenu()).toBeNull());
+
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "锁定" }));
+    expect(onUpdateAsset).toHaveBeenCalledWith(
+      expect.objectContaining({ style: expect.objectContaining({ locked: true }) }),
+    );
+    await waitFor(() => expect(contextMenu()).toBeNull());
+
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    expect(onDeleteAsset).toHaveBeenCalledWith("obj-1");
+    await waitFor(() => expect(contextMenu()).toBeNull());
+    expect(assetToolbar()).toBeNull();
+
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "属性…" }));
+    await waitFor(() => expect(contextMenu()).toBeNull());
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+  });
+
+  it("closes on an outside press and on Escape", async () => {
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} />);
+    await waitFor(() => expect(chart.createOverlay).toHaveBeenCalled());
+    const openMenu = () =>
+      act(() => overlayHandler("obj-1", "onRightClick")({ x: 10, y: 10, preventDefault: vi.fn() }));
+
+    openMenu();
+    expect(contextMenu()).toBeTruthy();
+    await act(async () => {
+      fireEvent.pointerDown(document.body);
+    });
+    await waitFor(() => expect(contextMenu()).toBeNull());
+
+    openMenu();
+    expect(contextMenu()).toBeTruthy();
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Escape" });
+    });
+    await waitFor(() => expect(contextMenu()).toBeNull());
+  });
+
+  it("never leaves the right-click menu and a command-bar popover open at the same time", async () => {
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} />);
+    await waitFor(() => expect(chart.createOverlay).toHaveBeenCalled());
+    const openMenu = () =>
+      act(() => overlayHandler("obj-1", "onRightClick")({ x: 10, y: 10, preventDefault: vi.fn() }));
+
+    openMenu();
+    expect(contextMenu()).toBeTruthy();
+    fireEvent.pointerDown(screen.getByTestId("indicator-menu-trigger"));
+    fireEvent.click(screen.getByTestId("indicator-menu-trigger"));
+    expect(await screen.findByTestId("indicator-menu")).toBeTruthy();
+    await waitFor(() => expect(contextMenu()).toBeNull());
+
+    openMenu();
+    expect(contextMenu()).toBeTruthy();
+    fireEvent.pointerDown(chartCanvas());
+    await waitFor(() => expect(screen.queryByTestId("indicator-menu")).toBeNull());
+  });
+
+  it("clears the selection when the press landed on empty canvas, keeps it when it landed on a layer", async () => {
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} />);
+    await waitFor(() => expect(chart.createOverlay).toHaveBeenCalled());
+
+    act(() => overlayHandler("obj-1", "onSelected")());
+    expect(assetToolbar()).toBeTruthy();
+    fireEvent.mouseUp(chartCanvas());
+    expect(assetToolbar()).toBeTruthy();
+
+    fireEvent.mouseUp(chartCanvas());
+    expect(assetToolbar()).toBeNull();
+
+    act(() => overlayHandler("obj-1", "onSelected")());
+    fireEvent.mouseUp(chartCanvas());
+    expect(assetToolbar()).toBeTruthy();
+  });
+});
+
+describe("ChartPanel assets and suggestions", () => {
+  setupChartPanelTest();
+
+  it("commits a dragged layer once at release with the final anchors", async () => {
+    const onCommitMove = vi.fn();
+    render(
+      <ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} onCommitMove={onCommitMove} />,
+    );
+    await waitFor(() => expect(chart.state.overlays.get("obj-1")).toBeTruthy());
+    const overlayAt = (price: number) =>
+      ({ points: [{ timestamp: Date.parse("2026-07-19T00:00:00Z"), value: price }] }) as never;
+
+    act(() => overlayHandler("obj-1", "onPressedMoveStart")({ overlay: overlayAt(100) }));
+    act(() => overlayHandler("obj-1", "onPressedMoving")({ overlay: overlayAt(101) }));
+    act(() => overlayHandler("obj-1", "onPressedMoving")({ overlay: overlayAt(102) }));
+    act(() => overlayHandler("obj-1", "onPressedMoveEnd")({ overlay: overlayAt(102) }));
+
+    expect(onCommitMove).toHaveBeenCalledTimes(1);
+    expect(onCommitMove).toHaveBeenCalledWith("obj-1", [{ time: "2026-07-19T00:00:00.000Z", price: "102" }]);
+  });
+
+  it("does not commit a layer that was only clicked", async () => {
+    const onCommitMove = vi.fn();
+    render(
+      <ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} onCommitMove={onCommitMove} />,
+    );
+    await waitFor(() => expect(chart.state.overlays.get("obj-1")).toBeTruthy());
+    const overlay = { points: [{ timestamp: Date.parse("2026-07-19T00:00:00Z"), value: 100 }] } as never;
+
+    act(() => overlayHandler("obj-1", "onPressedMoveStart")({ overlay }));
+    act(() => overlayHandler("obj-1", "onPressedMoveEnd")({ overlay }));
+
+    expect(onCommitMove).not.toHaveBeenCalled();
+  });
+
+  it("shows object actions for a selected hand-drawn layer", async () => {
+    const onCreateAsset = vi.fn();
+    const onUpdateAsset = vi.fn();
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        assets={[{ ...chartAsset, note: "等回踩到 100 再看。" }]}
+        onCreateAsset={onCreateAsset}
+        onUpdateAsset={onUpdateAsset}
+      />,
+    );
+    await waitFor(() => expect(chart.createOverlay).toHaveBeenCalled());
+    await act(async () => {
+      overlayHandler("obj-1", "onSelected")();
+    });
+    expect(screen.getByRole("toolbar", { name: "已选图层操作" })).toBeTruthy();
+    expect(screen.getByTestId("object-note").textContent).toBe("等回踩到 100 再看。");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "锁定图层" }));
+    });
+    expect(onUpdateAsset).toHaveBeenCalledWith(expect.objectContaining({ style: { locked: true } }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "复制图层" }));
+    });
+    const draft = onCreateAsset.mock.calls[0]![0] as Record<string, unknown>;
+    expect(draft).toMatchObject({ kind: "horizontal_line" });
+  });
+
+  it("keeps the tool bar silent while a layer saves and names the failure when it fails", async () => {
+    const renderWith = (state: "saving" | "saved" | "error" | "conflict") => (
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        assets={[chartAsset]}
+        assetSaveStates={{ "obj-1": state }}
+      />
+    );
+    const { rerender } = render(renderWith("saving"));
+    await waitFor(() => expect(chart.createOverlay).toHaveBeenCalled());
+    act(() => overlayHandler("obj-1", "onSelected")());
+    expect(screen.getByRole("toolbar", { name: "已选图层操作" })).toBeTruthy();
+
+    expect(screen.queryByText("保存中")).toBeNull();
+    rerender(renderWith("saved"));
+    expect(screen.queryByText("已保存")).toBeNull();
+
+    rerender(renderWith("error"));
+    expect(screen.getByText("保存失败")).toBeTruthy();
+    rerender(renderWith("conflict"));
+    expect(screen.getByText("已按服务器版本刷新")).toBeTruthy();
+  });
+
+  it("blocks editing a locked layer from the floating toolbar until unlocked", async () => {
+    const onUpdateAsset = vi.fn();
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        assets={[{ ...chartAsset, style: { locked: true } }]}
+        onUpdateAsset={onUpdateAsset}
+      />,
+    );
+    await waitFor(() => expect(chart.createOverlay).toHaveBeenCalled());
+    act(() => overlayHandler("obj-1", "onSelected")());
+    expect(screen.queryByRole("button", { name: "重新定位图层" })).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "编辑图层" }));
+    });
+    expect(onUpdateAsset).not.toHaveBeenCalled();
+    expect(screen.getByTestId("chart-feedback-primary").textContent).toContain("图层已锁定，请先解锁后编辑。");
+  });
+
+  it("deletes the selected layer via the command-bar button", async () => {
+    const onDeleteAssets = vi.fn();
+    render(
+      <ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} onDeleteAssets={onDeleteAssets} />,
+    );
+    await waitFor(() => expect(chart.createOverlay).toHaveBeenCalled());
+    act(() => latestOverlayHandler("onSelected")());
+    const deleteButton = screen.getByRole("button", { name: "删除所选" });
+    expect(deleteButton.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(deleteButton);
+    expect(onDeleteAssets).toHaveBeenCalledWith(["obj-1"]);
+  });
+
+  it("clears the canvas after confirmation", async () => {
+    const onDeleteAssets = vi.fn();
+    render(
+      <ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} onDeleteAssets={onDeleteAssets} />,
+    );
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("layer-menu-trigger"));
+    fireEvent.click(screen.getByRole("button", { name: "清空画布" }));
+    const dialog = await screen.findByRole("dialog", { name: /清空画布/ });
+    fireEvent.click(within(dialog).getByRole("button", { name: "清空" }));
+    expect(onDeleteAssets).toHaveBeenCalledWith(["obj-1"]);
+  });
+
+  it("keeps layers when clear canvas is cancelled", async () => {
+    const onDeleteAssets = vi.fn();
+    render(
+      <ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} onDeleteAssets={onDeleteAssets} />,
+    );
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("layer-menu-trigger"));
+    fireEvent.click(screen.getByRole("button", { name: "清空画布" }));
+    const dialog = await screen.findByRole("dialog", { name: /清空画布/ });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(onDeleteAssets).not.toHaveBeenCalled();
+  });
+
+  it("does not delete anything when the canvas is already empty", async () => {
+    const onDeleteAssets = vi.fn();
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} onDeleteAssets={onDeleteAssets} />);
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("layer-menu-trigger"));
+    const clearButton = screen.getByRole("button", { name: "清空画布" });
+    expect(clearButton.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(clearButton);
+    expect(screen.queryByRole("dialog", { name: /清空画布/ })).toBeNull();
+    expect(onDeleteAssets).not.toHaveBeenCalled();
+  });
+
+  it("removes a read-only suggestion overlay when the suggestion disappears", async () => {
+    const suggestion = {
+      report_id: "r1",
+      suggestion_key: "entry",
+      symbol: "BTCUSDT",
+      report_version: "2026-08-15T00:00:00Z",
+      kind: "entry" as const,
+      side: "long" as const,
+      object_kind: "horizontal_line" as const,
+      anchors: [{ time: "2026-07-19T00:00:00Z", price: "100" }],
+      style: {},
+      note: null,
+      raw_value: {},
+      status: "pending" as const,
+      created_at: "2026-08-15T00:00:00Z",
+      updated_at: "2026-08-15T00:00:00Z",
+    };
+    const { rerender } = render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} suggestions={[suggestion]} />);
+    await waitFor(() =>
+      expect(chart.createOverlay).toHaveBeenCalledWith(expect.objectContaining({ id: "suggestion:r1:entry" })),
+    );
+    rerender(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} suggestions={[]} />);
+    await waitFor(() => expect(chart.removeOverlay).toHaveBeenCalledWith({ id: "suggestion:r1:entry" }));
+  });
+
+  it("keeps non-blocking feedback outside the chart workarea flow", async () => {
+    const { rerender } = render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} isLoadingLevels />);
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+    const stage = screen.getByRole("application", { name: /BTCUSDT 1h/ });
+    const workarea = screen.getByTestId("chart-panel__workarea");
+
+    expect(workarea.querySelector('[data-testid="chart-feedback-layer"]')).toBeNull();
+    expect(workarea.querySelector('[data-testid="chart-feedback-primary"]')).toBeNull();
+    expect(screen.getByTestId("chart-feedback-layer")).not.toBeNull();
+
+    rerender(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} saveError={{ kind: "key", zh: "Save failed" }} />);
+    expect(screen.getByRole("application", { name: /BTCUSDT 1h/ })).toBe(stage);
+    expect(screen.getByTestId("chart-feedback-primary").textContent).toContain("Save failed");
+  });
+});
+
+describe("ChartPanel timeframe switch", () => {
+  setupChartPanelTest();
+
+  it("lands on the latest bar when the new timeframe's first data arrives", async () => {
+    const { rerender } = render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} />);
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+
+    rerender(<ChartPanel symbol="BTCUSDT" timeframe="4h" data={[]} />);
+    clearViewportCalls();
+
+    rerender(<ChartPanel symbol="BTCUSDT" timeframe="4h" data={NEXT_BARS} />);
+
+    await waitFor(() => expect(chart.scrollToRealTime).toHaveBeenCalled());
+    expect(chart.resetData).toHaveBeenCalled();
+    expect(chart.scrollToTimestamp).not.toHaveBeenCalled();
+  });
+
+  it("lands on the latest bar when the symbol changes too (same rule, no separate path)", async () => {
+    const { rerender } = render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} />);
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+
+    rerender(<ChartPanel symbol="ETHUSDT" timeframe="1h" data={[]} />);
+    clearViewportCalls();
+
+    rerender(<ChartPanel symbol="ETHUSDT" timeframe="1h" data={NEXT_BARS} />);
+
+    await waitFor(() => expect(chart.scrollToRealTime).toHaveBeenCalled());
+    expect(chart.scrollToTimestamp).not.toHaveBeenCalled();
+  });
+
+  it("still restores the anchor when the same context's window is rebuilt", async () => {
+    const { rerender } = render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} />);
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+
+    const engine = makeEngineBars(["2026-07-19T00:00:00Z", "2026-07-19T01:00:00Z", "2026-07-19T02:00:00Z"]);
+    chart.getDataList.mockReturnValue(engine);
+    chart.getVisibleRange.mockReturnValue({ from: 0, to: 2, realFrom: 0, realTo: 2 });
+    act(() => fireChartAction("onScroll"));
+    clearViewportCalls();
+
+    rerender(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={makeBars(["2026-07-19T01:00:00Z", "2026-07-19T02:00:00Z", "2026-07-19T03:00:00Z"])}
+      />,
+    );
+
+    await waitFor(() => expect(chart.scrollToDataIndex).toHaveBeenCalledWith(0));
+    expect(chart.scrollToTimestamp).not.toHaveBeenCalled();
+    expect(chart.scrollToRealTime).not.toHaveBeenCalled();
+  });
+
+  it("stays put when a rebuild lands while following the live edge", async () => {
+    const { rerender } = render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} />);
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+
+    chart.getDataList.mockReturnValue(makeEngineBars(["2026-07-19T00:00:00Z", "2026-07-19T01:00:00Z"]));
+    chart.getVisibleRange.mockReturnValue({ from: 0, to: 2, realFrom: 0, realTo: 2 });
+    act(() => fireChartAction("onScroll"));
+    clearViewportCalls();
+
+    rerender(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={makeBars(["2026-07-19T01:00:00Z", "2026-07-19T02:00:00Z", "2026-07-19T03:00:00Z"])}
+      />,
+    );
+
+    await waitFor(() => expect(chart.resetData).toHaveBeenCalled());
+    expect(chart.scrollToRealTime).not.toHaveBeenCalled();
+    expect(chart.scrollToDataIndex).not.toHaveBeenCalled();
+    expect(chart.scrollToTimestamp).not.toHaveBeenCalled();
+  });
+});
+
+describe("ChartPanel magnet, lock-draw, visibility, exact price & layer popover", () => {
+  setupChartPanelTest();
+
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("cancels active drawing cleanly on right-click without leaving a zombie tool state", async () => {
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} />);
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+
+    const trendButton = screen.getByLabelText("绘制趋势线");
+    fireEvent.click(trendButton);
+    expect(trendButton.getAttribute("aria-pressed")).toBe("true");
+
+    const drawingCall = (chart.createOverlay.mock.calls as unknown as Array<unknown[]>).at(-1)?.[0] as {
+      onRightClick?: (event: { preventDefault?: () => void }) => void;
+    };
+    const preventDefault = vi.fn();
+    act(() => {
+      drawingCall.onRightClick?.({ preventDefault });
+    });
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(trendButton.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("toggles OHLC magnet and continuous drawing lock on the tool rail", async () => {
+    const onCreateAsset = vi.fn();
+    render(<ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} onCreateAsset={onCreateAsset} />);
+    await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
+
+    const magnetBtn = screen.getByRole("button", { name: "OHLC 磁吸" });
+    const lockBtn = screen.getByRole("button", { name: "连续绘制" });
+    expect(magnetBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(lockBtn.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(magnetBtn);
+    fireEvent.click(lockBtn);
+    expect(magnetBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(lockBtn.getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(screen.getByLabelText("绘制水平线"));
+    const firstDrawing = (chart.createOverlay.mock.calls as unknown as Array<unknown[]>).at(-1)?.[0] as {
+      mode?: string;
+      onDrawEnd: (event: unknown) => void;
+    };
+    expect(firstDrawing.mode).toBe("weak_magnet");
+
+    const callsBeforeEnd = chart.createOverlay.mock.calls.length;
+    await act(async () => {
+      firstDrawing.onDrawEnd({
+        overlay: { id: "draw-1", points: [{ timestamp: Date.parse("2026-07-19T00:00:00Z"), value: 105.12345 }] },
+        chart,
+      });
+    });
+
+    expect(onCreateAsset).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(chart.createOverlay.mock.calls.length).toBeGreaterThan(callsBeforeEnd));
+    expect(screen.getByLabelText("绘制水平线").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("edits exact anchor price and timeframe visibility in the editor modal", async () => {
+    const onUpdateAsset = vi.fn();
+    render(
+      <ChartPanel symbol="BTCUSDT" timeframe="1h" data={data} assets={[chartAsset]} onUpdateAsset={onUpdateAsset} />,
+    );
+    await waitFor(() => expect(chart.createOverlay).toHaveBeenCalled());
+    act(() => overlayHandler(chartAsset.asset_id, "onSelected")());
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑图层" }));
+    const dialog = await screen.findByRole("dialog", { name: "编辑图层" });
+    const priceInput = within(dialog).getByTestId("object-editor-price-0") as HTMLInputElement;
+    fireEvent.change(priceInput, { target: { value: "108500.5" } });
+    fireEvent.click(within(dialog).getByTestId("object-editor-vis-le"));
+
+    await act(async () => {
+      fireEvent.click(within(dialog).getByTestId("object-editor-submit"));
+    });
+
+    expect(onUpdateAsset).toHaveBeenCalledWith(
+      expect.objectContaining({
+        asset_id: chartAsset.asset_id,
+        anchors: [expect.objectContaining({ price: "108500.5" })],
+        visibility_mode: "timeframe_restricted",
+        visibility_timeframes: ["15m", "30m", "1h"],
+      }),
+    );
+  });
+
+  it("locates, hides, locks, and deletes layers directly from the top-bar layer popover", async () => {
+    const onUpdateAsset = vi.fn();
+    const onDeleteAsset = vi.fn();
+    render(
+      <ChartPanel
+        symbol="BTCUSDT"
+        timeframe="1h"
+        data={data}
+        assets={[chartAsset]}
+        onUpdateAsset={onUpdateAsset}
+        onDeleteAsset={onDeleteAsset}
+      />,
+    );
+    await waitFor(() => expect(chart.createOverlay).toHaveBeenCalled());
+
+    const trigger = screen.getByTestId("layer-menu-trigger");
+    expect(trigger.textContent).toContain("图层 1");
+    fireEvent.click(trigger);
+
+    const popover = await screen.findByTestId("layer-popover");
+    fireEvent.click(within(popover).getByRole("button", { name: /隐藏图层 水平线/ }));
+    expect(onUpdateAsset).toHaveBeenCalledWith(
+      expect.objectContaining({
+        asset_id: chartAsset.asset_id,
+        style: expect.objectContaining({ hidden: true }),
+      }),
+    );
+
+    fireEvent.click(within(popover).getByRole("button", { name: /删除图层 水平线/ }));
+    expect(onDeleteAsset).toHaveBeenCalledWith(chartAsset.asset_id);
   });
 });

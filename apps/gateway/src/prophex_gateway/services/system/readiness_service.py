@@ -20,6 +20,7 @@ from prophex_gateway.services.infra.provider_registry_service import (
     ProviderCheckResult,
     ProviderRegistryError,
 )
+from prophex_gateway.services.market.binance_client import BinanceClientError
 from prophex_gateway.services.market.market_service import MarketService
 from prophex_gateway.services.settings.helpers import model_invocation_signature
 from prophex_gateway.services.settings.settings_service import SettingsService
@@ -50,6 +51,7 @@ class ReadinessService:
         # 同一调用签名下若真实推理探测（probe_model）失败，后续仅检查目录的 GET /models 200
         # 不得把推理失败（如余额不足 402、模型拒绝 403、输出形状异常）冲回 connected。
         self._inference_failure: tuple[tuple[str, str, str, str, str], str | None] | None = None
+        self._model_probe_lock = threading.Lock()
         self._probe_thread: threading.Thread | None = None
         self._stop_probe_event = threading.Event()
 
@@ -66,7 +68,7 @@ class ReadinessService:
         if full_probe:
             try:
                 self._market_service.full_market_probe()
-            except (OSError, ValueError) as exc:
+            except (BinanceClientError, OSError, ValueError) as exc:
                 if self._log_service is not None:
                     self._log_service.warning(
                         "gateway.readiness", f"Binance full probe failed: {exc}"
@@ -104,17 +106,25 @@ class ReadinessService:
         while not self._stop_probe_event.is_set():
             if self._stop_probe_event.wait(self.MODEL_PROBE_BEAT_SECONDS):
                 return
-            self.probe_model_connectivity()
+            try:
+                self.probe_model_connectivity()
+            except Exception as exc:
+                if self._log_service is not None:
+                    self._log_service.warning(
+                        "gateway.readiness",
+                        f"Background model connectivity probe failed: {exc}",
+                    )
 
     def mark_model_unconfigured(self) -> None:
         """清除或重置密钥后立即同步内存就绪态为待配置，不触发外部网络探测。"""
         now = datetime.now(timezone.utc)
-        self._inference_failure = None
-        self._model_probe = ProviderCheckResult(
-            "failed", self._settings_service.available_models(), "api_key_missing"
-        )
-        self._model_probed_at = now
-        self._updated_at = now
+        with self._model_probe_lock:
+            self._inference_failure = None
+            self._model_probe = ProviderCheckResult(
+                "failed", self._settings_service.available_models(), "api_key_missing"
+            )
+            self._model_probed_at = now
+            self._updated_at = now
 
     def probe_model_connectivity(self) -> ProviderCheckResult:
         """零 token 的连通性探测：GET /models 验证端点可达且密钥被接受。
@@ -125,8 +135,9 @@ class ReadinessService:
         """
         model = self._settings_service.get_model()
         signature = model_invocation_signature(model)
-        if self._inference_failure is not None and self._inference_failure[0] != signature:
-            self._inference_failure = None
+        with self._model_probe_lock:
+            if self._inference_failure is not None and self._inference_failure[0] != signature:
+                self._inference_failure = None
         fallback = self._settings_service.available_models()
         if not model.api_key:
             result = ProviderCheckResult("failed", fallback, "api_key_missing")
@@ -140,21 +151,26 @@ class ReadinessService:
                     result = ProviderCheckResult("connected", supported)
                 else:
                     result = ProviderCheckResult("connected", fallback)
-                if self._inference_failure is not None and self._inference_failure[0] == signature:
-                    result = ProviderCheckResult(
-                        "failed", result.available_models, self._inference_failure[1]
-                    )
             except ProviderRegistryError as exc:
                 models_on_error = [] if exc.code == "no_supported_models" else fallback
                 result = ProviderCheckResult("failed", models_on_error, exc.code)
             except (OSError, ValueError):
                 result = ProviderCheckResult("failed", fallback, "probe_failed")
         probed_at = datetime.now(timezone.utc)
-        if model_invocation_signature(self._settings_service.get_model()) == signature:
-            self._model_probe = result
-            self._model_probed_at = probed_at
-            self._sync_persisted_model_status(model, signature, result, probed_at)
-            self._updated_at = probed_at
+        with self._model_probe_lock:
+            if (
+                result.runtime_status == "connected"
+                and self._inference_failure is not None
+                and self._inference_failure[0] == signature
+            ):
+                result = ProviderCheckResult(
+                    "failed", result.available_models, self._inference_failure[1]
+                )
+            if model_invocation_signature(self._settings_service.get_model()) == signature:
+                self._model_probe = result
+                self._model_probed_at = probed_at
+                self._sync_persisted_model_status(model, signature, result, probed_at)
+                self._updated_at = probed_at
         return result
 
     def _sync_persisted_model_status(
@@ -194,24 +210,24 @@ class ReadinessService:
             available_models = normalize_available_models(result.available_models)
         else:
             available_models = model.available_models or self._settings_service.available_models()
-        if matches_saved and (
-            model_invocation_signature(self._settings_service.get_model()) == signature
-        ):
-            if result.runtime_status == "connected":
-                self._inference_failure = None
-            elif result.error_message != "api_key_missing":
-                self._inference_failure = (signature, result.error_message)
-            self._updated_at = probed_at
-            self._model_probe = result
-            self._model_probed_at = probed_at
-            return self._settings_service.record_model_probe(
-                signature,
-                runtime_status=result.runtime_status,
-                error_message=result.error_message,
-                update_error=True,
-                available_models=available_models,
-                last_checked_at=probed_at,
-            )
+        if matches_saved:
+            with self._model_probe_lock:
+                if model_invocation_signature(self._settings_service.get_model()) == signature:
+                    if result.runtime_status == "connected":
+                        self._inference_failure = None
+                    elif result.error_message != "api_key_missing":
+                        self._inference_failure = (signature, result.error_message)
+                    self._updated_at = probed_at
+                    self._model_probe = result
+                    self._model_probed_at = probed_at
+                    return self._settings_service.record_model_probe(
+                        signature,
+                        runtime_status=result.runtime_status,
+                        error_message=result.error_message,
+                        update_error=True,
+                        available_models=available_models,
+                        last_checked_at=probed_at,
+                    )
         return model.model_copy(
             update={
                 "runtime_status": result.runtime_status,
@@ -264,10 +280,11 @@ class ReadinessService:
             model_invocation_signature(self._settings_service.get_model()) == signature
         ):
             now = probed_at or datetime.now(timezone.utc)
-            self._updated_at = now
-            if status_override == "failed":
-                self._model_probe = ProviderCheckResult("failed", [], error_message)
-                self._model_probed_at = now
+            with self._model_probe_lock:
+                self._updated_at = now
+                if status_override == "failed":
+                    self._model_probe = ProviderCheckResult("failed", [], error_message)
+                    self._model_probed_at = now
             return self._settings_service.record_model_probe(
                 signature,
                 runtime_status=status_override,

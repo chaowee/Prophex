@@ -25,10 +25,8 @@ from prophex_gateway.models.reports import (
 )
 from prophex_gateway.models.technical import MarketSnapshotCandle, TechnicalFacts
 from prophex_gateway.services.deterministic.plans import (
-    _with_current_pricing,
-    apply_structure_penalty,
+    finalize_actionable_plan,
     grade_plan,
-    plan_structure_penalty_for,
     primary_window,
     targets_above,
     targets_below,
@@ -418,24 +416,16 @@ def build_canvas_plans(
             watch_only_reason=None if status == "actionable" else "grade downgraded to watch",
             rationale=rationale,
         )
-        if status == "actionable":
-            plan = apply_structure_penalty(
+        results.append(
+            finalize_actionable_plan(
                 plan,
-                plan_structure_penalty_for(
-                    plan=plan,
-                    technical_facts=technical_facts,
-                    output_language=output_language,
-                ),
-            )
-            plan = _with_current_pricing(
-                plan,
-                price=current_price,
                 technical_facts=technical_facts,
                 technical_assessment=technical_assessment,
                 sentiment_assessment=sentiment_assessment,
-                windows=technical_facts.multi_window_structure,
+                current_price=current_price,
                 forming_bar=forming_bar,
+                output_language=output_language,
             )
-        results.append(plan)
+        )
 
     return results

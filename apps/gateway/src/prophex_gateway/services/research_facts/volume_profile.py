@@ -195,7 +195,11 @@ def compute_volume_profile(
     )
     lvn_bands = _group_bands(buckets, target_zones={"lvn"}, band_kind="lvn", total_vol=total_vol)
 
-    ref_price = current_price if current_price is not None and current_price > 0 else parsed[-1][3]
+    ref_price = (
+        current_price
+        if current_price is not None and math.isfinite(current_price) and current_price > 0
+        else parsed[-1][3]
+    )
     in_lvn = any(band.price_low <= ref_price <= band.price_high for band in lvn_bands)
 
     return VolumeProfileSummary(

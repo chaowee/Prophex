@@ -108,7 +108,9 @@ export const ChartPanel = memo(function ChartPanel({
   const { dataIsStale, effectiveData, parsedData, klineData, dataPricePrecision, dataVolumePrecision, loadOlderBars } =
     useChartPanelSeries({
       data,
+      dataSymbol,
       dataTimeframe,
+      symbol,
       timeframe,
       onLoadOlderBars,
     });

@@ -20,17 +20,24 @@ import {
 export function rollingSma(values: Array<number | undefined>, period: number): Array<number | undefined> {
   const n = Math.max(1, Math.round(period));
   const out: Array<number | undefined> = new Array(values.length).fill(undefined);
-  const window: number[] = [];
+  const ring = new Float64Array(n);
+  let head = 0;
+  let count = 0;
   let sum = 0;
   for (let i = 0; i < values.length; i += 1) {
     const val = values[i];
     if (val === undefined || !Number.isFinite(val)) continue;
-    window.push(val);
-    sum += val;
-    if (window.length > n) {
-      sum -= window.shift()!;
+    if (count < n) {
+      ring[count] = val;
+      count += 1;
+      sum += val;
+    } else {
+      sum += val - ring[head]!;
+      ring[head] = val;
+      head += 1;
+      if (head === n) head = 0;
     }
-    if (window.length === n) {
+    if (count === n) {
       out[i] = sum / n;
     }
   }
@@ -83,8 +90,10 @@ export function calcCr(
     Math.max(1, Math.round(calcParams[4] ?? 60)),
   ] as const;
 
-  const upWindow: number[] = [];
-  const downWindow: number[] = [];
+  const upRing = new Float64Array(period);
+  const downRing = new Float64Array(period);
+  let head = 0;
+  let count = 0;
   let sumUp = 0;
   let sumDown = 0;
   const crSeries: Array<number | undefined> = new Array(dataList.length).fill(undefined);
@@ -95,15 +104,21 @@ export function calcCr(
     const mid = (prev.high + prev.low + prev.open + prev.close) / 4;
     const up = Math.max(0, cur.high - mid);
     const down = Math.max(0, mid - cur.low);
-    upWindow.push(up);
-    downWindow.push(down);
-    sumUp += up;
-    sumDown += down;
-    if (upWindow.length > period) {
-      sumUp -= upWindow.shift()!;
-      sumDown -= downWindow.shift()!;
+    if (count < period) {
+      upRing[count] = up;
+      downRing[count] = down;
+      count += 1;
+      sumUp += up;
+      sumDown += down;
+    } else {
+      sumUp += up - upRing[head]!;
+      sumDown += down - downRing[head]!;
+      upRing[head] = up;
+      downRing[head] = down;
+      head += 1;
+      if (head === period) head = 0;
     }
-    if (upWindow.length === period) {
+    if (count === period) {
       crSeries[i] = sumDown === 0 ? 100 : (sumUp / sumDown) * 100;
     }
   }
@@ -222,10 +237,12 @@ export function calcSmaCn(dataList: KLineData[], calcParams: number[]): Array<{ 
 
 export function calcBrar(dataList: KLineData[], calcParams: number[]): Array<{ br?: number; ar?: number }> {
   const n = Math.max(1, Math.round(calcParams[0] ?? 26));
-  const hoList: number[] = [];
-  const olList: number[] = [];
-  const hcyList: number[] = [];
-  const cylList: number[] = [];
+  const hoRing = new Float64Array(n);
+  const olRing = new Float64Array(n);
+  const hcyRing = new Float64Array(n);
+  const cylRing = new Float64Array(n);
+  let head = 0;
+  let count = 0;
   let sumHo = 0;
   let sumOl = 0;
   let sumHcy = 0;
@@ -236,21 +253,29 @@ export function calcBrar(dataList: KLineData[], calcParams: number[]): Array<{ b
     const ol = Math.max(0, bar.open - bar.low);
     const hcy = Math.max(0, bar.high - prevClose);
     const cyl = Math.max(0, prevClose - bar.low);
-    hoList.push(ho);
-    olList.push(ol);
-    hcyList.push(hcy);
-    cylList.push(cyl);
-    sumHo += ho;
-    sumOl += ol;
-    sumHcy += hcy;
-    sumCyl += cyl;
-    if (hoList.length > n) {
-      sumHo -= hoList.shift()!;
-      sumOl -= olList.shift()!;
-      sumHcy -= hcyList.shift()!;
-      sumCyl -= cylList.shift()!;
+    if (count < n) {
+      hoRing[count] = ho;
+      olRing[count] = ol;
+      hcyRing[count] = hcy;
+      cylRing[count] = cyl;
+      count += 1;
+      sumHo += ho;
+      sumOl += ol;
+      sumHcy += hcy;
+      sumCyl += cyl;
+    } else {
+      sumHo += ho - hoRing[head]!;
+      sumOl += ol - olRing[head]!;
+      sumHcy += hcy - hcyRing[head]!;
+      sumCyl += cyl - cylRing[head]!;
+      hoRing[head] = ho;
+      olRing[head] = ol;
+      hcyRing[head] = hcy;
+      cylRing[head] = cyl;
+      head += 1;
+      if (head === n) head = 0;
     }
-    if (hoList.length < n) return {};
+    if (count < n) return {};
     return {
       br: sumCyl === 0 ? 0 : (sumHcy / sumCyl) * 100,
       ar: sumOl === 0 ? 0 : (sumHo / sumOl) * 100,
@@ -273,17 +298,26 @@ export function calcAo(dataList: KLineData[], calcParams: number[]): Array<{ ao?
 
 export function calcCci(dataList: KLineData[], calcParams: number[]): Array<{ cci?: number }> {
   const period = Math.max(1, Math.round(calcParams[0] ?? 20));
-  const tps = dataList.map((bar) => (bar.high + bar.low + bar.close) / 3);
-  return dataList.map((_, i) => {
-    if (i + 1 < period) return {};
+  const tps = new Float64Array(dataList.length);
+  const out: Array<{ cci?: number }> = new Array(dataList.length);
+  for (let i = 0; i < dataList.length; i += 1) {
+    const bar = dataList[i]!;
+    const tp = (bar.high + bar.low + bar.close) / 3;
+    tps[i] = tp;
+    if (i + 1 < period) {
+      out[i] = {};
+      continue;
+    }
+    const start = i + 1 - period;
     let sum = 0;
-    for (let j = i + 1 - period; j <= i; j += 1) sum += tps[j]!;
+    for (let j = start; j <= i; j += 1) sum += tps[j]!;
     const mean = sum / period;
     let devSum = 0;
-    for (let j = i + 1 - period; j <= i; j += 1) devSum += Math.abs(tps[j]! - mean);
+    for (let j = start; j <= i; j += 1) devSum += Math.abs(tps[j]! - mean);
     const meanDev = devSum / period;
-    return { cci: meanDev === 0 ? 0 : (tps[i]! - mean) / (0.015 * meanDev) };
-  });
+    out[i] = { cci: meanDev === 0 ? 0 : (tp - mean) / (0.015 * meanDev) };
+  }
+  return out;
 }
 
 export function registerProphexExtraIndicators(): void {

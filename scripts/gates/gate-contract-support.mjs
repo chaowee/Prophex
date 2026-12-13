@@ -17,10 +17,11 @@ export function quotedNames(text, pattern, label) {
   return [...block[1].matchAll(/"([^"]+)"/g)].map(([, name]) => name);
 }
 
-/** 扫 `apps/web/src` 全部 .ts/.tsx：返回内容匹配 pattern 的文件（仓根相对路径，升序）与扫到的总数。 */
-export function webTreeMatching(pattern) {
-  const matched = [];
-  let scanned = 0;
+let cachedWebTree = null;
+
+function webTreeFiles() {
+  if (cachedWebTree) return cachedWebTree;
+  const entries = [];
   (function walk(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
@@ -29,13 +30,25 @@ export function webTreeMatching(pattern) {
         continue;
       }
       if (!/\.tsx?$/.test(entry.name)) continue;
-      scanned += 1;
-      if (pattern.test(fs.readFileSync(full, "utf8"))) {
-        matched.push(path.relative(repoRoot, full).split(path.sep).join("/"));
-      }
+      entries.push({
+        relative: path.relative(repoRoot, full).split(path.sep).join("/"),
+        content: fs.readFileSync(full, "utf8"),
+      });
     }
   })(path.join(repoRoot, "apps/web/src"));
-  return { matched: matched.sort(), scanned };
+  entries.sort((left, right) => left.relative.localeCompare(right.relative));
+  cachedWebTree = entries;
+  return cachedWebTree;
+}
+
+/** 扫 `apps/web/src` 全部 .ts/.tsx：返回内容匹配 pattern 的文件（仓根相对路径，升序）与扫到的总数。 */
+export function webTreeMatching(pattern) {
+  const files = webTreeFiles();
+  const matched = [];
+  for (const file of files) {
+    if (pattern.test(file.content)) matched.push(file.relative);
+  }
+  return { matched, scanned: files.length };
 }
 
 /** 锚一段样式规则：从选择器起到本段第一个 `}`。只认紧凑写法（逗号分组的选择器锚不到就当场红）。 */

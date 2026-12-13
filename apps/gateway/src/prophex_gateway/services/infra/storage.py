@@ -15,11 +15,13 @@ from prophex_gateway.services.infra.storage_chat import (
     append_chat_event_in_conn,
     count_chat_sessions_in_conn,
     delete_chat_session_in_conn,
+    find_unknown_chat_event_in_conn,
     get_chat_event_in_conn,
     get_chat_session_in_conn,
     list_chat_event_types_in_conn,
     list_chat_events_in_conn,
     list_chat_sessions_in_conn,
+    list_open_turn_session_ids_in_conn,
     max_chat_event_format_version_in_conn,
     max_chat_event_seq_in_conn,
     upsert_chat_session_in_conn,
@@ -27,6 +29,8 @@ from prophex_gateway.services.infra.storage_chat import (
 from prophex_gateway.services.infra.storage_reports import (
     delete_report_in_transaction,
     get_report_with_neighbors_in_conn,
+    has_expired_runtime_tasks_in_conn,
+    latest_report_conclusions_in_conn,
     latest_report_payload_in_conn,
     list_recent_runtime_tasks_in_conn,
     list_report_page_in_conn,
@@ -122,16 +126,20 @@ class SQLiteStorage:
         self._all_connections: weakref.WeakSet[_TrackedConnection] = weakref.WeakSet()
         self._initialized = False
 
-    def _create_connection(self) -> sqlite3.Connection:
+    def _create_connection(self, *, configure_wal: bool = False) -> sqlite3.Connection:
         # `check_same_thread=False` **不是单连接时代的遗留**，它被 `close` 依赖着：
         # 退出时 `close` 会遍历别的线程建的连接并在**当前**线程里关它们，而 sqlite3 对跨线程使用抛
         # `ProgrammingError`——那是 `sqlite3.Error` 的子类，会正落进 `close` 的 except 分支：
         # 连接不关、WAL 不落盘，而现场什么都看不见。所以这里放行跨线程，`_get_connection` 仍按线程取连接。
         connection = sqlite3.connect(self._database_file, check_same_thread=False)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute("PRAGMA foreign_keys = ON")
+        if configure_wal:
+            connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute("PRAGMA synchronous = NORMAL")
+        connection.execute("PRAGMA temp_store = MEMORY")
+        connection.execute("PRAGMA cache_size = -32000")
         return connection
 
     def _get_connection(self) -> sqlite3.Connection:
@@ -167,7 +175,7 @@ class SQLiteStorage:
 
     def initialize(self) -> None:
         self._database_file.parent.mkdir(parents=True, exist_ok=True)
-        tracked = _TrackedConnection(self._create_connection())
+        tracked = _TrackedConnection(self._create_connection(configure_wal=True))
         self._local.connection = tracked
         with self._connections_lock:
             self._all_connections.add(tracked)
@@ -220,7 +228,7 @@ class SQLiteStorage:
             )
 
     def close(self) -> None:
-        with self._connections_lock:
+        with self._write_lock, self._connections_lock:
             for tracked in self._all_connections:
                 try:
                     tracked.conn.close()
@@ -351,6 +359,71 @@ class SQLiteStorage:
         with self.read_connection() as conn:
             return latest_report_payload_in_conn(conn, symbol=symbol, statuses=statuses)
 
+    def latest_report_conclusions(
+        self, *, symbols: Sequence[str], statuses: set[str] | None = None
+    ) -> dict[str, tuple[str | None, datetime]]:
+        """批量读取多个交易对的最新完成报告方向与更新时间（零全量报告解码）。"""
+        with self.read_connection() as conn:
+            return latest_report_conclusions_in_conn(conn, symbols=list(symbols), statuses=statuses)
+
+    def get_report_plan_outcomes(
+        self, report_ids: Sequence[str]
+    ) -> dict[tuple[str, str, str], str]:
+        """批量读取已持久化的闭盘终态方案核验 JSON。"""
+        unique = list(dict.fromkeys(report_ids))
+        if not unique:
+            return {}
+        placeholders = ", ".join("?" for _ in unique)
+        with self.read_connection() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT report_id, plan_id, timeframe, payload_json
+                FROM report_plan_outcomes
+                WHERE report_id IN ({placeholders})
+                """,
+                unique,
+            ).fetchall()
+        return {
+            (str(row["report_id"]), str(row["plan_id"]), str(row["timeframe"])): str(
+                row["payload_json"]
+            )
+            for row in rows
+        }
+
+    def upsert_report_plan_outcomes(self, entries: Sequence[tuple[str, str, str, str]]) -> None:
+        """批量写入已终态闭盘方案核验结果（仅当对应报告仍存在时写入，避免并发删除触发外键异常）。"""
+        if not entries:
+            return
+        now = utc_now_iso()
+        with self.write_connection() as conn:
+            conn.executemany(
+                """
+                INSERT INTO report_plan_outcomes (report_id, plan_id, timeframe, payload_json, created_at)
+                SELECT ?, ?, ?, ?, ?
+                WHERE EXISTS (SELECT 1 FROM reports WHERE report_id = ?)
+                ON CONFLICT(report_id, plan_id, timeframe) DO UPDATE SET
+                  payload_json = excluded.payload_json
+                """,
+                [(rid, pid, tf, payload, now, rid) for rid, pid, tf, payload in entries],
+            )
+            conn.commit()
+
+    def delete_report_plan_outcomes_for_symbol(self, symbol: str) -> int:
+        """清理指定交易对全部报告的事后核验持久化缓存（清空或修复行情库时调用）。"""
+        normalized = symbol.strip().upper()
+        if not normalized:
+            return 0
+        with self.write_connection() as conn:
+            cursor = conn.execute(
+                """
+                DELETE FROM report_plan_outcomes
+                WHERE report_id IN (SELECT report_id FROM reports WHERE symbol = ?)
+                """,
+                (normalized,),
+            )
+            conn.commit()
+            return int(cursor.rowcount or 0)
+
     def upsert_runtime_task(
         self,
         *,
@@ -382,6 +455,11 @@ class SQLiteStorage:
     def prune_expired_runtime_tasks(
         self, cutoff_iso: str, *, terminal_queue_order: int = 9999
     ) -> int:
+        with self.read_connection() as conn:
+            if not has_expired_runtime_tasks_in_conn(
+                conn, cutoff_iso=cutoff_iso, terminal_queue_order=terminal_queue_order
+            ):
+                return 0
         with self.write_connection() as conn:
             deleted = prune_expired_runtime_tasks_in_transaction(
                 conn, cutoff_iso=cutoff_iso, terminal_queue_order=terminal_queue_order
@@ -572,3 +650,11 @@ class SQLiteStorage:
     def max_chat_event_format_version(self, session_id: str | None = None) -> int:
         with self.read_connection() as conn:
             return max_chat_event_format_version_in_conn(conn, session_id)
+
+    def list_open_turn_session_ids(self) -> list[str]:
+        with self.read_connection() as conn:
+            return list_open_turn_session_ids_in_conn(conn)
+
+    def find_unknown_chat_event(self, known_types: Sequence[str]) -> tuple[str, int, str] | None:
+        with self.read_connection() as conn:
+            return find_unknown_chat_event_in_conn(conn, known_types)

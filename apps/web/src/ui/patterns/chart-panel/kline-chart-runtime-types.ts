@@ -23,7 +23,7 @@ export type RuntimeOptions = {
   klineData: KLineData[];
   language: string;
   /** 回到最新：右边缘（backward）请求时重载最新窗口（React 侧整窗换掉，见 getBars）。 */
-  loadNewerBars?: () => void;
+  loadNewerBars?: (onSettled?: () => void) => void;
   /** 往左取一段更早的历史：滚到左边缘时由 klinecharts 的 forward 加载触发。 */
   loadOlderBars?: OlderBarsLoader;
   /**

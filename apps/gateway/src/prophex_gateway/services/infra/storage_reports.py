@@ -257,6 +257,14 @@ def upsert_report_in_transaction(
             """,
             (report_id, symbol, inputs_json, created_iso, updated_iso),
         )
+    has_outcomes = (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'report_plan_outcomes'"
+        ).fetchone()
+        is not None
+    )
+    if has_outcomes:
+        conn.execute("DELETE FROM report_plan_outcomes WHERE report_id = ?", (report_id,))
 
 
 def get_report_with_neighbors_in_conn(
@@ -339,6 +347,83 @@ def list_report_page_in_conn(
     return [], (0 if count_row is None else int(count_row["total_count"]))
 
 
+def latest_report_conclusions_in_conn(
+    conn: sqlite3.Connection,
+    *,
+    symbols: list[str] | tuple[str, ...],
+    statuses: set[str] | None = None,
+) -> dict[str, tuple[str | None, datetime]]:
+    """单条 SQL 窗口查询按轻量 `summary_json` 提取多个标的的最新完成报告方向与更新时间。"""
+    unique = list(dict.fromkeys(sym.strip().upper() for sym in symbols if sym and sym.strip()))
+    if not unique:
+        return {}
+    if statuses is not None and not statuses:
+        return {}
+    sym_placeholders = ", ".join("?" for _ in unique)
+    params: list[object] = list(unique)
+    status_clause = ""
+    if statuses is not None:
+        status_placeholders = ", ".join("?" for _ in statuses)
+        status_clause = f"AND status IN ({status_placeholders})"
+        params.extend(sorted(statuses))
+    rows = conn.execute(
+        f"""
+        SELECT symbol, updated_at, summary_json
+        FROM (
+            SELECT
+                symbol,
+                updated_at,
+                summary_json,
+                ROW_NUMBER() OVER (
+                    PARTITION BY symbol
+                    ORDER BY updated_at DESC, report_id DESC
+                ) AS rn
+            FROM reports
+            WHERE symbol IN ({sym_placeholders})
+              {status_clause}
+              AND summary_json IS NOT NULL
+              AND json_valid(summary_json)
+        )
+        WHERE rn = 1
+        """,
+        params,
+    ).fetchall()
+    result: dict[str, tuple[str | None, datetime]] = {}
+    for row in rows:
+        sym = str(row["symbol"])
+        raw_summary = str(row["summary_json"])
+        direction: str | None = None
+        updated_str = str(row["updated_at"])
+        try:
+            parsed = json.loads(raw_summary)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        summary_obj = parsed.get("summary")
+        if isinstance(summary_obj, dict):
+            raw_dir = str(summary_obj.get("direction") or "").strip().lower()
+            direction = {
+                "long": "long",
+                "short": "short",
+                "偏多": "long",
+                "偏空": "short",
+            }.get(raw_dir)
+        if isinstance(parsed.get("updated_at"), str) and parsed["updated_at"]:
+            updated_str = parsed["updated_at"]
+        try:
+            parsed_dt = datetime.fromisoformat(updated_str.replace("Z", "+00:00"))
+            updated_dt = (
+                parsed_dt
+                if parsed_dt.tzinfo is not None
+                else parsed_dt.replace(tzinfo=timezone.utc)
+            )
+        except ValueError:
+            continue
+        result[sym] = (direction, updated_dt)
+    return result
+
+
 def latest_report_payload_in_conn(
     conn: sqlite3.Connection,
     *,
@@ -405,10 +490,41 @@ def delete_report_in_transaction(
         if strict:
             raise ValueError("report_referenced")
         return False
+    conn.execute("DELETE FROM report_plan_outcomes WHERE report_id = ?", (report_id,))
     conn.execute("DELETE FROM price_alerts WHERE report_id = ?", (report_id,))
     conn.execute("DELETE FROM report_inputs WHERE report_id = ?", (report_id,))
     conn.execute("DELETE FROM reports WHERE report_id = ?", (report_id,))
     return True
+
+
+def has_expired_runtime_tasks_in_conn(
+    conn: sqlite3.Connection,
+    *,
+    cutoff_iso: str,
+    terminal_queue_order: int = 9999,
+) -> bool:
+    """只读预检是否存在待清理终态任务或孤儿事件；无事可做时避免空写事务刷新 DB mtime。"""
+    expired = conn.execute(
+        """
+        SELECT 1 FROM runtime_tasks
+        WHERE queue_order = ?
+          AND julianday(updated_at) < julianday(?)
+        LIMIT 1
+        """,
+        (terminal_queue_order, cutoff_iso),
+    ).fetchone()
+    if expired is not None:
+        return True
+    orphan = conn.execute(
+        """
+        SELECT 1 FROM runtime_task_events
+        WHERE julianday(created_at) < julianday(?)
+          AND task_id NOT IN (SELECT task_id FROM runtime_tasks)
+        LIMIT 1
+        """,
+        (cutoff_iso,),
+    ).fetchone()
+    return orphan is not None
 
 
 def prune_expired_runtime_tasks_in_transaction(

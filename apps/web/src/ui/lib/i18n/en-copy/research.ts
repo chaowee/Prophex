@@ -166,7 +166,6 @@ export const EN_COPY_RESEARCH: Record<string, string> = {
   "美联储净流动性与核心宏观锚（FRED）": "Fed Net Liquidity & Core Macro Anchors (FRED)",
   "尚未缓存 FRED 宏观指标，同步后自动显示。": "No cached FRED series yet; sync macro to populate.",
   "{symbol} 大周期筹码地形与全球时段主动流": "{symbol} Long-Range Profile & Global Session Flow",
-  "相对 MA200 偏离 {dev}% · 年内回撤 {dd}% · 20日波动率 {rv}%": "MA200 dev {dev}% · 1Y drawdown {dd}% · 20D RV {rv}%",
   筹码回看窗口: "Volume profile lookback window",
   长周期筹码分布: "Long-Range Volume Profile",
   "亚 / 欧 / 美 UTC 时段主动净流（近 30 日）": "Asia / Europe / US UTC Taker Flow (30D)",
@@ -331,4 +330,39 @@ export const EN_COPY_RESEARCH: Record<string, string> = {
     "Long-range local history for {symbol} is thin. Warm up 1 year of core timeframes to populate its volume profile and historical base rates.",
   "预热 {symbol}": "Warm up {symbol}",
   下载历史行情: "Download history",
+  等待: "Pending",
+  已是最新: "Up to date",
+  外部源同步: "External feed sync",
+  全市场广度扫描: "Market breadth scan",
+  "1D 全历史补齐": "1D full history fill",
+  "同步中 · {detail}": "Syncing · {detail}",
+  "补齐中 · {detail}": "Filling · {detail}",
+  "扫描中 · {detail}": "Scanning · {detail}",
+  "进度获取失败，正在重试": "Failed to fetch progress, retrying",
+  "正在取消…": "Cancelling…",
+  取消同步: "Cancel sync",
+  取消同步任务: "Cancel sync job",
+  "研报生成已完成，但未返回研报编号。": "The research memo finished, but no document ID was returned.",
+  重试失败源: "Retry failed feeds",
+  强制全量重拉: "Force full refresh",
+  强制全量重拉外部源: "Force full refresh of external feeds",
+  "将忽略 12 小时缓存新鲜度与冷却状态，重新拉取 FRED、Yahoo Finance 与 Deribit 全部序列，通常耗时约 1–2 分钟并消耗代理流量。":
+    "Ignores 12-hour freshness and cooldowns to re-fetch all FRED, Yahoo Finance, and Deribit series. Typically takes 1–2 minutes and uses proxy bandwidth.",
+  开始全量重拉: "Start full refresh",
+  "已取消同步任务。": "Sync job cancelled.",
+  "外部宏观源同步失败：{detail}": "External macro sync failed: {detail}",
+  "全部外部宏观源同步失败，请检查网络出口后重试。":
+    "All external macro feeds failed to sync; check your network egress and retry.",
+  "宏观数据同步完成，但 {sources} 失败；点击「刷新外部源」可仅重试失败源。":
+    "Macro sync completed, but {sources} failed; click Refresh Feeds to retry only failed sources.",
+  "外部源已是最新（12 小时内无需重复拉取）。": "External feeds are already up to date (within 12 hours).",
+  "全市场广度扫描已完成。": "Market breadth scan completed.",
+  "已有同步任务正在运行，已接管当前进度。": "A sync job is already running; attached to its live progress.",
+  "同步任务已中断（网关可能已重启），请重新发起。":
+    "Sync job was interrupted (gateway may have restarted); please retry.",
+  "研报任务已丢失（网关可能已重启），请重新发起。":
+    "Research run was lost (gateway may have restarted); please start again.",
+  "最新战略事实快照已落盘至 {dir}（剪贴板写入受限）":
+    "Latest strategic fact snapshot saved to {dir} (clipboard access unavailable)",
+  "相对 MA200 偏离 {dev}% · 年内回撤 {dd} · 20日波动率 {rv}": "MA200 dev {dev}% · 1Y drawdown {dd} · 20D RV {rv}",
 };

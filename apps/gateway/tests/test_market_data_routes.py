@@ -101,6 +101,7 @@ class _GatedStore(MarketDataStore):
         max_pages: int | None = None,
         should_stop: Callable[[], bool] | None = None,
         gaps: Sequence[tuple[int, int]] | None = None,
+        on_page: Callable[[int], None] | None = None,
     ) -> bool:
         self.entered.release()
         if not self.gate.acquire(timeout=5):
@@ -113,6 +114,7 @@ class _GatedStore(MarketDataStore):
             max_pages=max_pages,
             should_stop=should_stop,
             gaps=gaps,
+            on_page=on_page,
         )
 
     def open_gate(self) -> None:

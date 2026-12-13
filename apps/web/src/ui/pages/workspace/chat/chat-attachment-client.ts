@@ -38,31 +38,84 @@ function uploadFailure(error: unknown): ChatAttachmentUploadError {
   return new ChatAttachmentUploadError(tWarn("图片上传失败。"));
 }
 
+const ATTACHMENT_UPLOAD_TIMEOUT_MS = 60_000;
+const ATTACHMENT_READ_TIMEOUT_MS = 30_000;
+
+function withTimeoutSignal(
+  timeoutMs: number,
+  externalSignal?: AbortSignal,
+): {
+  signal: AbortSignal;
+  timedOut: () => boolean;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  let didTimeout = false;
+  const timer = window.setTimeout(() => {
+    didTimeout = true;
+    controller.abort();
+  }, timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  return {
+    signal: controller.signal,
+    timedOut: () => didTimeout,
+    cleanup: () => {
+      window.clearTimeout(timer);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+    },
+  };
+}
+
 export async function uploadChatAttachment(
   sessionId: string,
   file: File,
   signal?: AbortSignal,
 ): Promise<ChatAttachment> {
-  let response: Response;
+  const timeout = withTimeoutSignal(ATTACHMENT_UPLOAD_TIMEOUT_MS, signal);
   try {
-    response = await fetch(`${getGatewayOrigin()}/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/attachments`, {
-      method: "POST",
-      headers: {
-        ...localTokenHeaders(),
-        "Content-Type": file.type || "application/octet-stream",
-        "X-Prophex-Filename": encodeURIComponent(file.name),
-      },
-      body: file,
-      signal,
-    });
-  } catch (error) {
-    throw uploadFailure(error);
+    let response: Response;
+    try {
+      response = await fetch(
+        `${getGatewayOrigin()}/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/attachments`,
+        {
+          method: "POST",
+          headers: {
+            ...localTokenHeaders(),
+            "Content-Type": file.type || "application/octet-stream",
+            "X-Prophex-Filename": encodeURIComponent(file.name),
+          },
+          body: file,
+          signal: timeout.signal,
+        },
+      );
+    } catch (error) {
+      if (timeout.timedOut()) {
+        throw new ChatAttachmentUploadError(tWarn("图片上传超时，请重试。"));
+      }
+      throw uploadFailure(error);
+    }
+    if (!response.ok) {
+      throw new ChatAttachmentUploadError(await errorMessage(response, tWarn("图片上传失败")));
+    }
+    try {
+      const envelope = (await response.json()) as { data: ChatAttachment };
+      return envelope.data;
+    } catch (error) {
+      if (timeout.timedOut()) {
+        throw new ChatAttachmentUploadError(tWarn("图片上传超时，请重试。"));
+      }
+      throw uploadFailure(error);
+    }
+  } finally {
+    timeout.cleanup();
   }
-  if (!response.ok) {
-    throw new ChatAttachmentUploadError(await errorMessage(response, tWarn("图片上传失败")));
-  }
-  const envelope = (await response.json()) as { data: ChatAttachment };
-  return envelope.data;
 }
 
 const attachmentUrlCache = new Map<string, Promise<string>>();
@@ -72,18 +125,34 @@ export function loadChatAttachmentUrl(attachmentId: string): Promise<string> {
   const cached = attachmentUrlCache.get(attachmentId);
   if (cached) return cached;
   const promise = (async () => {
-    let response: Response;
+    const timeout = withTimeoutSignal(ATTACHMENT_READ_TIMEOUT_MS);
     try {
-      response = await fetch(`${getGatewayOrigin()}/api/v1/chat/attachments/${encodeURIComponent(attachmentId)}`, {
-        headers: localTokenHeaders(),
-      });
-    } catch {
-      throw new Error(tWarn("图片读取失败：网关不可达或跨源请求被拒绝。"));
+      let response: Response;
+      try {
+        response = await fetch(`${getGatewayOrigin()}/api/v1/chat/attachments/${encodeURIComponent(attachmentId)}`, {
+          headers: localTokenHeaders(),
+          signal: timeout.signal,
+        });
+      } catch {
+        if (timeout.timedOut()) {
+          throw new Error(tWarn("图片读取超时，请重试。"));
+        }
+        throw new Error(tWarn("图片读取失败：网关不可达或跨源请求被拒绝。"));
+      }
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, tWarn("图片读取失败")));
+      }
+      try {
+        return URL.createObjectURL(await response.blob());
+      } catch {
+        if (timeout.timedOut()) {
+          throw new Error(tWarn("图片读取超时，请重试。"));
+        }
+        throw new Error(tWarn("图片读取失败：网关不可达或跨源请求被拒绝。"));
+      }
+    } finally {
+      timeout.cleanup();
     }
-    if (!response.ok) {
-      throw new Error(await errorMessage(response, tWarn("图片读取失败")));
-    }
-    return URL.createObjectURL(await response.blob());
   })();
   attachmentUrlCache.set(attachmentId, promise);
   promise.catch(() => attachmentUrlCache.delete(attachmentId));

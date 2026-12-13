@@ -218,7 +218,6 @@ class ResearchCockpitService:
         self,
         *,
         symbol: str = "BTCUSDT",
-        refresh_breadth: bool = False,
         analog_preset: AnalogPresetId = "extreme_oversold_volume",
         lookback_days: int = 180,
         language: str = "zh-CN",
@@ -231,11 +230,7 @@ class ResearchCockpitService:
         sf = self._facts.session_flow(sym, lookback_days=30, language=language)
         analogs = self._facts.historical_analogs(sym, preset=analog_preset, language=language)
         opt = self._facts.option_wall(sym)
-        breadth = (
-            self._facts.market_breadth(top_n=50, force=True, language=language)
-            if refresh_breadth
-            else self._facts.cached_market_breadth()
-        )
+        breadth = self._facts.cached_market_breadth(language=language)
         active_anchor, tripped = self._anchors.get_effective_anchor(
             sym, macro=macro, language=language
         )
@@ -287,6 +282,7 @@ class ResearchCockpitService:
         analog_preset: AnalogPresetId = "extreme_oversold_volume",
         lookback_days: int = 180,
         extra_operators: list[str] | None = None,
+        allow_live_breadth: bool = True,
         language: str = "zh-CN",
     ) -> tuple[list[ResearchEvidenceCard], list[ResearchProvenanceEntry]]:
         """按研究透镜确定性打包全套双语物证卡与来源台账（供模型综合与前端 SVG 渲染）。"""
@@ -367,8 +363,13 @@ class ResearchCockpitService:
             provenance.append(prov)
 
         if "market_breadth" in ops:
+            breadth_summary = (
+                self._facts.market_breadth(top_n=50, force=False, language=language)
+                if allow_live_breadth
+                else self._facts.cached_market_breadth(language=language)
+            )
             card, prov = build_market_breadth_evidence(
-                self._facts.market_breadth(top_n=50, force=False, language=language),
+                breadth_summary,
                 now=now,
                 en=en,
             )

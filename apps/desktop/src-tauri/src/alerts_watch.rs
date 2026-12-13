@@ -1,4 +1,5 @@
-use std::sync::{Arc, Mutex};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -14,9 +15,18 @@ use crate::notify::show_alert_toast;
 use crate::sound::play_alert_chime;
 use crate::tray::{refresh_tray, TraySnapshot, UnreadAlertBrief};
 
-#[derive(Deserialize)]
-struct AlertsListResponse {
-    items: Vec<AlertRecord>,
+static ACTION_HTTP_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+
+fn shared_action_client() -> Option<&'static reqwest::Client> {
+    ACTION_HTTP_CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(3))
+                .no_proxy()
+                .build()
+                .ok()
+        })
+        .as_ref()
 }
 
 #[derive(Deserialize, Clone)]
@@ -26,35 +36,31 @@ struct AlertRecord {
     label: String,
     price_low: String,
     status: String,
-    acknowledged: bool,
     triggered_price: Option<String>,
-    updated_at: String,
 }
 
 #[derive(Deserialize)]
-struct UiPreferencesListResponse {
-    items: Vec<UiPreferenceRecord>,
+struct TraySummaryEnvelope {
+    data: TraySummaryPayload,
 }
 
 #[derive(Deserialize)]
-struct UiPreferenceRecord {
-    key: String,
-    payload: serde_json::Value,
+struct TraySummaryPayload {
+    language: String,
+    sound_muted: bool,
+    armed_count: usize,
+    unread_count: usize,
+    #[serde(default)]
+    offline_unread_ids: Vec<String>,
+    latest_unread: Option<TrayUnreadAlertPayload>,
 }
 
 #[derive(Deserialize)]
-struct SettingsEnvelope {
-    data: SettingsBody,
-}
-
-#[derive(Deserialize)]
-struct SettingsBody {
-    system: Option<SystemSettingsBody>,
-}
-
-#[derive(Deserialize)]
-struct SystemSettingsBody {
-    language: Option<String>,
+struct TrayUnreadAlertPayload {
+    alert_id: String,
+    symbol: String,
+    label: String,
+    price: String,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +81,8 @@ pub fn spawn_alert_watcher(
     let sync_gateway = Arc::clone(&gateway);
     let sync_tray = Arc::clone(&tray_state);
     let sync_notify = Arc::clone(&refresh_notify);
+    let reported_offline_ids: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let sync_reported = Arc::clone(&reported_offline_ids);
 
     // 1) 状态与设防快照同步任务（启动首刷 + 离线越界汇总通知 + 按需即时刷新 + 15s 兜底对账）
     tauri::async_runtime::spawn(async move {
@@ -86,13 +94,22 @@ pub fn spawn_alert_watcher(
             Ok(c) => c,
             Err(_) => return,
         };
-        let mut offline_reported = false;
         loop {
             if let Some(sync_conn) = sync_gateway.connection() {
-                let offline_unread =
+                let offline_ids =
                     sync_snapshot(&sync_app, &client, &sync_conn, &sync_tray).await;
-                if !offline_reported && offline_unread > 0 {
-                    offline_reported = true;
+                let unreported_count = if let Ok(mut seen) = sync_reported.lock() {
+                    let mut count = 0usize;
+                    for id in offline_ids {
+                        if seen.insert(id) {
+                            count += 1;
+                        }
+                    }
+                    count
+                } else {
+                    offline_ids.len()
+                };
+                if unreported_count > 0 {
                     let (en, muted) = sync_tray
                         .lock()
                         .map(|g| (g.is_english(), g.sound_muted))
@@ -104,11 +121,11 @@ pub fn spawn_alert_watcher(
                     };
                     let body = if en {
                         format!(
-                            "{offline_unread} armed price alert(s) crossed while Prophex was closed."
+                            "{unreported_count} armed price alert(s) crossed while Prophex was closed."
                         )
                     } else {
                         format!(
-                            "离线期间已有 {offline_unread} 条已设防触价提醒越界，点击查看详情。"
+                            "离线期间已有 {unreported_count} 条已设防触价提醒越界，点击查看详情。"
                         )
                     };
                     if !muted {
@@ -116,6 +133,8 @@ pub fn spawn_alert_watcher(
                     }
                     show_alert_toast(&sync_app, title, &body, None, None, true);
                 }
+            } else {
+                mark_tray_not_ready(&sync_app, &sync_tray);
             }
 
             tokio::select! {
@@ -165,7 +184,17 @@ pub fn spawn_alert_watcher(
                                     }
                                     Some("alert_triggered") => {
                                         if let Some(alert) = envelope.alert {
-                                            handle_live_alert_triggered(&app, &tray_state, alert);
+                                            let already_reported = if alert.status == "triggered_offline" {
+                                                reported_offline_ids
+                                                    .lock()
+                                                    .map(|mut seen| !seen.insert(alert.alert_id.clone()))
+                                                    .unwrap_or(false)
+                                            } else {
+                                                false
+                                            };
+                                            if !already_reported {
+                                                handle_live_alert_triggered(&app, &tray_state, alert);
+                                            }
                                             refresh_notify.notify_one();
                                         }
                                     }
@@ -193,29 +222,17 @@ pub fn spawn_alert_watcher(
     });
 }
 
-fn apply_alerts_to_snapshot(guard: &mut TraySnapshot, items: &[AlertRecord]) -> usize {
-    let armed = items.iter().filter(|a| a.status == "armed").count();
-    let mut unread_items: Vec<&AlertRecord> = items
-        .iter()
-        .filter(|a| (a.status == "triggered" || a.status == "triggered_offline") && !a.acknowledged)
-        .collect();
-    unread_items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    let offline_unread = unread_items
-        .iter()
-        .filter(|a| a.status == "triggered_offline")
-        .count();
-    guard.armed_count = armed;
-    guard.unread_count = unread_items.len();
-    guard.latest_unread = unread_items.first().map(|item| UnreadAlertBrief {
+fn apply_tray_summary_to_snapshot(guard: &mut TraySnapshot, summary: &TraySummaryPayload) {
+    guard.language = summary.language.clone();
+    guard.sound_muted = summary.sound_muted;
+    guard.armed_count = summary.armed_count;
+    guard.unread_count = summary.unread_count;
+    guard.latest_unread = summary.latest_unread.as_ref().map(|item| UnreadAlertBrief {
         alert_id: item.alert_id.clone(),
         symbol: item.symbol.clone(),
         label: item.label.clone(),
-        price: item
-            .triggered_price
-            .clone()
-            .unwrap_or_else(|| item.price_low.clone()),
+        price: item.price.clone(),
     });
-    offline_unread
 }
 
 async fn sync_snapshot(
@@ -223,26 +240,19 @@ async fn sync_snapshot(
     client: &reqwest::Client,
     conn: &GatewayConnection,
     tray_state: &Arc<Mutex<TraySnapshot>>,
-) -> usize {
-    let alerts = fetch_alerts(client, conn).await;
-    let prefs = fetch_ui_preferences(client, conn).await;
-    let language = fetch_language(client, conn).await;
+) -> Vec<String> {
+    let summary = fetch_tray_summary(client, conn).await;
 
-    let mut offline_unread = 0usize;
+    let mut offline_ids = Vec::new();
     let updated_snapshot = {
         let Ok(mut guard) = tray_state.lock() else {
-            return 0;
+            return offline_ids;
         };
         let prev = guard.clone();
-        guard.ready = true;
-        if let Some(lang) = language {
-            guard.language = lang;
-        }
-        if let Some(muted) = prefs {
-            guard.sound_muted = muted;
-        }
-        if let Some(items) = alerts {
-            offline_unread = apply_alerts_to_snapshot(&mut guard, &items);
+        if let Some(payload) = summary {
+            guard.ready = true;
+            apply_tray_summary_to_snapshot(&mut guard, &payload);
+            offline_ids = payload.offline_unread_ids;
         }
         if *guard != prev {
             Some(guard.clone())
@@ -254,7 +264,22 @@ async fn sync_snapshot(
     if let Some(snap) = updated_snapshot {
         refresh_tray(app, &snap);
     }
-    offline_unread
+    offline_ids
+}
+
+fn mark_tray_not_ready(app: &AppHandle, tray_state: &Arc<Mutex<TraySnapshot>>) {
+    let next = {
+        let Ok(mut guard) = tray_state.lock() else {
+            return;
+        };
+        if !guard.ready && !guard.stream_connected {
+            return;
+        }
+        guard.ready = false;
+        guard.stream_connected = false;
+        guard.clone()
+    };
+    refresh_tray(app, &next);
 }
 
 fn update_stream_connected(
@@ -358,12 +383,8 @@ pub fn toggle_sound_muted(
     refresh_tray(&app, &snap);
 
     tauri::async_runtime::spawn(async move {
-        if let Ok(client) = reqwest::Client::builder()
-            .timeout(Duration::from_secs(3))
-            .no_proxy()
-            .build()
-        {
-            let _ = client
+        let saved = if let Some(client) = shared_action_client() {
+            client
                 .put(format!(
                     "{}/api/v1/ui-preferences/alert_sound_muted",
                     conn.base_url
@@ -371,9 +392,20 @@ pub fn toggle_sound_muted(
                 .header("X-Prophex-Token", &conn.token)
                 .json(&serde_json::json!({ "payload": next_muted }))
                 .send()
-                .await;
+                .await
+                .map(|r| r.status().is_success())
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        if saved {
+            let _ = app.emit("prophex://sound-muted-changed", next_muted);
+        } else if let Ok(mut guard) = tray_state.lock() {
+            guard.sound_muted = !next_muted;
+            let reverted = guard.clone();
+            drop(guard);
+            refresh_tray(&app, &reverted);
         }
-        let _ = app.emit("prophex://sound-muted-changed", next_muted);
         refresh_notify.notify_one();
     });
 }
@@ -384,28 +416,30 @@ pub fn acknowledge_all_alerts(
     refresh_notify: Arc<Notify>,
 ) {
     tauri::async_runtime::spawn(async move {
-        if let Ok(client) = reqwest::Client::builder()
-            .timeout(Duration::from_secs(3))
-            .no_proxy()
-            .build()
-        {
-            let _ = client
+        let ok = if let Some(client) = shared_action_client() {
+            client
                 .post(format!("{}/api/v1/alerts/acknowledge-all", conn.base_url))
                 .header("X-Prophex-Token", &conn.token)
                 .send()
-                .await;
+                .await
+                .map(|r| r.status().is_success())
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        if ok {
+            let _ = app.emit("prophex://alerts-changed", true);
         }
-        let _ = app.emit("prophex://alerts-changed", true);
         refresh_notify.notify_one();
     });
 }
 
-async fn fetch_alerts(
+async fn fetch_tray_summary(
     client: &reqwest::Client,
     conn: &GatewayConnection,
-) -> Option<Vec<AlertRecord>> {
+) -> Option<TraySummaryPayload> {
     let resp = client
-        .get(format!("{}/api/v1/alerts", conn.base_url))
+        .get(format!("{}/api/v1/system/tray-summary", conn.base_url))
         .header("X-Prophex-Token", &conn.token)
         .send()
         .await
@@ -413,65 +447,27 @@ async fn fetch_alerts(
     if !resp.status().is_success() {
         return None;
     }
-    resp.json::<AlertsListResponse>().await.ok().map(|r| r.items)
-}
-
-async fn fetch_ui_preferences(
-    client: &reqwest::Client,
-    conn: &GatewayConnection,
-) -> Option<bool> {
-    let resp = client
-        .get(format!("{}/api/v1/ui-preferences", conn.base_url))
-        .header("X-Prophex-Token", &conn.token)
-        .send()
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body = resp.json::<UiPreferencesListResponse>().await.ok()?;
-    for item in body.items {
-        if item.key == "alert_sound_muted" {
-            return Some(item.payload.as_bool().unwrap_or(false));
-        }
-    }
-    Some(false)
-}
-
-async fn fetch_language(client: &reqwest::Client, conn: &GatewayConnection) -> Option<String> {
-    let resp = client
-        .get(format!("{}/api/v1/settings", conn.base_url))
-        .header("X-Prophex-Token", &conn.token)
-        .send()
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body = resp.json::<SettingsEnvelope>().await.ok()?;
-    body.data.system.and_then(|s| s.language)
+    resp.json::<TraySummaryEnvelope>().await.ok().map(|r| r.data)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_alert(id: &str, status: &str, acknowledged: bool, updated_at: &str) -> AlertRecord {
+    fn sample_alert(id: &str, status: &str) -> AlertRecord {
         AlertRecord {
             alert_id: id.to_string(),
             symbol: "BTCUSDT".to_string(),
             label: "Resistance".to_string(),
             price_low: "90000".to_string(),
             status: status.to_string(),
-            acknowledged,
             triggered_price: Some("90123.5".to_string()),
-            updated_at: updated_at.to_string(),
         }
     }
 
     #[test]
     fn format_alert_toast_uses_ascii_parens_in_english_and_cjk_in_chinese() {
-        let live = sample_alert("a1", "triggered", false, "2026-06-01T10:00:00Z");
+        let live = sample_alert("a1", "triggered");
         let (en_title, en_body) = format_alert_toast(&live, true);
         assert_eq!(en_title, "Prophex · BTCUSDT Price alert");
         assert_eq!(en_body, "Resistance (90123.5)");
@@ -480,7 +476,7 @@ mod tests {
         assert_eq!(zh_title, "Prophex · BTCUSDT 触价提醒");
         assert_eq!(zh_body, "Resistance（90123.5）");
 
-        let mut offline = sample_alert("a2", "triggered_offline", false, "2026-06-01T10:05:00Z");
+        let mut offline = sample_alert("a2", "triggered_offline");
         offline.triggered_price = None;
         let (off_title, off_body) = format_alert_toast(&offline, true);
         assert_eq!(off_title, "Prophex · BTCUSDT Crossed offline");
@@ -488,18 +484,26 @@ mod tests {
     }
 
     #[test]
-    fn apply_alerts_to_snapshot_tracks_armed_unread_offline_and_latest() {
+    fn apply_tray_summary_to_snapshot_updates_all_fields() {
         let mut snap = TraySnapshot::default();
-        let items = vec![
-            sample_alert("armed1", "armed", false, "2026-06-01T08:00:00Z"),
-            sample_alert("old_trig", "triggered", false, "2026-06-01T09:00:00Z"),
-            sample_alert("ack_trig", "triggered", true, "2026-06-01T11:00:00Z"),
-            sample_alert("new_off", "triggered_offline", false, "2026-06-01T10:00:00Z"),
-        ];
-        let offline_unread = apply_alerts_to_snapshot(&mut snap, &items);
-        assert_eq!(snap.armed_count, 1);
-        assert_eq!(snap.unread_count, 2);
-        assert_eq!(offline_unread, 1);
+        let payload = TraySummaryPayload {
+            language: "en-US".to_string(),
+            sound_muted: true,
+            armed_count: 2,
+            unread_count: 3,
+            offline_unread_ids: vec!["new_off".to_string()],
+            latest_unread: Some(TrayUnreadAlertPayload {
+                alert_id: "new_off".to_string(),
+                symbol: "BTCUSDT".to_string(),
+                label: "Resistance".to_string(),
+                price: "90123.5".to_string(),
+            }),
+        };
+        apply_tray_summary_to_snapshot(&mut snap, &payload);
+        assert!(snap.is_english());
+        assert!(snap.sound_muted);
+        assert_eq!(snap.armed_count, 2);
+        assert_eq!(snap.unread_count, 3);
         let latest = snap.latest_unread.expect("latest unread should be populated");
         assert_eq!(latest.alert_id, "new_off");
         assert_eq!(latest.price, "90123.5");

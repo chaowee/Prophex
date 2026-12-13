@@ -96,7 +96,7 @@ export async function loadDebugIndicators(
       params.set("specs", JSON.stringify(options.specs));
     }
     const response = await fetchGatewayJson<{ data: DebugIndicatorsResponse }>(
-      `/api/v1/debug/indicators/${symbol}?${params.toString()}`,
+      `/api/v1/debug/indicators/${encodeURIComponent(symbol)}?${params.toString()}`,
       options?.signal ? { signal: options.signal } : undefined,
     );
     return { kind: "ok", data: response.data };

@@ -4,6 +4,7 @@ import { formatErrorFact, GatewayRequestError, gatewayErrorFact } from "@/ui/lib
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { logger } from "@/ui/lib/logger";
 import type { MarketDownloadScope, OpenMarketDataOptions } from "@/ui/lib/market-data-entry";
+import { useVisibilityIntervalPoll } from "@/ui/lib/use-polling";
 import { useOptionalNotify } from "@/ui/notifications/notification-contract";
 import {
   CORE_WARMUP_TIMEFRAMES,
@@ -18,6 +19,7 @@ import {
   type MarketDownloadJobResponse,
 } from "@/ui/pages/settings/market-data-client";
 
+import type { SidebarMarketDataStatus } from "./app-sidebar-parts";
 import {
   summarizeMarketDataReadiness,
   useMarketDataOnboardingDismissed,
@@ -38,6 +40,7 @@ export interface GlobalMarketDataState {
   coverage: MarketDataCoverageResponse[] | null;
   activeJob: MarketDownloadJobResponse | null;
   readiness: MarketDataReadinessSummary;
+  sidebarStatus: SidebarMarketDataStatus;
   showOnboardingStrip: boolean;
   startingQuickWarmup: boolean;
   marketDataVersion: number;
@@ -138,43 +141,25 @@ export function useGlobalMarketData({
   const activeJobId = activeJob?.job_id ?? null;
 
   // 弹窗关闭后由全局控制器继续轮询在跑任务，确保侧栏底轨实时更新并在终态发出通知。
-  useEffect(() => {
-    if (!readiness.jobRunning || modalOpen || !activeJobId) return;
-    let disposed = false;
-    let inFlight = false;
-    const pollOnce = () => {
-      if (inFlight) return;
-      inFlight = true;
-      void loadMarketDataDownload(activeJobId)
-        .then((next) => {
-          if (!disposed) setActiveJob(next);
-        })
-        .catch((error: unknown) => {
-          if (disposed) return;
-          if (error instanceof GatewayRequestError && error.status === 404) {
-            setActiveJob(null);
-            return;
-          }
-          logger.warn("global market download poll failed", { error: String(error), job_id: activeJobId });
-        })
-        .finally(() => {
-          inFlight = false;
-        });
-    };
-    const timer = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      pollOnce();
-    }, BACKGROUND_POLL_INTERVAL_MS);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") pollOnce();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      disposed = true;
-      document.removeEventListener("visibilitychange", onVisible);
-      window.clearInterval(timer);
-    };
-  }, [activeJobId, modalOpen, readiness.jobRunning]);
+  useVisibilityIntervalPoll({
+    active: readiness.jobRunning && !modalOpen && activeJobId !== null,
+    intervalMs: BACKGROUND_POLL_INTERVAL_MS,
+    resetKey: activeJobId,
+    poll: async (isDisposed) => {
+      if (!activeJobId) return;
+      try {
+        const next = await loadMarketDataDownload(activeJobId);
+        if (!isDisposed()) setActiveJob(next);
+      } catch (error: unknown) {
+        if (isDisposed()) return;
+        if (error instanceof GatewayRequestError && error.status === 404) {
+          setActiveJob(null);
+          return;
+        }
+        logger.warn("global market download poll failed", { error: String(error), job_id: activeJobId });
+      }
+    },
+  });
 
   // 跟踪由运行态转入终态的单次结算：刷新覆盖、驱动研究态势舱重算，并播报全局结果。
   useEffect(() => {
@@ -292,21 +277,56 @@ export function useGlobalMarketData({
     !onboardingDismissed &&
     !readiness.jobRunning;
 
-  return {
-    coverage,
-    activeJob,
-    readiness,
-    showOnboardingStrip,
-    startingQuickWarmup,
-    marketDataVersion,
-    modalOpen,
-    modalFocusSymbol,
-    modalInitialScope,
-    setModalOpen,
-    openModal,
-    startQuickWarmup,
-    dismissOnboarding,
-    handleModalJobChange,
-    handleModalCoverageChange,
-  };
+  const coverageChecked = coverage !== null;
+  const sidebarStatus = useMemo<SidebarMarketDataStatus>(
+    () => ({
+      coverageChecked,
+      isColdWatchlist: readiness.isColdWatchlist,
+      hasUnwarmedSymbols: readiness.hasUnwarmedSymbols,
+      coldCount: readiness.coldSymbols.length,
+      jobRunning: readiness.jobRunning,
+      doneSegments: readiness.doneSegments,
+      totalSegments: readiness.totalSegments,
+      runningSegment: readiness.runningSegment,
+    }),
+    [coverageChecked, readiness],
+  );
+
+  return useMemo(
+    () => ({
+      coverage,
+      activeJob,
+      readiness,
+      sidebarStatus,
+      showOnboardingStrip,
+      startingQuickWarmup,
+      marketDataVersion,
+      modalOpen,
+      modalFocusSymbol,
+      modalInitialScope,
+      setModalOpen,
+      openModal,
+      startQuickWarmup,
+      dismissOnboarding,
+      handleModalJobChange,
+      handleModalCoverageChange,
+    }),
+    [
+      activeJob,
+      coverage,
+      dismissOnboarding,
+      handleModalCoverageChange,
+      handleModalJobChange,
+      marketDataVersion,
+      modalFocusSymbol,
+      modalInitialScope,
+      modalOpen,
+      openModal,
+      readiness,
+      sidebarStatus,
+      showOnboardingStrip,
+      startQuickWarmup,
+      startingQuickWarmup,
+    ],
+  );
 }

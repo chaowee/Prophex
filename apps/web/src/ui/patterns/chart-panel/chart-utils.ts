@@ -88,26 +88,61 @@ export function priceDecimalsOf(value: number | string | undefined): number {
 }
 
 export function getPricePrecision(points: ChartPoint[]): number {
-  const sample = points.length > PRICE_PRECISION_SAMPLE ? points.slice(-PRICE_PRECISION_SAMPLE) : points;
-  const values = sample.flatMap((point) => [point.open, point.high, point.low, point.close]);
-  return values.reduce((maximum, value) => Math.max(maximum, priceDecimalsOf(value)), 2);
+  const start = Math.max(0, points.length - PRICE_PRECISION_SAMPLE);
+  let maximum = 2;
+  for (let i = start; i < points.length; i += 1) {
+    const point = points[i]!;
+    const d1 = priceDecimalsOf(point.open);
+    if (d1 > maximum) maximum = d1;
+    const d2 = priceDecimalsOf(point.high);
+    if (d2 > maximum) maximum = d2;
+    const d3 = priceDecimalsOf(point.low);
+    if (d3 > maximum) maximum = d3;
+    const d4 = priceDecimalsOf(point.close);
+    if (d4 > maximum) maximum = d4;
+    if (maximum === 10) return 10;
+  }
+  return maximum;
 }
 
-/** 按近 200 根非零成交量中位数量级自适应成交量小数位（0..4），避免清淡分钟线截成 `0.00` 或大额币种带冗余尾数。 */
-export function getVolumePrecision(points: ChartPoint[]): number {
-  if (points.length === 0) return 2;
-  const sample = points.length > PRICE_PRECISION_SAMPLE ? points.slice(-PRICE_PRECISION_SAMPLE) : points;
-  const positives = sample
-    .map((point) => Number(point.volume))
-    .filter((volume) => Number.isFinite(volume) && volume > 0)
-    .sort((left, right) => left - right);
-  if (positives.length === 0) return 2;
-  const median = positives[positives.length >> 1]!;
+export function volumePrecisionFromMedian(median: number): number {
   if (median >= 1_000) return 0;
   if (median >= 10) return 2;
   if (median >= 1) return 3;
   return 4;
 }
+
+export function computeVolumeMedian(points: ChartPoint[]): number | null {
+  if (points.length === 0) return null;
+  const start = Math.max(0, points.length - PRICE_PRECISION_SAMPLE);
+  const positives: number[] = [];
+  for (let i = start; i < points.length; i += 1) {
+    const volume = Number(points[i]!.volume);
+    if (Number.isFinite(volume) && volume > 0) positives.push(volume);
+  }
+  if (positives.length === 0) return null;
+  positives.sort((left, right) => left - right);
+  return positives[positives.length >> 1]!;
+}
+
+/** 按近 200 根非零成交量中位数量级自适应成交量小数位（0..4），避免清淡分钟线截成 `0.00` 或大额币种带冗余尾数。 */
+export function getVolumePrecision(points: ChartPoint[]): number {
+  const median = computeVolumeMedian(points);
+  return median === null ? 2 : volumePrecisionFromMedian(median);
+}
+
+interface BarPrecisionCacheEntry {
+  length: number;
+  firstTs: number;
+  lastTs: number;
+  lastOpen: number;
+  lastHigh: number;
+  lastLow: number;
+  lastClose: number;
+  precision: number;
+}
+
+const barPrecisionCache = new WeakMap<KLineData[], BarPrecisionCacheEntry>();
 
 /**
  * 图层标签的档位价小数位：**品种精度**，不是锚点自己的小数位。
@@ -118,23 +153,70 @@ export function getVolumePrecision(points: ChartPoint[]): number {
  */
 export function dataPricePrecision(bars: KLineData[] | undefined | null): number {
   if (!bars || bars.length === 0) return 2;
-  const sample = bars.length > PRICE_PRECISION_SAMPLE ? bars.slice(-PRICE_PRECISION_SAMPLE) : bars;
-  return sample.reduce(
-    (maximum, bar) =>
-      [bar.open, bar.high, bar.low, bar.close].reduce(
-        (inner, value) => (Number.isFinite(value) ? Math.max(inner, priceDecimalsOf(value)) : inner),
-        maximum,
-      ),
-    2,
-  );
+  const len = bars.length;
+  const first = bars[0]!;
+  const last = bars[len - 1]!;
+  const cached = barPrecisionCache.get(bars);
+  if (
+    cached &&
+    cached.length === len &&
+    cached.firstTs === first.timestamp &&
+    cached.lastTs === last.timestamp &&
+    cached.lastOpen === last.open &&
+    cached.lastHigh === last.high &&
+    cached.lastLow === last.low &&
+    cached.lastClose === last.close
+  ) {
+    return cached.precision;
+  }
+  const start = Math.max(0, len - PRICE_PRECISION_SAMPLE);
+  let maximum = 2;
+  for (let i = start; i < len; i += 1) {
+    const bar = bars[i]!;
+    if (Number.isFinite(bar.open)) {
+      const d = priceDecimalsOf(bar.open);
+      if (d > maximum) maximum = d;
+    }
+    if (Number.isFinite(bar.high)) {
+      const d = priceDecimalsOf(bar.high);
+      if (d > maximum) maximum = d;
+    }
+    if (Number.isFinite(bar.low)) {
+      const d = priceDecimalsOf(bar.low);
+      if (d > maximum) maximum = d;
+    }
+    if (Number.isFinite(bar.close)) {
+      const d = priceDecimalsOf(bar.close);
+      if (d > maximum) maximum = d;
+    }
+    if (maximum === 10) break;
+  }
+  barPrecisionCache.set(bars, {
+    length: len,
+    firstTs: first.timestamp,
+    lastTs: last.timestamp,
+    lastOpen: last.open,
+    lastHigh: last.high,
+    lastLow: last.low,
+    lastClose: last.close,
+    precision: maximum,
+  });
+  return maximum;
 }
+
+const groupedPriceFormatters = new Map<number, Intl.NumberFormat>();
 
 /** 千分位 + 固定小数位的价格写法（与图例那侧同用 `en-US` 分组）。 */
 export function formatGroupedPrice(value: number, decimals: number): string {
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(value);
+  let formatter = groupedPriceFormatters.get(decimals);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+    groupedPriceFormatters.set(decimals, formatter);
+  }
+  return formatter.format(value);
 }
 
 /** 两根锚点之间的 K 线根数：按时间戳在数据里定位（二分），任一端不在数据里就返回 null——不猜。 */

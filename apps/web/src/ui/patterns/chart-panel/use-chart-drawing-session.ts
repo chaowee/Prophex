@@ -86,6 +86,7 @@ export function useChartDrawingSession({
     persistDraft,
   } = useDrawingTool({
     chartRef,
+    symbol,
     layersHidden,
     magnetMode: layerView.magnetMode,
     lockDrawing: layerView.lockDrawing,

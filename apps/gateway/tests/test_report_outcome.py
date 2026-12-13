@@ -142,17 +142,20 @@ def test_mid_bar_report_creation_skips_contaminated_open_candle() -> None:
         _bar(0, "104", "105", "90", "103"),  # 12:00..13:00（含生成前历史）
         _bar(1, "103", "104", "102", "103"),  # 13:00..14:00（干净盘后）
     ]
-    outcome = _service(rows, hours_elapsed=3).evaluate(_make_report(created_at=mid_ts))
+    outcome = _service(rows, hours_elapsed=2).evaluate(_make_report(created_at=mid_ts))
     assert outcome.status == "awaiting_entry"
     assert outcome.bars_evaluated == 1
 
 
 def test_awaiting_entered_open_tp1_and_full_target_hit_progression() -> None:
-    awaiting = _service([_bar(0, "104", "106", "102", "105")]).evaluate(_make_report())
+    awaiting = _service([_bar(0, "104", "106", "102", "105")], hours_elapsed=1).evaluate(
+        _make_report()
+    )
     assert awaiting.status == "awaiting_entry"
 
     entered_open = _service(
         [_bar(0, "103", "104", "100.5", "102"), _bar(1, "102", "106", "98", "104")],
+        hours_elapsed=2,
         live="105",
     ).evaluate(_make_report())
     assert entered_open.status == "entered_open"
@@ -162,6 +165,7 @@ def test_awaiting_entered_open_tp1_and_full_target_hit_progression() -> None:
 
     tp1_hit = _service(
         [_bar(0, "102", "103", "100", "101"), _bar(1, "101", "112", "101", "109")],
+        hours_elapsed=2,
         live="108",
     ).evaluate(_make_report())
     assert tp1_hit.status == "tp1_hit"
@@ -216,7 +220,10 @@ def test_ambiguous_intrabar_cases_never_fabricate_order() -> None:
 
 def test_reference_card_and_chat_tool_expose_prior_plan_outcome() -> None:
     report = _make_report()
-    svc = _service([_bar(0, "102", "103", "100", "101"), _bar(1, "101", "112", "101", "109")])
+    svc = _service(
+        [_bar(0, "102", "103", "100", "101"), _bar(1, "101", "112", "101", "109")],
+        hours_elapsed=2,
+    )
     outcome = svc.evaluate(report)
     card = build_reference_card(report, plan_outcome=outcome)
 
@@ -294,11 +301,22 @@ def test_kline_gap_stops_replay_honestly_unless_already_resolved() -> None:
     assert resolved_before_gap.realized_r == "4.00"
     assert resolved_before_gap.bars_evaluated == 2
 
+    # 4. 尾部缺口：第 0..1 根入场后尚未终局，但本地缺少 +2h..+9h 的最新已收盘 K 线，严禁跨洞用现价算收益
+    trailing_gap = _service(
+        [_bar(0, "103", "104", "100.5", "102"), _bar(1, "102", "106", "98", "104")],
+        hours_elapsed=10,
+        live="118",
+    ).evaluate(_make_report())
+    assert trailing_gap.status == "data_gap"
+    assert trailing_gap.unrealized_r is None
+    assert trailing_gap.note_code == "post_report_kline_gap"
+
 
 def test_entered_open_clamps_mfe_and_mae_to_live_unrealized_r() -> None:
     # 已收盘最高 104 (+0.80R)、最低 99 (-0.20R)，盘中实时价冲至 108 (+1.60R) 时 MFE 不得小于浮动赔率
     bull_surge = _service(
         [_bar(0, "103", "104", "100.5", "102"), _bar(1, "102", "103", "99", "102")],
+        hours_elapsed=2,
         live="108",
     ).evaluate(_make_report())
     assert bull_surge.status == "entered_open"
@@ -352,7 +370,7 @@ def test_skipped_leading_candle_tracks_true_last_evaluated_bar() -> None:
         _bar(1, "102", "103", "100.5", "101"),
         _bar(2, "101", "104", "100.8", "103.5"),
     ]
-    outcome = _service(bars).evaluate(report)
+    outcome = _service(bars, hours_elapsed=3).evaluate(report)
     assert outcome.bars_evaluated == 2
     assert outcome.evaluated_through == _REPORT_TS + timedelta(hours=3)
     assert outcome.latest_price == "103.5"
@@ -404,7 +422,65 @@ def test_blended_realized_r_computes_partial_tp_weights_without_overwriting_prim
 
     # 3. 单目标方案不编造分批参考
     single_tp = _service(
-        [_bar(0, "102", "103", "100", "101"), _bar(1, "101", "112", "101", "111")]
+        [_bar(0, "102", "103", "100", "101"), _bar(1, "101", "112", "101", "111")],
+        hours_elapsed=2,
     ).evaluate(_make_report(tp1="110", tp2=None))
     assert single_tp.blended_realized_r is None
     assert single_tp.blended_split_weights is None
+
+
+def test_outcome_cache_fingerprint_live_isolation_and_monotonic_targets() -> None:
+    from collections.abc import Sequence
+
+    class _MemCache:
+        def __init__(self) -> None:
+            self.rows: dict[tuple[str, str, str], str] = {}
+
+        def get_report_plan_outcomes(
+            self, report_ids: Sequence[str]
+        ) -> dict[tuple[str, str, str], str]:
+            return {k: v for k, v in self.rows.items() if k[0] in set(report_ids)}
+
+        def upsert_report_plan_outcomes(self, entries: Sequence[tuple[str, str, str, str]]) -> None:
+            for rpt_id, plan_id, tf, payload in entries:
+                self.rows[(rpt_id, plan_id, tf)] = payload
+
+    cache = _MemCache()
+    bars = [_bar(0, "102", "103", "100", "101"), _bar(1, "101", "122", "101", "121")]
+    now_ms = int((_REPORT_TS + timedelta(hours=10)).timestamp() * 1000)
+
+    # 1. 首次带瞬态实时价 150 写入终态缓存：返回体带 150，但落盘缓存必须记收盘价 121
+    svc_live = ReportOutcomeService(
+        _FakeKlineReader(bars),
+        live_price_reader=lambda _sym: "150",
+        now_ms=lambda: now_ms,
+        outcome_cache=cache,
+    )
+    first = svc_live.evaluate(_make_report())
+    assert first.status == "target_hit"
+    assert first.latest_price == "150"
+
+    # 2. 离线复用缓存（无 live_price_reader）：latest_price 为 121 而非旧实时价 150
+    svc_offline = ReportOutcomeService(
+        _FakeKlineReader([]),
+        live_price_reader=None,
+        now_ms=lambda: now_ms,
+        outcome_cache=cache,
+    )
+    hydrated = svc_offline.evaluate(_make_report())
+    assert hydrated.status == "target_hit"
+    assert hydrated.latest_price == "121"
+
+    # 3. 方案止盈/止损改动后指纹失配，不命中旧缓存
+    changed = svc_offline.evaluate(_make_report(tp2="130"))
+    assert changed.status == "no_post_data"
+
+    # 4. 乱序目标（tp1=120, tp2=110）自动按盈利方向归一化排序，终态 blended_r 不受 live_price 污染
+    reordered = _service(
+        [_bar(0, "102", "103", "100", "101"), _bar(1, "101", "122", "101", "121")],
+        live="999",
+    ).evaluate(_make_report(tp1="120", tp2="110"))
+    assert reordered.status == "target_hit"
+    assert reordered.tp1_price == "110"
+    assert reordered.tp2_price == "120"
+    assert reordered.blended_realized_r == "3.00"

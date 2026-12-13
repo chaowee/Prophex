@@ -8,10 +8,6 @@ from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import StorageBackend
 
 
-def cast_json(value: object) -> object:
-    return value
-
-
 class UiPreferenceService:
     """界面偏好的持久化。
 
@@ -60,7 +56,8 @@ class UiPreferenceService:
         if row is None:
             return None
         try:
-            return cast_json(json.loads(str(row["payload_json"])))
+            parsed: object = json.loads(str(row["payload_json"]))
+            return parsed
         except json.JSONDecodeError as exc:
             if self._log_service is not None:
                 self._log_service.warning(

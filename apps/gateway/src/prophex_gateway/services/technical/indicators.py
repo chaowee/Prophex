@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from collections import deque
 from typing import Any, Final, Sequence, overload
 
 from prophex_gateway.models.technical import (
@@ -71,14 +72,50 @@ def _numeric_indicator(values: Sequence[float | None], digits: int = 4) -> Numer
     )
 
 
-def _sma(values: list[float], period: int) -> list[float | None]:
-    result: list[float | None] = []
-    for index in range(len(values)):
-        if index + 1 < period:
-            result.append(None)
-            continue
-        window = values[index + 1 - period : index + 1]
-        result.append(sum(window) / period)
+def _rolling_extrema(
+    highs: Sequence[float], lows: Sequence[float], period: int
+) -> tuple[list[float | None], list[float | None]]:
+    """单调双端队列 O(N) 计算滚动窗口最高与最低值。"""
+    n = max(1, period)
+    length = len(highs)
+    max_out: list[float | None] = [None] * length
+    min_out: list[float | None] = [None] * length
+    max_q: deque[int] = deque()
+    min_q: deque[int] = deque()
+    for idx in range(length):
+        h = highs[idx]
+        l_ = lows[idx]
+        while max_q and highs[max_q[-1]] <= h:
+            max_q.pop()
+        max_q.append(idx)
+        while min_q and lows[min_q[-1]] >= l_:
+            min_q.pop()
+        min_q.append(idx)
+        expired = idx - n
+        if max_q[0] <= expired:
+            max_q.popleft()
+        if min_q[0] <= expired:
+            min_q.popleft()
+        if idx + 1 >= n:
+            max_out[idx] = highs[max_q[0]]
+            min_out[idx] = lows[min_q[0]]
+    return max_out, min_out
+
+
+def _sma(values: Sequence[float], period: int) -> list[float | None]:
+    n = max(1, period)
+    length = len(values)
+    if length < n:
+        return [None] * length
+    result: list[float | None] = [None] * (n - 1)
+    running = sum(values[:n])
+    result.append(running / n)
+    for idx in range(n, length):
+        leaving = values[idx - n]
+        running += values[idx] - leaving
+        if (idx & 255) == 0 or abs(leaving) > abs(running):
+            running = sum(values[idx + 1 - n : idx + 1])
+        result.append(running / n)
     return result
 
 
@@ -176,14 +213,44 @@ def _stddev(values: list[float], ddof: int = 0) -> float:
     return math.sqrt(variance)
 
 
-def _rolling_std(values: list[float], period: int, ddof: int = 0) -> list[float | None]:
-    result: list[float | None] = []
-    for index in range(len(values)):
-        if index + 1 < period:
-            result.append(None)
-            continue
-        window = values[index + 1 - period : index + 1]
-        result.append(_stddev(window, ddof=ddof))
+def _rolling_std(values: Sequence[float], period: int, ddof: int = 0) -> list[float | None]:
+    n = max(1, period)
+    length = len(values)
+    divisor = n - ddof
+    if length < n:
+        return [None] * length
+    if divisor <= 0:
+        return [None] * (n - 1) + [0.0] * (length - n + 1)
+    result: list[float | None] = [None] * (n - 1)
+    # 平移均值基准以消除大价格下的浮点抵消误差，并每 256 根重锚保持 O(N) 精度。
+    anchor = values[0]
+    sum_u = 0.0
+    sum_u2 = 0.0
+    for idx in range(n):
+        u = values[idx] - anchor
+        sum_u += u
+        sum_u2 += u * u
+    var = (sum_u2 - (sum_u * sum_u) / n) / divisor
+    result.append(math.sqrt(var) if var > 0.0 else 0.0)
+    for idx in range(n, length):
+        u_old = values[idx - n] - anchor
+        need_reanchor = (idx & 255) == 0
+        if not need_reanchor:
+            u_new = values[idx] - anchor
+            sum_u += u_new - u_old
+            sum_u2 += u_new * u_new - u_old * u_old
+            if sum_u2 < 0.0 or u_old * u_old > sum_u2:
+                need_reanchor = True
+        if need_reanchor:
+            anchor = values[idx]
+            sum_u = 0.0
+            sum_u2 = 0.0
+            for j in range(idx + 1 - n, idx + 1):
+                u = values[j] - anchor
+                sum_u += u
+                sum_u2 += u * u
+        var = (sum_u2 - (sum_u * sum_u) / n) / divisor
+        result.append(math.sqrt(var) if var > 0.0 else 0.0)
     return result
 
 
@@ -358,18 +425,17 @@ def _kdj(
     """
     m1 = max(1, signal)
     m2 = max(1, signal if d_signal is None else d_signal)
+    highs_n, lows_n = _rolling_extrema(highs, lows, period)
     rsv_values: list[float | None] = []
-    for index in range(len(closes)):
-        start = index + 1 - period
-        if start < 0:
+    for index, close in enumerate(closes):
+        high_n = highs_n[index]
+        low_n = lows_n[index]
+        if high_n is None or low_n is None:
             rsv_values.append(None)
-            continue
-        low_n = min(lows[start : index + 1])
-        high_n = max(highs[start : index + 1])
-        if high_n == low_n:
+        elif high_n == low_n:
             rsv_values.append(0.0)
-            continue
-        rsv_values.append((closes[index] - low_n) / (high_n - low_n) * 100)
+        else:
+            rsv_values.append((close - low_n) / (high_n - low_n) * 100)
     k_values = _ewm_adjusted(rsv_values, 1 / m1, m1)
     d_values = _ewm_adjusted(k_values, 1 / m2, m2)
     j_values = [

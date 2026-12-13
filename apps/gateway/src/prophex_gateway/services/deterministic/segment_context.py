@@ -48,6 +48,7 @@ from prophex_gateway.services.deterministic.prior_box import prior_reference_box
 from prophex_gateway.services.deterministic.values import fmt_price, fmt_rr, to_float
 from prophex_gateway.services.infra.price_metrics import reference_range
 from prophex_gateway.services.market.market_levels import (
+    volume_buckets,
     volume_profile_levels,
     volume_profile_zones,
 )
@@ -131,8 +132,9 @@ def _volume_zones(
     if not candles:
         return None, None, None, [], []
     ref_range = reference_range(candles)
-    zones = volume_profile_zones(candles, ref_range)
-    levels = volume_profile_levels(candles, ref_range)
+    buckets = volume_buckets(candles, ref_range)
+    zones = volume_profile_zones(candles, ref_range, precomputed_buckets=buckets)
+    levels = volume_profile_levels(candles, ref_range, precomputed_buckets=buckets)
     vah_price = next((item.price for item in levels if item.kind == "vah"), None)
     val_price = next((item.price for item in levels if item.kind == "val"), None)
     high_zones = [

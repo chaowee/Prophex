@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from prophex_gateway.localization import OutputLanguage
 from prophex_gateway.models._validators import output_language_validator
@@ -508,6 +510,16 @@ class SharedPromptInputs(BaseModel):
     reference_timeframe_summaries: list[dict[str, Any]] = Field(default_factory=list)
     deterministic_analysis: DeterministicAnalysisBundle
     sentiment_facts: SentimentFactsPlaceholder
+    _json_cache: dict[tuple[str, str], str] = PrivateAttr(default_factory=dict)
+
+    def cached_json(self, key: str, language: str, builder: Callable[[], Any]) -> str:
+        cache_key = (key, language)
+        hit = self._json_cache.get(cache_key)
+        if hit is not None:
+            return hit
+        rendered = json.dumps(builder(), ensure_ascii=False, separators=(",", ":"))
+        self._json_cache[cache_key] = rendered
+        return rendered
 
 
 class PromptBuildRequest(BaseModel):

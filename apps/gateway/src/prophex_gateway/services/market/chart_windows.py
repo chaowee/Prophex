@@ -35,25 +35,52 @@ from prophex_gateway.services.market_store.coverage import (
     TIMEFRAME_MS,
     last_closed_epoch,
 )
-from prophex_gateway.services.market_store.time_utils import iso_to_epoch_ms
+from prophex_gateway.services.market_store.time_utils import datetime_to_epoch_ms
+
+
+def _required_price_str(value: object, field: str) -> str:
+    if value is None:
+        raise ValueError(f"kline missing required field: {field}")
+    return str(value)
+
+
+def _optional_trade_count(value: object) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("kline trade_count cannot be bool")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, (str, float)):
+        return int(value)
+    raise ValueError(f"kline trade_count has invalid type: {type(value).__name__}")
 
 
 def klines_to_chart_points(klines: list[dict[str, Any]]) -> list[MarketChartPoint]:
-    return [
-        MarketChartPoint(
-            ts=dt_from_iso(kline["ts"]),
-            open=kline["open"],
-            high=kline["high"],
-            low=kline["low"],
-            close=kline["close"],
-            volume=kline["volume"],
-            quote_volume=kline.get("quote_volume"),
-            trade_count=kline.get("trade_count"),
-            taker_buy_base_volume=kline.get("taker_buy_base_volume"),
-            taker_buy_quote_volume=kline.get("taker_buy_quote_volume"),
+    construct = MarketChartPoint.model_construct
+    points: list[MarketChartPoint] = []
+    for kline in klines:
+        raw_ts = kline["ts"]
+        ts_dt = raw_ts if isinstance(raw_ts, datetime) else dt_from_iso(raw_ts)
+        points.append(
+            construct(
+                ts=ts_dt,
+                open=_required_price_str(kline["open"], "open"),
+                high=_required_price_str(kline["high"], "high"),
+                low=_required_price_str(kline["low"], "low"),
+                close=_required_price_str(kline["close"], "close"),
+                volume=_required_price_str(kline["volume"], "volume"),
+                quote_volume=(None if (qv := kline.get("quote_volume")) is None else str(qv)),
+                trade_count=_optional_trade_count(kline.get("trade_count")),
+                taker_buy_base_volume=(
+                    None if (tbv := kline.get("taker_buy_base_volume")) is None else str(tbv)
+                ),
+                taker_buy_quote_volume=(
+                    None if (tqv := kline.get("taker_buy_quote_volume")) is None else str(tqv)
+                ),
+            )
         )
-        for kline in klines
-    ]
+    return points
 
 
 def build_chart_response(
@@ -61,15 +88,24 @@ def build_chart_response(
     timeframe: str,
     klines: list[dict[str, Any]],
     coverage: MarketChartCoverage | None = None,
+    *,
+    precomputed_points: list[MarketChartPoint] | None = None,
 ) -> MarketChartResponse | None:
     if not klines:
         return None
-    return MarketChartResponse(
+    now = datetime.now(timezone.utc)
+    return MarketChartResponse.model_construct(
         symbol=symbol,
         timeframe=timeframe,
-        points=klines_to_chart_points(klines),
-        snapshot_at=datetime.now(timezone.utc),
-        refreshed_at=datetime.now(timezone.utc),
+        points=(
+            precomputed_points if precomputed_points is not None else klines_to_chart_points(klines)
+        ),
+        data_source="unavailable",
+        market_available=False,
+        status_message=None,
+        status_code=None,
+        snapshot_at=now,
+        refreshed_at=now,
         # 声明随数据一起给；直连上游没有台账，`None` = 没有声明可判（前端标"未核实"）。
         coverage=coverage,
     )
@@ -149,17 +185,19 @@ def _chart_from_store(
         if klines is None
         else klines
     )
+    points = klines_to_chart_points(rows)
     return build_chart_response(
         symbol,
         timeframe,
         rows,
+        precomputed_points=points,
         coverage=_coverage_declaration(
             store,
             symbol,
             timeframe,
             limit,
             end_time,
-            bar_opens=[iso_to_epoch_ms(str(row["ts"])) for row in rows],
+            bar_opens=[datetime_to_epoch_ms(point.ts) for point in points],
         ),
     )
 
@@ -177,7 +215,7 @@ def _latest_window_is_stale(
         return False
     now_ms = int(clock())
     interval_ms = TIMEFRAME_MS[timeframe]
-    latest_bar_ms = int(chart.points[-1].ts.timestamp() * 1000)
+    latest_bar_ms = datetime_to_epoch_ms(chart.points[-1].ts)
     return latest_bar_ms < last_closed_epoch(now_ms, timeframe) - interval_ms
 
 

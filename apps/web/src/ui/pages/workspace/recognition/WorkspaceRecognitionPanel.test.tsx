@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { UiLanguageProvider } from "@/ui/lib/i18n/ui-language";
-import "@/ui/lib/i18n/en-copy";
+import "@/ui/testing/preload-en-copy";
 
 import type { RecognitionItemResponse, RecognitionScanPayload } from "./recognition-client";
 import type { RecognitionFilter, WorkspaceRecognitionGroup } from "./use-workspace-recognition";

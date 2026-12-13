@@ -84,7 +84,7 @@ class MarketDataStore:
         self._coverage_facts = CoverageFacts(self._database)
         self._window_coverage = WindowCoverageReader(
             coverage=self.coverage,
-            read_window=self.read_window,
+            read_window_timestamps=self.read_window_timestamps,
             now=self._now_epoch_ms,
             auto_fill_limit=auto_fill_limit,
             log_service=log_service,
@@ -124,13 +124,25 @@ class MarketDataStore:
         if not spans:
             return
         now_iso = utc_now_iso()
-        with self._database.symbol_lock(symbol):
-            self._database.insert_candles(symbol, timeframe, klines, now_iso)
-            for seg_start, seg_end in spans:
-                self._database.upsert_coverage(symbol, timeframe, seg_start, seg_end, now_iso)
-                # 上游空段的观察被新数据推翻：只失效重叠部分，不动其它事实。
-                self._coverage_facts.trim_upstream_empty(symbol, timeframe, seg_start, seg_end)
+        self._database.write_candles_and_coverage(
+            symbol,
+            timeframe,
+            klines,
+            spans,
+            now_iso,
+            after_coverage=lambda conn: self._coverage_facts.trim_upstream_empty_in_conn(
+                conn, timeframe, spans
+            ),
+        )
         self._tail.prune_through(symbol, timeframe, max(end_epoch, spans[-1][1]))
+
+    def read_window_timestamps(
+        self, symbol: str, timeframe: str, start_epoch: int, end_epoch: int
+    ) -> list[int]:
+        """仅读 [start, end] 的 K 线开盘时间戳（升序），供缺口判定避免全列编解码。"""
+        self._validate_symbol(symbol)
+        self._validate_timeframe(timeframe)
+        return self._database.read_candle_timestamps(symbol, timeframe, start_epoch, end_epoch)
 
     def read_window(
         self, symbol: str, timeframe: str, start_epoch: int, end_epoch: int
@@ -470,6 +482,7 @@ class MarketDataStore:
         max_pages: int | None = None,
         should_stop: Callable[[], bool] | None = None,
         gaps: Sequence[tuple[int, int]] | None = None,
+        on_page: Callable[[int], None] | None = None,
     ) -> bool:
         """把 [start, end] 补齐：按给定缺口或台账缓存逐个缺口从后往前分页取数落库。
 
@@ -494,23 +507,39 @@ class MarketDataStore:
             else "|".join(f"{gap_start}-{gap_end}" for gap_start, gap_end in gaps)
         )
         key = f"{symbol}:{timeframe}:{start_epoch}:{end_epoch}:{max_pages}:{gap_key}"
-        with self._fetch_lock:
-            in_flight = self._fetches.get(key)
-            if in_flight is None:
-                in_flight = StoreFetchInFlight()
-                self._fetches[key] = in_flight
-                owns_fetch = True
-            else:
-                owns_fetch = False
-        if not owns_fetch:
-            in_flight.event.wait()
+        while True:
+            with self._fetch_lock:
+                in_flight = self._fetches.get(key)
+                if in_flight is None:
+                    in_flight = StoreFetchInFlight()
+                    self._fetches[key] = in_flight
+                    owns_fetch = True
+                else:
+                    owns_fetch = False
+            if owns_fetch:
+                break
+            while not in_flight.event.wait(timeout=0.2):
+                if should_stop is not None and should_stop():
+                    return False
             if in_flight.error is not None:
                 raise in_flight.error
+            if in_flight.stopped:
+                continue
             # 是别人取的：本次调用没有取到数据（最坏情况只是多刷一次最新那根）。
             return False
+        tracked_stop: Callable[[], bool] | None = None
+        if should_stop is not None:
+
+            def _tracked_stop() -> bool:
+                if should_stop():
+                    in_flight.stopped = True
+                    return True
+                return False
+
+            tracked_stop = _tracked_stop
         try:
             return self._fill_gaps(
-                symbol, timeframe, start_epoch, end_epoch, max_pages, should_stop, gaps
+                symbol, timeframe, start_epoch, end_epoch, max_pages, tracked_stop, gaps, on_page
             )
         except Exception as exc:
             in_flight.error = exc
@@ -549,6 +578,7 @@ class MarketDataStore:
         max_pages: int | None,
         should_stop: Callable[[], bool] | None = None,
         gaps: Sequence[tuple[int, int]] | None = None,
+        on_page: Callable[[int], None] | None = None,
     ) -> bool:
         """按给定缺口取数落库；返回**这次是否真的取到了数据**。
 
@@ -610,6 +640,7 @@ class MarketDataStore:
             report_upstream_end=report_upstream_end,
             report_upstream_empty=report_upstream_empty,
             should_stop=should_stop,
+            on_page=on_page,
         )
 
     def _refresh_newest(self, symbol: str, timeframe: str, fill_end: int) -> None:

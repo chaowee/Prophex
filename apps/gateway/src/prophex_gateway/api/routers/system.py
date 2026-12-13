@@ -13,6 +13,8 @@ from prophex_gateway.models.system import (
     MigrationsStatus,
     RuntimeStatus,
     SystemLogEntry,
+    TraySummaryResponse,
+    TrayUnreadAlertBrief,
 )
 from prophex_gateway.runtime import GatewayRuntime
 from prophex_gateway.services.system.diagnostics_export_service import DiagnosticsExportService
@@ -47,7 +49,9 @@ def diagnostics_summary(
     elif probe_model and runtime.readiness_service is not None:
         # 独立于 refresh：仅供前端心跳刷新模型连通性，避免顺带触发行情探测。
         runtime.readiness_service.probe_model_connectivity()
-    return DataEnvelope(data=_diagnostics_service(runtime).build_summary())
+    return DataEnvelope(
+        data=_diagnostics_service(runtime).build_summary(force_local_checks=refresh)
+    )
 
 
 @router.get("/system/logs", response_model=ListEnvelope[SystemLogEntry])
@@ -88,6 +92,58 @@ def diagnostics_export(
         runtime.started_at,
         _diagnostics_service(runtime).migration_state,
         language,
+    )
+
+
+@router.get("/system/tray-summary", response_model=DataEnvelope[TraySummaryResponse])
+def system_tray_summary(
+    runtime: GatewayRuntime = Depends(get_runtime),
+) -> DataEnvelope[TraySummaryResponse]:
+    """供桌面托盘单次轮询的轻量聚合快照：合并界面语言、提醒静音与未读/设防提醒摘要。"""
+    language = (
+        runtime.settings_service.output_language()
+        if runtime.settings_service is not None
+        else "zh-CN"
+    )
+    sound_muted = False
+    for pref in runtime.ui_preference_service.list():
+        if pref.key == "alert_sound_muted":
+            sound_muted = pref.payload is True
+            break
+
+    alerts = runtime.alert_service.list_alerts()
+    armed_count = sum(1 for item in alerts if item.status == "armed")
+    unread_items = sorted(
+        (
+            item
+            for item in alerts
+            if item.status in ("triggered", "triggered_offline") and not item.acknowledged
+        ),
+        key=lambda item: item.updated_at,
+        reverse=True,
+    )
+    offline_unread_ids = [
+        item.alert_id for item in unread_items if item.status == "triggered_offline"
+    ]
+    latest_unread = (
+        TrayUnreadAlertBrief(
+            alert_id=unread_items[0].alert_id,
+            symbol=unread_items[0].symbol,
+            label=unread_items[0].label,
+            price=unread_items[0].triggered_price or unread_items[0].price_low,
+        )
+        if unread_items
+        else None
+    )
+    return DataEnvelope(
+        data=TraySummaryResponse(
+            language=language,
+            sound_muted=sound_muted,
+            armed_count=armed_count,
+            unread_count=len(unread_items),
+            offline_unread_ids=offline_unread_ids,
+            latest_unread=latest_unread,
+        )
     )
 
 

@@ -51,6 +51,7 @@ export function ResearchPage({
   const t = useT();
   const language = useUiLanguage();
   const [importOpen, setImportOpen] = useState(false);
+  const [forceSyncConfirmOpen, setForceSyncConfirmOpen] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const mainRef = useRef<HTMLDivElement | null>(null);
   const deleteReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -102,7 +103,7 @@ export function ResearchPage({
     { label: t("研究视角"), value: pendingScope },
     ...(pendingUpdated ? [{ label: t("更新时间"), value: formatTimestampOrDash(pendingUpdated) }] : []),
   ];
-  const isRunning = ctrl.runStatus?.status === "running";
+  const isRunning = ctrl.startingRun || ctrl.runStatus?.status === "running";
 
   return (
     <div className="research-studio" data-testid="research-page">
@@ -123,9 +124,15 @@ export function ResearchPage({
           <div className="research-run-banner" role="status">
             <span className="shimmer-text">
               {t("正在生成研究备忘录：{detail}", { detail: ctrl.runStatus.detail ?? ctrl.runStatus.stage })}
+              {ctrl.runPollError ? ` · ${t("进度获取失败，正在重试")}` : ""}
             </span>
-            <Button size="dense" variant="quiet" onClick={() => void ctrl.handleCancelRun()}>
-              {t("取消研究")}
+            <Button
+              size="dense"
+              variant="quiet"
+              disabled={ctrl.cancellingRun}
+              onClick={() => void ctrl.handleCancelRun()}
+            >
+              {ctrl.cancellingRun ? t("正在取消…") : t("取消研究")}
             </Button>
           </div>
         ) : null}
@@ -161,13 +168,18 @@ export function ResearchPage({
               onLookbackDaysChange={ctrl.setLookbackDays}
               webEnabled={ctrl.webEnabled}
               onWebEnabledChange={ctrl.setWebEnabled}
+              syncJob={ctrl.syncJob}
+              syncCancelling={ctrl.syncCancelling}
+              syncPollError={ctrl.syncPollError}
               syncingMacro={ctrl.syncingMacro}
               fillingDaily={ctrl.fillingDaily}
               scanningBreadth={ctrl.scanningBreadth}
               isRunning={isRunning}
-              onSyncMacro={() => void ctrl.handleSyncMacro(true)}
+              onSyncMacro={(force = false) => void ctrl.handleSyncMacro(force)}
+              onRequestForceSyncMacro={() => setForceSyncConfirmOpen(true)}
               onFillDailyHistory={() => void ctrl.handleFillDailyHistory()}
-              onScanBreadth={() => void ctrl.refreshCockpit({ includeBreadth: true })}
+              onScanBreadth={() => void ctrl.handleScanBreadth()}
+              onCancelSyncJob={() => void ctrl.handleCancelSyncJob()}
               onStartRun={(lens, question) => void ctrl.handleStartRun(lens, question)}
               onCopyExternalBundle={() => void ctrl.handleCopyExternalBundle()}
               onOpenImportModal={() => setImportOpen(true)}
@@ -194,6 +206,20 @@ export function ResearchPage({
         snapshotDir={ctrl.snapshotDir}
         onCopyBundle={() => void ctrl.handleCopyExternalBundle()}
         onImport={ctrl.handleImportExternal}
+      />
+
+      <ConfirmDialog
+        open={forceSyncConfirmOpen}
+        title={t("强制全量重拉外部源")}
+        description={t(
+          "将忽略 12 小时缓存新鲜度与冷却状态，重新拉取 FRED、Yahoo Finance 与 Deribit 全部序列，通常耗时约 1–2 分钟并消耗代理流量。",
+        )}
+        confirmLabel={t("开始全量重拉")}
+        onClose={() => setForceSyncConfirmOpen(false)}
+        onConfirm={() => {
+          setForceSyncConfirmOpen(false);
+          void ctrl.handleSyncMacro(true);
+        }}
       />
 
       <ConfirmDialog

@@ -24,13 +24,11 @@ from .primitives import (
     Bars,
     Reader,
     ReaderFlags,
+    anchor_pair_slope,
     distance_and_side_from_basis,
-    line_at,
-    line_at_time,
+    price_at_as_of,
     quantum_for,
     require_indexed,
-    slope_between,
-    slope_per_bar_from_times,
     slope_text,
 )
 
@@ -53,7 +51,7 @@ def _gann_fan(
     if reason is not None:
         return {}, reason, ReaderFlags()
     origin, scale = anchors
-    base, collapsed, reason = _fan_slope(origin, scale, bars)
+    base, collapsed, reason = anchor_pair_slope(origin, scale, bars)
     if reason is not None:
         return {}, reason, ReaderFlags()
     assert base is not None
@@ -99,7 +97,7 @@ def _fibonacci_fan(
     if reason is not None:
         return {}, reason, ReaderFlags()
     origin, trend = anchors
-    base, collapsed, reason = _fan_slope(origin, trend, bars)
+    base, collapsed, reason = anchor_pair_slope(origin, trend, bars)
     if reason is not None:
         return {}, reason, ReaderFlags()
     assert base is not None
@@ -121,7 +119,7 @@ def _fibonacci_fan(
     lines: list[dict[str, Any]] = []
     for level in FIB_FAN_LEVELS:
         slope = base * level
-        line_price = _fan_price_at_as_of(origin, slope, bars, quantum, collapsed)
+        line_price = price_at_as_of(origin, slope, bars, quantum, collapsed)
         distance, side = distance_and_side_from_basis(bars, line_price, quantum)
         lines.append(
             {
@@ -146,41 +144,6 @@ def _fibonacci_fan(
     )
 
 
-def _fan_slope(
-    origin: Anchor,
-    scale: Anchor,
-    bars: Bars,
-) -> tuple[Decimal | None, bool, str | None]:
-    price_scale = bars.price_scale
-    if price_scale == "log" and (origin.price <= 0 or scale.price <= 0):
-        return None, False, "non_positive_log_anchor"
-    if origin.index == scale.index and origin.exact_index == scale.exact_index:
-        slope = slope_per_bar_from_times(origin, scale, bars.interval_ms, scale=price_scale)
-        if slope is None:
-            return None, False, "zero_time_span"
-        if not bars.is_contiguous:
-            return None, False, "non_contiguous_snapshot"
-        return slope, True, None
-    slope = slope_between(origin, scale, scale=price_scale)
-    if slope is None:
-        return None, False, "zero_time_span"
-    return slope, False, None
-
-
-def _fan_price_at_as_of(
-    origin: Anchor,
-    slope: Decimal,
-    bars: Bars,
-    quantum: Decimal,
-    collapsed: bool,
-) -> Decimal:
-    if collapsed:
-        return line_at_time(
-            origin, slope, bars.times[-1], bars.interval_ms, quantum, scale=bars.price_scale
-        )
-    return line_at(origin, slope, bars.last_index, quantum, scale=bars.price_scale)
-
-
 def _gann_line(
     label: str,
     branch: str,
@@ -190,7 +153,7 @@ def _gann_line(
     quantum: Decimal,
     collapsed: bool,
 ) -> dict[str, Any]:
-    line_price = _fan_price_at_as_of(origin, slope, bars, quantum, collapsed)
+    line_price = price_at_as_of(origin, slope, bars, quantum, collapsed)
     distance, side = distance_and_side_from_basis(bars, line_price, quantum)
     return {
         "label": label,

@@ -2,19 +2,19 @@ import type {
   AnalogPresetId,
   OutputLanguage,
   ResearchLensId,
-  ResearchUpstreamSource,
+  ResearchSyncJobKind,
+  ResearchSyncJobStatus,
 } from "@/generated/gateway-contracts";
-import { fetchGatewayJson } from "@/ui/lib/gateway-client";
+import { fetchGatewayJson, GatewayRequestError } from "@/ui/lib/gateway-client";
 import { buildQuery } from "@/ui/lib/query-utils";
 
 import type {
-  DailyHistoryFillResponse,
-  MacroSyncResponse,
   ResearchCockpitResponse,
   ResearchContextBundleResponse,
   ResearchDocument,
   ResearchDocumentSummaryItem,
   ResearchRunStatusResponse,
+  ResearchSyncJob,
   StrategicAnchorCard,
   StrategicZoneBand,
 } from "./research-types";
@@ -23,25 +23,26 @@ function buildResearchQuery(params: {
   symbol?: string | null;
   analog_preset?: AnalogPresetId;
   lookback_days?: number;
-  include_breadth?: boolean;
 }): string {
   const qs = new URLSearchParams();
   if (params.symbol) qs.set("symbol", params.symbol);
   if (params.analog_preset) qs.set("analog_preset", params.analog_preset);
   if (typeof params.lookback_days === "number") qs.set("lookback_days", String(params.lookback_days));
-  if (typeof params.include_breadth === "boolean") qs.set("include_breadth", String(params.include_breadth));
   const encoded = qs.toString();
   return encoded ? `?${encoded}` : "";
 }
 
-export async function loadResearchCockpit(params: {
-  symbol: string;
-  analog_preset?: AnalogPresetId;
-  lookback_days?: number;
-  include_breadth?: boolean;
-}): Promise<ResearchCockpitResponse> {
+export async function loadResearchCockpit(
+  params: {
+    symbol: string;
+    analog_preset?: AnalogPresetId;
+    lookback_days?: number;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<ResearchCockpitResponse> {
   const res = await fetchGatewayJson<{ data: ResearchCockpitResponse }>(
     `/api/v1/research/cockpit${buildResearchQuery(params)}`,
+    { signal: options?.signal },
   );
   return res.data;
 }
@@ -50,7 +51,6 @@ export async function loadResearchContextBundle(params: {
   symbol?: string | null;
   analog_preset?: AnalogPresetId;
   lookback_days?: number;
-  include_breadth?: boolean;
 }): Promise<ResearchContextBundleResponse> {
   const res = await fetchGatewayJson<{ data: ResearchContextBundleResponse }>(
     `/api/v1/research/context-bundle${buildResearchQuery(params)}`,
@@ -67,27 +67,53 @@ export async function importExternalResearch(payload: Record<string, unknown>): 
   return res.data;
 }
 
-export async function syncResearchMacro(
-  symbol: string,
-  payload: { sources?: ResearchUpstreamSource[]; force?: boolean } = {},
-): Promise<MacroSyncResponse> {
-  const res = await fetchGatewayJson<{ data: MacroSyncResponse }>(
-    `/api/v1/research/macro/sync${buildQuery({ symbol })}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    },
+export function isResearchSyncJobTerminal(status: ResearchSyncJobStatus): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled";
+}
+
+export function researchSyncConflictJobId(error: unknown): string | null {
+  if (!(error instanceof GatewayRequestError) || error.status !== 409) return null;
+  const detail = error.detail;
+  if (detail && typeof detail === "object" && "job_id" in detail) {
+    const jobId = (detail as { job_id?: unknown }).job_id;
+    if (typeof jobId === "string" && jobId.trim().length > 0) return jobId.trim();
+  }
+  return null;
+}
+
+export async function startResearchSyncJob(payload: {
+  kind: ResearchSyncJobKind;
+  symbol?: string | null;
+  force?: boolean;
+}): Promise<ResearchSyncJob> {
+  const res = await fetchGatewayJson<{ data: ResearchSyncJob }>("/api/v1/research/sync-jobs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return res.data;
+}
+
+export async function getActiveResearchSyncJob(options?: { signal?: AbortSignal }): Promise<ResearchSyncJob | null> {
+  const res = await fetchGatewayJson<{ data: ResearchSyncJob | null }>("/api/v1/research/sync-jobs/active", {
+    signal: options?.signal,
+  });
+  return res.data;
+}
+
+export async function getResearchSyncJob(jobId: string, options?: { signal?: AbortSignal }): Promise<ResearchSyncJob> {
+  const res = await fetchGatewayJson<{ data: ResearchSyncJob }>(
+    `/api/v1/research/sync-jobs/${encodeURIComponent(jobId)}`,
+    { signal: options?.signal },
   );
   return res.data;
 }
 
-export async function fillResearchDailyHistory(symbol: string): Promise<DailyHistoryFillResponse> {
-  const res = await fetchGatewayJson<{ data: DailyHistoryFillResponse }>("/api/v1/research/daily-history/fill", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ symbol }),
-  });
+export async function cancelResearchSyncJob(jobId: string): Promise<ResearchSyncJob> {
+  const res = await fetchGatewayJson<{ data: ResearchSyncJob }>(
+    `/api/v1/research/sync-jobs/${encodeURIComponent(jobId)}/cancel`,
+    { method: "POST" },
+  );
   return res.data;
 }
 
@@ -130,9 +156,10 @@ export async function startResearchRun(payload: {
   return res.data;
 }
 
-export async function pollResearchRun(runId: string): Promise<ResearchRunStatusResponse> {
+export async function pollResearchRun(runId: string, signal?: AbortSignal): Promise<ResearchRunStatusResponse> {
   const res = await fetchGatewayJson<{ data: ResearchRunStatusResponse }>(
     `/api/v1/research/runs/${encodeURIComponent(runId)}`,
+    signal ? { signal } : undefined,
   );
   return res.data;
 }

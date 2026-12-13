@@ -660,28 +660,6 @@ class ResearchRunStatusResponse(BaseModel):
     updated_at: datetime
 
 
-class MacroSyncRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    sources: list[ResearchUpstreamSource] | None = None
-    force: bool = False
-
-
-class MacroSyncResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    synced_at: datetime
-    sources: list[MacroSourceStatusItem] = Field(default_factory=list)
-    macro: MacroRegimeSnapshot
-    option_wall: DeribitOptionWallSnapshot | None = None
-
-
-class DailyHistoryFillRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    symbol: str
-
-
 class DailyHistoryFillResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

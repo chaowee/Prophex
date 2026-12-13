@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::Serialize;
 use tauri::AppHandle;
 
@@ -8,28 +10,9 @@ pub struct PdfExportResult {
     pub path: Option<String>,
 }
 
-#[cfg(any(target_os = "windows", test))]
-fn sanitize_pdf_file_name(raw: &str) -> String {
-    let cleaned: String = raw
-        .trim()
-        .chars()
-        .filter(|c| {
-            !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control()
-        })
-        .collect();
-    let trimmed = cleaned.trim().trim_matches('.');
-    if trimmed.is_empty() {
-        return "Prophex.pdf".to_string();
-    }
-    if trimmed.to_ascii_lowercase().ends_with(".pdf") {
-        trimmed.to_string()
-    } else {
-        format!("{trimmed}.pdf")
-    }
-}
-
 #[cfg(target_os = "windows")]
 mod platform {
+    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -39,58 +22,17 @@ mod platform {
     };
     use webview2_com::PrintToPdfCompletedHandler;
     use windows_core::{Interface, HSTRING};
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::Controls::Dialogs::{
-        GetSaveFileNameW, OFN_EXPLORER, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
-        OPENFILENAMEW,
-    };
 
-    use super::{sanitize_pdf_file_name, PdfExportResult};
+    use crate::save_export::pick_save_file_path;
+
+    use super::PdfExportResult;
 
     const MM_PER_INCH: f64 = 25.4;
     const A4_WIDTH_MM: f64 = 210.0;
     const A4_HEIGHT_MM: f64 = 297.0;
     const MARGIN_VERTICAL_MM: f64 = 16.0;
     const MARGIN_HORIZONTAL_MM: f64 = 15.0;
-
-    fn pick_pdf_save_path(owner_hwnd_raw: isize, suggested_file_name: &str) -> Option<String> {
-        let safe_name = sanitize_pdf_file_name(suggested_file_name);
-        let initial_utf16: Vec<u16> = safe_name.encode_utf16().collect();
-        let mut file_buf = vec![0u16; 4096];
-        let copy_len = initial_utf16.len().min(file_buf.len() - 1);
-        file_buf[..copy_len].copy_from_slice(&initial_utf16[..copy_len]);
-
-        // Win32 保存对话框过滤器要求双 NUL 结尾。
-        let filter: Vec<u16> = "PDF (*.pdf)\0*.pdf\0\0".encode_utf16().collect();
-        let def_ext: Vec<u16> = "pdf\0".encode_utf16().collect();
-
-        let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
-        ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
-        ofn.hwndOwner = owner_hwnd_raw as HWND;
-        ofn.lpstrFilter = filter.as_ptr();
-        ofn.nFilterIndex = 1;
-        ofn.lpstrFile = file_buf.as_mut_ptr();
-        ofn.nMaxFile = file_buf.len() as u32;
-        ofn.lpstrDefExt = def_ext.as_ptr();
-        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
-
-        let ok = unsafe { GetSaveFileNameW(&mut ofn) };
-        if ok == 0 {
-            return None;
-        }
-        let nul_pos = file_buf
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(file_buf.len());
-        let chosen = String::from_utf16_lossy(&file_buf[..nul_pos])
-            .trim()
-            .to_string();
-        if chosen.is_empty() {
-            None
-        } else {
-            Some(chosen)
-        }
-    }
+    const PDF_FILTER_SPEC: &str = "PDF (*.pdf)\0*.pdf\0\0";
 
     type PdfCompletionSender =
         Arc<Mutex<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>>;
@@ -107,20 +49,25 @@ mod platform {
     /// 显式锁定 16mm/15mm 页边距、开启背景色并关闭浏览器默认页眉页脚，避免打印弹窗缓存干扰。
     pub async fn export_pdf(
         app: AppHandle,
+        default_dir: PathBuf,
         suggested_file_name: String,
     ) -> Result<PdfExportResult, String> {
         let window = app
             .get_webview_window("main")
             .ok_or_else(|| "主窗口不存在。".to_string())?;
         let owner_hwnd_raw = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+        let initial_url = window.url().ok();
 
-        let selected_path = tokio::task::spawn_blocking(move || {
-            pick_pdf_save_path(owner_hwnd_raw, &suggested_file_name)
-        })
-        .await
-        .map_err(|e| format!("保存文件对话框执行失败：{e}"))?;
+        let selected_path = pick_save_file_path(
+            owner_hwnd_raw,
+            default_dir,
+            suggested_file_name,
+            "pdf",
+            PDF_FILTER_SPEC,
+        )
+        .await?;
 
-        let Some(output_path) = selected_path else {
+        let Some(output_path_buf) = selected_path else {
             return Ok(PdfExportResult {
                 saved: false,
                 cancelled: true,
@@ -128,6 +75,11 @@ mod platform {
             });
         };
 
+        if initial_url.is_some() && window.url().ok() != initial_url {
+            return Err("保存对话框打开期间页面已跳转，已取消本次 PDF 导出，请返回原页面重试。".to_string());
+        }
+
+        let output_path = output_path_buf.to_string_lossy().to_string();
         let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
         let shared_tx: PdfCompletionSender = Arc::new(Mutex::new(Some(tx)));
         let tx_for_webview = Arc::clone(&shared_tx);
@@ -224,12 +176,14 @@ mod platform {
 
 #[cfg(not(target_os = "windows"))]
 mod platform {
+    use std::path::PathBuf;
     use tauri::AppHandle;
 
     use super::PdfExportResult;
 
     pub async fn export_pdf(
         _app: AppHandle,
+        _default_dir: PathBuf,
         _suggested_file_name: String,
     ) -> Result<PdfExportResult, String> {
         Err("仅 Windows 桌面端支持原生 PDF 导出。".to_string())
@@ -238,25 +192,8 @@ mod platform {
 
 pub async fn export_current_page_to_pdf(
     app: AppHandle,
+    default_dir: PathBuf,
     suggested_file_name: String,
 ) -> Result<PdfExportResult, String> {
-    platform::export_pdf(app, suggested_file_name).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::sanitize_pdf_file_name;
-
-    #[test]
-    fn sanitizes_pdf_file_name_and_appends_extension() {
-        assert_eq!(
-            sanitize_pdf_file_name("Prophex_PX-TA-20261211-001_BTCUSDT"),
-            "Prophex_PX-TA-20261211-001_BTCUSDT.pdf"
-        );
-        assert_eq!(
-            sanitize_pdf_file_name("  bad:name/with*?chars.PDF  "),
-            "badnamewithchars.PDF"
-        );
-        assert_eq!(sanitize_pdf_file_name("   ...   "), "Prophex.pdf");
-    }
+    platform::export_pdf(app, default_dir, suggested_file_name).await
 }

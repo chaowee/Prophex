@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { logger } from "@/ui/lib/logger";
 import { notifyLiveAlertTriggered, requestOpenChartAlertsPopover } from "@/ui/lib/alerts-client";
-import { isDesktopHost, subscribeDesktopFocusAlert } from "@/ui/lib/desktop-bridge";
+import { isDesktopHost, isDesktopPdfExporting, subscribeDesktopFocusAlert } from "@/ui/lib/desktop-bridge";
 import { UiLanguageProvider } from "@/ui/lib/i18n/ui-language";
 import { getInitialUiLanguage } from "@/ui/lib/runtime-config";
 import { NotificationProvider } from "@/ui/notifications/notification-context";
@@ -19,6 +19,7 @@ import type { AppMode } from "./app-mode";
 import { AlertNotificationBridge } from "./alert-notification-bridge";
 import { AppShellView } from "./app-shell-view";
 import { DesktopHandoffVeil } from "./desktop-handoff-veil";
+import { LiveQuoteStoreContext } from "./live-quote-store";
 import { shouldCloseReportOnSymbolRemoval } from "./app-utils";
 import { SettingsLeaveDialog } from "./settings-leave-dialog";
 import { useGatewayStatusController } from "./use-gateway-status-controller";
@@ -28,7 +29,7 @@ import { useSymbolSearch } from "./use-symbol-search";
 import { useSymbolSelectionController } from "./use-symbol-selection-controller";
 import { useWatchlistController } from "./use-watchlist-controller";
 
-export function App() {
+function AppContent() {
   const [mode, setMode] = useState<AppMode>("workspace");
   // 报告整页正在看的那一份：整页层挂在 shell 里，所以这个 id 住在 App。
   // 刻意不复用工作台的 `selectedReportId`：列表刷新会自动选中最新那份，挂载首帧就会误开整页。
@@ -86,11 +87,12 @@ export function App() {
   );
 
   const handleAddSymbol = useCallback(
-    async (explicitSymbol?: string) => {
+    async (explicitSymbol?: string): Promise<boolean> => {
       const success = await addSymbol(explicitSymbol);
       if (success) {
         markGatewayAvailable();
       }
+      return success;
     },
     [addSymbol, markGatewayAvailable],
   );
@@ -169,7 +171,16 @@ export function App() {
   }, [desktopShell, mode]);
 
   useEffect(() => {
-    return subscribeDesktopFocusAlert((payload) => {
+    let retryTimer: number | null = null;
+    const applyFocus = (payload: { symbol: string | null; open_popover: boolean }) => {
+      if (isDesktopPdfExporting()) {
+        if (retryTimer !== null) window.clearTimeout(retryTimer);
+        retryTimer = window.setTimeout(() => {
+          retryTimer = null;
+          applyFocus(payload);
+        }, 300);
+        return;
+      }
       const symbolToFocus = payload.symbol?.trim();
       requestMode("workspace", () => {
         clearFeedback();
@@ -181,7 +192,12 @@ export function App() {
           window.requestAnimationFrame(() => requestOpenChartAlertsPopover());
         }
       });
-    });
+    };
+    const unsubscribe = subscribeDesktopFocusAlert(applyFocus);
+    return () => {
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      unsubscribe();
+    };
   }, [clearFeedback, requestMode, setSelectedSymbolId]);
 
   useEffect(() => {
@@ -218,71 +234,80 @@ export function App() {
   const taskStatusContextValue = useMemo(() => ({ status: taskStatus, setStatus: setTaskStatus }), [taskStatus]);
 
   return (
+    <MarketStreamProvider
+      watchlistSymbols={watchlist.watchlistSymbols}
+      onQuotes={watchlist.applyStreamQuotes}
+      onStatusChange={watchlist.handleStreamStatusChange}
+      onAlertTriggered={notifyLiveAlertTriggered}
+    >
+      <TaskStatusContext.Provider value={taskStatusContextValue}>
+        <DesktopHandoffVeil />
+        <AlertNotificationBridge gatewayConnected={gateway.gatewayConnected} />
+        <NotificationViewport />
+        <SettingsLeaveDialog
+          busy={leaveGuard.isMutating}
+          onDiscard={leaveGuard.discardAndLeave}
+          onStay={leaveGuard.stay}
+          open={leaveGuard.dialogOpen}
+        />
+        <LiveQuoteStoreContext.Provider value={watchlist.quoteStore}>
+          <AppShellView
+            activeSettingsSection={activeSettingsSection}
+            appShellClassName={appShellClassName}
+            desktopShell={desktopShell}
+            filteredSymbols={filteredSymbols}
+            gatewayConnected={gateway.gatewayConnected}
+            gatewayFailureReason={gateway.gatewayFailureReason}
+            isAdding={watchlist.isAdding}
+            isReordering={watchlist.isReordering}
+            mode={mode}
+            openReportId={openReportId}
+            onOpenReport={handleOpenReport}
+            onCloseReport={handleCloseReport}
+            onAddSymbol={handleAddSymbol}
+            onReorderSymbols={handleReorderSymbols}
+            onRemoveSymbol={handleRemoveSymbol}
+            onRetryGatewayConnection={gateway.handleRetryGatewayConnection}
+            onSearchQueryChange={handleSearchQueryChange}
+            onSelectSymbol={handleSelectSymbol}
+            onAddCandidate={handleAddSymbol}
+            symbolCandidates={symbolCandidates}
+            symbolCandidatesUnavailable={candidatesUnavailable}
+            searchingSymbols={isSearching}
+            providerRuntimeLabel={gateway.providerRuntimeLabel}
+            removingSymbols={watchlist.removingSymbols}
+            retryInFlight={gateway.retryInFlight}
+            runtimeAlert={gateway.runtimeAlert}
+            runtimeAlertKind={gateway.runtimeAlertKind}
+            searchQuery={symbol.searchQuery}
+            selectedSymbolId={symbol.selectedSymbolId}
+            selectedSymbolSeed={selectedSymbolSeed}
+            setActiveSettingsSection={setActiveSettingsSection}
+            onSettingsUnsavedChange={leaveGuard.setSettingsDirty}
+            onSettingsMutatingChange={leaveGuard.setSettingsMutating}
+            setMode={handleSelectMode}
+            setProviderRuntimeLabel={gateway.setProviderRuntimeLabel}
+            marketSourceUnavailable={gateway.marketUnavailable}
+            marketSourceUnavailableDetail={gateway.marketUnavailableDetail}
+            marketSourceLiveStatus={gateway.marketLiveStatus}
+            marketSourceEgress={gateway.marketEgress}
+            marketSourceDiagnosticsFailed={gateway.diagnosticsFailed}
+            watchlistFeedback={watchlist.watchlistFeedback}
+            watchlistPending={watchlistPending}
+            watchlistCount={watchlist.symbols?.length ?? 0}
+            watchlistSymbols={watchlist.watchlistSymbols}
+          />
+        </LiveQuoteStoreContext.Provider>
+      </TaskStatusContext.Provider>
+    </MarketStreamProvider>
+  );
+}
+
+export function App() {
+  return (
     <UiLanguageProvider initialLanguage={getInitialUiLanguage()} loadLanguage={loadSettings}>
       <NotificationProvider>
-        <MarketStreamProvider
-          watchlistSymbols={watchlist.watchlistSymbols}
-          onQuotes={watchlist.applyStreamQuotes}
-          onAlertTriggered={notifyLiveAlertTriggered}
-        >
-          <TaskStatusContext.Provider value={taskStatusContextValue}>
-            <DesktopHandoffVeil />
-            <AlertNotificationBridge gatewayConnected={gateway.gatewayConnected} />
-            <NotificationViewport />
-            <SettingsLeaveDialog
-              busy={leaveGuard.isMutating}
-              onDiscard={leaveGuard.discardAndLeave}
-              onStay={leaveGuard.stay}
-              open={leaveGuard.dialogOpen}
-            />
-            <AppShellView
-              activeSettingsSection={activeSettingsSection}
-              appShellClassName={appShellClassName}
-              desktopShell={desktopShell}
-              filteredSymbols={filteredSymbols}
-              gatewayConnected={gateway.gatewayConnected}
-              gatewayFailureReason={gateway.gatewayFailureReason}
-              isAdding={watchlist.isAdding}
-              isReordering={watchlist.isReordering}
-              mode={mode}
-              openReportId={openReportId}
-              onOpenReport={handleOpenReport}
-              onCloseReport={handleCloseReport}
-              onAddSymbol={handleAddSymbol}
-              onReorderSymbols={handleReorderSymbols}
-              onRemoveSymbol={handleRemoveSymbol}
-              onRetryGatewayConnection={gateway.handleRetryGatewayConnection}
-              onSearchQueryChange={handleSearchQueryChange}
-              onSelectSymbol={handleSelectSymbol}
-              onAddCandidate={(symbolId) => void handleAddSymbol(symbolId)}
-              symbolCandidates={symbolCandidates}
-              symbolCandidatesUnavailable={candidatesUnavailable}
-              searchingSymbols={isSearching}
-              providerRuntimeLabel={gateway.providerRuntimeLabel}
-              removingSymbols={watchlist.removingSymbols}
-              retryInFlight={gateway.retryInFlight}
-              runtimeAlert={gateway.runtimeAlert}
-              runtimeAlertKind={gateway.runtimeAlertKind}
-              searchQuery={symbol.searchQuery}
-              selectedSymbolId={symbol.selectedSymbolId}
-              selectedSymbolSeed={selectedSymbolSeed}
-              setActiveSettingsSection={setActiveSettingsSection}
-              onSettingsUnsavedChange={leaveGuard.setSettingsDirty}
-              onSettingsMutatingChange={leaveGuard.setSettingsMutating}
-              setMode={handleSelectMode}
-              setProviderRuntimeLabel={gateway.setProviderRuntimeLabel}
-              marketSourceUnavailable={gateway.marketUnavailable}
-              marketSourceUnavailableDetail={gateway.marketUnavailableDetail}
-              marketSourceLiveStatus={gateway.marketLiveStatus}
-              marketSourceEgress={gateway.marketEgress}
-              marketSourceDiagnosticsFailed={gateway.diagnosticsFailed}
-              watchlistFeedback={watchlist.watchlistFeedback}
-              watchlistPending={watchlistPending}
-              watchlistCount={watchlist.symbols?.length ?? 0}
-              watchlistSymbols={watchlist.watchlistSymbols}
-            />
-          </TaskStatusContext.Provider>
-        </MarketStreamProvider>
+        <AppContent />
       </NotificationProvider>
     </UiLanguageProvider>
   );

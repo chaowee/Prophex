@@ -17,6 +17,13 @@ from prophex_gateway.services.market.stream_client_queue import StreamClientQueu
 from prophex_gateway.services.market.stream_health import STREAM_SILENCE_THRESHOLD_SECONDS
 
 
+def _poll_event(client_queue: StreamClientQueue, timeout: float = 1.0) -> dict[str, object] | None:
+    try:
+        return client_queue.get(timeout=timeout)
+    except queue.Empty:
+        return None
+
+
 class _NoOpMarketCache:
     """MarketCache stub that discards all stream ticker updates."""
 
@@ -49,7 +56,7 @@ def test_market_stream_normalizes_ticker_and_kline_events() -> None:
         '{"data":{"e":"kline","s":"BTCUSDT","k":{"i":"1h","t":1760000000000,"o":"99","h":"101","l":"98","c":"100","v":"9","x":false}}}'
     )
 
-    events = [service.get_event(client_queue) for _ in range(5)]
+    events = [_poll_event(client_queue) for _ in range(5)]
     assert market.values == [("BTCUSDT", "100", "1.5")]
     assert any(event and event["type"] == "ticker" for event in events)
     assert any(event and event["type"] == "kline" for event in events)
@@ -69,19 +76,19 @@ def test_market_stream_does_not_leak_cached_events_before_or_across_subscription
     service.handle_raw_event('{"data":{"e":"24hrTicker","s":"BTCUSDT","c":"100","P":"1"}}')
 
     second_id, second_queue = service.open_client()
-    initial = service.get_event(second_queue, timeout=0.01)
+    initial = _poll_event(second_queue, timeout=0.01)
     assert initial is not None and initial["type"] == "connection"
-    assert service.get_event(second_queue, timeout=0.01) is None
+    assert _poll_event(second_queue, timeout=0.01) is None
 
     service.subscribe(second_id, symbol="ETHUSDT", timeframe="1h", watchlist_symbols=["ETHUSDT"])
-    snapshot = service.get_event(second_queue, timeout=0.01)
+    snapshot = _poll_event(second_queue, timeout=0.01)
     assert snapshot is not None and snapshot["type"] == "snapshot"
     assert snapshot["tickers"] == []
     service.handle_raw_event('{"data":{"e":"24hrTicker","s":"ETHUSDT","c":"200","P":"2"}}')
 
-    second_event = service.get_event(second_queue, timeout=0.01)
+    second_event = _poll_event(second_queue, timeout=0.01)
     assert second_event is not None and second_event["symbol"] == "ETHUSDT"
-    first_events = [service.get_event(first_queue, timeout=0.01) for _ in range(3)]
+    first_events = [_poll_event(first_queue, timeout=0.01) for _ in range(3)]
     assert not any(event and event.get("symbol") == "ETHUSDT" for event in first_events)
 
 
@@ -135,7 +142,7 @@ def test_market_stream_prunes_snapshots_after_a_subscription_closes() -> None:
     # Pruning is observable: a new client sees an empty snapshot.
     new_id, new_queue = service.open_client()
     service.subscribe(new_id, symbol="BTCUSDT", timeframe="1h", watchlist_symbols=["ETHUSDT"])
-    snapshot = service.get_event(new_queue, timeout=0.01)
+    snapshot = _poll_event(new_queue, timeout=0.01)
     assert snapshot is not None and snapshot["type"] == "snapshot"
     assert snapshot["tickers"] == []
     assert snapshot["klines"] == []
@@ -156,7 +163,7 @@ def test_market_stream_ignores_events_from_a_replaced_subscription() -> None:
     # Events for the replaced subscription are not retained.
     new_id, new_queue = service.open_client()
     service.subscribe(new_id, symbol="BTCUSDT", timeframe="1h", watchlist_symbols=["ETHUSDT"])
-    snapshot = service.get_event(new_queue, timeout=0.01)
+    snapshot = _poll_event(new_queue, timeout=0.01)
     assert snapshot is not None and snapshot["type"] == "snapshot"
     assert snapshot["tickers"] == []
     assert snapshot["klines"] == []
@@ -171,12 +178,12 @@ def test_market_stream_replaces_a_client_queue_with_the_current_snapshot() -> No
     service.handle_raw_event('{"data":{"e":"24hrTicker","s":"ETHUSDT","c":"100","P":"1"}}')
 
     service.subscribe(client_id, symbol="SOLUSDT", timeframe="4h", watchlist_symbols=["XRPUSDT"])
-    event = service.get_event(client_queue)
+    event = _poll_event(client_queue)
 
     assert event is not None
     assert event["type"] == "snapshot"
     assert event["tickers"] == []
-    assert service.get_event(client_queue, timeout=0.01) is None
+    assert _poll_event(client_queue, timeout=0.01) is None
 
 
 def test_market_stream_does_not_switch_an_unknown_timeframe_to_one() -> None:
@@ -185,25 +192,25 @@ def test_market_stream_does_not_switch_an_unknown_timeframe_to_one() -> None:
     )
     client_id, client_queue = service.open_client()
     service.subscribe(client_id, symbol="BTCUSDT", timeframe="1h", watchlist_symbols=["BTCUSDT"])
-    snapshot = service.get_event(client_queue, timeout=0.01)
+    snapshot = _poll_event(client_queue, timeout=0.01)
     assert snapshot is not None and snapshot["type"] == "snapshot"
-    assert service.get_event(client_queue, timeout=0.01) is None
+    assert _poll_event(client_queue, timeout=0.01) is None
 
     # 认不出的周期曾被悄悄换成 "1h"：界面按它请求的周期给图打标，于是"标着 5m 的图"会收到 1h 的
     # K 线，而订阅键已经是 1h ——客户端过滤比的就是这个归一化值，下游谁都不会察觉。现在整帧不算数。
     service.subscribe(client_id, symbol="SOLUSDT", timeframe="5m", watchlist_symbols=["BTCUSDT"])
-    assert service.get_event(client_queue, timeout=0.01) is None
+    assert _poll_event(client_queue, timeout=0.01) is None
 
     service.handle_raw_event(
         '{"data":{"e":"kline","s":"SOLUSDT","k":{"i":"1h","t":1760000000000,"o":"99","h":"101","l":"98","c":"100","v":"9","x":false}}}'
     )
-    assert service.get_event(client_queue, timeout=0.01) is None
+    assert _poll_event(client_queue, timeout=0.01) is None
 
     # 反方向：不是"这个客户端整个坏了"——原来那条 BTCUSDT/1h 仍然在收。
     service.handle_raw_event(
         '{"data":{"e":"kline","s":"BTCUSDT","k":{"i":"1h","t":1760000000000,"o":"99","h":"101","l":"98","c":"100","v":"9","x":false}}}'
     )
-    event = service.get_event(client_queue, timeout=0.01)
+    event = _poll_event(client_queue, timeout=0.01)
     assert event is not None and event["type"] == "kline"
     assert event["symbol"] == "BTCUSDT" and event["timeframe"] == "1h"
 
@@ -334,7 +341,7 @@ def test_market_stream_lifecycle_updates_subscriptions_on_the_live_connection() 
 
         # 状态不翻：没有任何 connecting / reconnecting 事件被送到这个客户端。
         events: list[dict[str, Any]] = []
-        while (event := service.get_event(client_queue, timeout=0.01)) is not None:
+        while (event := _poll_event(client_queue, timeout=0.01)) is not None:
             events.append(event)
         assert not any(
             item.get("type") == "connection" and item.get("status") != "connected"
@@ -481,7 +488,7 @@ def test_market_stream_drops_oldest_event_when_client_queue_is_full() -> None:
 
     events: list[dict[str, Any]] = []
     while True:
-        event = service.get_event(client_queue, timeout=0.01)
+        event = _poll_event(client_queue, timeout=0.01)
         if event is None:
             break
         events.append(event)
@@ -538,7 +545,7 @@ def test_market_stream_logs_an_upstream_control_rejection() -> None:
 
     service.handle_raw_event('{"code":2,"msg":"Unknown variant","id":7}')
 
-    assert service.get_event(client_queue, timeout=0.01) is None
+    assert _poll_event(client_queue, timeout=0.01) is None
     assert any("code=2" in message and "id=7" in message for message in warnings), warnings
 
 
@@ -593,7 +600,7 @@ def test_a_kline_frame_missing_a_field_is_dropped_instead_of_becoming_zero() -> 
         '"k":{"i":"1h","t":1750000000000,"o":"1","h":"2","l":"0.5","v":"10","x":false}}}'
     )
 
-    assert service.get_event(client_queue, timeout=0.01) is None, "缺 close 的帧不该被发出去"
+    assert _poll_event(client_queue, timeout=0.01) is None, "缺 close 的帧不该被发出去"
 
 
 def test_market_stream_holds_a_subscription_change_off_until_the_next_tick() -> None:

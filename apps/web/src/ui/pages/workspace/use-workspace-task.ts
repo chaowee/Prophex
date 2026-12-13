@@ -40,6 +40,8 @@ export function useWorkspaceTask({
   const [taskProbeSymbol, setTaskProbeSymbol] = useState<string | null>(null);
   const selectedSymbolRef = useRef(selectedSymbolId);
   selectedSymbolRef.current = selectedSymbolId;
+  const currentTaskIdRef = useRef<string | null>(null);
+  currentTaskIdRef.current = task?.task_id ?? null;
   // 过程事件那份状态在 `use-task-events`：累积上限、切任务清空，以及"这次没读到"那个独立旗标。
   const { taskEvents, taskEventsUnavailable, sinceSeqRef, resetForTask, absorb, markUnavailable } = useTaskEvents();
   const [startingSymbols, setStartingSymbols] = useState<Set<string>>(() => new Set());
@@ -82,11 +84,12 @@ export function useWorkspaceTask({
 
   useEffect(() => {
     setTask(null);
+    resetForTask();
     setTaskProbeNotice(null);
     setTaskPollNotice(null);
     settledTaskIdRef.current = null;
     failedEventsTaskIdRef.current = null;
-  }, [selectedSymbolId]);
+  }, [resetForTask, selectedSymbolId]);
 
   useEffect(() => {
     if (
@@ -229,9 +232,13 @@ export function useWorkspaceTask({
   const retryTaskEvents = useCallback(() => {
     const id = task && (isActiveTask(task) || task.status === "failed") ? task.task_id : null;
     if (id === null || eventsPollInFlightRef.current) return;
+    const requestSymbol = selectedSymbolRef.current;
     eventsPollInFlightRef.current = true;
     void loadTaskEvents(id, sinceSeqRef.current)
-      .then((items) => absorb(items))
+      .then((items) => {
+        if (selectedSymbolRef.current !== requestSymbol || currentTaskIdRef.current !== id) return;
+        absorb(items);
+      })
       .catch((error: unknown) => {
         logger.debug("retry task events failed", { taskId: id, error: String(error) });
       })

@@ -6,7 +6,7 @@
  * 可见且页签为 0 时补一张本地草稿；关闭最后一个页签同批换新草稿。
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { GatewayRequestError } from "@/ui/lib/gateway-client";
 
@@ -76,7 +76,18 @@ export function ChatPanel({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const referenceButtonRef = useRef<HTMLButtonElement | null>(null);
   const references = useChatReferenceCandidates({ isVisible, pickerOpen });
-  const mergedReferencedReports = { ...references.candidateLabels, ...chat.referencedReports };
+  const mergedReferencedReports = useMemo(
+    () => ({ ...references.candidateLabels, ...chat.referencedReports }),
+    [chat.referencedReports, references.candidateLabels],
+  );
+  const { editLastTurn, retrySessions } = chat;
+  const handleEditTurn = useCallback(
+    (content: string) => editLastTurn(content, { workspaceSymbol, workspaceTimeframe }),
+    [editLastTurn, workspaceSymbol, workspaceTimeframe],
+  );
+  const handleRetrySessions = useCallback(() => {
+    void retrySessions();
+  }, [retrySessions]);
 
   const closePicker = useCallback(() => {
     setPickerOpen(false);
@@ -257,7 +268,7 @@ export function ChatPanel({
         onClearStreamNotice={chat.clearStreamNotice}
         onClearActionError={chat.clearActionError}
         onRetryProjection={chat.retryProjection}
-        onRetrySessions={() => void chat.retrySessions()}
+        onRetrySessions={handleRetrySessions}
         onRetryConnection={chat.retryConnection}
       />
       <div
@@ -283,10 +294,8 @@ export function ChatPanel({
           sessionsLoaded={chat.sessionsLoaded}
           streamStatus={chat.streamStatus}
           streaming={chat.streaming}
-          onEditTurn={(content) => chat.editLastTurn(content, { workspaceSymbol, workspaceTimeframe })}
-          onRetryList={() => {
-            void chat.retrySessions();
-          }}
+          onEditTurn={handleEditTurn}
+          onRetryList={handleRetrySessions}
           onRetryProjection={chat.retryProjection}
           onRetryTurn={chat.retryLastTurn}
         />

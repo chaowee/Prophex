@@ -2,7 +2,7 @@ import { render, type RenderOptions, type RenderResult } from "@testing-library/
 import { afterEach, expect } from "vitest";
 import type { ReactElement, ReactNode } from "react";
 
-import "@/ui/lib/i18n/en-copy";
+import "@/ui/testing/preload-en-copy";
 import { setCurrentUiLanguage, UiLanguageProvider } from "@/ui/lib/i18n/ui-language";
 import type { OutputLanguage } from "@/generated/gateway-contracts";
 

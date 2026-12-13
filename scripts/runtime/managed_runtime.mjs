@@ -25,7 +25,7 @@ const ACTIVE_RUN_GRACE_MS = 10 * 60 * 1000;
 // 这一层自己建的 run root 名字形状；只有匹配它的目录才允许执行 ACL 还原。
 const RUN_ROOT_NAME_PATTERN = /^\d+-\d+$/;
 const bootstrapStatePath = path.join(managedRoot, "bootstrap-state.json");
-const bootstrapSchemaVersion = 2;
+const bootstrapSchemaVersion = 3;
 
 const commandMap = {
   "gateway:dev": (args) => ["-m", "prophex_gateway.serve", ...args],
@@ -269,6 +269,40 @@ function shouldRebuildEnvironment(runtimeManifest, wheelhouseManifest, state) {
   return null;
 }
 
+function fileStatToken(filePath) {
+  try {
+    const stat = fs.statSync(filePath);
+    return `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+  } catch {
+    return null;
+  }
+}
+
+function computeVerifiedStamp() {
+  const tracked = [
+    runtimeManifestPath,
+    wheelhouseManifestPath,
+    vendorPython,
+    path.join(gatewayRoot, "requirements-lock.txt"),
+    path.join(gatewayRoot, "pyproject.toml"),
+    managedPython,
+    path.join(managedVenv, "pyvenv.cfg"),
+  ];
+  const tokens = tracked.map(fileStatToken);
+  return tokens.every((token) => token !== null) ? tokens.join("|") : null;
+}
+
+function isFastPathValid(runtimeManifest, wheelhouseManifest, state, { needsDev }) {
+  if (!state || shouldRebuildEnvironment(runtimeManifest, wheelhouseManifest, state) !== null) {
+    return false;
+  }
+  if (needsDev && !state.devInstalled) {
+    return false;
+  }
+  const stamp = computeVerifiedStamp();
+  return stamp !== null && state.verifiedStamp === stamp;
+}
+
 function writeBootstrapState(runtimeManifest, wheelhouseManifest, devInstalled) {
   const state = {
     schemaVersion: bootstrapSchemaVersion,
@@ -277,6 +311,7 @@ function writeBootstrapState(runtimeManifest, wheelhouseManifest, devInstalled) 
     wheelhouseFingerprint: wheelhouseManifest.fingerprint,
     stateFingerprint: computeStateFingerprint(runtimeManifest, wheelhouseManifest, bootstrapSchemaVersion),
     devInstalled,
+    verifiedStamp: computeVerifiedStamp(),
   };
   fs.writeFileSync(bootstrapStatePath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
 }
@@ -336,9 +371,9 @@ function bootstrapManagedEnvironment(runtimeManifest, wheelhouseManifest, { need
         ...wheelhouseManifest.devDependencies,
       ]);
       devInstalled = true;
-      writeBootstrapState(runtimeManifest, wheelhouseManifest, true);
     }
   }
+  writeBootstrapState(runtimeManifest, wheelhouseManifest, devInstalled);
 }
 
 async function main() {
@@ -364,12 +399,14 @@ async function main() {
   ensureFile(wheelhouseManifestPath, "Missing wheelhouse manifest under vendor/wheels/windows-x64.");
   const runtimeManifest = loadJson(runtimeManifestPath);
   const wheelhouseManifest = loadJson(wheelhouseManifestPath);
+  const needsDev = devCommands.has(commandName);
+  const forceVerify = commandName === "runtime:prepare" || process.env.PROPHEX_VERIFY_RUNTIME === "1";
 
-  verifyRuntime(runtimeManifest, { repoRoot, vendorPython, ensureFile });
-  verifyWheelhouse(wheelhouseManifest, { wheelhouseDir, gatewayRoot, ensureFile, fail });
-  bootstrapManagedEnvironment(runtimeManifest, wheelhouseManifest, {
-    needsDev: devCommands.has(commandName),
-  });
+  if (forceVerify || !isFastPathValid(runtimeManifest, wheelhouseManifest, readBootstrapState(), { needsDev })) {
+    verifyRuntime(runtimeManifest, { repoRoot, vendorPython, ensureFile });
+    verifyWheelhouse(wheelhouseManifest, { wheelhouseDir, gatewayRoot, ensureFile, fail });
+    bootstrapManagedEnvironment(runtimeManifest, wheelhouseManifest, { needsDev });
+  }
 
   const context = buildCommandContext(commandName);
   let status = 1;

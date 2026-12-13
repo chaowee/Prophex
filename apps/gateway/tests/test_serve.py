@@ -91,3 +91,18 @@ def test_serve_releases_gateway_lock_when_uvicorn_fails_before_lifespan(
 
     assert not gateway_lock_path(tmp_path / "state").exists()
     assert not (tmp_path / "state" / "discovery.json").exists()
+
+
+def test_ready_signaling_server_writes_ready_marker_after_startup(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import asyncio
+
+    async def _fake_startup(self: uvicorn.Server, sockets: list[object] | None = None) -> None:
+        del sockets
+        self.started = True
+
+    monkeypatch.setattr(uvicorn.Server, "startup", _fake_startup)
+    server = serve._ReadySignalingServer(uvicorn.Config(FastAPI()))
+    asyncio.run(server.startup())
+    assert "PROPHEX_GATEWAY_READY\n" in capsys.readouterr().out

@@ -245,7 +245,7 @@ function toGatewayRequestError(err: unknown, fallbackMessage: string): GatewayRe
   if (err instanceof GatewayRequestError) {
     return err;
   }
-  if (err instanceof Error && (err.name === "TypeError" || err.name === "AbortError")) {
+  if (isAbortLike(err) || (err instanceof Error && err.name === "TypeError")) {
     return new GatewayRequestError(fallbackMessage, { kind: "network" });
   }
   if (err instanceof Error && err.name === "SyntaxError") {

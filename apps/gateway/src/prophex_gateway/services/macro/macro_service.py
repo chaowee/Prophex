@@ -2,25 +2,37 @@
 
 from __future__ import annotations
 
-import math
 import time
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
-from threading import Lock
-from typing import Final, Protocol
+from threading import Event, Lock
+from typing import Final, Literal, Protocol
 
 from prophex_gateway.models.research import (
     CrossAssetCorrelationItem,
     DeribitOptionWallSnapshot,
     MacroMetricReading,
-    MacroPressureLabel,
-    MacroRegimeLabel,
     MacroRegimeSnapshot,
     MacroSourceStatusItem,
+    ResearchSourceHealth,
     ResearchUpstreamSource,
 )
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.proxy import ProxyRuntime
+from prophex_gateway.services.macro.macro_analytics import (
+    CROSS_ASSET_SPECS,
+    FRED_NET_LIQUIDITY_RAW,
+    FRED_SERIES_SPECS,
+    btc_daily_map,
+    classify_pressure,
+    classify_regime,
+    compute_fed_net_liquidity,
+    daily_returns,
+    pearson,
+    percentile_rank,
+    regime_summary_text,
+)
 from prophex_gateway.services.macro.macro_clients import (
     DeribitPublicClient,
     FredCsvClient,
@@ -30,184 +42,10 @@ from prophex_gateway.services.macro.macro_clients import (
 )
 from prophex_gateway.services.macro.macro_store import MacroDataStore
 
-FRED_SERIES_SPECS: Final[tuple[tuple[str, str, str, str], ...]] = (
-    ("DGS10", "美债 10Y 名义利率", "US 10Y Treasury", "%"),
-    ("DFII10", "美债 10Y 实际利率", "US 10Y TIPS Real Yield", "%"),
-    ("T10Y2Y", "美债 10Y-2Y 利差", "US 10Y-2Y Treasury Spread", "%"),
-    ("DTWEXBGS", "广义美元指数", "Broad USD Index", ""),
-    ("VIXCLS", "标普波动率 VIX", "CBOE VIX", ""),
-    ("BAMLH0A0HYM2", "高收益信用利差 OAS", "US High Yield OAS", "%"),
-    ("DEXJPUS", "美元/日元", "USD/JPY", ""),
-    ("DEXCHUS", "美元/人民币", "USD/CNY", ""),
-)
-
-# 美联储净流动性原始三件套：WALCL/WTREGEN 单位百万美元，RRPONTSYD 单位十亿美元。
-_FRED_NET_LIQUIDITY_RAW: Final[tuple[str, ...]] = ("WALCL", "WTREGEN", "RRPONTSYD")
-
-# 跨资产日线（主源 Yahoo Finance Chart v8；美股核心指数支持 FRED 官方 CSV 冷备，其余支持 Stooq CSV 尽力冷备）。
-CROSS_ASSET_SPECS: Final[tuple[tuple[str, str, str, str | None, str], ...]] = (
-    ("^NDX", "纳斯达克 100", "Nasdaq 100", "NASDAQ100", "^ndx"),
-    ("^GSPC", "标普 500", "S&P 500", "SP500", "^spx"),
-    ("GC=F", "COMEX 黄金", "Gold Futures (COMEX)", None, "xauusd"),
-    ("SOXX", "半导体 ETF (SOXX)", "Semiconductors ETF (SOXX)", None, "soxx.us"),
-    ("XLU", "公用事业 ETF (XLU)", "US Utilities ETF (XLU)", None, "xlu.us"),
-    ("HYG", "高收益债 ETF (HYG)", "US High Yield ETF (HYG)", None, "hyg.us"),
-    ("IEF", "美债 7-10Y ETF (IEF)", "US 7-10Y Treasury ETF (IEF)", None, "ief.us"),
-    ("ASHR", "沪深 300 ETF (ASHR)", "China A-Shares ETF (ASHR)", None, "ashr.us"),
-)
-
 _SYNC_FRESH_HOURS: Final[int] = 12
 _COOLDOWN_MINUTES_RATE_LIMIT: Final[int] = 15
 _COOLDOWN_MINUTES_REGION: Final[int] = 30
 _DEFAULT_YAHOO_PACE_SECONDS: Final[float] = 0.25
-
-
-def _daily_returns(points: Sequence[tuple[str, float]]) -> dict[str, float]:
-    ordered = sorted(points, key=lambda item: item[0])
-    returns: dict[str, float] = {}
-    for idx in range(1, len(ordered)):
-        prev_val = ordered[idx - 1][1]
-        cur_day, cur_val = ordered[idx]
-        if prev_val > 0 and cur_val > 0:
-            returns[cur_day] = (cur_val - prev_val) / prev_val
-    return returns
-
-
-def _pearson(xs: Sequence[float], ys: Sequence[float]) -> float | None:
-    n = len(xs)
-    if n < 8 or n != len(ys):
-        return None
-    mx = sum(xs) / n
-    my = sum(ys) / n
-    num = sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True))
-    dx = math.sqrt(sum((x - mx) ** 2 for x in xs))
-    dy = math.sqrt(sum((y - my) ** 2 for y in ys))
-    if dx <= 0 or dy <= 0:
-        return None
-    return round(max(-1.0, min(1.0, num / (dx * dy))), 3)
-
-
-def _percentile_rank(
-    values: Sequence[float], current: float, *, min_points: int = 20
-) -> float | None:
-    if len(values) < min_points:
-        return None
-    below_or_eq = sum(1 for item in values if item <= current)
-    return round(below_or_eq / len(values) * 100.0, 1)
-
-
-def _latest_on_or_before(
-    series: Sequence[tuple[str, float]], target_day: str, *, max_lag_days: int = 14
-) -> float | None:
-    try:
-        target_dt = datetime.strptime(target_day, "%Y-%m-%d").replace(tzinfo=UTC)
-    except ValueError:
-        return None
-    matched_val: float | None = None
-    matched_day: str | None = None
-    for day, val in series:
-        if day <= target_day:
-            matched_day = day
-            matched_val = val
-        else:
-            break
-    if matched_day is None or matched_val is None:
-        return None
-    try:
-        lag = (target_dt - datetime.strptime(matched_day, "%Y-%m-%d").replace(tzinfo=UTC)).days
-    except ValueError:
-        return None
-    return matched_val if 0 <= lag <= max_lag_days else None
-
-
-def _compute_fed_net_liquidity(
-    walcl: Sequence[tuple[str, float]],
-    tga: Sequence[tuple[str, float]],
-    rrp: Sequence[tuple[str, float]],
-) -> list[tuple[str, float]]:
-    """按 FRED 单位规范计算美联储净流动性（万亿美元）：(WALCL - WTREGEN - RRPONTSYD*1000) / 1e6。"""
-    if not walcl or not tga or not rrp:
-        return []
-    ordered_walcl = sorted(walcl, key=lambda item: item[0])
-    ordered_tga = sorted(tga, key=lambda item: item[0])
-    ordered_rrp = sorted(rrp, key=lambda item: item[0])
-    points: list[tuple[str, float]] = []
-    for day, walcl_m in ordered_walcl:
-        tga_m = _latest_on_or_before(ordered_tga, day)
-        rrp_b = _latest_on_or_before(ordered_rrp, day)
-        if tga_m is None or rrp_b is None:
-            continue
-        net_liq_trillions = (walcl_m - tga_m - rrp_b * 1000.0) / 1_000_000.0
-        if math.isfinite(net_liq_trillions):
-            points.append((day, round(net_liq_trillions, 3)))
-    return points
-
-
-def _btc_daily_map(btc_candles: Sequence[Mapping[str, object]]) -> list[tuple[str, float]]:
-    by_day: dict[str, float] = {}
-    for row in btc_candles:
-        raw_ts = row.get("ts")
-        raw_close = row.get("close")
-        if raw_ts is None or raw_close is None:
-            continue
-        day: str | None = None
-        if isinstance(raw_ts, int):
-            day = datetime.fromtimestamp(raw_ts / 1000, tz=UTC).strftime("%Y-%m-%d")
-        elif isinstance(raw_ts, str) and len(raw_ts) >= 10:
-            day = raw_ts[:10]
-        try:
-            close_val = float(str(raw_close))
-        except ValueError:
-            continue
-        if day and math.isfinite(close_val) and close_val > 0:
-            by_day[day] = close_val
-    return sorted(by_day.items())
-
-
-def _classify_pressure(metrics_by_id: Mapping[str, MacroMetricReading]) -> MacroPressureLabel:
-    oas = metrics_by_id.get("BAMLH0A0HYM2")
-    vix = metrics_by_id.get("VIXCLS")
-    tips = metrics_by_id.get("DFII10")
-    dgs10 = metrics_by_id.get("DGS10")
-
-    if oas is None and vix is None and tips is None and dgs10 is None:
-        return "unknown"
-    oas_val = float(oas.value) if oas and oas.value else None
-    vix_val = float(vix.value) if vix and vix.value else None
-    oas_pct = oas.percentile_252d if oas else None
-    tips_pct = tips.percentile_252d if tips else None
-    dgs10_pct = dgs10.percentile_252d if dgs10 else None
-
-    if (oas_val is not None and oas_val >= 5.0) or (
-        oas_pct is not None and oas_pct >= 90.0 and vix_val is not None and vix_val >= 28.0
-    ):
-        return "credit_stress"
-    high_rate = (tips_pct is not None and tips_pct >= 70.0) or (
-        dgs10_pct is not None and dgs10_pct >= 75.0
-    )
-    elevated_vix = vix_val is not None and vix_val >= 22.0
-    if high_rate or elevated_vix:
-        return "tightening"
-    return "tailwind"
-
-
-def _classify_regime(correlations: Sequence[CrossAssetCorrelationItem]) -> MacroRegimeLabel:
-    by_id = {item.asset_id: item for item in correlations}
-    ndx = by_id.get("^NDX") or by_id.get("^GSPC")
-    gold = by_id.get("GC=F")
-    if (ndx is None or ndx.corr_recent_20d is None) and (
-        gold is None or gold.corr_recent_20d is None
-    ):
-        return "insufficient"
-    ndx_c = ndx.corr_recent_20d if ndx and ndx.corr_recent_20d is not None else 0.0
-    gold_c = gold.corr_recent_20d if gold and gold.corr_recent_20d is not None else 0.0
-    if ndx_c >= 0.55 and gold_c >= 0.45:
-        return "cross_asset_drain"
-    if ndx_c >= 0.50:
-        return "equity_risk_sync"
-    if gold_c >= 0.45:
-        return "gold_hedge_sync"
-    return "crypto_independent"
 
 
 class MacroFredClient(Protocol):
@@ -230,6 +68,12 @@ class MacroStooqClient(Protocol):
     def fetch_daily_close(self, symbol: str) -> list[tuple[str, float]]: ...
 
     def close(self) -> None: ...
+
+
+MacroProgressStatus = Literal["running", "ok", "skipped", "error", "cancelled"]
+MacroProgressCallback = Callable[
+    [ResearchUpstreamSource, MacroProgressStatus, str | None, str | None], None
+]
 
 
 class MacroDeribitClient(Protocol):
@@ -273,12 +117,18 @@ class MacroService:
         self._sleep_fn = sleep_fn or time.sleep
         self._sync_lock = Lock()
 
-    def close(self) -> None:
+    def close_clients(self) -> None:
         self._fred.close()
         self._yahoo.close()
         self._stooq.close()
         self._deribit.close()
+
+    def close_store(self) -> None:
         self._store.close()
+
+    def close(self) -> None:
+        self.close_clients()
+        self.close_store()
 
     def _current_egress(self) -> str:
         if self._egress_fingerprint_fn is not None:
@@ -302,9 +152,22 @@ class MacroService:
         if force:
             return False
         status = self._store.get_source_status(source)
-        if status.health != "ok" or status.last_success_at is None:
+        if status.health != "ok" or status.last_success_at is None or status.last_error_code:
             return False
         return (self._now_fn().astimezone(UTC) - status.last_success_at) < timedelta(
+            hours=_SYNC_FRESH_HOURS
+        )
+
+    def _is_fresh_option_wall(self, currency: str, *, force: bool) -> bool:
+        if force:
+            return False
+        status = self._store.get_source_status("deribit")
+        if status.health != "ok" or status.last_error_code:
+            return False
+        cached = self._store.get_option_wall(currency.upper())
+        if cached is None or cached.captured_at is None:
+            return False
+        return (self._now_fn().astimezone(UTC) - cached.captured_at) < timedelta(
             hours=_SYNC_FRESH_HOURS
         )
 
@@ -314,18 +177,29 @@ class MacroService:
         sources: Sequence[ResearchUpstreamSource] | None = None,
         currency: str = "BTC",
         force: bool = False,
+        should_stop: Callable[[], bool] | None = None,
+        progress: MacroProgressCallback | None = None,
     ) -> list[MacroSourceStatusItem]:
         targets: list[ResearchUpstreamSource] = list(
-            sources if sources else ("fred", "yahoo", "deribit")
+            dict.fromkeys(sources if sources else ("fred", "yahoo", "deribit"))
         )
         with self._sync_lock:
             for src in targets:
+                if should_stop is not None and should_stop():
+                    if progress is not None:
+                        progress(src, "cancelled", None, None)
+                    continue
                 if src == "fred":
-                    self._sync_fred(force=force)
+                    self._sync_fred(force=force, should_stop=should_stop, progress=progress)
                 elif src == "yahoo":
-                    self._sync_yahoo(force=force)
+                    self._sync_yahoo(force=force, should_stop=should_stop, progress=progress)
                 elif src == "deribit":
-                    self._sync_deribit(currency=currency, force=force)
+                    self._sync_deribit(
+                        currency=currency,
+                        force=force,
+                        should_stop=should_stop,
+                        progress=progress,
+                    )
         external_sources: tuple[ResearchUpstreamSource, ...] = ("fred", "yahoo", "deribit")
         return [self._store.get_source_status(src) for src in external_sources]
 
@@ -353,61 +227,174 @@ class MacroService:
                 code=exc.code,
             )
 
-    def _sync_fred(self, *, force: bool) -> None:
-        if self._is_fresh("fred", force=force) or self._can_skip_cooldown("fred", force=force):
+    def _sync_fred(
+        self,
+        *,
+        force: bool,
+        should_stop: Callable[[], bool] | None = None,
+        progress: MacroProgressCallback | None = None,
+    ) -> None:
+        if self._is_fresh("fred", force=force):
+            if progress is not None:
+                progress("fred", "skipped", "fresh", None)
+            return
+        if self._can_skip_cooldown("fred", force=force):
+            if progress is not None:
+                status = self._store.get_source_status("fred")
+                progress("fred", "skipped", "cooldown", status.last_error_code)
             return
         now = self._now_fn().astimezone(UTC)
         start_date = (now - timedelta(days=420)).strftime("%Y-%m-%d")
         latest_date: str | None = None
-        any_ok = False
-        last_err: MacroUpstreamError | None = None
-        all_series_ids = [s[0] for s in FRED_SERIES_SPECS] + list(_FRED_NET_LIQUIDITY_RAW)
-        for series_id in all_series_ids:
+        staged_points: dict[str, list[tuple[str, float]]] = {}
+        errors_by_id: dict[str, MacroUpstreamError] = {}
+        all_series_ids = [s[0] for s in FRED_SERIES_SPECS] + list(FRED_NET_LIQUIDITY_RAW)
+        total = len(all_series_ids)
+        stop_batch = Event()
+
+        def _fetch_fred_series(
+            series_id: str,
+        ) -> tuple[str, list[tuple[str, float]] | None, MacroUpstreamError | None]:
+            if stop_batch.is_set() or (should_stop is not None and should_stop()):
+                return series_id, None, None
             try:
-                pts = self._fred.fetch_series(series_id, start_date=start_date)
-                if pts:
-                    self._store.upsert_series_points(
-                        source="fred", series_id=series_id, points=pts, updated_at=now
-                    )
-                    any_ok = True
-                    if latest_date is None or pts[-1][0] > latest_date:
-                        latest_date = pts[-1][0]
+                return series_id, self._fred.fetch_series(series_id, start_date=start_date), None
             except MacroUpstreamError as exc:
-                last_err = exc
                 if exc.health in {"region_restricted", "rate_limited"}:
+                    stop_batch.set()
+                return series_id, None, exc
+
+        completed_count = 0
+        cancelled = False
+        pool = ThreadPoolExecutor(max_workers=4)
+        try:
+            for offset in range(0, total, 4):
+                if stop_batch.is_set():
                     break
-        if any_ok:
-            self._store.record_source_status(
+                if should_stop is not None and should_stop():
+                    cancelled = True
+                    break
+                batch = all_series_ids[offset : offset + 4]
+                futures = [pool.submit(_fetch_fred_series, sid) for sid in batch]
+                for fut in as_completed(futures):
+                    if should_stop is not None and should_stop():
+                        cancelled = True
+                        break
+                    series_id, pts, err = fut.result()
+                    completed_count += 1
+                    if progress is not None:
+                        progress("fred", "running", f"FRED {completed_count}/{total}", None)
+                    if pts:
+                        staged_points[series_id] = pts
+                        if latest_date is None or pts[-1][0] > latest_date:
+                            latest_date = pts[-1][0]
+                    elif err is not None:
+                        errors_by_id[series_id] = err
+                if cancelled:
+                    break
+        finally:
+            pool.shutdown(wait=not cancelled, cancel_futures=cancelled)
+        if cancelled or (should_stop is not None and should_stop()):
+            if progress is not None:
+                progress("fred", "cancelled", None, None)
+            return
+
+        health_priority = {"region_restricted": 3, "rate_limited": 2}
+        primary_err: MacroUpstreamError | None = None
+        primary_rank = 0
+        for sid in all_series_ids:
+            err = errors_by_id.get(sid)
+            if err is None:
+                continue
+            rank = health_priority.get(err.health, 1)
+            if primary_err is None or rank > primary_rank:
+                primary_err = err
+                primary_rank = rank
+
+        missing_count = total - len(staged_points)
+        if staged_points:
+            err_code = "partial_failure" if missing_count > 0 and primary_err is not None else None
+            err_detail = (
+                f"{missing_count}/{total} series failed ({primary_err.code})"
+                if missing_count > 0 and primary_err is not None
+                else None
+            )
+            cooldown_until: datetime | None = None
+            if primary_err is not None:
+                if primary_err.health == "rate_limited":
+                    cooldown_until = now + timedelta(minutes=_COOLDOWN_MINUTES_RATE_LIMIT)
+                elif primary_err.health == "region_restricted":
+                    cooldown_until = now + timedelta(minutes=_COOLDOWN_MINUTES_REGION)
+            self._store.commit_source_sync(
                 source="fred",
+                series_points=staged_points,
                 health="ok",
                 updated_at=now,
                 last_success_at=now,
                 latest_data_date=latest_date,
+                last_error_code=err_code,
+                last_error_detail=err_detail,
                 egress_fingerprint=self._current_egress(),
+                cooldown_until=cooldown_until,
             )
-        elif last_err is not None:
-            self._record_failure("fred", last_err)
+            if progress is not None:
+                progress("fred", "ok", err_detail or f"FRED {len(staged_points)}/{total}", err_code)
+        elif primary_err is not None:
+            self._record_failure("fred", primary_err)
+            if progress is not None:
+                progress("fred", "error", primary_err.detail, primary_err.code)
+        elif progress is not None:
+            progress("fred", "error", "No series returned", "empty_response")
 
-    def _sync_yahoo(self, *, force: bool) -> None:
-        if self._is_fresh("yahoo", force=force) or self._can_skip_cooldown("yahoo", force=force):
+    def _sync_yahoo(
+        self,
+        *,
+        force: bool,
+        should_stop: Callable[[], bool] | None = None,
+        progress: MacroProgressCallback | None = None,
+    ) -> None:
+        if self._is_fresh("yahoo", force=force):
+            if progress is not None:
+                progress("yahoo", "skipped", "fresh", None)
+            return
+        if self._can_skip_cooldown("yahoo", force=force):
+            if progress is not None:
+                status = self._store.get_source_status("yahoo")
+                progress("yahoo", "skipped", "cooldown", status.last_error_code)
             return
         now = self._now_fn().astimezone(UTC)
         cutoff = (now - timedelta(days=420)).strftime("%Y-%m-%d")
         latest_date: str | None = None
-        any_ok = False
+        staged_points: dict[str, list[tuple[str, float]]] = {}
+        failed_count = 0
         last_err: MacroUpstreamError | None = None
         yahoo_blocked = False
         stooq_blocked = False
         yahoo_attempts = 0
-        for ticker, _label_zh, _label_en, fred_fallback, stooq_symbol in CROSS_ASSET_SPECS:
+        total = len(CROSS_ASSET_SPECS)
+        for idx, (ticker, _label_zh, _label_en, fred_fallback, stooq_symbol) in enumerate(
+            CROSS_ASSET_SPECS, start=1
+        ):
+            if should_stop is not None and should_stop():
+                if progress is not None:
+                    progress("yahoo", "cancelled", None, None)
+                return
+            if progress is not None:
+                progress("yahoo", "running", f"YAHOO {idx}/{total}", None)
             pts: list[tuple[str, float]] = []
+            ticker_err: MacroUpstreamError | None = None
             if not yahoo_blocked:
                 if yahoo_attempts > 0 and self._yahoo_pace_seconds > 0:
                     self._sleep_fn(self._yahoo_pace_seconds)
+                    if should_stop is not None and should_stop():
+                        if progress is not None:
+                            progress("yahoo", "cancelled", None, None)
+                        return
                 yahoo_attempts += 1
                 try:
                     pts = [p for p in self._yahoo.fetch_daily_close(ticker) if p[0] >= cutoff]
                 except MacroUpstreamError as exc:
+                    ticker_err = exc
                     last_err = exc
                     if exc.health in {"region_restricted", "rate_limited"}:
                         yahoo_blocked = True
@@ -419,51 +406,97 @@ class MacroService:
                         if p[0] >= cutoff
                     ]
                 except MacroUpstreamError as exc:
+                    ticker_err = ticker_err or exc
                     last_err = last_err or exc
             if not pts and not stooq_blocked and stooq_symbol:
                 try:
                     pts = [p for p in self._stooq.fetch_daily_close(stooq_symbol) if p[0] >= cutoff]
                 except MacroUpstreamError as exc:
+                    ticker_err = ticker_err or exc
                     last_err = last_err or exc
                     if exc.health in {"region_restricted", "rate_limited"}:
                         stooq_blocked = True
             if pts:
-                self._store.upsert_series_points(
-                    source="yahoo", series_id=ticker, points=pts, updated_at=now
-                )
-                any_ok = True
+                staged_points[ticker] = pts
                 if latest_date is None or pts[-1][0] > latest_date:
                     latest_date = pts[-1][0]
-        if any_ok:
-            self._store.record_source_status(
+            elif ticker_err is not None:
+                failed_count += 1
+        if should_stop is not None and should_stop():
+            if progress is not None:
+                progress("yahoo", "cancelled", None, None)
+            return
+        if staged_points:
+            err_code = "partial_failure" if failed_count > 0 and last_err is not None else None
+            err_detail = (
+                f"{failed_count}/{total} tickers failed ({last_err.code})"
+                if failed_count > 0 and last_err is not None
+                else None
+            )
+            self._store.commit_source_sync(
                 source="yahoo",
+                series_points=staged_points,
                 health="ok",
                 updated_at=now,
                 last_success_at=now,
                 latest_data_date=latest_date,
+                last_error_code=err_code,
+                last_error_detail=err_detail,
                 egress_fingerprint=self._current_egress(),
             )
+            if progress is not None:
+                progress(
+                    "yahoo", "ok", err_detail or f"YAHOO {len(staged_points)}/{total}", err_code
+                )
         elif last_err is not None:
             self._record_failure("yahoo", last_err)
+            if progress is not None:
+                progress("yahoo", "error", last_err.detail, last_err.code)
+        elif progress is not None:
+            progress("yahoo", "error", "No series returned", "empty_response")
 
-    def _sync_deribit(self, *, currency: str, force: bool) -> None:
-        if self._can_skip_cooldown("deribit", force=force):
+    def _sync_deribit(
+        self,
+        *,
+        currency: str,
+        force: bool,
+        should_stop: Callable[[], bool] | None = None,
+        progress: MacroProgressCallback | None = None,
+    ) -> None:
+        if self._is_fresh_option_wall(currency, force=force):
+            if progress is not None:
+                progress("deribit", "skipped", "fresh", None)
             return
+        if self._can_skip_cooldown("deribit", force=force):
+            if progress is not None:
+                status = self._store.get_source_status("deribit")
+                progress("deribit", "skipped", "cooldown", status.last_error_code)
+            return
+        if should_stop is not None and should_stop():
+            if progress is not None:
+                progress("deribit", "cancelled", None, None)
+            return
+        if progress is not None:
+            progress("deribit", "running", f"DERIBIT {currency.upper()}", None)
         now = self._now_fn().astimezone(UTC)
         try:
             snap = self._deribit.fetch_option_wall(currency=currency)
         except MacroUpstreamError as exc:
             self._record_failure("deribit", exc)
+            if progress is not None:
+                progress("deribit", "error", exc.detail, exc.code)
             return
-        self._store.save_option_wall(snap)
-        self._store.record_source_status(
-            source="deribit",
-            health="ok",
+        if should_stop is not None and should_stop():
+            if progress is not None:
+                progress("deribit", "cancelled", None, None)
+            return
+        self._store.commit_option_wall_sync(
+            snapshot=snap,
             updated_at=now,
-            last_success_at=now,
-            latest_data_date=now.strftime("%Y-%m-%d"),
             egress_fingerprint=self._current_egress(),
         )
+        if progress is not None:
+            progress("deribit", "ok", f"DERIBIT {currency.upper()}", None)
 
     def get_cached_option_wall(self, currency: str = "BTC") -> DeribitOptionWallSnapshot:
         ccy = currency.upper()
@@ -475,10 +508,13 @@ class MacroService:
                     update={"status": "cached", "error_detail": status.last_error_detail}
                 )
             return cached
+        fallback_health: ResearchSourceHealth = (
+            "never_synced" if status.health == "ok" else status.health
+        )
         return DeribitOptionWallSnapshot(
             currency=ccy,
-            status=status.health,
-            error_detail=status.last_error_detail,
+            status=fallback_health,
+            error_detail=None if fallback_health == "never_synced" else status.last_error_detail,
         )
 
     def get_cached_regime_snapshot(
@@ -511,13 +547,13 @@ class MacroService:
                 latest_date=latest_day,
                 value=f"{latest_val:.2f}",
                 change_20d=change_20d,
-                percentile_252d=_percentile_rank(vals, latest_val),
+                percentile_252d=percentile_rank(vals, latest_val),
                 unit=unit or None,
             )
             metrics.append(reading)
             metrics_by_id[series_id] = reading
 
-        net_liq_pts = _compute_fed_net_liquidity(
+        net_liq_pts = compute_fed_net_liquidity(
             self._store.read_series(source="fred", series_id="WALCL", limit=120),
             self._store.read_series(source="fred", series_id="WTREGEN", limit=120),
             self._store.read_series(source="fred", series_id="RRPONTSYD", limit=320),
@@ -535,7 +571,7 @@ class MacroService:
                 latest_date=nl_day,
                 value=f"{nl_val:.3f}",
                 change_20d=nl_delta,
-                percentile_252d=_percentile_rank(nl_vals, nl_val, min_points=12),
+                percentile_252d=percentile_rank(nl_vals, nl_val, min_points=12),
                 unit="T USD" if en else "万亿美元",
             )
             metrics.insert(0, nl_reading)
@@ -543,8 +579,8 @@ class MacroService:
         else:
             data_gaps.append("fred:FED_NET_LIQ")
 
-        btc_daily = _btc_daily_map(btc_daily_candles)
-        btc_rets = _daily_returns(btc_daily)
+        btc_daily = btc_daily_map(btc_daily_candles)
+        btc_rets = daily_returns(btc_daily)
         correlations: list[CrossAssetCorrelationItem] = []
 
         for ticker, label_zh, label_en, _fred_fallback, _stooq_symbol in CROSS_ASSET_SPECS:
@@ -555,14 +591,14 @@ class MacroService:
             peak = max(v for _d, v in pts[-252:])
             cur_val = pts[-1][1]
             dd_pct = round((cur_val - peak) / peak * 100.0, 2) if peak > 0 else None
-            asset_rets = _daily_returns(pts)
+            asset_rets = daily_returns(pts)
             common_days = sorted(set(btc_rets) & set(asset_rets))
             recent_days = common_days[-20:]
             base_days = common_days[-120:]
-            corr_recent = _pearson(
+            corr_recent = pearson(
                 [btc_rets[d] for d in recent_days], [asset_rets[d] for d in recent_days]
             )
-            corr_base = _pearson(
+            corr_base = pearson(
                 [btc_rets[d] for d in base_days], [asset_rets[d] for d in base_days]
             )
             shift = (
@@ -581,11 +617,11 @@ class MacroService:
                 )
             )
 
-        pressure = _classify_pressure(metrics_by_id)
-        regime = _classify_regime(correlations)
+        pressure = classify_pressure(metrics_by_id)
+        regime = classify_regime(correlations)
         external_sources: tuple[ResearchUpstreamSource, ...] = ("fred", "yahoo", "deribit")
         sources = [self._store.get_source_status(src) for src in external_sources]
-        summary = _regime_summary_text(regime, pressure, language=language)
+        summary = regime_summary_text(regime, pressure, language=language)
         return MacroRegimeSnapshot(
             as_of=now,
             regime=regime,
@@ -596,41 +632,3 @@ class MacroService:
             sources=sources,
             data_gaps=data_gaps,
         )
-
-
-def _regime_summary_text(
-    regime: MacroRegimeLabel,
-    pressure: MacroPressureLabel,
-    *,
-    language: str,
-) -> str:
-    en = language == "en-US"
-    if en:
-        r_map = {
-            "crypto_independent": "Crypto-native pricing",
-            "equity_risk_sync": "Equity risk-sync regime",
-            "gold_hedge_sync": "Gold/hedge sync regime",
-            "cross_asset_drain": "Cross-asset liquidity drain",
-            "insufficient": "Macro correlation cache pending",
-        }
-        p_map = {
-            "tailwind": "macro liquidity tailwind",
-            "tightening": "rates/volatility tightening",
-            "credit_stress": "credit spread stress warning",
-            "unknown": "macro rates uncached",
-        }
-        return f"{r_map[regime]}; {p_map[pressure]}."
-    r_zh = {
-        "crypto_independent": "加密内生定价",
-        "equity_risk_sync": "美股风险偏好同步",
-        "gold_hedge_sync": "黄金避险同步",
-        "cross_asset_drain": "跨资产流动性同步抽水",
-        "insufficient": "跨资产相关性待同步",
-    }
-    p_zh = {
-        "tailwind": "宏观风压温和顺风",
-        "tightening": "利率与波动率紧缩承压",
-        "credit_stress": "高收益信用利差预警",
-        "unknown": "宏观利率序列尚未缓存",
-    }
-    return f"{r_zh[regime]}；{p_zh[pressure]}。"

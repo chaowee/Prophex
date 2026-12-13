@@ -8,7 +8,6 @@ import {
   analyzeSourceRawColors,
   analyzeStructuralColorBudget,
   analyzeStructuralColors,
-  pruneCss,
 } from "./check-style-usage.mjs";
 
 test("keeps a single selected-state language inside the chart panel", () => {
@@ -394,11 +393,6 @@ test("keeps a template-built variant and rejects its same-prefix neighbour", () 
     analyzeCss(".chart-panel__feedback--error, .chart-panel__feedback-count { color: black; }", source),
     [".chart-panel__feedback-count"],
   );
-});
-
-test("removes only the unused selector from a grouped rule", () => {
-  const css = ".active, .legacy-card { color: black; }";
-  assert.equal(pruneCss(css, 'const className = "active";'), ".active { color: black; }");
 });
 
 test("ignores global selectors and typography utility rules", () => {

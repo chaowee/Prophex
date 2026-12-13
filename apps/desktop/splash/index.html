@@ -528,7 +528,14 @@
           handoffStarted = true;
           stageEl.classList.add("is-dissolving");
           window.setTimeout(() => {
-            void tauri.core.invoke("desktop_handoff_to_workspace");
+            tauri.core.invoke("desktop_handoff_to_workspace").catch((err) => {
+              handoffStarted = false;
+              stageEl.classList.remove("is-dissolving");
+              applyBootState({
+                stage: "error",
+                detail: typeof err === "string" && err ? err : copy.failed_title,
+              });
+            });
           }, 240);
         }
 

@@ -125,8 +125,7 @@ class ProxyResolver:
         except OSError:
             return {}
 
-    def resolve(self) -> ProxyPlan:
-        proxies = self._raw_proxies()
+    def _plan_from_proxies(self, proxies: dict[str, str]) -> ProxyPlan:
         url = _proxy_from_getproxies(proxies)
         scheme = _extract_scheme(url)
         if scheme is not None and scheme not in _SUPPORTED_PROXY_SCHEMES:
@@ -144,9 +143,27 @@ class ProxyResolver:
             egress_fingerprint=proxy_egress_fingerprint(url),
         )
 
-    def resolve_for(self, target_url: str | None) -> ProxyPlan:
+    def resolve(self) -> ProxyPlan:
+        return self._plan_from_proxies(self._raw_proxies())
+
+    def resolve_with_raw(self) -> tuple[ProxyPlan, dict[str, str]]:
+        proxies = self._raw_proxies()
+        return self._plan_from_proxies(proxies), proxies
+
+    def resolve_for(
+        self,
+        target_url: str | None,
+        *,
+        base_plan: ProxyPlan | None = None,
+        raw_proxies: dict[str, str] | None = None,
+    ) -> ProxyPlan:
         """按目标 URL 解析代理计划：自动对回环地址与 `NO_PROXY` / `ProxyOverride` 名单直连绕行。"""
-        base = self.resolve()
+        if base_plan is None or raw_proxies is None:
+            proxies = self._raw_proxies()
+            base = self._plan_from_proxies(proxies)
+        else:
+            proxies = raw_proxies
+            base = base_plan
         if base.url is None or not target_url:
             return base
         try:
@@ -155,7 +172,6 @@ class ProxyResolver:
             return base
         if not parsed.hostname:
             return base
-        proxies = self._raw_proxies()
         no_proxy = proxies.get("no") or proxies.get("NO") or ""
         if _matches_no_proxy(parsed.hostname, parsed.port, no_proxy):
             return ProxyPlan(
@@ -207,11 +223,21 @@ class ProxyRuntime:
             return self._plan
 
     def current_for(self, target_url: str | None) -> ProxyPlan:
-        plan = self.current()
+        with self._lock:
+            plan, raw_proxies = self._resolver.resolve_with_raw()
+            changed = (
+                plan.egress_fingerprint != self._plan.egress_fingerprint
+                or plan.url != self._plan.url
+            )
+            if changed:
+                self._generation += 1
+            self._plan = replace(plan, generation=self._generation)
+            current_plan = self._plan
+            generation = self._generation
         if not target_url:
-            return plan
-        resolved = self._resolver.resolve_for(target_url)
-        return replace(resolved, generation=plan.generation)
+            return current_plan
+        resolved = self._resolver.resolve_for(target_url, base_plan=plan, raw_proxies=raw_proxies)
+        return replace(resolved, generation=generation)
 
     def build_client(
         self,

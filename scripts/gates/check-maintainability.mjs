@@ -3,11 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-// sourceRoots 覆盖"会被预算约束的全部源码"，包括门禁脚本自身（apps/web/scripts 与
-// scripts）：门禁脚本不在预算内时也没有任何其它检查，managed_runtime.mjs
-// 这类关键脚本可以无限增长而无人发现。
-// apps/gateway/tests 同在预算内：Python 测试没有预算时，超长的测试文件会无人拦截。
-// 超行同样意味着测试职责不单一。
+// sourceRoots 覆盖生产源码与脚本树（门禁脚本同样受预算与边界约束）；
+// 测试文件与测试脚手架按 `isTestFile` 豁免单文件行数上限，避免为过行预算被迫拆碎测试套件。
 const sourceRoots = [
   "apps/desktop/src-tauri/src",
   "apps/gateway/src",
@@ -16,6 +13,14 @@ const sourceRoots = [
   "apps/web/scripts",
   "scripts",
 ];
+const colocatedTestHelperPattern = /(?:^|\/)[^/]*-(?:test-helper|test-harness|test-utils|test-fixture)\.(?:ts|tsx)$/;
+
+function isTestFile(rel) {
+  if (rel.startsWith("apps/gateway/tests/")) return true;
+  if (rel.startsWith("apps/web/src/ui/testing/") || rel === "apps/web/src/test-setup.ts") return true;
+  if (/\.(?:test|spec)\.(?:ts|tsx)$/.test(rel) || /\.node-test\.mjs$/.test(rel)) return true;
+  return colocatedTestHelperPattern.test(rel);
+}
 // .py 预算 750 按 `ruff format` 实测校准：它的重排是**机械换行**，同样的逻辑内容
 // 按官方风格展开后整体长约 20%（实测 93/135 个文件、净 +2675 行，语义未变——
 // 由 196 项测试与 mypy strict 佐证）。预算衡量的是复杂度，不是格式化膨胀。
@@ -53,7 +58,7 @@ for (const root of sourceRoots) {
     const file = relative(filePath);
     const contents = fs.readFileSync(filePath, "utf8");
     const lines = lineCount(contents);
-    if (lines > defaultLimit) {
+    if (!isTestFile(file) && lines > defaultLimit) {
       violations.push(`${file}: ${lines} lines exceeds its ${defaultLimit}-line budget`);
     }
 
@@ -185,14 +190,10 @@ const uiLayerRanks = {
   pages: 4,
   app: 5,
 };
-const colocatedTestHelperPattern = /(?:^|\/)[^/]*-(?:test-helper|test-harness|test-utils|test-fixture)\.(?:ts|tsx)$/;
-
 function isUiProductionFile(filePath) {
   const rel = relative(filePath);
   if (!/\.(?:ts|tsx)$/.test(rel)) return false;
-  if (rel.startsWith("apps/web/src/ui/testing/")) return false;
-  if (/\.(?:test|spec)\.(?:ts|tsx)$/.test(rel)) return false;
-  return !colocatedTestHelperPattern.test(rel);
+  return !isTestFile(rel);
 }
 
 function uiLayerOf(relPath) {

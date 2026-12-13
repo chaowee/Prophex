@@ -252,21 +252,4 @@ describe("useSaveQueue failure accounting", () => {
     });
     expect(discarded).toBe(1);
   });
-
-  it("names a suggestion write as a suggestion, not as a layer update", async () => {
-    // 建议操作也走这条队列：那句失败话若照默认档拼成"更新图层未保存"，
-    // 会把人支去画布上找一条并没有变过的线。
-    const { result } = renderHook(useQueueHarness);
-    act(() => {
-      void result.current.enqueueSave(
-        { generation: 1, symbol: "BTCUSDT" },
-        () => Promise.reject(new Error("这条建议已经不在当前列表里")),
-        ["suggestion:rpt_1:key_1"],
-        "key_1",
-        "update",
-      );
-    });
-
-    await waitFor(() => expect(formatErrorFact(result.current.saveError!)).toContain("建议操作未保存"));
-  });
 });

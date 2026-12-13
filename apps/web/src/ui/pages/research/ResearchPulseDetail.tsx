@@ -11,7 +11,7 @@ import {
   VolumeProfileSvgChart,
 } from "./ResearchCharts";
 import { BREADTH_TAG_LABELS } from "./research-labels";
-import type { ResearchCockpitResponse } from "./research-types";
+import type { ResearchCockpitResponse, ResearchSyncJob } from "./research-types";
 
 export type { ResearchPulsePillar };
 
@@ -36,13 +36,16 @@ export interface ResearchPulseDetailProps {
   onAnalogPresetChange: (preset: AnalogPresetId) => void;
   lookbackDays: 90 | 180 | 365;
   onLookbackDaysChange: (days: 90 | 180 | 365) => void;
+  syncJob?: ResearchSyncJob | null;
+  syncCancelling?: boolean;
   syncingMacro: boolean;
   fillingDaily: boolean;
   scanningBreadth: boolean;
   isRunning: boolean;
-  onSyncMacro: () => void;
+  onSyncMacro: (force?: boolean) => void;
   onFillDailyHistory: () => void;
   onScanBreadth: () => void;
+  onCancelSyncJob?: () => void;
   onDeepDiveLens: (lens: ResearchLensId) => void;
   onClose: () => void;
   onAddAndInspectSymbol?: (sym: string) => void;
@@ -56,6 +59,8 @@ export function ResearchPulseDetail({
   onAnalogPresetChange,
   lookbackDays,
   onLookbackDaysChange,
+  syncJob = null,
+  syncCancelling = false,
   syncingMacro,
   fillingDaily,
   scanningBreadth,
@@ -63,6 +68,7 @@ export function ResearchPulseDetail({
   onSyncMacro,
   onFillDailyHistory,
   onScanBreadth,
+  onCancelSyncJob,
   onDeepDiveLens,
   onClose,
   onAddAndInspectSymbol,
@@ -81,9 +87,18 @@ export function ResearchPulseDetail({
               {cockpit.macro.summary ? <p className="research-detail__sub">{cockpit.macro.summary}</p> : null}
             </div>
             <div className="research-detail__actions">
-              <Button size="dense" variant="quiet" disabled={syncingMacro} onClick={onSyncMacro}>
-                {syncingMacro ? t("正在同步宏观…") : t("同步宏观与期权")}
+              <Button size="dense" variant="quiet" disabled={syncingMacro} onClick={() => onSyncMacro(false)}>
+                {syncingMacro
+                  ? syncJob?.kind === "macro" && syncJob.detail
+                    ? t("同步中 · {detail}", { detail: syncJob.detail })
+                    : t("正在同步宏观…")
+                  : t("同步宏观与期权")}
               </Button>
+              {syncingMacro && onCancelSyncJob ? (
+                <Button size="dense" variant="quiet" disabled={syncCancelling} onClick={onCancelSyncJob}>
+                  {syncCancelling ? t("正在取消…") : t("取消")}
+                </Button>
+              ) : null}
               <Button size="dense" variant="quiet" disabled={isRunning} onClick={() => onDeepDiveLens("macro_regime")}>
                 {t("以此出研报")}
               </Button>
@@ -138,10 +153,18 @@ export function ResearchPulseDetail({
               {cockpit.cycle_position?.ma200_deviation_pct !== null &&
               cockpit.cycle_position?.ma200_deviation_pct !== undefined ? (
                 <p className="research-detail__sub">
-                  {t("相对 MA200 偏离 {dev}% · 年内回撤 {dd}% · 20日波动率 {rv}%", {
+                  {t("相对 MA200 偏离 {dev}% · 年内回撤 {dd} · 20日波动率 {rv}", {
                     dev: cockpit.cycle_position.ma200_deviation_pct.toFixed(1),
-                    dd: (cockpit.cycle_position.drawdown_from_high_pct ?? 0).toFixed(1),
-                    rv: (cockpit.cycle_position.realized_vol_20d_pct ?? 0).toFixed(1),
+                    dd:
+                      cockpit.cycle_position.drawdown_from_high_pct !== null &&
+                      cockpit.cycle_position.drawdown_from_high_pct !== undefined
+                        ? `${cockpit.cycle_position.drawdown_from_high_pct.toFixed(1)}%`
+                        : "--",
+                    rv:
+                      cockpit.cycle_position.realized_vol_20d_pct !== null &&
+                      cockpit.cycle_position.realized_vol_20d_pct !== undefined
+                        ? `${cockpit.cycle_position.realized_vol_20d_pct.toFixed(1)}%`
+                        : "--",
                   })}
                 </p>
               ) : null}
@@ -210,9 +233,18 @@ export function ResearchPulseDetail({
               <p className="research-detail__sub">{cockpit.historical_analogs.rule_description}</p>
             </div>
             <div className="research-detail__actions">
-              {cockpit.historical_analogs.history_days_covered < 365 ? (
+              {cockpit.historical_analogs.history_days_covered < 1800 || fillingDaily ? (
                 <Button size="dense" variant="quiet" disabled={fillingDaily} onClick={onFillDailyHistory}>
-                  {fillingDaily ? t("正在补齐 1D 历史…") : t("补齐 1D 全历史")}
+                  {fillingDaily
+                    ? syncJob?.kind === "daily_history" && syncJob.detail
+                      ? t("补齐中 · {detail}", { detail: syncJob.detail })
+                      : t("正在补齐 1D 历史…")
+                    : t("补齐 1D 全历史")}
+                </Button>
+              ) : null}
+              {fillingDaily && onCancelSyncJob ? (
+                <Button size="dense" variant="quiet" disabled={syncCancelling} onClick={onCancelSyncJob}>
+                  {syncCancelling ? t("正在取消…") : t("取消")}
                 </Button>
               ) : null}
               <Button
@@ -321,8 +353,17 @@ export function ResearchPulseDetail({
             </div>
             <div className="research-detail__actions">
               <Button size="dense" variant="quiet" disabled={scanningBreadth} onClick={onScanBreadth}>
-                {scanningBreadth ? t("正在扫描全市场…") : t("扫描全市场广度")}
+                {scanningBreadth
+                  ? syncJob?.kind === "breadth" && syncJob.detail
+                    ? t("扫描中 · {detail}", { detail: syncJob.detail })
+                    : t("正在扫描全市场…")
+                  : t("扫描全市场广度")}
               </Button>
+              {scanningBreadth && onCancelSyncJob ? (
+                <Button size="dense" variant="quiet" disabled={syncCancelling} onClick={onCancelSyncJob}>
+                  {syncCancelling ? t("正在取消…") : t("取消")}
+                </Button>
+              ) : null}
               <Button
                 size="dense"
                 variant="quiet"

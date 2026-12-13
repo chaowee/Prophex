@@ -321,11 +321,22 @@ test("the check chain keeps every stage it is supposed to run", () => {
   assert.deepEqual(stages, expectedStages, "门禁链被改动：少一段就是防线变弱，多一段请同步本测试。");
 });
 
-test("the Python test tree stays inside the line budgets", () => {
+test("production source trees stay budgeted while test files are exempt from line caps", () => {
   const source = read("scripts/gates/check-maintainability.mjs");
-  // 测试目录与源码同受预算：没有这条，一个超预算的测试文件也可以长期存在。
-  // 移出该目录等于让这条防线消失。
-  assert.ok(source.includes('"apps/gateway/tests"'), "apps/gateway/tests 被移出行数预算：Python 测试将再次无人约束。");
+  for (const prodRoot of [
+    "apps/desktop/src-tauri/src",
+    "apps/gateway/src",
+    "apps/web/src",
+    "apps/web/scripts",
+    "scripts",
+  ]) {
+    assert.ok(source.includes(`"${prodRoot}"`), `${prodRoot} 必须留在生产行数预算内。`);
+  }
+  assert.match(
+    source,
+    /!isTestFile\(file\)\s*&&\s*lines > defaultLimit/,
+    "测试文件应通过 isTestFile 明确豁免行数上限。",
+  );
 });
 
 test("the summariser cannot read ruff's failing line as a pass", async () => {

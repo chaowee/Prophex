@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import platform
 import re
+import tempfile
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -224,35 +227,44 @@ class DiagnosticsExportService:
             sensitive_roots.append(Path.home())
         except RuntimeError:
             sensitive_roots.extend(())
-        with ZipFile(export_path, "w", compression=ZIP_DEFLATED) as archive:
-            for log_name, raw in self._log_service.read_log_snapshots():
-                archive.writestr(
-                    log_name,
-                    _sanitize_jsonl_log(raw, sensitive_roots=sensitive_roots),
-                )
-            stdout_log = self._app_settings.paths.state_dir / "gateway-stdout.log"
-            if stdout_log.exists():
-                try:
-                    stdout_raw = stdout_log.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    stdout_raw = None
-                if stdout_raw is not None:
+        fd, tmp_name = tempfile.mkstemp(dir=export_dir, prefix=".diag-", suffix=".zip")
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            with ZipFile(tmp_path, "w", compression=ZIP_DEFLATED) as archive:
+                for log_name, raw in self._log_service.read_log_snapshots():
                     archive.writestr(
-                        "gateway-stdout.log",
-                        _sanitize_log_text(stdout_raw, sensitive_roots=sensitive_roots),
+                        log_name,
+                        _sanitize_jsonl_log(raw, sensitive_roots=sensitive_roots),
                     )
-            archive.writestr(
-                "settings.json",
-                json.dumps(
-                    self._sanitized_settings_payload(),
-                    ensure_ascii=False,
-                    indent=2,
-                ),
-            )
-            archive.writestr(
-                "system_info.txt",
-                self._system_info(started_at, migration_state),
-            )
+                stdout_log = self._app_settings.paths.state_dir / "gateway-stdout.log"
+                if stdout_log.exists():
+                    try:
+                        stdout_raw = stdout_log.read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        stdout_raw = None
+                    if stdout_raw is not None:
+                        archive.writestr(
+                            "gateway-stdout.log",
+                            _sanitize_log_text(stdout_raw, sensitive_roots=sensitive_roots),
+                        )
+                archive.writestr(
+                    "settings.json",
+                    json.dumps(
+                        self._sanitized_settings_payload(),
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                )
+                archive.writestr(
+                    "system_info.txt",
+                    self._system_info(started_at, migration_state),
+                )
+            os.replace(tmp_path, export_path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink(missing_ok=True)
+            raise
 
         self._cleanup_old_exports()
         self._log_service.info(
@@ -296,12 +308,14 @@ class DiagnosticsExportService:
 
     def _cleanup_old_exports(self) -> None:
         export_dir = self._app_settings.paths.diagnostics_export_dir
-        exports = sorted(
-            export_dir.glob("diag_*.zip"),
-            key=lambda path: path.stat().st_mtime,
-            reverse=True,
-        )
-        for old_export in exports[self._MAX_EXPORT_FILES :]:
+        stamped: list[tuple[float, Path]] = []
+        for path in export_dir.glob("diag_*.zip"):
+            try:
+                stamped.append((path.stat().st_mtime, path))
+            except OSError:
+                continue
+        stamped.sort(key=lambda item: item[0], reverse=True)
+        for _mtime, old_export in stamped[self._MAX_EXPORT_FILES :]:
             try:
                 old_export.unlink(missing_ok=True)
             except OSError:

@@ -1,23 +1,8 @@
-"""这个交易对那个 `.db` 文件的表结构、连接与行读写：本库的"落"这一半。
+"""按交易对分文件的行情库底层连接池、schema 与行读写。
 
-一个 `.db` 只有一个用途（装一个交易对的行情数据），所以它**自带 schema、不设迁移表**：
-`_CANDLES_TABLE_SQL` + `_COVERAGE_TABLE_SQL` + `DERIVATIVE_TABLES_SQL` 就是本库的迁移集，版本记在
-`PRAGMA user_version` 里（见 `apply_schema`）。
-
-**为什么不复用业务库的 `SQLiteStorage`**：它的 `initialize` 会把全部 13 个业务迁移跑进目标
-文件，并且每次启动都做一次整库 `VACUUM INTO` 备份——对"每个交易对一个文件"是灾难。
-
-**有界连接复用与细粒度写锁**：按交易对维护最多 16 路的 LRU SQLite 连接池并配合按标的细粒度锁，
-避免高频流落盘与覆盖检查反复开关文件句柄，同时不在池中无限驻留冷门交易对连接。
-
-**读写两条路刻意不对称**：写路径用 `connect`（不存在就建），读路径用 `connect_if_exists`
-（不存在就返回 `None`）——读操作**不得创建文件**，否则"检查 50 个交易对的覆盖"会凭空造出
-50 个空库，而在文件系统里那些空库与"真的下过数据"看起来一模一样。
-
-台账与 K 线的写入顺序在这里落地：`insert_candles` 先提交、`upsert_coverage` 后提交，调用方
-（`store.write_range`）负责按这个顺序调——先落数据、再记账，中断只会表现为"还要再下一次"。
-本模块还有一个刻意的性质：它**不读 `PRAGMA user_version` 以外的任何全局状态、不看时间**
-（`updated_at` 由调用方传进来），这样测试可以完全驱动它。
+每个 `<symbol>.db` 自带 `PRAGMA user_version` schema（K 线、覆盖台账、衍生品），
+经最多 16 路的 LRU 连接池与按标的锁管理；读路径用只读连接且绝不建空文件，写路径
+通过 `write_candles_and_coverage` 在单次事务内原子落盘 K 线、覆盖台账与空段裁剪。
 """
 
 from __future__ import annotations
@@ -28,11 +13,13 @@ import logging
 import sqlite3
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote
 
 from prophex_gateway.services.market_store.candle_codec import (
     CANDLES_V4_DDL,
@@ -235,7 +222,9 @@ class MarketStoreDatabase:
         self._checkpoint_interval_seconds = max(0.0, checkpoint_interval_seconds)
         self._pool_lock = threading.Lock()
         self._pool: OrderedDict[str, _PooledSymbolConnection] = OrderedDict()
-        self._symbol_locks: dict[str, threading.RLock] = {}
+        self._symbol_locks: weakref.WeakValueDictionary[str, threading.RLock] = (
+            weakref.WeakValueDictionary()
+        )
         self._thread_lock_state = threading.local()
 
     def _raw_symbol_lock(self, symbol: str) -> threading.RLock:
@@ -258,8 +247,11 @@ class MarketStoreDatabase:
         self._database_dir.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.file_for(symbol), check_same_thread=False)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute("PRAGMA synchronous = NORMAL")
+        connection.execute("PRAGMA temp_store = MEMORY")
+        connection.execute("PRAGMA cache_size = -16000")
         apply_schema(connection)
         return connection
 
@@ -306,12 +298,15 @@ class MarketStoreDatabase:
         path: Path,
     ) -> tuple[tuple[sqlite3.Connection, int] | None, sqlite3.DatabaseError | None]:
         try:
+            encoded = quote(path.resolve().as_posix(), safe="/:")
             connection = sqlite3.connect(
-                f"file:{path.resolve().as_posix()}?mode=ro",
+                f"file:{encoded}?mode=ro",
                 uri=True,
                 check_same_thread=False,
             )
             connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA temp_store = MEMORY")
+            connection.execute("PRAGMA cache_size = -16000")
             connection.execute("PRAGMA busy_timeout = 5000")
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
             return (connection, version), None
@@ -326,8 +321,9 @@ class MarketStoreDatabase:
         """在持有 `symbol_lock` 前提下用 `mode=rw`（不建新文件）恢复崩溃残留 WAL 并对齐 schema。"""
         rw_conn: sqlite3.Connection | None = None
         try:
+            encoded = quote(path.resolve().as_posix(), safe="/:")
             rw_conn = sqlite3.connect(
-                f"file:{path.resolve().as_posix()}?mode=rw",
+                f"file:{encoded}?mode=rw",
                 uri=True,
                 check_same_thread=False,
             )
@@ -551,27 +547,30 @@ class MarketStoreDatabase:
             ).fetchall()
         return [_row_to_kline(row) for row in reversed(rows)]
 
-    def file_bytes(self, symbol: str) -> int | None:
-        """这个交易对库文件的字节数；文件不存在时返回 `None`（"还没下过"不是"0 字节"）。
+    def read_candle_timestamps(
+        self, symbol: str, timeframe: str, start_epoch: int, end_epoch: int
+    ) -> list[int]:
+        """仅读 [start, end] 的 K 线开盘时间戳（升序），供缺口判定避免全列编解码。"""
+        with self.read_session(symbol) as opened:
+            if opened is None:
+                return []
+            rows = opened.execute(
+                "SELECT ts FROM candles WHERE timeframe = ? AND ts BETWEEN ? AND ? ORDER BY ts ASC",
+                (timeframe, start_epoch, end_epoch),
+            ).fetchall()
+        return [int(row[0]) for row in rows]
 
-        只报主库文件（不含 WAL 旁文件）：它是这个单元是否存在的判据，而 WAL 的大小随写入
-        在变、不构成"这个交易对占了多少"的答案。
-        """
+    def file_bytes(self, symbol: str) -> int | None:
+        """主库文件字节数（不含 WAL 旁文件）；文件不存在时返回 `None`。"""
         path = self.file_for(symbol)
         return path.stat().st_size if path.exists() else None
 
     def _store_paths(self, symbol: str) -> tuple[Path, Path, Path]:
-        """一个交易对在磁盘上的三个文件：主库、WAL、共享内存。"""
         main = self.file_for(symbol)
         return main, main.with_name(f"{main.name}-wal"), main.with_name(f"{main.name}-shm")
 
     def store_symbols(self) -> list[str]:
-        """目录里出现过的全部交易对（按文件名还原符号）。
-
-        三种后缀都扫：崩溃或半删之后可能只剩旁文件，那种"孤儿"同样占着盘，也必须能在清理
-        面板里被看见——否则它只能靠手工进目录才删得掉。目录不存在是"还没有任何行情库"，
-        不是错误（读路径不得创建文件，见模块 docstring）。
-        """
+        """扫描目录内主库及残留 WAL/SHM 旁文件对应的全部交易对（绝不创建文件）。"""
         if not self._database_dir.exists():
             return []
         symbols: set[str] = set()
@@ -586,11 +585,7 @@ class MarketStoreDatabase:
         return sorted(symbols)
 
     def store_disk_bytes(self, symbol: str) -> int:
-        """这个交易对实际占用的字节数：主库 + 现有旁文件，缺失的按 0 计。
-
-        与 `file_bytes` 的口径不同（理由见 `StoreFileUsage`）：这里回答的是"占了多少盘"，
-        所以 WAL/SHM 必须计入。
-        """
+        """交易对实际占盘字节数（主库 + 现有 WAL/SHM 旁文件）。"""
         total = 0
         for path in self._store_paths(symbol):
             try:
@@ -600,11 +595,7 @@ class MarketStoreDatabase:
         return total
 
     def delete_store_files(self, symbol: str) -> int:
-        """删除这个交易对的全部文件，返回释放的字节数。
-
-        先释放连接池中该交易对的驻留连接并执行 WAL checkpoint，再严格先删 `.db` 主文件：
-        若主文件仍被占用触发 `OSError`，立即抛 `StoreFileBusyError`，绝不越过主库提前误删 `.db-wal`。
-        """
+        """释放池化连接后严格先删主库再删旁文件；主库占用则抛 `StoreFileBusyError`。"""
         with self.symbol_lock(symbol):
             self.close_symbol(symbol)
             main, wal, shm = self._store_paths(symbol)
@@ -623,16 +614,11 @@ class MarketStoreDatabase:
                     raise StoreFileBusyError(symbol) from exc
             return reclaimed
 
-    def insert_candles(
-        self,
-        symbol: str,
-        timeframe: str,
-        klines: Sequence[Mapping[str, object]],
-        updated_at: str,
-    ) -> None:
-        """幂等写入一批 K 线（同主键覆盖）。"""
-        del updated_at
-        values = [
+    @staticmethod
+    def _encode_klines(
+        timeframe: str, klines: Sequence[Mapping[str, object]]
+    ) -> list[tuple[object, ...]]:
+        return [
             (
                 timeframe,
                 iso_to_epoch_ms(str(kline["ts"])),
@@ -648,6 +634,52 @@ class MarketStoreDatabase:
             )
             for kline in klines
         ]
+
+    @staticmethod
+    def _upsert_coverage_in_conn(
+        connection: sqlite3.Connection,
+        timeframe: str,
+        spans: Sequence[tuple[int, int]],
+        updated_at: str,
+    ) -> None:
+        interval_ms = TIMEFRAME_MS[timeframe]
+        row = connection.execute(
+            "SELECT covered_from, covered_to, holes FROM coverage WHERE timeframe = ?",
+            (timeframe,),
+        ).fetchone()
+        existing_holes: tuple[tuple[int, int], ...] = ()
+        existing_from: int | None = None
+        existing_to: int | None = None
+        if row is not None:
+            existing_from = None if row[0] is None else int(row[0])
+            existing_to = None if row[1] is None else int(row[1])
+            raw_holes: object = json.loads(str(row[2]))
+            if isinstance(raw_holes, list):
+                existing_holes = tuple(
+                    (int(item[0]), int(item[1]))
+                    for item in raw_holes
+                    if isinstance(item, (list, tuple)) and len(item) == 2
+                )
+        covered_from, covered_to, holes = existing_from, existing_to, existing_holes
+        for start_epoch, end_epoch in spans:
+            covered_from, covered_to, holes = merge_covered_span(
+                covered_from, covered_to, holes, start_epoch, end_epoch, interval_ms
+            )
+        connection.execute(
+            UPSERT_COVERAGE_SQL,
+            (timeframe, covered_from, covered_to, json.dumps([list(h) for h in holes]), updated_at),
+        )
+
+    def insert_candles(
+        self,
+        symbol: str,
+        timeframe: str,
+        klines: Sequence[Mapping[str, object]],
+        updated_at: str,
+    ) -> None:
+        """幂等写入一批 K 线（同主键覆盖）。"""
+        del updated_at
+        values = self._encode_klines(timeframe, klines)
         with self.write_session(symbol) as connection:
             connection.executemany(_INSERT_CANDLES_SQL, values)
             connection.commit()
@@ -661,52 +693,43 @@ class MarketStoreDatabase:
         updated_at: str,
     ) -> None:
         """把新写入的区间并进台账（跨度取并集、空洞销账都在 `merge_covered_span` 里）。"""
-        interval_ms = TIMEFRAME_MS[timeframe]
         with self.write_session(symbol) as connection:
-            row = connection.execute(
-                "SELECT covered_from, covered_to, holes FROM coverage WHERE timeframe = ?",
-                (timeframe,),
-            ).fetchone()
-            existing_holes: tuple[tuple[int, int], ...] = ()
-            existing_from: int | None = None
-            existing_to: int | None = None
-            if row is not None:
-                existing_from = None if row["covered_from"] is None else int(row["covered_from"])
-                existing_to = None if row["covered_to"] is None else int(row["covered_to"])
-                raw_holes: object = json.loads(str(row["holes"]))
-                if isinstance(raw_holes, list):
-                    existing_holes = tuple(
-                        (int(item[0]), int(item[1]))
-                        for item in raw_holes
-                        if isinstance(item, (list, tuple)) and len(item) == 2
-                    )
-            covered_from, covered_to, holes = merge_covered_span(
-                existing_from, existing_to, existing_holes, start_epoch, end_epoch, interval_ms
+            self._upsert_coverage_in_conn(
+                connection, timeframe, [(start_epoch, end_epoch)], updated_at
             )
-            connection.execute(
-                UPSERT_COVERAGE_SQL,
-                (
-                    timeframe,
-                    covered_from,
-                    covered_to,
-                    json.dumps([list(hole) for hole in holes]),
-                    updated_at,
-                ),
-            )
+            connection.commit()
+
+    def write_candles_and_coverage(
+        self,
+        symbol: str,
+        timeframe: str,
+        klines: Sequence[Mapping[str, object]],
+        spans: Sequence[tuple[int, int]],
+        updated_at: str,
+        *,
+        after_coverage: Callable[[sqlite3.Connection], None] | None = None,
+    ) -> None:
+        """在单次 SQLite 事务内原子写入 K 线、合并覆盖台账并裁剪上游空段（单次 commit）。"""
+        values = self._encode_klines(timeframe, klines)
+        with self.write_session(symbol) as connection:
+            connection.executemany(_INSERT_CANDLES_SQL, values)
+            self._upsert_coverage_in_conn(connection, timeframe, spans, updated_at)
+            if after_coverage is not None:
+                after_coverage(connection)
             connection.commit()
 
 
 def _row_to_kline(row: sqlite3.Row) -> dict[str, object]:
     """把库里的紧凑数值行还原成与取数提供者同构的 dict（`ts` 为 ISO 字符串，价格/成交量为规范十进制串）。"""
     return {
-        "ts": epoch_ms_to_iso(int(row["ts"])),
-        "open": decode_candle_num(row["open"]),
-        "high": decode_candle_num(row["high"]),
-        "low": decode_candle_num(row["low"]),
-        "close": decode_candle_num(row["close"]),
-        "volume": decode_candle_num(row["volume"]),
-        "quote_volume": decode_candle_num_optional(row["quote_volume"]),
-        "trade_count": row["trade_count"],
-        "taker_buy_base_volume": decode_candle_num_optional(row["taker_buy_base_volume"]),
-        "taker_buy_quote_volume": decode_candle_num_optional(row["taker_buy_quote_volume"]),
+        "ts": epoch_ms_to_iso(int(row[0])),
+        "open": decode_candle_num(row[1]),
+        "high": decode_candle_num(row[2]),
+        "low": decode_candle_num(row[3]),
+        "close": decode_candle_num(row[4]),
+        "volume": decode_candle_num(row[5]),
+        "quote_volume": decode_candle_num_optional(row[6]),
+        "trade_count": row[7],
+        "taker_buy_base_volume": decode_candle_num_optional(row[8]),
+        "taker_buy_quote_volume": decode_candle_num_optional(row[9]),
     }

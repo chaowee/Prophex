@@ -1,6 +1,8 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import { NotificationProvider } from "@/ui/notifications/notification-context";
+import { NotificationViewport } from "@/ui/notifications/NotificationViewport";
 import { expectNoCjk, renderWithUiLanguage } from "@/ui/testing/i18n-test-helper";
 
 import { DocumentExportMenu } from "./DocumentExportMenu";
@@ -129,5 +131,49 @@ describe("DocumentExportMenu", () => {
     expect(screen.getByRole("menuitem", { name: /Markdown/ })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: /Print \/ Save as PDF/ })).toBeTruthy();
     expectNoCjk(container);
+  });
+
+  it("shows desktop saved path, stays silent on cancel, and reports write failure honestly", async () => {
+    const onExportHtml = vi
+      .fn()
+      .mockResolvedValueOnce({ saved: false, cancelled: true, path: null, via: "desktop" })
+      .mockResolvedValueOnce({ saved: true, path: "E:\\Prophex\\data\\exports\\doc.html", via: "desktop" });
+    const onExportMarkdown = vi
+      .fn()
+      .mockResolvedValueOnce({ saved: false, path: null, via: "desktop", errorKind: "write_failed" });
+
+    render(
+      <NotificationProvider>
+        <DocumentExportMenu onExportHtml={onExportHtml} onExportMarkdown={onExportMarkdown} onPrint={vi.fn()} />
+        <NotificationViewport />
+      </NotificationProvider>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "导出" });
+    // 1) 取消保存必须静默：不弹成功也不弹错误通知
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: /HTML 独立文档/ }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("notification-card")).toBeNull();
+
+    // 2) 保存成功展示落盘路径与完整路径 tooltip
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: /HTML 独立文档/ }));
+    await waitFor(() => {
+      const card = screen.getByTestId("notification-card");
+      const msg = card.querySelector(".notification-card__message");
+      expect(msg?.textContent).toBe("已导出到 E:\\Prophex\\data\\exports\\doc.html");
+      expect(msg?.getAttribute("title")).toBe("E:\\Prophex\\data\\exports\\doc.html");
+    });
+
+    // 3) 写入失败明确提示无法写入所选位置
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Markdown 文档/ }));
+    await waitFor(() => {
+      const messages = Array.from(document.querySelectorAll(".notification-card__message")).map((el) => el.textContent);
+      expect(messages).toContain("导出失败：无法写入所选位置");
+    });
   });
 });

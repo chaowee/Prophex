@@ -111,12 +111,14 @@ function WorkspacePageComponent({
     gapSourceUnavailable: marketUnavailable === true || marketLiveStatus === "attention",
   });
   const hasChartPoints = (market.chart?.points.length ?? 0) > 0;
+  const isMarketLoadingRef = useRef(market.isLoading || market.isLoadingHistory);
+  isMarketLoadingRef.current = market.isLoading || market.isLoadingHistory;
   useEffect(() => {
     if (marketLiveStatus === "ok" || hasChartPoints) canvasUnlockedRef.current = true;
   }, [hasChartPoints, marketLiveStatus]);
   useEffect(() => {
-    if (!market.isLoading) setIsRetryingChart(false);
-  }, [market.isLoading]);
+    if (!market.isLoading && !market.isLoadingHistory) setIsRetryingChart(false);
+  }, [market.isLoading, market.isLoadingHistory]);
   // 回调恒等引用：ChartPanel 是 memo 的，报价 tick 带来的页面重渲染不该击穿图表子树。
   const handleIndicatorsChange = useCallback((next: ChartIndicatorInstance[]) => {
     writeIndicatorPreference(dedupeIndicatorInstances(next));
@@ -239,17 +241,19 @@ function WorkspacePageComponent({
   const handleRetryMarket = () => {
     setIsRetryingChart(true);
     void (async () => {
+      let triggeredRefresh = false;
       try {
         if (sourceDegraded) {
           await onRetryGatewayConnection?.();
         }
+        triggeredRefresh = true;
         if (market.chartRefreshMessage) {
           market.retryChartFailure();
         } else {
           market.refreshMarket();
         }
       } finally {
-        if (!market.isLoading) setIsRetryingChart(false);
+        if (!triggeredRefresh && !isMarketLoadingRef.current) setIsRetryingChart(false);
       }
     })();
   };

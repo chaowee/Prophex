@@ -12,6 +12,8 @@ export type NotificationOptions = {
   scope?: NotificationScope;
   /** 只作用于成功提示；默认 4000ms。错误始终常驻。 */
   dismissAfterMs?: number;
+  /** 悬停完整提示（用于过长文件路径中间省略时保留原文）。 */
+  title?: string;
 };
 
 export type NotificationItem = {
@@ -21,6 +23,7 @@ export type NotificationItem = {
   tone: NotificationTone;
   /** zh 词典键或错误事实：视口渲染时按当前界面语言组装，语言切换后通知跟着换面。 */
   message: string | ErrorFact;
+  title?: string;
   createdAt: number;
   revision?: number;
   dismissAfterMs: number | null;

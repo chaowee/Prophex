@@ -18,9 +18,9 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, Overflow
 from typing import Any, Final, Literal
 
 from prophex_gateway.models.chart_objects import REQUIRED_ASSET_ANCHOR_COUNTS
@@ -29,6 +29,7 @@ from prophex_gateway.models.technical import (
 )
 from prophex_gateway.models.technical import (
     MarketAnalysisSnapshot,
+    MarketSnapshotCandle,
 )
 from prophex_gateway.services.infra.price_decimal import decimal_quantum, finite_decimal, pct_value
 from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
@@ -64,10 +65,64 @@ class Bars:
     #: `NO_BASIS_PRICE`，不拿末根收盘价补位；线价投影等结构语义仍用末根 K。
     current_price: Decimal | None = None
     price_scale: PriceScale = "linear"
-    highs: tuple[Decimal, ...] = ()
-    lows: tuple[Decimal, ...] = ()
-    closes: tuple[Decimal, ...] = ()
-    volumes: tuple[Decimal, ...] = ()
+    _source_candles: tuple[MarketSnapshotCandle, ...] = field(default=(), repr=False, compare=False)
+    _ohlcv_cache: list[
+        tuple[
+            tuple[Decimal, ...],
+            tuple[Decimal, ...],
+            tuple[Decimal, ...],
+            tuple[Decimal, ...],
+        ]
+    ] = field(default_factory=list, repr=False, compare=False, hash=False)
+
+    def _ohlcv(
+        self,
+    ) -> tuple[
+        tuple[Decimal, ...],
+        tuple[Decimal, ...],
+        tuple[Decimal, ...],
+        tuple[Decimal, ...],
+    ]:
+        if self._ohlcv_cache:
+            return self._ohlcv_cache[0]
+        highs: list[Decimal] = []
+        lows: list[Decimal] = []
+        closes: list[Decimal] = []
+        volumes: list[Decimal] = []
+        for candle in self._source_candles:
+            high = finite_decimal(candle.high)
+            low = finite_decimal(candle.low)
+            close = finite_decimal(candle.close)
+            vol = finite_decimal(candle.volume)
+            if high is None or low is None or close is None:
+                highs.clear()
+                lows.clear()
+                closes.clear()
+                volumes.clear()
+                break
+            highs.append(high)
+            lows.append(low)
+            closes.append(close)
+            volumes.append(vol if vol is not None and vol > 0 else Decimal(0))
+        parsed = (tuple(highs), tuple(lows), tuple(closes), tuple(volumes))
+        self._ohlcv_cache.append(parsed)
+        return parsed
+
+    @property
+    def highs(self) -> tuple[Decimal, ...]:
+        return self._ohlcv()[0]
+
+    @property
+    def lows(self) -> tuple[Decimal, ...]:
+        return self._ohlcv()[1]
+
+    @property
+    def closes(self) -> tuple[Decimal, ...]:
+        return self._ohlcv()[2]
+
+    @property
+    def volumes(self) -> tuple[Decimal, ...]:
+        return self._ohlcv()[3]
 
     @property
     def as_of(self) -> str:
@@ -138,25 +193,6 @@ def bars_from_snapshot(
     interval_ms = TIMEFRAME_MS.get(snapshot.timeframe)
     if last_close is None or interval_ms is None:
         return None
-    highs: list[Decimal] = []
-    lows: list[Decimal] = []
-    closes: list[Decimal] = []
-    volumes: list[Decimal] = []
-    for candle in snapshot.candles:
-        high = finite_decimal(candle.high)
-        low = finite_decimal(candle.low)
-        close = finite_decimal(candle.close)
-        vol = finite_decimal(candle.volume)
-        if high is None or low is None or close is None:
-            highs = []
-            lows = []
-            closes = []
-            volumes = []
-            break
-        highs.append(high)
-        lows.append(low)
-        closes.append(close)
-        volumes.append(vol if vol is not None and vol > 0 else Decimal(0))
     return Bars(
         times=tuple(candle.ts.astimezone(timezone.utc) for candle in snapshot.candles),
         timeframe=snapshot.timeframe,
@@ -164,10 +200,7 @@ def bars_from_snapshot(
         last_close=last_close,
         current_price=finite_decimal(current_price),
         price_scale=price_scale,
-        highs=tuple(highs),
-        lows=tuple(lows),
-        closes=tuple(closes),
-        volumes=tuple(volumes),
+        _source_candles=tuple(snapshot.candles),
     )
 
 
@@ -248,8 +281,17 @@ def price_coord(price: Decimal, scale: PriceScale = "linear") -> Decimal | None:
     return price
 
 
+_MAX_LOG_COORD = Decimal("40")
+
+
 def coord_to_price(coord: Decimal, scale: PriceScale = "linear") -> Decimal:
-    return coord.exp() if scale == "log" else coord
+    if scale == "log":
+        if not coord.is_finite() or abs(coord) > _MAX_LOG_COORD:
+            raise InvalidOperation("log_coord_overflow")
+        return coord.exp()
+    if not coord.is_finite():
+        raise InvalidOperation("coord_not_finite")
+    return coord
 
 
 def quantum_for(prices: Sequence[Decimal]) -> Decimal:
@@ -322,6 +364,43 @@ def line_at(
     return quantize(coord_to_price(y0 + slope * dx, scale), quantum)
 
 
+def anchor_pair_slope(
+    first: Anchor,
+    second: Anchor,
+    bars: Bars,
+) -> tuple[Decimal | None, bool, str | None]:
+    """两锚点统一斜率：同 bar 用时间空间（须快照连续），跨 bar 用 bar index。"""
+    scale = bars.price_scale
+    if scale == "log" and (first.price <= 0 or second.price <= 0):
+        return None, False, "non_positive_log_anchor"
+    if first.index == second.index and first.exact_index == second.exact_index:
+        slope = slope_per_bar_from_times(first, second, bars.interval_ms, scale=scale)
+        if slope is None:
+            return None, False, "zero_time_span"
+        if not bars.is_contiguous:
+            return None, False, "non_contiguous_snapshot"
+        return slope, True, None
+    slope = slope_between(first, second, scale=scale)
+    if slope is None:
+        return None, False, "zero_time_span"
+    return slope, False, None
+
+
+def price_at_as_of(
+    anchor: Anchor,
+    slope: Decimal,
+    bars: Bars,
+    quantum: Decimal,
+    collapsed: bool,
+) -> Decimal:
+    """将斜率线投影至快照末根 `as_of` 的量化价格。"""
+    if collapsed:
+        return line_at_time(
+            anchor, slope, bars.times[-1], bars.interval_ms, quantum, scale=bars.price_scale
+        )
+    return line_at(anchor, slope, bars.last_index, quantum, scale=bars.price_scale)
+
+
 def distance_and_side(
     basis: Decimal,
     line_price: Decimal,
@@ -359,7 +438,10 @@ def price_position(basis: Decimal, first: Decimal, second: Decimal) -> str:
 
 
 def quantize(value: Decimal, quantum: Decimal) -> Decimal:
-    return value.quantize(quantum, rounding=ROUND_HALF_UP)
+    try:
+        return value.quantize(quantum, rounding=ROUND_HALF_UP)
+    except (InvalidOperation, Overflow):
+        raise InvalidOperation("quantize_overflow") from None
 
 
 def slope_text(value: Decimal) -> str:

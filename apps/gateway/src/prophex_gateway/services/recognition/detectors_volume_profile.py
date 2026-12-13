@@ -333,6 +333,103 @@ def _anchored_vwap_from(ctx: RecognitionContext, start_idx: int) -> float | None
     return val if math.isfinite(val) and val > 0 else None
 
 
+def _build_swing_avwap_candidate(
+    ctx: RecognitionContext,
+    *,
+    is_low: bool,
+    pivot_idx: int,
+    pivot_price: float,
+) -> tuple[CandidateItem, KeyLevelZone] | None:
+    atr = ctx.latest_atr
+    last_idx = ctx.last_idx
+    avwap = _anchored_vwap_from(ctx, pivot_idx)
+    if avwap is None:
+        return None
+    if is_low:
+        if (
+            ctx.last_close - pivot_price < 1.5 * atr
+            or ctx.last_close < avwap - 0.15 * atr
+            or abs(ctx.last_close - avwap) > 1.35 * atr
+        ):
+            return None
+        direction: RecognitionDirection = "bullish"
+        id_prefix = "swing_avwap_low"
+        title_zh_test, title_zh_act = "前低锚定 VWAP 支撑回测", "前低锚定 VWAP 多头成本线"
+        title_en_test, title_en_act = (
+            "Swing-Low Anchored VWAP Retest",
+            "Swing-Low Anchored VWAP Support",
+        )
+        origin_zh, origin_en = "低点", "low"
+        zone_zh, zone_en = "前低锚定 VWAP", "Swing-low AVWAP"
+    else:
+        if (
+            pivot_price - ctx.last_close < 1.5 * atr
+            or ctx.last_close > avwap + 0.15 * atr
+            or abs(ctx.last_close - avwap) > 1.35 * atr
+        ):
+            return None
+        direction = "bearish"
+        id_prefix = "swing_avwap_high"
+        title_zh_test, title_zh_act = "前高锚定 VWAP 压制回测", "前高锚定 VWAP 空头成本线"
+        title_en_test, title_en_act = (
+            "Swing-High Anchored VWAP Retest",
+            "Swing-High Anchored VWAP Resistance",
+        )
+        origin_zh, origin_en = "高点", "high"
+        zone_zh, zone_en = "前高锚定 VWAP", "Swing-high AVWAP"
+
+    dist_atr = abs(ctx.last_close - avwap) / atr
+    state: RecognitionState = "testing" if dist_atr <= 0.55 else "active"
+    span = last_idx - pivot_idx
+    vwap_str = ctx.fmt_price(avwap)
+    orig_str = ctx.fmt_price(pivot_price)
+    dist_str = pct_distance_str(avwap, ctx.last_close)
+    fresh_zh, fresh_en = freshness_labels(state, 0)
+    title_zh = title_zh_test if state == "testing" else title_zh_act
+    title_en = title_en_test if state == "testing" else title_en_act
+    evidence_zh = f"自波段{origin_zh} {orig_str}（{span} 根前）锚定 · 当前成本 {vwap_str}（距现价 {dist_str}）"
+    evidence_en = (
+        f"Anchored at {origin_en} {orig_str} ({span}b ago) · AVWAP {vwap_str} ({dist_str})"
+    )
+    anchors = [ctx.anchor(pivot_idx, pivot_price)]
+    draft = ctx.draft(
+        "anchored_vwap",
+        anchors,
+        f"[{ctx.timeframe} 识别] {title_zh} {vwap_str}",
+        f"[{ctx.timeframe}] {title_en} {vwap_str}",
+    )
+    return (
+        CandidateItem(
+            item_id=stable_item_id(id_prefix, direction, anchors),
+            category="trend_channel",
+            family="swing_anchored_vwap",
+            direction=direction,
+            state=state,
+            title_zh=title_zh,
+            title_en=title_en,
+            freshness_zh=fresh_zh,
+            freshness_en=fresh_en,
+            evidence_zh=evidence_zh,
+            evidence_en=evidence_en,
+            bars_ago=0,
+            score=59.0 + (14.0 if state == "testing" else max(0.0, 9.0 - dist_atr * 4.0)),
+            start_idx=pivot_idx,
+            end_idx=last_idx,
+            reference_price=avwap,
+            preview_draft=draft,
+            adopt_draft=draft,
+        ),
+        KeyLevelZone(
+            price=avwap,
+            label_zh=f"{zone_zh} {vwap_str}",
+            label_en=f"{zone_en} {vwap_str}",
+            category="trend_channel",
+            family="swing_anchored_vwap",
+            direction=direction,
+        ),
+    )
+
+
 def _detect_swing_anchored_vwap(
     ctx: RecognitionContext,
 ) -> tuple[list[CandidateItem], list[KeyLevelZone]]:
@@ -350,138 +447,20 @@ def _detect_swing_anchored_vwap(
 
     if low_pivots:
         low_idx, low_price = min(low_pivots, key=lambda pair: pair[1])
-        avwap_low = _anchored_vwap_from(ctx, low_idx)
-        if (
-            avwap_low is not None
-            and ctx.last_close - low_price >= 1.5 * atr
-            and ctx.last_close >= avwap_low - 0.15 * atr
-            and abs(ctx.last_close - avwap_low) <= 1.35 * atr
-        ):
-            dist_atr = abs(ctx.last_close - avwap_low) / atr
-            state: RecognitionState = "testing" if dist_atr <= 0.55 else "active"
-            span = last_idx - low_idx
-            vwap_str = ctx.fmt_price(avwap_low)
-            orig_str = ctx.fmt_price(low_price)
-            dist_str = pct_distance_str(avwap_low, ctx.last_close)
-            fresh_zh, fresh_en = freshness_labels(state, 0)
-            title_zh = (
-                "前低锚定 VWAP 支撑回测" if state == "testing" else "前低锚定 VWAP 多头成本线"
-            )
-            title_en = (
-                "Swing-Low Anchored VWAP Retest"
-                if state == "testing"
-                else "Swing-Low Anchored VWAP Support"
-            )
-            evidence_zh = f"自波段低点 {orig_str}（{span} 根前）锚定 · 当前成本 {vwap_str}（距现价 {dist_str}）"
-            evidence_en = (
-                f"Anchored at low {orig_str} ({span}b ago) · AVWAP {vwap_str} ({dist_str})"
-            )
-            anchors = [ctx.anchor(low_idx, low_price)]
-            draft = ctx.draft(
-                "anchored_vwap",
-                anchors,
-                f"[{ctx.timeframe} 识别] {title_zh} {vwap_str}",
-                f"[{ctx.timeframe}] {title_en} {vwap_str}",
-            )
-            items.append(
-                CandidateItem(
-                    item_id=stable_item_id("swing_avwap_low", "bullish", anchors),
-                    category="trend_channel",
-                    family="swing_anchored_vwap",
-                    direction="bullish",
-                    state=state,
-                    title_zh=title_zh,
-                    title_en=title_en,
-                    freshness_zh=fresh_zh,
-                    freshness_en=fresh_en,
-                    evidence_zh=evidence_zh,
-                    evidence_en=evidence_en,
-                    bars_ago=0,
-                    score=59.0 + (14.0 if state == "testing" else max(0.0, 9.0 - dist_atr * 4.0)),
-                    start_idx=low_idx,
-                    end_idx=last_idx,
-                    reference_price=avwap_low,
-                    preview_draft=draft,
-                    adopt_draft=draft,
-                )
-            )
-            zones.append(
-                KeyLevelZone(
-                    price=avwap_low,
-                    label_zh=f"前低锚定 VWAP {vwap_str}",
-                    label_en=f"Swing-low AVWAP {vwap_str}",
-                    category="trend_channel",
-                    family="swing_anchored_vwap",
-                    direction="bullish",
-                )
-            )
+        built = _build_swing_avwap_candidate(
+            ctx, is_low=True, pivot_idx=low_idx, pivot_price=low_price
+        )
+        if built is not None:
+            items.append(built[0])
+            zones.append(built[1])
 
     if high_pivots:
         high_idx, high_price = max(high_pivots, key=lambda pair: pair[1])
-        avwap_high = _anchored_vwap_from(ctx, high_idx)
-        if (
-            avwap_high is not None
-            and high_price - ctx.last_close >= 1.5 * atr
-            and ctx.last_close <= avwap_high + 0.15 * atr
-            and abs(ctx.last_close - avwap_high) <= 1.35 * atr
-        ):
-            dist_atr = abs(ctx.last_close - avwap_high) / atr
-            state = "testing" if dist_atr <= 0.55 else "active"
-            span = last_idx - high_idx
-            vwap_str = ctx.fmt_price(avwap_high)
-            orig_str = ctx.fmt_price(high_price)
-            dist_str = pct_distance_str(avwap_high, ctx.last_close)
-            fresh_zh, fresh_en = freshness_labels(state, 0)
-            title_zh = (
-                "前高锚定 VWAP 压制回测" if state == "testing" else "前高锚定 VWAP 空头成本线"
-            )
-            title_en = (
-                "Swing-High Anchored VWAP Retest"
-                if state == "testing"
-                else "Swing-High Anchored VWAP Resistance"
-            )
-            evidence_zh = f"自波段高点 {orig_str}（{span} 根前）锚定 · 当前成本 {vwap_str}（距现价 {dist_str}）"
-            evidence_en = (
-                f"Anchored at high {orig_str} ({span}b ago) · AVWAP {vwap_str} ({dist_str})"
-            )
-            anchors = [ctx.anchor(high_idx, high_price)]
-            draft = ctx.draft(
-                "anchored_vwap",
-                anchors,
-                f"[{ctx.timeframe} 识别] {title_zh} {vwap_str}",
-                f"[{ctx.timeframe}] {title_en} {vwap_str}",
-            )
-            items.append(
-                CandidateItem(
-                    item_id=stable_item_id("swing_avwap_high", "bearish", anchors),
-                    category="trend_channel",
-                    family="swing_anchored_vwap",
-                    direction="bearish",
-                    state=state,
-                    title_zh=title_zh,
-                    title_en=title_en,
-                    freshness_zh=fresh_zh,
-                    freshness_en=fresh_en,
-                    evidence_zh=evidence_zh,
-                    evidence_en=evidence_en,
-                    bars_ago=0,
-                    score=59.0 + (14.0 if state == "testing" else max(0.0, 9.0 - dist_atr * 4.0)),
-                    start_idx=high_idx,
-                    end_idx=last_idx,
-                    reference_price=avwap_high,
-                    preview_draft=draft,
-                    adopt_draft=draft,
-                )
-            )
-            zones.append(
-                KeyLevelZone(
-                    price=avwap_high,
-                    label_zh=f"前高锚定 VWAP {vwap_str}",
-                    label_en=f"Swing-high AVWAP {vwap_str}",
-                    category="trend_channel",
-                    family="swing_anchored_vwap",
-                    direction="bearish",
-                )
-            )
+        built = _build_swing_avwap_candidate(
+            ctx, is_low=False, pivot_idx=high_idx, pivot_price=high_price
+        )
+        if built is not None:
+            items.append(built[0])
+            zones.append(built[1])
 
     return items, zones

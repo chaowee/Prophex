@@ -1,12 +1,12 @@
-import { translate } from "@/ui/lib/i18n/ui-language";
+import { saveTextExport, type ExportSaveOutcome } from "@/ui/lib/export-save";
+import { ensureEnCopyLoaded, translate } from "@/ui/lib/i18n/ui-language";
 import { normalizeOutputLanguage } from "@/ui/lib/output-language";
 import { formatTimestampOrDash } from "@/ui/lib/presentation";
 import {
   buildReportExportDocument,
   collectAppCss,
-  hasInlinableWoff2Urls,
-  inlineExportFonts,
   printWithCollapsedDetails,
+  saveExportHtmlDocument,
 } from "@/ui/pages/workspace/report-export";
 import { cleanEmphasisToMarkdown } from "@/ui/pages/workspace/report-emphasis-parse";
 import { formatReportNumber } from "@/ui/pages/workspace/report-numbers";
@@ -20,18 +20,6 @@ import {
   splitResearchSectionBlocks,
 } from "./research-labels";
 import type { ResearchDocument } from "./research-types";
-
-function triggerDownload(content: string, fileName: string, mime: string): void {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 function escapeMarkdownCell(raw: string): string {
   return raw
@@ -166,9 +154,15 @@ export function researchExportFileName(doc: ResearchDocument, ext: "md" | "html"
   return `${researchExportBaseName(doc)}.${ext}`;
 }
 
-export function exportResearchMarkdown(doc: ResearchDocument): boolean {
-  triggerDownload(buildResearchMarkdown(doc), researchExportFileName(doc, "md"), "text/markdown;charset=utf-8");
-  return true;
+export async function exportResearchMarkdown(doc: ResearchDocument): Promise<ExportSaveOutcome> {
+  if (normalizeOutputLanguage(doc.output_language) === "en-US") {
+    await ensureEnCopyLoaded();
+  }
+  return saveTextExport({
+    fileName: researchExportFileName(doc, "md"),
+    contents: buildResearchMarkdown(doc),
+    format: "markdown",
+  });
 }
 
 function escapeHtml(raw: string): string {
@@ -239,27 +233,20 @@ export function buildResearchExportHtml(doc: ResearchDocument, css: string = col
   return buildReportExportDocument(pageHtml, doc.title, css, normalizeOutputLanguage(doc.output_language));
 }
 
-export function exportResearchHtml(doc: ResearchDocument): boolean | Promise<boolean> {
-  const fileName = researchExportFileName(doc, "html");
-  const pageHtml = cloneCleanResearchMemoHtml(doc) ?? buildFallbackResearchHtml(doc);
-  const css = collectAppCss();
-  const lang = normalizeOutputLanguage(doc.output_language);
-
-  if (!hasInlinableWoff2Urls(css)) {
-    triggerDownload(buildReportExportDocument(pageHtml, doc.title, css, lang), fileName, "text/html;charset=utf-8");
-    return true;
+export async function exportResearchHtml(doc: ResearchDocument): Promise<ExportSaveOutcome> {
+  const language = normalizeOutputLanguage(doc.output_language);
+  if (language === "en-US") {
+    await ensureEnCopyLoaded();
   }
-  return inlineExportFonts(css).then((inlinedCss) => {
-    triggerDownload(
-      buildReportExportDocument(pageHtml, doc.title, inlinedCss, lang),
-      fileName,
-      "text/html;charset=utf-8",
-    );
-    return true;
+  return saveExportHtmlDocument({
+    fileName: researchExportFileName(doc, "html"),
+    title: doc.title,
+    pageHtml: cloneCleanResearchMemoHtml(doc) ?? buildFallbackResearchHtml(doc),
+    language,
   });
 }
 
 /** 触发研究备忘录纸面打印或桌面原生 PDF 导出：打印前收起底部反证与溯源抽屉并带编号命名，完成后还原。 */
-export function printResearchMemo(doc?: ResearchDocument): void | Promise<boolean | void> {
+export function printResearchMemo(doc?: ResearchDocument): void | Promise<ExportSaveOutcome | void> {
   return printWithCollapsedDetails("details.research-memo__details", doc ? researchExportBaseName(doc) : undefined);
 }

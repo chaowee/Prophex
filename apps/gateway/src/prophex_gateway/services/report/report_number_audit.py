@@ -15,11 +15,13 @@
 
 from __future__ import annotations
 
+import math
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation
-from typing import Any, Literal
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation, Overflow
+from typing import Any, Final, Literal
 
 from prophex_gateway.localization import normalize_output_language
 
@@ -129,8 +131,12 @@ def numbers_in(text: str) -> list[tuple[str, Decimal]]:
 def _collect_from_value(value: Any, out: list[Decimal]) -> None:
     if isinstance(value, bool) or value is None:
         return
-    if isinstance(value, (int, float)):
-        out.append(Decimal(str(value)))
+    if isinstance(value, int):
+        out.append(Decimal(value))
+        return
+    if isinstance(value, float):
+        if math.isfinite(value):
+            out.append(Decimal(str(value)))
         return
     if isinstance(value, str):
         out.extend(item for _, item in numbers_in(value))
@@ -151,64 +157,94 @@ def allowed_numbers(source_text: str, structured_levels: Any = None) -> list[Dec
     return list(dict.fromkeys(values))
 
 
+_UNIT_SCALES: Final[dict[str, tuple[int, Decimal, Decimal | None, Decimal | None]]] = {
+    "%": (2, Decimal(100), Decimal(10), None),
+    "bps": (4, Decimal(10000), Decimal(1), None),
+    "k": (-3, Decimal(1000), None, Decimal(100)),
+    "m": (-6, Decimal(1_000_000), None, Decimal(100_000)),
+    "b": (-9, Decimal(1_000_000_000), None, Decimal(100_000_000)),
+}
+
+
 class _AllowedLedger:
-    """按精确值与目标小数位缓存来源集合，并支持比率向百分比/基点的合法量纲换算核销。"""
+    """按精确哈希与有序区间二分核销来源数字，支持比率向百分比/基点与 K/M/B 的合法量纲换算。"""
 
     def __init__(self, allowed: Iterable[Decimal]) -> None:
-        self._items = tuple(dict.fromkeys(allowed))
-        self._scaled_pct = tuple(item * Decimal(100) for item in self._items if abs(item) <= 10)
-        self._scaled_bps = tuple(item * Decimal(10000) for item in self._items if abs(item) <= 1)
-        self._scaled_k = tuple(item / Decimal(1000) for item in self._items if abs(item) >= 100)
-        self._scaled_m = tuple(
-            item / Decimal(1_000_000) for item in self._items if abs(item) >= 100_000
-        )
-        self._scaled_b = tuple(
-            item / Decimal(1_000_000_000) for item in self._items if abs(item) >= 100_000_000
-        )
-        self._exact = frozenset(self._items)
-        self._exact_pct = frozenset(self._scaled_pct)
-        self._exact_bps = frozenset(self._scaled_bps)
-        self._exact_k = frozenset(self._scaled_k)
-        self._exact_m = frozenset(self._scaled_m)
-        self._exact_b = frozenset(self._scaled_b)
-        self._by_places: dict[tuple[str, int], frozenset[Decimal]] = {}
+        unique = tuple(dict.fromkeys(item for item in allowed if item.is_finite()))
+        self._exact = frozenset(unique)
+        self._sorted = tuple(sorted(unique))
 
-    def _matches_pool(self, mode: str, pool: tuple[Decimal, ...], raw: str, value: Decimal) -> bool:
+    def _matches_scaled(
+        self,
+        raw: str,
+        value: Decimal,
+        *,
+        scale_exp: int = 0,
+        factor: Decimal = Decimal(1),
+        max_abs: Decimal | None = None,
+        min_abs: Decimal | None = None,
+    ) -> bool:
+        if not self._sorted:
+            return False
         places = _decimal_places(raw)
-        key = (mode, places)
-        quantized_set = self._by_places.get(key)
-        if quantized_set is None:
+        try:
             scale = Decimal(1).scaleb(-places)
-            computed: set[Decimal] = set()
-            for candidate in pool:
-                for rounding in (ROUND_HALF_UP, ROUND_HALF_EVEN):
-                    try:
-                        computed.add(candidate.quantize(scale, rounding=rounding))
-                    except InvalidOperation:
-                        continue
-            quantized_set = frozenset(computed)
-            self._by_places[key] = quantized_set
-        return value in quantized_set
+            half_ulp = Decimal("0.5").scaleb(-places)
+            lo = value - half_ulp
+            hi = value + half_ulp
+            raw_lo = lo if scale_exp == 0 else lo.scaleb(-scale_exp)
+            raw_hi = hi if scale_exp == 0 else hi.scaleb(-scale_exp)
+        except (InvalidOperation, Overflow):
+            return False
+
+        intervals: list[tuple[Decimal, Decimal]]
+        if max_abs is not None:
+            seg_lo = max(raw_lo, -max_abs)
+            seg_hi = min(raw_hi, max_abs)
+            intervals = [(seg_lo, seg_hi)] if seg_lo <= seg_hi else []
+        elif min_abs is not None:
+            intervals = []
+            if raw_lo <= -min_abs:
+                intervals.append((raw_lo, min(raw_hi, -min_abs)))
+            if raw_hi >= min_abs:
+                intervals.append((max(raw_lo, min_abs), raw_hi))
+        else:
+            intervals = [(raw_lo, raw_hi)]
+
+        for seg_lo, seg_hi in intervals:
+            start = bisect_left(self._sorted, seg_lo)
+            end = bisect_right(self._sorted, seg_hi)
+            for item in self._sorted[start:end]:
+                candidate = (
+                    item if scale_exp == 0 else (item * factor if scale_exp > 0 else item / factor)
+                )
+                if candidate == value:
+                    return True
+                try:
+                    if (
+                        candidate.quantize(scale, rounding=ROUND_HALF_UP) == value
+                        or candidate.quantize(scale, rounding=ROUND_HALF_EVEN) == value
+                    ):
+                        return True
+                except InvalidOperation:
+                    continue
+        return False
 
     def supports(self, raw: str, value: Decimal, unit: str | None = None) -> bool:
-        if value in self._exact or self._matches_pool("base", self._items, raw, value):
+        if value in self._exact or self._matches_scaled(raw, value):
             return True
-        if unit == "%":
-            if value in self._exact_pct or self._matches_pool("pct", self._scaled_pct, raw, value):
-                return True
-        elif unit == "bps":
-            if value in self._exact_bps or self._matches_pool("bps", self._scaled_bps, raw, value):
-                return True
-        elif unit == "k":
-            if value in self._exact_k or self._matches_pool("k", self._scaled_k, raw, value):
-                return True
-        elif unit == "m":
-            if value in self._exact_m or self._matches_pool("m", self._scaled_m, raw, value):
-                return True
-        elif unit == "b":
-            if value in self._exact_b or self._matches_pool("b", self._scaled_b, raw, value):
-                return True
-        return False
+        spec = _UNIT_SCALES.get(unit) if unit is not None else None
+        if spec is None:
+            return False
+        scale_exp, factor, max_abs, min_abs = spec
+        return self._matches_scaled(
+            raw,
+            value,
+            scale_exp=scale_exp,
+            factor=factor,
+            max_abs=max_abs,
+            min_abs=min_abs,
+        )
 
 
 def _supported(

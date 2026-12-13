@@ -41,7 +41,13 @@ async function bootstrap(): Promise<void> {
   const initialLanguage = getInitialUiLanguage();
   document.documentElement.lang = initialLanguage;
   if (initialLanguage === "en-US") {
-    await ensureEnCopyLoaded();
+    try {
+      await ensureEnCopyLoaded();
+    } catch (error: unknown) {
+      logger.error("Failed to preload en-copy bundle during bootstrap", {
+        error: redact(error instanceof Error ? error.message : String(error)),
+      });
+    }
   }
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import queue
 import threading
 import time
 from collections.abc import Mapping
@@ -100,9 +99,13 @@ class MarketStreamService:
         self._pending_recovery_symbols: set[str] = set()
         self._frame_listener: Callable[[StreamEvent], None] | None = None
         self._reconnect_gap_listener: Callable[[str], None] | None = None
-        self._kline_persister = KlinePersistenceQueue(
-            lambda sym, tf, pt: self._market_service.apply_stream_kline(sym, tf, pt, True)
+        persist_fn = getattr(self._market_service, "persist_closed_stream_kline", None)
+        self._persist_closed_kline: Callable[[str, str, Mapping[str, object]], None] = (
+            persist_fn
+            if callable(persist_fn)
+            else (lambda sym, tf, pt: self._market_service.apply_stream_kline(sym, tf, pt, True))
         )
+        self._kline_persister = KlinePersistenceQueue(self._persist_closed_kline)
 
     def set_internal_streams_provider(self, provider: InternalStreamsProvider | None) -> None:
         """注册内部后台消费者（如本机触价提醒监控）所需的最小订阅集合。"""
@@ -142,7 +145,8 @@ class MarketStreamService:
         self._close_active_connection()
         if self._thread is not None:
             self._thread.join(timeout=3)
-        self._thread = None
+            if not self._thread.is_alive():
+                self._thread = None
         self._kline_persister.stop()
         self._set_status("disconnected")
         self._hub.clear()
@@ -193,60 +197,56 @@ class MarketStreamService:
         if changed:
             self._changed.set()
 
-    def get_event(
-        self, client_queue: StreamClientQueue, timeout: float = 1.0
-    ) -> StreamEvent | None:
-        try:
-            return client_queue.get(timeout=timeout)
-        except queue.Empty:
-            return None
-
     def build_streams(self) -> list[str]:
         return self._hub.build_streams()
 
     def delivery_report(self, language: str = "zh-CN") -> StreamDelivery:
         """上游那条流此刻在不在送帧：运行时状态与系统诊断共用这一处判据。"""
+        with self._lock:
+            last_frame_at = self._last_frame_at
+            family_frame_at = dict(self._last_family_frame_at)
+            family_subscribed_at = dict(self._family_subscribed_utc)
         return build_stream_delivery(
             streams=self.build_streams(),
-            last_frame_at=self._last_frame_at,
-            family_frame_at=self._last_family_frame_at,
-            family_subscribed_at=self._family_subscribed_utc,
+            last_frame_at=last_frame_at,
+            family_frame_at=family_frame_at,
+            family_subscribed_at=family_subscribed_at,
             language=language,
         )
 
     def _run(self) -> None:
         retry_seconds = 1.0
         while not self._stop.is_set():
+            self._changed.clear()
             streams = self.build_streams()
             if not streams:
                 self._set_status("disconnected")
                 self._changed.wait(1.0)
-                self._changed.clear()
                 continue
             self._set_status("connecting" if retry_seconds == 1.0 else "reconnecting")
             try:
                 connection = self._connect(streams)
                 self._active_connection = connection
                 self._applied_streams = frozenset(streams)
-                with self._lock:
-                    self._rejected_streams.clear()
                 self._last_control_at = 0.0
                 self._control_retry_after = 0.0
                 self._pending_controls.clear()
                 self._connected_at = time.monotonic()
                 connected_utc = datetime.now(timezone.utc)
                 self._connect_generation = self._proxy_runtime.generation
-                self._last_frame_at = None
-                self._last_family_frame_at = {}
-                self._last_family_monotonic = {}
-                self._family_subscribed_at = {
-                    family: self._connected_at
-                    for family in subscribed_families(self._applied_streams)
-                }
-                self._family_subscribed_utc = {
-                    family: connected_utc for family in subscribed_families(self._applied_streams)
-                }
                 with self._lock:
+                    self._rejected_streams.clear()
+                    self._last_frame_at = None
+                    self._last_family_frame_at = {}
+                    self._last_family_monotonic = {}
+                    self._family_subscribed_at = {
+                        family: self._connected_at
+                        for family in subscribed_families(self._applied_streams)
+                    }
+                    self._family_subscribed_utc = {
+                        family: connected_utc
+                        for family in subscribed_families(self._applied_streams)
+                    }
                     if self._had_disconnect:
                         self._pending_recovery_symbols = {
                             sym
@@ -268,10 +268,12 @@ class MarketStreamService:
             finally:
                 self._active_connection = None
                 self._connected_at = None
-                self._family_subscribed_utc.clear()
+                with self._lock:
+                    self._family_subscribed_utc.clear()
                 self._close_connection(connection if "connection" in locals() else None)
             if self._stop.is_set():
                 break
+            self._changed.clear()
             if not self.build_streams():
                 self._set_status("disconnected")
                 continue
@@ -280,8 +282,8 @@ class MarketStreamService:
                 self._reconnect_requested.clear()
                 retry_seconds = 1.0
             self._set_status("reconnecting")
-            self._changed.clear()
-            self._changed.wait(retry_seconds)
+            if not self._stop.is_set():
+                self._changed.wait(retry_seconds)
             retry_seconds = min(retry_seconds * 2, 15.0)
 
     def _connect(self, streams: list[str]) -> object:
@@ -301,17 +303,31 @@ class MarketStreamService:
         recv = getattr(connection, "recv", None)
         if not callable(recv):
             raise RuntimeError("stream_connection_missing_recv")
+        last_proxy_check = time.monotonic()
+        last_silence_check = last_proxy_check
         while not self._stop.is_set():
-            if self._proxy_runtime.generation != self._connect_generation:
-                if self._log_service is not None:
-                    self._log_service.info(
-                        "gateway.market_stream",
-                        "Proxy settings changed; reconnecting upstream stream",
-                    )
-                return
+            now_mono = time.monotonic()
+            if now_mono - last_proxy_check >= 1.0:
+                last_proxy_check = now_mono
+                if self._proxy_runtime.generation != self._connect_generation:
+                    if self._log_service is not None:
+                        self._log_service.info(
+                            "gateway.market_stream",
+                            "Proxy settings changed; reconnecting upstream stream",
+                        )
+                    return
             try:
                 raw = recv(timeout=RECEIVE_TICK_SECONDS)
             except TimeoutError:
+                last_proxy_check = time.monotonic()
+                if self._proxy_runtime.generation != self._connect_generation:
+                    if self._log_service is not None:
+                        self._log_service.info(
+                            "gateway.market_stream",
+                            "Proxy settings changed; reconnecting upstream stream",
+                        )
+                    return
+                last_silence_check = last_proxy_check
                 if self._stream_is_silent():
                     if self._log_service is not None:
                         self._log_service.warning(
@@ -324,36 +340,47 @@ class MarketStreamService:
                     return
                 continue
             if raw is not None:
-                self._last_frame_at = datetime.now(timezone.utc)
+                with self._lock:
+                    self._last_frame_at = datetime.now(timezone.utc)
                 self.handle_raw_event(raw)
-            if self._stream_is_silent():
-                if self._log_service is not None:
-                    self._log_service.warning(
-                        "gateway.market_stream",
-                        "Upstream stream family silent for over "
-                        f"{int(STREAM_SILENCE_THRESHOLD_SECONDS)}s; reconnecting",
-                    )
-                return
-            if not self._apply_subscription_changes(connection):
-                return
+            after_mono = time.monotonic()
+            if after_mono - last_silence_check >= RECEIVE_TICK_SECONDS:
+                last_silence_check = after_mono
+                if self._stream_is_silent():
+                    if self._log_service is not None:
+                        self._log_service.warning(
+                            "gateway.market_stream",
+                            "Upstream stream family silent for over "
+                            f"{int(STREAM_SILENCE_THRESHOLD_SECONDS)}s; reconnecting",
+                        )
+                    return
+            if self._changed.is_set():
+                if not self._apply_subscription_changes(connection):
+                    return
 
     def _stream_is_silent(self) -> bool:
         now_mono = time.monotonic()
+        with self._lock:
+            last_frame_at = self._last_frame_at
+            last_family_monotonic = dict(self._last_family_monotonic)
+            family_subscribed_at = dict(self._family_subscribed_at)
         last_age = (
-            (datetime.now(timezone.utc) - self._last_frame_at).total_seconds()
-            if self._last_frame_at is not None
+            (datetime.now(timezone.utc) - last_frame_at).total_seconds()
+            if last_frame_at is not None
             else None
         )
         return is_upstream_silent(
             applied_streams=self._applied_streams,
-            last_family_monotonic=self._last_family_monotonic,
-            family_subscribed_at=self._family_subscribed_at,
+            last_family_monotonic=last_family_monotonic,
+            family_subscribed_at=family_subscribed_at,
             connected_at=self._connected_at,
             last_frame_age_seconds=last_age,
             now_monotonic=now_mono,
         )
 
     def _apply_subscription_changes(self, connection: object) -> bool:
+        # 先清标志再读目标流：读取期间并发到达的新订阅会重新置位，避免丢失唤醒。
+        self._changed.clear()
         raw_desired = frozenset(self.build_streams())
         if not raw_desired:
             with self._lock:
@@ -367,8 +394,10 @@ class MarketStreamService:
         if desired == self._applied_streams:
             return True
         if time.monotonic() - self._last_control_at < CONTROL_MIN_INTERVAL_SECONDS:
+            self._changed.set()
             return True
         if time.monotonic() < self._control_retry_after:
+            self._changed.set()
             return True
         sender = getattr(connection, "send", None)
         if not callable(sender):
@@ -384,14 +413,15 @@ class MarketStreamService:
         now_utc = datetime.now(timezone.utc)
         self._last_control_at = now_mono
         active_families = subscribed_families(desired)
-        for family in active_families - previous_families:
-            self._family_subscribed_at[family] = now_mono
-            self._family_subscribed_utc[family] = now_utc
-        for stale_family in previous_families - active_families:
-            self._family_subscribed_at.pop(stale_family, None)
-            self._family_subscribed_utc.pop(stale_family, None)
-            self._last_family_monotonic.pop(stale_family, None)
-            self._last_family_frame_at.pop(stale_family, None)
+        with self._lock:
+            for family in active_families - previous_families:
+                self._family_subscribed_at[family] = now_mono
+                self._family_subscribed_utc[family] = now_utc
+            for stale_family in previous_families - active_families:
+                self._family_subscribed_at.pop(stale_family, None)
+                self._family_subscribed_utc.pop(stale_family, None)
+                self._last_family_monotonic.pop(stale_family, None)
+                self._last_family_frame_at.pop(stale_family, None)
         if self._log_service is not None:
             self._log_service.info(
                 "gateway.market_stream",
@@ -424,12 +454,14 @@ class MarketStreamService:
             return
         event_type = data.get("e")
         if event_type == "24hrTicker":
-            self._last_family_frame_at["ticker"] = datetime.now(timezone.utc)
-            self._last_family_monotonic["ticker"] = time.monotonic()
+            with self._lock:
+                self._last_family_frame_at["ticker"] = datetime.now(timezone.utc)
+                self._last_family_monotonic["ticker"] = time.monotonic()
             self._handle_ticker(data)
         elif event_type == "kline":
-            self._last_family_frame_at["kline"] = datetime.now(timezone.utc)
-            self._last_family_monotonic["kline"] = time.monotonic()
+            with self._lock:
+                self._last_family_frame_at["kline"] = datetime.now(timezone.utc)
+                self._last_family_monotonic["kline"] = time.monotonic()
             self._handle_kline(data)
         else:
             control_error = parse_control_error(data)
@@ -489,14 +521,30 @@ class MarketStreamService:
         if parsed is None:
             return
         symbol, timeframe, point, closed, event = parsed
+        listener = self._frame_listener
+        if closed and self._kline_persister.is_running:
+            if not self._hub.is_kline_subscribed(symbol, timeframe):
+                return
+            # 先在接收线程同步更新热尾与实时价、按到达序判定 touch 提醒，再将纯落盘交给后台队列。
+            self._market_service.apply_stream_kline(symbol, timeframe, point, False)
+            self._flush_recovery_gaps_after_price_update(symbol)
+            if listener is not None:
+                listener({**event, "_alert_eval_mode": "touch_only"})
+
+            def _after_write() -> None:
+                self._hub.record_and_publish_kline(symbol, timeframe, event, closed=True)
+                if listener is not None:
+                    listener({**event, "_alert_eval_mode": "close_only"})
+
+            if self._kline_persister.submit(symbol, timeframe, point, after_write=_after_write):
+                return
+            self._persist_closed_kline(symbol, timeframe, point)
+            _after_write()
+            return
         if not self._hub.record_and_publish_kline(symbol, timeframe, event, closed=closed):
             return
-        if closed and self._kline_persister.submit(symbol, timeframe, point):
-            self._market_service.apply_stream_kline(symbol, timeframe, point, False)
-        else:
-            self._market_service.apply_stream_kline(symbol, timeframe, point, closed)
+        self._market_service.apply_stream_kline(symbol, timeframe, point, closed)
         self._flush_recovery_gaps_after_price_update(symbol)
-        listener = self._frame_listener
         if listener is not None:
             listener(event)
 

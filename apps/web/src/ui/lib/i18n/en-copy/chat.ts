@@ -2,16 +2,19 @@
 export const EN_COPY_CHAT: Record<string, string> = {
   // --- 附件客户端（chat-attachment-client） ---
   "图片上传已取消。": "Image upload cancelled.",
+  "图片上传超时，请重试。": "Image upload timed out; please retry.",
   "图片没有上传：网关不可达或跨源请求被拒绝。":
     "The image was not uploaded: the gateway is unreachable or the cross-origin request was rejected.",
   "图片上传失败。": "Image upload failed.",
   图片上传失败: "Image upload failed",
   "图片读取失败：网关不可达或跨源请求被拒绝。":
     "Image read failed: the gateway is unreachable or the cross-origin request was rejected.",
+  "图片读取超时，请重试。": "Image read timed out; please retry.",
   图片读取失败: "Image read failed",
   // --- chat-client ---
   "SSE 响应没有正文": "The SSE response has no body",
   "SSE 读取被中止。": "SSE read aborted.",
+  会话连接长时间无响应: "Chat stream timed out with no response",
   发送失败: "Send failed",
   重试失败: "Retry failed",
   编辑重发失败: "Edit & resend failed",

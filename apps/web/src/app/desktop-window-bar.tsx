@@ -38,12 +38,7 @@ export function DesktopWindowBar() {
 
   return (
     <div className="desktop-window-bar" data-testid="desktop-window-bar">
-      <div
-        aria-hidden="true"
-        className="desktop-window-bar__drag"
-        data-tauri-drag-region=""
-        onDoubleClick={handleToggleMaximize}
-      />
+      <div aria-hidden="true" className="desktop-window-bar__drag" data-tauri-drag-region="" />
       <div aria-label={t("窗口控制")} className="desktop-window-bar__actions" role="group">
         <button
           aria-label={t("最小化")}

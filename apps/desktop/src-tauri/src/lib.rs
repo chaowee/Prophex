@@ -1,8 +1,10 @@
 mod alerts_watch;
 mod gateway;
+mod gateway_io;
 mod notify;
 mod paths;
 mod pdf_export;
+mod save_export;
 mod sound;
 mod tray;
 
@@ -19,7 +21,7 @@ use tokio::sync::Notify;
 use crate::gateway::{GatewayManager, WatchdogExhaustedCallback};
 use crate::notify::{bring_main_window_to_front, register_toast_identity, show_alert_toast};
 use crate::paths::DesktopPaths;
-use crate::tray::{init_tray, TraySnapshot};
+use crate::tray::{init_tray, refresh_tray, TraySnapshot};
 
 const ICON_PNG_BYTES: &[u8] = include_bytes!("../icons/icon.png");
 
@@ -40,7 +42,7 @@ struct BootStatePayload {
 }
 
 struct AppState {
-    paths: DesktopPaths,
+    paths: Mutex<DesktopPaths>,
     gateway: Arc<GatewayManager>,
     boot_state: Arc<Mutex<BootStatePayload>>,
     tray_state: Arc<Mutex<TraySnapshot>>,
@@ -50,6 +52,15 @@ struct AppState {
     exiting: AtomicBool,
     booting: AtomicBool,
     watcher_started: AtomicBool,
+}
+
+impl AppState {
+    fn current_paths(&self) -> DesktopPaths {
+        self.paths
+            .lock()
+            .map(|g| g.clone())
+            .expect("app paths mutex poisoned")
+    }
 }
 
 struct BootingGuard<'a>(&'a AtomicBool);
@@ -74,6 +85,24 @@ fn desktop_get_boot_state(state: State<'_, Arc<AppState>>) -> BootStatePayload {
 
 #[tauri::command]
 fn desktop_retry_boot(app: AppHandle, state: State<'_, Arc<AppState>>) {
+    if state.exiting.load(Ordering::SeqCst) {
+        return;
+    }
+    let current = state.current_paths();
+    if current.python_exe.as_os_str().is_empty() {
+        match DesktopPaths::resolve() {
+            Ok(resolved) => {
+                if let Ok(mut guard) = state.paths.lock() {
+                    *guard = resolved.clone();
+                }
+                state.gateway.update_paths(resolved);
+            }
+            Err(message) => {
+                emit_boot_state(&app, state.inner(), "error", Some(message));
+                return;
+            }
+        }
+    }
     launch_gateway_boot(app, Arc::clone(state.inner()));
 }
 
@@ -91,10 +120,11 @@ fn desktop_handoff_to_workspace(
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "主窗口不存在。".to_string())?;
-    state.in_workspace.store(true, Ordering::SeqCst);
     window
         .navigate(url)
-        .map_err(|e| format!("跳转工作台失败：{e}"))
+        .map_err(|e| format!("跳转工作台失败：{e}"))?;
+    state.in_workspace.store(true, Ordering::SeqCst);
+    Ok(())
 }
 
 #[tauri::command]
@@ -132,7 +162,8 @@ fn desktop_window_hide_to_tray(app: AppHandle, state: State<'_, Arc<AppState>>) 
 
 #[tauri::command]
 fn desktop_open_data_dir(state: State<'_, Arc<AppState>>) {
-    open_folder_in_explorer(&state.paths.data_dir);
+    let data_dir = state.current_paths().data_dir;
+    open_folder_in_explorer(&data_dir);
 }
 
 #[tauri::command]
@@ -143,9 +174,42 @@ fn desktop_sync_state(state: State<'_, Arc<AppState>>) {
 #[tauri::command]
 async fn desktop_export_pdf(
     app: AppHandle,
+    state: State<'_, Arc<AppState>>,
     suggested_file_name: String,
 ) -> Result<pdf_export::PdfExportResult, String> {
-    pdf_export::export_current_page_to_pdf(app, suggested_file_name).await
+    let paths = state.current_paths();
+    let state_file = paths.last_export_dir_file();
+    let initial_dir = save_export::resolve_export_initial_dir(&state_file, &paths.exports_dir());
+    let result =
+        pdf_export::export_current_page_to_pdf(app, initial_dir, suggested_file_name).await?;
+    if result.saved {
+        if let Some(saved_path) = result.path.as_deref() {
+            save_export::remember_export_dir(&state_file, std::path::Path::new(saved_path));
+        }
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+async fn desktop_save_text_export(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    suggested_file_name: String,
+    contents: String,
+    format: save_export::TextExportFormat,
+) -> Result<save_export::SaveExportResult, String> {
+    let paths = state.current_paths();
+    let state_file = paths.last_export_dir_file();
+    let initial_dir = save_export::resolve_export_initial_dir(&state_file, &paths.exports_dir());
+    let result =
+        save_export::save_text_export(app, initial_dir, suggested_file_name, contents, format)
+            .await?;
+    if result.saved {
+        if let Some(saved_path) = result.path.as_deref() {
+            save_export::remember_export_dir(&state_file, std::path::Path::new(saved_path));
+        }
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -198,7 +262,35 @@ fn emit_boot_state(app: &AppHandle, state: &Arc<AppState>, stage: &str, detail: 
     if let Ok(mut guard) = state.boot_state.lock() {
         *guard = payload.clone();
     }
-    let _ = app.emit("prophex://boot-state", payload);
+    let _ = app.emit("prophex://boot-state", payload.clone());
+
+    // 启动过渡页可能晚于并行冷启动完成注册监听；对终态做短周期幂等补发，防止丢失交棒信号。
+    if matches!(stage, "ready" | "error") {
+        let retry_app = app.clone();
+        let retry_state = Arc::clone(state);
+        let target_stage = stage.to_string();
+        tauri::async_runtime::spawn(async move {
+            for _ in 0..16 {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                if retry_state.in_workspace.load(Ordering::SeqCst)
+                    || retry_state.exiting.load(Ordering::SeqCst)
+                {
+                    break;
+                }
+                let current = retry_state
+                    .boot_state
+                    .lock()
+                    .ok()
+                    .map(|g| g.clone());
+                match current {
+                    Some(cur) if cur.stage == target_stage => {
+                        let _ = retry_app.emit("prophex://boot-state", cur);
+                    }
+                    _ => break,
+                }
+            }
+        });
+    }
 }
 
 fn launch_gateway_boot(app: AppHandle, state: Arc<AppState>) {
@@ -214,11 +306,18 @@ fn launch_gateway_boot(app: AppHandle, state: Arc<AppState>) {
         let exhaust_state = Arc::clone(&state);
         let on_watchdog_exhausted: WatchdogExhaustedCallback = Arc::new(move |reason: String| {
             emit_boot_state(&exhaust_app, &exhaust_state, "error", Some(reason.clone()));
-            let en = exhaust_state
+            let (en, tray_snap) = exhaust_state
                 .tray_state
                 .lock()
-                .map(|g| g.is_english())
-                .unwrap_or(false);
+                .map(|mut g| {
+                    g.ready = false;
+                    g.stream_connected = false;
+                    (g.is_english(), Some(g.clone()))
+                })
+                .unwrap_or((false, None));
+            if let Some(snap) = tray_snap {
+                refresh_tray(&exhaust_app, &snap);
+            }
             let title = if en {
                 "Prophex · Local gateway stopped"
             } else {
@@ -307,6 +406,24 @@ fn open_folder_in_explorer(dir: &Path) {
     let _ = dir;
 }
 
+fn is_allowed_navigation(url: &tauri::Url, gateway: &GatewayManager) -> bool {
+    if url.as_str() == "about:blank" || url.scheme() == "tauri" {
+        return true;
+    }
+    if matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost") {
+        return true;
+    }
+    if let Some(conn) = gateway.connection() {
+        if url.scheme() == "http"
+            && url.host_str() == Some("127.0.0.1")
+            && url.port_or_known_default() == Some(conn.port)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn run() {
     let resolved_paths = DesktopPaths::resolve();
 
@@ -315,36 +432,50 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            bring_main_window_to_front(app);
+            let exiting = app
+                .try_state::<Arc<AppState>>()
+                .map(|state| state.exiting.load(Ordering::SeqCst))
+                .unwrap_or(false);
+            if !exiting {
+                bring_main_window_to_front(app);
+            }
         }));
     }
 
     builder
         .setup(move |app| {
-            let (paths, initial_error) = match resolved_paths {
-                Ok(p) => (p, None),
+            let (paths, bootstrap_webview_dir, initial_error) = match resolved_paths {
+                Ok(p) => {
+                    let (webview_dir, write_error) = p.prepare_bootstrap_webview_dir();
+                    (p, webview_dir, write_error)
+                }
                 Err(msg) => {
+                    let fallback_root = std::env::temp_dir().join("prophex-fallback");
                     let fallback = DesktopPaths {
                         app_root: std::env::current_dir().unwrap_or_default(),
                         python_exe: std::path::PathBuf::new(),
                         web_dist: std::path::PathBuf::new(),
                         gateway_src: None,
-                        data_dir: std::env::temp_dir().join("prophex-fallback"),
-                        webview_dir: std::env::temp_dir().join("prophex-fallback").join("webview"),
-                        toast_icon_file: std::env::temp_dir()
-                            .join("prophex-fallback")
-                            .join("prophex-icon.png"),
+                        data_dir: fallback_root.clone(),
+                        webview_dir: fallback_root.join("webview"),
+                        toast_icon_file: fallback_root.join("prophex-icon.png"),
                     };
-                    (fallback, Some(msg))
+                    let webview_dir = fallback.webview_dir.clone();
+                    let _ = std::fs::create_dir_all(&webview_dir);
+                    (fallback, webview_dir, Some(msg))
                 }
             };
 
-            let toast_icon = paths.ensure_toast_icon(ICON_PNG_BYTES);
+            let toast_icon = if initial_error.is_none() {
+                paths.ensure_toast_icon(ICON_PNG_BYTES)
+            } else {
+                None
+            };
             register_toast_identity(toast_icon.as_deref());
 
             let state = Arc::new(AppState {
                 gateway: Arc::new(GatewayManager::new(paths.clone())),
-                paths: paths.clone(),
+                paths: Mutex::new(paths),
                 boot_state: Arc::new(Mutex::new(BootStatePayload {
                     stage: if initial_error.is_some() {
                         "error".to_string()
@@ -364,28 +495,41 @@ pub fn run() {
 
             app.manage(Arc::clone(&state));
 
-            let _ = std::fs::create_dir_all(&paths.webview_dir);
-            let main_window = WebviewWindowBuilder::new(
+            // 尽早在独立线程拉起本地网关，与 WebView2 窗口初始化和托盘创建并行推进冷启动。
+            if initial_error.is_none() {
+                launch_gateway_boot(app.handle().clone(), Arc::clone(&state));
+            }
+
+            let nav_gateway = Arc::clone(&state.gateway);
+            let main_window = match WebviewWindowBuilder::new(
                 app,
                 "main",
                 WebviewUrl::App("index.html".into()),
             )
             .title("Prophex")
             .inner_size(1420.0, 880.0)
-            .min_inner_size(1200.0, 700.0)
+            .min_inner_size(1160.0, 620.0)
             .center()
             .decorations(false)
             .shadow(true)
             .background_color(Color(250, 250, 250, 255))
-            .data_directory(paths.webview_dir.clone())
+            .data_directory(bootstrap_webview_dir)
             .initialization_script(DESKTOP_INIT_SCRIPT)
+            .on_navigation(move |url| is_allowed_navigation(url, &nav_gateway))
             .on_new_window(|url, _features| {
-                if matches!(url.scheme(), "http" | "https") {
+                if matches!(url.scheme(), "http" | "https" | "mailto") {
                     open_url_in_browser(url.as_str());
                 }
                 NewWindowResponse::Deny
             })
-            .build()?;
+            .build()
+            {
+                Ok(win) => win,
+                Err(err) => {
+                    state.gateway.shutdown_gracefully();
+                    return Err(err.into());
+                }
+            };
 
             #[cfg(target_os = "windows")]
             apply_windows_rounded_corners(&main_window);
@@ -417,8 +561,9 @@ pub fn run() {
                 }
             });
 
-            let data_dir = paths.data_dir.clone();
+            let open_state = Arc::clone(&state);
             let on_open_data = Arc::new(move || {
+                let data_dir = open_state.current_paths().data_dir;
                 open_folder_in_explorer(&data_dir);
             });
 
@@ -428,17 +573,21 @@ pub fn run() {
                 trigger_graceful_exit(quit_app.clone(), Arc::clone(&quit_state));
             });
 
-            init_tray(
+            if let Err(err) = init_tray(
                 app.handle(),
                 Arc::clone(&state.tray_state),
                 on_toggle_mute,
                 on_ack_all,
                 on_open_data,
                 on_quit,
-            )?;
+            ) {
+                state.gateway.shutdown_gracefully();
+                return Err(err.into());
+            }
 
-            if initial_error.is_none() {
-                launch_gateway_boot(app.handle().clone(), Arc::clone(&state));
+            // 托盘创建期间若并行网关同步已更新状态，此处补刷一次，防止托盘停留在启动中。
+            if let Ok(latest) = state.tray_state.lock().map(|g| g.clone()) {
+                refresh_tray(app.handle(), &latest);
             }
 
             Ok(())
@@ -471,8 +620,17 @@ pub fn run() {
             desktop_open_data_dir,
             desktop_sync_state,
             desktop_export_pdf,
+            desktop_save_text_export,
             desktop_quit,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Prophex desktop shell");
+        .build(tauri::generate_context!())
+        .expect("error while building Prophex desktop shell")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app_handle.try_state::<Arc<AppState>>() {
+                    state.exiting.store(true, Ordering::SeqCst);
+                    state.gateway.shutdown_gracefully();
+                }
+            }
+        });
 }

@@ -53,6 +53,7 @@ class MarketStorageService:
         *,
         in_flight_symbols: Callable[[], Mapping[str, str]],
         log_service: LogService | None = None,
+        on_deleted: Callable[[str], object] | None = None,
     ) -> None:
         self._store = store
         self._watchlist = watchlist
@@ -60,6 +61,7 @@ class MarketStorageService:
         # 不该看见下载任务的状态机、队列与取消旗标（接口隔离）。
         self._in_flight_symbols = in_flight_symbols
         self._log_service = log_service
+        self._on_deleted = on_deleted
 
     def report(self) -> MarketStorageReport:
         """本机全部行情库的占用、所在卷剩余空间与低空间判断。
@@ -97,6 +99,8 @@ class MarketStorageService:
         if job_id is not None:
             raise StoreInUseError(normalized, job_id)
         reclaimed = self._store.delete_store(normalized)
+        if self._on_deleted is not None:
+            self._on_deleted(normalized)
         if self._log_service is not None:
             self._log_service.info(
                 _LOG_CATEGORY,

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from datetime import datetime
 from typing import List
 
 from pydantic import ValidationError
@@ -213,6 +214,15 @@ class ReportService:
             return self._decode_payload(payload)
         except (json.JSONDecodeError, TypeError, ValueError, ValidationError):
             return None
+
+    def latest_conclusions_for_symbols(
+        self,
+        symbols: Sequence[str],
+        *,
+        statuses: set[str] | None = None,
+    ) -> dict[str, tuple[str | None, datetime]]:
+        """单条 SQL 批量读取多个标的的最新完成报告方向与更新时间（零全量报告解码）。"""
+        return self._storage.latest_report_conclusions(symbols=symbols, statuses=statuses)
 
     @staticmethod
     def _decode_payload(payload: str) -> AnalysisReport:

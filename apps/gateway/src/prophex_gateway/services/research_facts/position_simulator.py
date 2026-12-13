@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation, Overflow
 from typing import Literal
 
 from prophex_gateway.models.research import PositionActionKind, PositionActionSimulation
@@ -11,18 +11,39 @@ from prophex_gateway.services.infra.price_decimal import finite_decimal, plain_d
 _TWO = Decimal("0.01")
 
 
+def _fmt_price(value: Decimal) -> str:
+    """自适应价格精度：常规价格保留至多 6 位，微价币（如 PEPE/SHIB）自动放宽至多 12 位防止均价归零。"""
+    abs_val = abs(value)
+    if abs_val == 0:
+        return "0"
+    quantum = Decimal("1E-12") if abs_val < Decimal("0.01") else Decimal("1E-6")
+    try:
+        quantized = value.quantize(quantum, rounding=ROUND_HALF_UP)
+        if quantized == 0:
+            return plain_decimal_str(value)
+        return plain_decimal_str(quantized)
+    except (InvalidOperation, Overflow):
+        return plain_decimal_str(value)
+
+
 def _fmt_money(value: Decimal) -> str:
-    quantized = value.quantize(_TWO, rounding=ROUND_HALF_UP)
-    if quantized == 0 and value != 0:
-        return plain_decimal_str(value.quantize(Decimal("1E-6"), rounding=ROUND_HALF_UP))
-    return format(quantized, "f")
+    try:
+        quantized = value.quantize(_TWO, rounding=ROUND_HALF_UP)
+        if quantized == 0 and value != 0:
+            return plain_decimal_str(value.quantize(Decimal("1E-6"), rounding=ROUND_HALF_UP))
+        return format(quantized, "f")
+    except (InvalidOperation, Overflow):
+        return plain_decimal_str(value)
 
 
 def _fmt_size(value: Decimal) -> str:
-    quantized = value.quantize(Decimal("1E-6"), rounding=ROUND_DOWN)
-    if quantized == 0 and value > 0:
-        quantized = value.quantize(Decimal("1E-8"), rounding=ROUND_DOWN)
-    return plain_decimal_str(quantized)
+    try:
+        quantized = value.quantize(Decimal("1E-6"), rounding=ROUND_DOWN)
+        if quantized == 0 and value > 0:
+            quantized = value.quantize(Decimal("1E-8"), rounding=ROUND_DOWN)
+        return plain_decimal_str(quantized)
+    except (InvalidOperation, Overflow):
+        return plain_decimal_str(value)
 
 
 def _req_pos_dec(raw: object, name: str) -> Decimal:
@@ -118,10 +139,11 @@ def simulate_position_action(
         if remaining_size <= 0:
             raise ValueError("加仓后剩余仓位必须大于 0")
         new_avg = (entry * size + exec_add_price * add_qty) / remaining_size
+        new_avg_str = _fmt_price(new_avg)
         notes.append(
-            f"Added {_fmt_size(add_qty)} at {plain_decimal_str(exec_add_price)}; new average {plain_decimal_str(new_avg.quantize(Decimal('1E-6')))}."
+            f"Added {_fmt_size(add_qty)} at {plain_decimal_str(exec_add_price)}; new average {new_avg_str}."
             if en
-            else f"按 {plain_decimal_str(exec_add_price)} 加仓 {_fmt_size(add_qty)}，合并均价 {plain_decimal_str(new_avg.quantize(Decimal('1E-6')))}。"
+            else f"按 {plain_decimal_str(exec_add_price)} 加仓 {_fmt_size(add_qty)}，合并均价 {new_avg_str}。"
         )
     else:
         notes.append(
@@ -174,7 +196,7 @@ def simulate_position_action(
         entry_price=plain_decimal_str(entry),
         current_price=plain_decimal_str(cur),
         position_size=_fmt_size(size),
-        new_average_entry=plain_decimal_str(new_avg.quantize(Decimal("1E-6"))),
+        new_average_entry=_fmt_price(new_avg),
         remaining_size=_fmt_size(remaining_size),
         remaining_notional=_fmt_money(remaining_size * cur),
         new_stop_loss=plain_decimal_str(new_stop),

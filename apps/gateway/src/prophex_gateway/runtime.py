@@ -6,7 +6,7 @@ import os
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Thread
+from threading import Thread, current_thread
 from typing import Callable, Literal, cast
 
 from prophex_gateway.config import AppSettings
@@ -27,7 +27,10 @@ from prophex_gateway.models.system import (
 from prophex_gateway.models.technical import IndicatorMode, IndicatorSpec
 from prophex_gateway.runtime_research import ResearchSubsystem, build_research_subsystem
 from prophex_gateway.services.alerts.alert_service import AlertService
-from prophex_gateway.services.alerts.crossing import ClosedCandleSample
+from prophex_gateway.services.alerts.crossing import (
+    ClosedCandleSample,
+    parse_closed_candle_samples,
+)
 from prophex_gateway.services.analysis.analysis_orchestrator_service import (
     AnalysisOrchestratorService,
 )
@@ -49,7 +52,6 @@ from prophex_gateway.services.chat.turn_bus import ChatEventBroker, ChatTurnRegi
 from prophex_gateway.services.geometry_readout import geometry_readouts_for
 from prophex_gateway.services.infra.event_bus import EventBus
 from prophex_gateway.services.infra.log_service import LogService
-from prophex_gateway.services.infra.price_decimal import finite_decimal
 from prophex_gateway.services.infra.provider_registry_service import DeepSeekProviderClient
 from prophex_gateway.services.infra.proxy import ProxyRuntime
 from prophex_gateway.services.infra.storage import SQLiteStorage
@@ -211,8 +213,9 @@ class GatewayRuntime:
         self.market_storage_service = MarketStorageService(
             self.market_data_store,
             self.watchlist_service,
-            in_flight_symbols=self.market_download_service.in_flight_symbols,
+            in_flight_symbols=self._in_flight_market_symbols,
             log_service=self.log_service,
+            on_deleted=self.storage.delete_report_plan_outcomes_for_symbol,
         )
         # 按周期的客观事实：面板与分析编排共用同一份缓存。
         self.objective_facts_service = ObjectiveFactsService(self.market_service)
@@ -223,6 +226,7 @@ class GatewayRuntime:
                 "price"
             ),
             now_ms=lambda: self.market_data_store.now(),
+            outcome_cache=self.storage,
         )
         # Chat：不依赖设置的件在装配期就位；依赖设置的（工具注册表的
         # 凭据解析、agent loop 的参数源）在 startup 里 settings_service 就绪后接上。
@@ -280,7 +284,7 @@ class GatewayRuntime:
         # 先向在途 SSE / 行情流发送收口哨兵，打破 Uvicorn 等待 HTTP 流结束才能进 lifespan 的环形死锁。
         self.chat_turn_registry.cancel_all()
         self.chat_event_broker.close_all()
-        self.research.shutdown()
+        self.research.request_shutdown()
         self.market_stream_service.stop()
         self.alert_service.shutdown()
         self._server_exit_trigger()
@@ -467,7 +471,7 @@ class GatewayRuntime:
     def current_language(self) -> str:
         """首帧 index.html 注入的界面语言；设置服务尚未就绪时按默认中文。"""
         settings_service = self.settings_service
-        return "zh-CN" if settings_service is None else settings_service.get().system.language
+        return "zh-CN" if settings_service is None else settings_service.output_language()
 
     def scan_recognition(
         self,
@@ -552,6 +556,11 @@ class GatewayRuntime:
         vwap_val = values.get("vwap_price") if isinstance(values, dict) else None
         return str(vwap_val) if isinstance(vwap_val, str) and vwap_val else None
 
+    def _in_flight_market_symbols(self) -> dict[str, str]:
+        active = dict(self.market_download_service.in_flight_symbols())
+        active.update(self.research.sync_job_service.active_daily_history_symbols())
+        return active
+
     def _research_model_settings(self) -> DeepSeekModelSettings | None:
         return None if self.settings_service is None else self.settings_service.get_internal().model
 
@@ -607,7 +616,7 @@ class GatewayRuntime:
             self.readiness_service.shutdown()
         self.chat_turn_registry.cancel_all()
         self.chat_event_broker.close_all()
-        self.research.shutdown()
+        self.research.request_shutdown()
         self.market_stream_service.stop()
         self.alert_service.shutdown()
         # 2. 立即关闭上游 HTTP 连接池，使阻塞在网络读上的分析/会话工作线程快速中断返回。
@@ -617,11 +626,12 @@ class GatewayRuntime:
         self.provider_registry_service.shutdown()
         self.chat_provider_client.close()
         self.chat_web_client.close()
-        # 3. 回收任务、下载、多角色执行池、行情刷新与会话线程。
+        # 3. 回收任务、下载、多角色执行池、研究后台线程、行情刷新与会话线程。
         self.task_service.shutdown()
         self.market_download_service.shutdown()
         self.derivatives_warmup_service.shutdown()
         self.persona_runner_service.shutdown()
+        self.research.join_workers(timeout=2.0)
         self.market_service.shutdown()
         self.chat_turn_registry.join_all(timeout=2.0)
         # 4. 全部业务线程退出后再关闭 SQLite 存储与运行锁。
@@ -633,6 +643,7 @@ class GatewayRuntime:
                         "gateway.runtime",
                         f"Background thread {thread.name} did not exit within timeout",
                     )
+        self.research.close_store()
         self.storage.close()
         self._remove_discovery_record()
         self._background_threads.clear()
@@ -688,35 +699,32 @@ class GatewayRuntime:
         interval_ms = TIMEFRAME_MS.get(timeframe)
         if interval_ms is None:
             return []
-        now_ms = self.market_data_store.now()
-        last_closed = last_closed_epoch(now_ms, timeframe)
-        if last_closed < 0:
-            return []
+        last_closed = last_closed_epoch(self.market_data_store.now(), timeframe)
         since_ms = int(since.timestamp() * 1000)
         start_ms = max(0, since_ms - interval_ms + 1)
-        if start_ms > last_closed:
+        if last_closed < 0 or start_ms > last_closed:
             return []
+        if (
+            self.market_service.current_live_source() == "live"
+            and current_thread().name != "prophex-market-stream"
+        ):
+            try:
+                self.market_data_store.ensure_range(
+                    symbol, timeframe, start_ms, last_closed, max_pages=1
+                )
+            except (OSError, RuntimeError, ValueError):
+                self.log_service.debug(
+                    "gateway.alerts", f"Offline candle gap fill skipped for {symbol} {timeframe}"
+                )
         try:
             rows = self.market_data_store.read_range_local(
                 symbol, timeframe, start_ms, last_closed, limit=500
             )
         except (OSError, ValueError):
             return []
-        samples: list[ClosedCandleSample] = []
-        for row in rows:
-            ts_val = row.get("ts_ms")
-            if (
-                not isinstance(ts_val, int)
-                or ts_val > last_closed
-                or ts_val + interval_ms <= since_ms
-            ):
-                continue
-            low_d = finite_decimal(row.get("low"))
-            high_d = finite_decimal(row.get("high"))
-            close_d = finite_decimal(row.get("close"))
-            if low_d is not None and high_d is not None and close_d is not None:
-                samples.append(ClosedCandleSample(low=low_d, high=high_d, close=close_d))
-        return samples
+        return parse_closed_candle_samples(
+            rows, interval_ms=interval_ms, since_ms=since_ms, last_closed=last_closed
+        )
 
     def _run_background_full_probe(self) -> None:
         try:

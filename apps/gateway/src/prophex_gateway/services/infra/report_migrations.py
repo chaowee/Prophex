@@ -248,3 +248,33 @@ def _apply_document_serial_numbers(connection: sqlite3.Connection) -> None:
                 """,
                 (doc_no, next_payload, research_id),
             )
+
+
+def _apply_performance_indexes_and_outcome_cache(connection: sqlite3.Connection) -> None:
+    """v42：重建带 `report_id DESC` 的报告符号索引、补齐会话/提醒/任务热路径索引、删冗余索引并建终态核验缓存表。"""
+    _run_script(
+        connection,
+        """
+        DROP INDEX IF EXISTS idx_reports_symbol_updated_at;
+        CREATE INDEX IF NOT EXISTS idx_reports_symbol_updated_at
+            ON reports(symbol, updated_at DESC, report_id DESC);
+
+        CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated_at
+            ON chat_sessions(updated_at DESC, session_id DESC);
+
+        DROP INDEX IF EXISTS idx_price_alerts_asset_id;
+        CREATE INDEX IF NOT EXISTS idx_price_alerts_report_id
+            ON price_alerts(report_id)
+            WHERE report_id IS NOT NULL;
+
+        CREATE TABLE IF NOT EXISTS report_plan_outcomes (
+            report_id TEXT NOT NULL,
+            plan_id TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (report_id, plan_id, timeframe),
+            FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE
+        );
+        """,
+    )

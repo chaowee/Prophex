@@ -229,22 +229,29 @@ describe("useWatchlistController", () => {
       await result.current.controller.refreshWatchlistState("BTCUSDT");
     });
 
+    const symbolsBeforeTick = result.current.controller.symbols;
     await act(async () => {
       // K 线帧那条来路：带价、**不带** 24h 统计——缺席时保留上一个值，不许清空或填 0。
       result.current.controller.applyStreamQuotes([
         { symbol: "BTCUSDT", price: "101.5", event_at: "2026-09-25T00:00:03Z" },
       ]);
     });
-    expect(result.current.controller.symbols?.[0]?.price).toBe("101.5");
-    expect(result.current.controller.symbols?.[0]?.change_24h).toBe("1.50%");
+    expect(result.current.controller.symbols).toBe(symbolsBeforeTick);
+    expect(result.current.controller.quoteStore.getQuote("BTCUSDT")).toEqual({
+      price: "101.5",
+      change_24h: "1.50%",
+    });
 
     await act(async () => {
       result.current.controller.applyStreamQuotes([
         { symbol: "BTCUSDT", price: "101.4", change_24h: "1.62%", event_at: "2026-09-25T00:00:04Z" },
       ]);
     });
-    expect(result.current.controller.symbols?.[0]?.price).toBe("101.4");
-    expect(result.current.controller.symbols?.[0]?.change_24h).toBe("1.62%");
+    expect(result.current.controller.symbols).toBe(symbolsBeforeTick);
+    expect(result.current.controller.quoteStore.getQuote("BTCUSDT")).toEqual({
+      price: "101.4",
+      change_24h: "1.62%",
+    });
   });
 
   it("adopts the order the gateway returns and keeps the selection", async () => {
@@ -444,5 +451,50 @@ describe("useWatchlistController", () => {
       await pendingAdd;
     });
     expect(symbolsOf(result.current.controller.symbols ?? [])).toEqual(["BTCUSDT", "SOLUSDT"]);
+  });
+
+  it("preserves fresher live quotes during optimistic reorder, server confirm, and failure rollback", async () => {
+    const { result } = renderHook(() => useHarness({ selected: "BTCUSDT" }));
+    await act(async () => {
+      mocks.loadWatchlist.mockResolvedValueOnce([
+        { ...symbolItem("BTCUSDT"), price: "100", change_24h: "1.00%" },
+        { ...symbolItem("ETHUSDT"), price: "200", change_24h: "2.00%" },
+      ]);
+      await result.current.controller.refreshWatchlistState("BTCUSDT");
+    });
+
+    await act(async () => {
+      result.current.controller.applyStreamQuotes([
+        { symbol: "BTCUSDT", price: "108.5", change_24h: "4.20%", event_at: "2026-09-25T00:00:05Z" },
+      ]);
+    });
+    expect(result.current.controller.quoteStore.getQuote("BTCUSDT")).toEqual({
+      price: "108.5",
+      change_24h: "4.20%",
+    });
+
+    // 1. 失败回滚时不得把 BTCUSDT 倒退回排序前的 REST 旧价 100
+    mocks.reorderWatchlistSymbols.mockRejectedValueOnce(new Error("network"));
+    await act(async () => {
+      await result.current.controller.handleReorderSymbols(["ETHUSDT", "BTCUSDT"]);
+    });
+    expect(result.current.controller.quoteStore.getQuote("BTCUSDT")).toEqual({
+      price: "108.5",
+      change_24h: "4.20%",
+    });
+
+    // 2. 服务端返回带旧价快照的新顺序时仍保留实时价 108.5
+    mocks.reorderWatchlistSymbols.mockResolvedValueOnce([
+      { ...symbolItem("ETHUSDT"), price: "200", change_24h: "2.00%" },
+      { ...symbolItem("BTCUSDT"), price: "100", change_24h: "1.00%" },
+    ]);
+    await act(async () => {
+      await result.current.controller.handleReorderSymbols(["ETHUSDT", "BTCUSDT"]);
+    });
+    expect(symbolsOf(result.current.controller.symbols ?? [])).toEqual(["ETHUSDT", "BTCUSDT"]);
+    expect(result.current.controller.quoteStore.getQuote("BTCUSDT")).toEqual({
+      price: "108.5",
+      change_24h: "4.20%",
+    });
   });
 });

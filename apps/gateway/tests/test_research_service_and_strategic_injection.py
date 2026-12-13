@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
@@ -295,6 +296,8 @@ def test_research_service_execute_bilingual_stages_and_clean_cards(tmp_path: Pat
             end_epoch: int,
             *,
             max_pages: int | None = None,
+            should_stop: Callable[[], bool] | None = None,
+            on_page: Callable[[int], None] | None = None,
         ) -> bool:
             return True
 

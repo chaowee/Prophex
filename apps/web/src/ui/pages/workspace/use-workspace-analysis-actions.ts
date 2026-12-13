@@ -147,6 +147,42 @@ export function useWorkspaceAnalysisActions(options: Options) {
           setTask(nextTask);
         }
       } catch (cause) {
+        const seededStatus = created.status ?? "queued";
+        if (selectedSymbolIdRef.current === targetSymbol && (seededStatus === "queued" || seededStatus === "running")) {
+          const snapshot = created.workflow_snapshot ?? workflow;
+          const nowIso = new Date().toISOString();
+          // 首帧读详情失败仍为任务建立本地占位条目，让轮询回路自动接管并在网关恢复后补齐真状态。
+          setTask({
+            task_id: created.task_id,
+            symbol: targetSymbol,
+            output_language: created.output_language ?? outputLanguage,
+            status: seededStatus,
+            workflow_snapshot: snapshot,
+            active_stage: null,
+            stage_progress: {
+              completed_stages: 0,
+              total_stages: snapshot.core_steps.length,
+              current_index: 0,
+              current_label: null,
+              current_note: null,
+              current_elapsed_ms: 0,
+              completed_labels: [],
+              degraded_labels: [],
+            },
+            report_id: null,
+            error: null,
+            created_at: nowIso,
+            updated_at: nowIso,
+            queued_at: nowIso,
+            started_at: null,
+            finished_at: null,
+            cancel_requested_at: null,
+            restart_count: 0,
+            queue_position: null,
+            queue_capacity: 0,
+            estimated_wait_seconds: null,
+          });
+        }
         // 通知存事实：句子在视口按当前界面语言组装（原因也是事实，嵌套解析）。
         notify.error(
           {

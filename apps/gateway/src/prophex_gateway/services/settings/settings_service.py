@@ -12,7 +12,7 @@ from prophex_gateway.error_codes import (
     BASE_URL_CHANGED_REQUIRES_API_KEY,
     PROMPT_TEMPLATES_ARE_NOT_EDITABLE,
 )
-from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.localization import OutputLanguage, normalize_output_language
 from prophex_gateway.models.model_ids import normalize_model_id
 from prophex_gateway.models.settings import (
     ChatModelSettings,
@@ -54,7 +54,6 @@ from prophex_gateway.services.settings.prompt_templates import (
     _prompt_template_specs_for_language,
     chat_prompt_template_specs,
 )
-from prophex_gateway.services.settings.workflow_defaults import build_default_workflow_defaults
 
 #: `_coerce_section` 的段类型：SystemSettings / WorkflowDefaults / TradingProfileSettings
 #: 三个 Pydantic 模型。
@@ -139,25 +138,28 @@ class SettingsService:
 
     def initialize(self) -> None:
         payload = self._storage.get_settings_payload(self._SETTINGS_KEY)
-        self._stored_payload_unrecoverable = False
-        loaded = self._load_settings_payload(payload) if payload else self._default_settings()
-        if self._stored_payload_unrecoverable:
-            # 本次启动**不回写**：`_persist` 会把整行换成默认值，而库里那一行是加密密钥的
-            # 唯一副本——带不回来不等于可以覆盖掉。内存里按默认值跑，原始字节留在 settings 表。
+        with self._lock:
+            self._stored_payload_unrecoverable = False
+            loaded = self._load_settings_payload(payload) if payload else self._default_settings()
+            if self._stored_payload_unrecoverable:
+                self._settings = loaded
+                if self._log_service is not None:
+                    self._log_service.error(
+                        "gateway.settings",
+                        "已存储的设置本次带不回来（无法解析 / 密钥解不开 / model 段校验失败），"
+                        "以默认值运行且**未回写**（库里那一行保持原样）；在设置页保存会覆盖它，"
+                        f"请先人工检查 settings 表 {self._SETTINGS_KEY} 行。",
+                    )
+                return
+            # 先写库再换内存：写失败时这一进程继续使用旧值，不能出现"接口报错但读取已生效"。
+            self._persist(loaded)
             self._settings = loaded
-            if self._log_service is not None:
-                self._log_service.error(
-                    "gateway.settings",
-                    "已存储的设置本次带不回来（无法解析 / 密钥解不开 / model 段校验失败），"
-                    "以默认值运行且**未回写**（库里那一行保持原样）；在设置页保存会覆盖它，"
-                    f"请先人工检查 settings 表 {self._SETTINGS_KEY} 行。",
-                )
-            return
-        # 先写库再换内存：写失败时这一进程继续使用旧值，不能出现"接口报错但读取已生效"。
-        self._persist(loaded)
-        self._settings = loaded
         if self._log_service is not None:
             self._log_service.info("gateway.settings", "Single DeepSeek settings initialized")
+
+    def output_language(self) -> OutputLanguage:
+        """零拷贝读取当前归一化界面/报告语言，避免每次 HTTP 请求克隆整份设置。"""
+        return normalize_output_language(self._settings.system.language)
 
     def get(self) -> SettingsData:
         # capabilities 是**本进程的事实**（本次启动的读取结果），不是用户设置：
@@ -331,12 +333,11 @@ class SettingsService:
             return self.get_model()
 
     def available_models(self) -> list[str]:
-        if (
-            not self._settings.model.available_models
-            and self._settings.model.error_message == "no_supported_models"
-        ):
-            return []
-        return self._settings.model.available_models or fallback_models()
+        with self._lock:
+            model = self._settings.model
+            if not model.available_models and model.error_message == "no_supported_models":
+                return []
+            return list(model.available_models) if model.available_models else fallback_models()
 
     def model_available(self, model: str) -> bool:
         """`/models` 成功探测到的清单是否包含这个模型（alias 先归一）。"""
@@ -401,7 +402,7 @@ class SettingsService:
             model=model,
             prompt_templates=self._code_templates(active_language),
             system=system,
-            workflow_defaults=build_default_workflow_defaults(),
+            workflow_defaults=WorkflowDefaults(),
             chat_model=ChatModelSettings(),
             capabilities=self._capabilities(),
         )

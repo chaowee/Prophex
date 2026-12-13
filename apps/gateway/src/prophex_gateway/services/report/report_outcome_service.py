@@ -10,26 +10,52 @@
 
 from __future__ import annotations
 
-import re
-from collections.abc import Callable
+import hashlib
+import json
+from bisect import bisect_left, bisect_right
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Protocol
 
 from prophex_gateway.models.report_outcome import ReportOutcomeStatus, ReportPlanOutcome
-from prophex_gateway.models.reports import AnalysisReport, ExecutionPlan, PlanMap, TradeSide
+from prophex_gateway.models.reports import AnalysisReport, ExecutionPlan
 from prophex_gateway.services.infra.price_decimal import finite_decimal, plain_decimal_str
 from prophex_gateway.services.market_store.coverage import (
     TIMEFRAME_MS,
     grid_floor,
     last_closed_epoch,
 )
-from prophex_gateway.services.market_store.time_utils import datetime_to_epoch_ms, iso_to_epoch_ms
+from prophex_gateway.services.market_store.time_utils import datetime_to_epoch_ms
 from prophex_gateway.services.report.reference_card import selected_plan_for_report
-
-_R_QUANTUM = Decimal("0.01")
-_RANGE_SPLIT_RE = re.compile(r"\s*(?:–|—|-(?=\s*\d)|\.\.|~)\s*")
+from prophex_gateway.services.report.report_outcome_helpers import (
+    CandleRow as _CandleRow,
+)
+from prophex_gateway.services.report.report_outcome_helpers import (
+    ParsedTargets as _ParsedTargets,
+)
+from prophex_gateway.services.report.report_outcome_helpers import (
+    compute_blended_realized_r as _compute_blended_realized_r,
+)
+from prophex_gateway.services.report.report_outcome_helpers import (
+    extract_targets as _extract_targets,
+)
+from prophex_gateway.services.report.report_outcome_helpers import (
+    format_r as _format_r,
+)
+from prophex_gateway.services.report.report_outcome_helpers import (
+    parse_candles as _parse_candles,
+)
+from prophex_gateway.services.report.report_outcome_helpers import (
+    parse_entry_bounds as _parse_entry_bounds,
+)
+from prophex_gateway.services.report.report_outcome_helpers import (
+    resolve_as_of_and_start_ms as _resolve_as_of_and_start_ms,
+)
+from prophex_gateway.services.report.report_outcome_helpers import (
+    resolve_timeframe as _resolve_timeframe,
+)
 
 
 class OutcomeKlineReader(Protocol):
@@ -38,21 +64,55 @@ class OutcomeKlineReader(Protocol):
     ) -> list[dict[str, object]]: ...
 
 
-@dataclass(frozen=True)
-class _ParsedTargets:
-    tp1: Decimal | None
-    tp2: Decimal | None
-    runner: Decimal | None
+class OutcomeCacheStore(Protocol):
+    def get_report_plan_outcomes(
+        self, report_ids: Sequence[str]
+    ) -> dict[tuple[str, str, str], str]: ...
+
+    def upsert_report_plan_outcomes(self, entries: Sequence[tuple[str, str, str, str]]) -> None: ...
 
 
-@dataclass(frozen=True)
-class _CandleRow:
-    open_ms: int
-    ts: datetime
-    open: Decimal
-    high: Decimal
-    low: Decimal
-    close: Decimal
+_IMMUTABLE_TERMINAL_STATUSES = frozenset(
+    {"invalidated", "target_hit", "missed", "ambiguous_intrabar"}
+)
+_IMMUTABLE_PARTIAL_STOP_NOTES = frozenset(
+    {"stopped_after_tp1", "stopped_after_tp2", "intrabar_stop_after_partial_tp"}
+)
+_OUTCOME_CACHE_VERSION = 2
+
+
+def _plan_cache_fingerprint(prep: _PreparedPlanReplay) -> str:
+    payload = (
+        prep.report.symbol,
+        prep.timeframe,
+        prep.plan.plan_id,
+        prep.plan.direction,
+        prep.plan.setup,
+        prep.plan.entry_zone,
+        plain_decimal_str(prep.entry_lo),
+        plain_decimal_str(prep.entry_hi),
+        plain_decimal_str(prep.entry_fill),
+        plain_decimal_str(prep.stop),
+        plain_decimal_str(prep.targets.tp1) if prep.targets.tp1 is not None else None,
+        plain_decimal_str(prep.targets.tp2) if prep.targets.tp2 is not None else None,
+        plain_decimal_str(prep.targets.runner) if prep.targets.runner is not None else None,
+        prep.as_of_dt.isoformat(),
+        prep.start_ms,
+    )
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:24]
+
+
+def _is_immutable_terminal(outcome: ReportPlanOutcome) -> bool:
+    """仅已由已收盘 K 线终局且不依赖现价的核验结论可持久化复用。"""
+    if outcome.evaluated_through is None or not outcome.plan_id:
+        return False
+    if outcome.status in _IMMUTABLE_TERMINAL_STATUSES:
+        return True
+    return (
+        outcome.status in {"tp1_hit", "tp2_hit"}
+        and outcome.note_code in _IMMUTABLE_PARTIAL_STOP_NOTES
+    )
 
 
 @dataclass(frozen=True)
@@ -69,183 +129,25 @@ class _ReplayPlanContext:
     risk: Decimal
     targets: _ParsedTargets
     as_of_dt: datetime
+    end_closed_ms: int
     candles: list[_CandleRow]
 
 
-def _compute_blended_realized_r(
-    *,
-    entered: bool,
-    status: ReportOutcomeStatus,
-    note_code: str | None,
-    targets: _ParsedTargets,
-    tp1_reached: bool,
-    tp2_reached: bool,
-    runner_reached: bool,
-    stopped_out: bool,
-    latest_dec: Decimal | None,
-    r_of: Callable[[Decimal], Decimal],
-) -> tuple[Decimal | None, list[int] | None]:
-    """按默认分批比例计算并行参考综合 R，不覆盖主口径 `status` / `realized_r`。
-
-    仅在已入场、含 ≥2 个有效止盈目标且无同根先后歧义/断档时估算：
-    - 2 目标：50% / 50%
-    - 3 目标：40% / 30% / 30%
-    剩余未兑现仓位在触发止损时按 -1.0R 计，持仓未平仓时按最新价浮动 R 计。
-    """
-    if (
-        not entered
-        or status in {"ambiguous_intrabar", "data_gap"}
-        or note_code == "intrabar_stop_after_partial_tp"
-    ):
-        return None, None
-    tranches: list[tuple[bool, Decimal]] = []
-    if targets.tp1 is not None:
-        tranches.append((tp1_reached, targets.tp1))
-    if targets.tp2 is not None:
-        tranches.append((tp2_reached, targets.tp2))
-    if targets.runner is not None:
-        tranches.append((runner_reached, targets.runner))
-    if len(tranches) == 2:
-        weights_pct = [50, 50]
-    elif len(tranches) == 3:
-        weights_pct = [40, 30, 30]
-    else:
-        return None, None
-
-    total = Decimal(0)
-    remaining_pct = 100
-    for pct, (reached, level) in zip(weights_pct, tranches, strict=True):
-        if reached:
-            total += (Decimal(pct) / Decimal(100)) * r_of(level)
-            remaining_pct -= pct
-    if remaining_pct > 0:
-        rem_weight = Decimal(remaining_pct) / Decimal(100)
-        if stopped_out:
-            total += rem_weight * Decimal(-1)
-        elif latest_dec is not None:
-            total += rem_weight * r_of(latest_dec)
-        else:
-            return None, None
-    return total, weights_pct
-
-
-def _format_r(value: Decimal) -> str:
-    quantized = value.quantize(_R_QUANTUM, rounding=ROUND_HALF_UP)
-    if quantized == 0:
-        return "0.00"
-    return format(quantized, "f")
-
-
-def _parse_entry_bounds(entry_zone: str | None, fallback: Decimal) -> tuple[Decimal, Decimal]:
-    if not entry_zone or not entry_zone.strip():
-        return fallback, fallback
-    raw = entry_zone.strip().replace(",", "")
-    parts = [p.strip() for p in _RANGE_SPLIT_RE.split(raw) if p.strip()]
-    decimals = [d for p in parts if (d := finite_decimal(p)) is not None and d > 0]
-    if not decimals:
-        single = finite_decimal(raw)
-        if single is not None and single > 0:
-            return single, single
-        return fallback, fallback
-    return min(decimals), max(decimals)
-
-
-def _profitable(direction: TradeSide, price: Decimal, entry: Decimal) -> bool:
-    return price > entry if direction == "long" else price < entry
-
-
-def _extract_targets(
-    direction: TradeSide,
-    entry: Decimal,
-    plan: ExecutionPlan,
-    plan_map: PlanMap | None,
-) -> _ParsedTargets:
-    if plan_map is not None and plan_map.targets:
-        by_role: dict[str, Decimal] = {}
-        for item in plan_map.targets:
-            dec = finite_decimal(item.price)
-            if dec is not None and _profitable(direction, dec, entry):
-                by_role.setdefault(item.role, dec)
-        return _ParsedTargets(
-            tp1=by_role.get("tp1"),
-            tp2=by_role.get("tp2"),
-            runner=by_role.get("runner"),
-        )
-    ordered: list[Decimal] = []
-    for raw in plan.targets:
-        dec = finite_decimal(raw)
-        if dec is not None and _profitable(direction, dec, entry):
-            ordered.append(dec)
-    return _ParsedTargets(
-        tp1=ordered[0] if len(ordered) >= 1 else None,
-        tp2=ordered[1] if len(ordered) >= 2 else None,
-        runner=ordered[2] if len(ordered) >= 3 else None,
-    )
-
-
-def _resolve_timeframe(report: AnalysisReport, plan_map: PlanMap | None) -> str:
-    if plan_map is not None and plan_map.management_timeframe:
-        return plan_map.management_timeframe
-    if report.provenance is not None and report.provenance.primary_timeframe:
-        return report.provenance.primary_timeframe
-    if report.summary is not None and report.summary.primary_timeframe:
-        return report.summary.primary_timeframe
-    if report.segment_context is not None and report.segment_context.timeframe:
-        return report.segment_context.timeframe
-    return "1h"
-
-
-def _resolve_as_of_and_start_ms(
-    report: AnalysisReport, timeframe: str, interval_ms: int
-) -> tuple[datetime, int]:
-    finalized_utc = report.updated_at.astimezone(UTC)
-    finalized_ms = datetime_to_epoch_ms(finalized_utc)
-    snapshot_open_ms: int | None = None
-    if report.provenance is not None:
-        for bg in report.provenance.backgrounds:
-            if bg.timeframe == timeframe and bg.as_of:
-                try:
-                    snapshot_open_ms = iso_to_epoch_ms(bg.as_of)
-                    break
-                except ValueError:
-                    continue
-    if snapshot_open_ms is not None:
-        as_of_dt = datetime.fromtimestamp((snapshot_open_ms + interval_ms) / 1000, tz=UTC)
-        start_ms = max(snapshot_open_ms + interval_ms, finalized_ms)
-        return as_of_dt, start_ms
-    return finalized_utc, finalized_ms
-
-
-def _parse_candles(rows: list[dict[str, object]]) -> list[_CandleRow]:
-    parsed: list[_CandleRow] = []
-    for row in rows:
-        raw_open_time = row.get("ts")
-        open_ms: int | None = None
-        if isinstance(raw_open_time, int):
-            open_ms = raw_open_time
-        elif isinstance(raw_open_time, str):
-            try:
-                open_ms = iso_to_epoch_ms(raw_open_time)
-            except ValueError:
-                open_ms = None
-        o_dec = finite_decimal(row.get("open"))
-        h_dec = finite_decimal(row.get("high"))
-        l_dec = finite_decimal(row.get("low"))
-        c_dec = finite_decimal(row.get("close"))
-        if open_ms is None or o_dec is None or h_dec is None or l_dec is None or c_dec is None:
-            continue
-        parsed.append(
-            _CandleRow(
-                open_ms=open_ms,
-                ts=datetime.fromtimestamp(open_ms / 1000, tz=UTC),
-                open=o_dec,
-                high=h_dec,
-                low=l_dec,
-                close=c_dec,
-            )
-        )
-    parsed.sort(key=lambda item: item.open_ms)
-    return parsed
+@dataclass(frozen=True)
+class _PreparedPlanReplay:
+    report: AnalysisReport
+    timeframe: str
+    interval_ms: int
+    start_ms: int
+    end_closed_ms: int
+    as_of_dt: datetime
+    plan: ExecutionPlan
+    entry_lo: Decimal
+    entry_hi: Decimal
+    entry_fill: Decimal
+    stop: Decimal
+    risk: Decimal
+    targets: _ParsedTargets
 
 
 class ReportOutcomeService:
@@ -257,18 +159,60 @@ class ReportOutcomeService:
         *,
         live_price_reader: Callable[[str], str | None] | None = None,
         now_ms: Callable[[], int] | None = None,
+        outcome_cache: OutcomeCacheStore | None = None,
     ) -> None:
         self._kline_reader = kline_reader
         self._live_price_reader = live_price_reader
         self.now_ms: Callable[[], int] = now_ms or (
             lambda: int(datetime.now(UTC).timestamp() * 1000)
         )
+        self._outcome_cache = outcome_cache
 
-    def evaluate(self, report: AnalysisReport) -> ReportPlanOutcome:
+    def _hydrate_cached(
+        self,
+        payload_json: str,
+        *,
+        expected_fingerprint: str,
+        symbol: str,
+        end_closed_ms: int,
+        interval_ms: int,
+    ) -> ReportPlanOutcome | None:
+        try:
+            envelope = json.loads(payload_json)
+        except ValueError:
+            return None
+        if (
+            not isinstance(envelope, dict)
+            or envelope.get("v") != _OUTCOME_CACHE_VERSION
+            or envelope.get("fp") != expected_fingerprint
+        ):
+            return None
+        raw_outcome = envelope.get("outcome")
+        if not isinstance(raw_outcome, dict):
+            return None
+        try:
+            cached = ReportPlanOutcome.model_validate(raw_outcome)
+        except ValueError:
+            return None
+        if cached.evaluated_through is None:
+            return None
+        if datetime_to_epoch_ms(cached.evaluated_through) > end_closed_ms + interval_ms:
+            return None
+        if self._live_price_reader is not None:
+            live_dec = finite_decimal(self._live_price_reader(symbol))
+            if live_dec is not None and live_dec > 0:
+                live_str = plain_decimal_str(live_dec)
+                if live_str != cached.latest_price:
+                    return cached.model_copy(update={"latest_price": live_str})
+        return cached
+
+    def _prepare_replay(
+        self, report: AnalysisReport, *, now_epoch_ms: int
+    ) -> tuple[_PreparedPlanReplay | None, ReportPlanOutcome | None]:
         plan, plan_map = selected_plan_for_report(report)
         timeframe = _resolve_timeframe(report, plan_map)
         if plan is None:
-            return ReportPlanOutcome(
+            return None, ReportPlanOutcome(
                 report_id=report.report_id,
                 symbol=report.symbol,
                 timeframe=timeframe,
@@ -276,7 +220,7 @@ class ReportOutcomeService:
                 note_code="no_selected_plan",
             )
         if plan.status != "actionable":
-            return ReportPlanOutcome(
+            return None, ReportPlanOutcome(
                 report_id=report.report_id,
                 symbol=report.symbol,
                 timeframe=timeframe,
@@ -303,7 +247,7 @@ class ReportOutcomeService:
             lo_fb, hi_fb = _parse_entry_bounds(plan.entry_zone, Decimal(0))
             entry_hint = (lo_fb + hi_fb) / Decimal(2) if lo_fb > 0 and hi_fb > 0 else None
         if entry_hint is None or stop is None or stop <= 0:
-            return ReportPlanOutcome(
+            return None, ReportPlanOutcome(
                 report_id=report.report_id,
                 symbol=report.symbol,
                 timeframe=timeframe,
@@ -324,7 +268,7 @@ class ReportOutcomeService:
         )
         risk = abs(entry_fill - stop)
         if not valid_side or risk <= 0:
-            return ReportPlanOutcome(
+            return None, ReportPlanOutcome(
                 report_id=report.report_id,
                 symbol=report.symbol,
                 timeframe=timeframe,
@@ -341,7 +285,7 @@ class ReportOutcomeService:
         targets = _extract_targets(direction, entry_fill, plan, plan_map)
         interval_ms = TIMEFRAME_MS.get(timeframe)
         if interval_ms is None:
-            return ReportPlanOutcome(
+            return None, ReportPlanOutcome(
                 report_id=report.report_id,
                 symbol=report.symbol,
                 timeframe=timeframe,
@@ -355,47 +299,16 @@ class ReportOutcomeService:
                 note_code="unsupported_timeframe",
             )
 
-        as_of_dt, start_ms = _resolve_as_of_and_start_ms(report, timeframe, interval_ms)
-        end_closed_ms = last_closed_epoch(self.now_ms(), timeframe)
-        candles: list[_CandleRow] = []
-        if end_closed_ms >= start_ms:
-            raw_rows = self._kline_reader.read_window(
-                report.symbol, timeframe, start_ms, end_closed_ms
-            )
-            candles = [
-                row
-                for row in _parse_candles(raw_rows)
-                if row.open_ms >= start_ms and row.open_ms <= end_closed_ms
-            ]
-
-        if not candles:
-            return ReportPlanOutcome(
-                report_id=report.report_id,
-                symbol=report.symbol,
-                timeframe=timeframe,
-                plan_id=plan.plan_id,
-                direction=direction,
-                setup=plan.setup,
-                status="no_post_data",
-                entry_zone=plan.entry_zone,
-                entry_price=plain_decimal_str(entry_fill),
-                invalidation_level=plain_decimal_str(stop),
-                tp1_price=plain_decimal_str(targets.tp1) if targets.tp1 is not None else None,
-                tp2_price=plain_decimal_str(targets.tp2) if targets.tp2 is not None else None,
-                runner_price=(
-                    plain_decimal_str(targets.runner) if targets.runner is not None else None
-                ),
-                as_of=as_of_dt,
-                bars_evaluated=0,
-                note_code="no_closed_bars_after_report",
-            )
-
-        return self._replay_candles(
-            _ReplayPlanContext(
+        as_of_dt, start_ms = _resolve_as_of_and_start_ms(report, timeframe)
+        end_closed_ms = last_closed_epoch(now_epoch_ms, timeframe)
+        return (
+            _PreparedPlanReplay(
                 report=report,
                 timeframe=timeframe,
                 interval_ms=interval_ms,
                 start_ms=start_ms,
+                end_closed_ms=end_closed_ms,
+                as_of_dt=as_of_dt,
                 plan=plan,
                 entry_lo=entry_lo,
                 entry_hi=entry_hi,
@@ -403,12 +316,147 @@ class ReportOutcomeService:
                 stop=stop,
                 risk=risk,
                 targets=targets,
-                as_of_dt=as_of_dt,
+            ),
+            None,
+        )
+
+    @staticmethod
+    def _no_post_data_outcome(prep: _PreparedPlanReplay) -> ReportPlanOutcome:
+        return ReportPlanOutcome(
+            report_id=prep.report.report_id,
+            symbol=prep.report.symbol,
+            timeframe=prep.timeframe,
+            plan_id=prep.plan.plan_id,
+            direction=prep.plan.direction,
+            setup=prep.plan.setup,
+            status="no_post_data",
+            entry_zone=prep.plan.entry_zone,
+            entry_price=plain_decimal_str(prep.entry_fill),
+            invalidation_level=plain_decimal_str(prep.stop),
+            tp1_price=plain_decimal_str(prep.targets.tp1) if prep.targets.tp1 is not None else None,
+            tp2_price=plain_decimal_str(prep.targets.tp2) if prep.targets.tp2 is not None else None,
+            runner_price=(
+                plain_decimal_str(prep.targets.runner) if prep.targets.runner is not None else None
+            ),
+            as_of=prep.as_of_dt,
+            bars_evaluated=0,
+            note_code="no_closed_bars_after_report",
+        )
+
+    def _run_prepared(
+        self, prep: _PreparedPlanReplay, candles: list[_CandleRow]
+    ) -> tuple[ReportPlanOutcome, str | None]:
+        if not candles:
+            return self._no_post_data_outcome(prep), None
+        return self._replay_candles(
+            _ReplayPlanContext(
+                report=prep.report,
+                timeframe=prep.timeframe,
+                interval_ms=prep.interval_ms,
+                start_ms=prep.start_ms,
+                plan=prep.plan,
+                entry_lo=prep.entry_lo,
+                entry_hi=prep.entry_hi,
+                entry_fill=prep.entry_fill,
+                stop=prep.stop,
+                risk=prep.risk,
+                targets=prep.targets,
+                as_of_dt=prep.as_of_dt,
+                end_closed_ms=prep.end_closed_ms,
                 candles=candles,
             )
         )
 
-    def _replay_candles(self, ctx: _ReplayPlanContext) -> ReportPlanOutcome:
+    def evaluate(self, report: AnalysisReport) -> ReportPlanOutcome:
+        return self.evaluate_many((report,))[0]
+
+    def evaluate_many(self, reports: Sequence[AnalysisReport]) -> list[ReportPlanOutcome]:
+        """批量回放核验：先命中已持久化终态缓存，未命中按 (symbol, timeframe) 合并读库与解析。"""
+        if not reports:
+            return []
+        now_epoch_ms = self.now_ms()
+        cached_map = (
+            self._outcome_cache.get_report_plan_outcomes([r.report_id for r in reports])
+            if self._outcome_cache is not None
+            else {}
+        )
+        results: list[ReportPlanOutcome | None] = [None] * len(reports)
+        pending_by_key: dict[tuple[str, str], list[tuple[int, _PreparedPlanReplay, str]]] = {}
+
+        for idx, report in enumerate(reports):
+            prep, immediate = self._prepare_replay(report, now_epoch_ms=now_epoch_ms)
+            if immediate is not None:
+                results[idx] = immediate
+                continue
+            assert prep is not None
+            fingerprint = _plan_cache_fingerprint(prep)
+            if prep.plan.plan_id:
+                cache_key = (report.report_id, prep.plan.plan_id, prep.timeframe)
+                raw_cached = cached_map.get(cache_key)
+                if raw_cached is not None:
+                    hydrated = self._hydrate_cached(
+                        raw_cached,
+                        expected_fingerprint=fingerprint,
+                        symbol=report.symbol,
+                        end_closed_ms=prep.end_closed_ms,
+                        interval_ms=prep.interval_ms,
+                    )
+                    if hydrated is not None:
+                        results[idx] = hydrated
+                        continue
+            if prep.end_closed_ms < prep.start_ms:
+                results[idx] = self._no_post_data_outcome(prep)
+                continue
+            pending_by_key.setdefault((report.symbol, prep.timeframe), []).append(
+                (idx, prep, fingerprint)
+            )
+
+        to_persist: list[tuple[str, str, str, str]] = []
+        for (symbol, timeframe), group in pending_by_key.items():
+            min_start = min(prep.start_ms for _, prep, _ in group)
+            max_end = max(prep.end_closed_ms for _, prep, _ in group)
+            raw_rows = self._kline_reader.read_window(symbol, timeframe, min_start, max_end)
+            parsed = _parse_candles(raw_rows)
+            open_times = [row.open_ms for row in parsed]
+            for idx, prep, fingerprint in group:
+                lo = bisect_left(open_times, prep.start_ms)
+                hi = bisect_right(open_times, prep.end_closed_ms)
+                outcome, last_closed_price = self._run_prepared(prep, parsed[lo:hi])
+                results[idx] = outcome
+                if (
+                    self._outcome_cache is not None
+                    and prep.plan.plan_id
+                    and _is_immutable_terminal(outcome)
+                ):
+                    cached_outcome = (
+                        outcome.model_copy(update={"latest_price": last_closed_price})
+                        if last_closed_price is not None
+                        and outcome.latest_price != last_closed_price
+                        else outcome
+                    )
+                    envelope = json.dumps(
+                        {
+                            "v": _OUTCOME_CACHE_VERSION,
+                            "fp": fingerprint,
+                            "outcome": cached_outcome.model_dump(mode="json"),
+                        },
+                        separators=(",", ":"),
+                    )
+                    to_persist.append(
+                        (
+                            prep.report.report_id,
+                            prep.plan.plan_id,
+                            prep.timeframe,
+                            envelope,
+                        )
+                    )
+
+        if to_persist and self._outcome_cache is not None:
+            self._outcome_cache.upsert_report_plan_outcomes(to_persist)
+
+        return [item for item in results if item is not None]
+
+    def _replay_candles(self, ctx: _ReplayPlanContext) -> tuple[ReportPlanOutcome, str | None]:
         report = ctx.report
         timeframe = ctx.timeframe
         interval_ms = ctx.interval_ms
@@ -597,6 +645,11 @@ class ReportOutcomeService:
                 resolved_at = bar.ts
                 break
 
+        # 尾部缺口校验：计划尚未终局却缺失截至最新已收盘时刻的本地 K 线时，绝不跨洞拿现价伪造持仓收益。
+        if status == "awaiting_entry" and expected_open_ms <= ctx.end_closed_ms:
+            status = "data_gap"
+            note_code = "post_report_kline_gap"
+
         last_bar = last_evaluated_bar
         evaluated_through = (
             datetime.fromtimestamp((last_bar.open_ms + interval_ms) / 1000, tz=UTC)
@@ -645,33 +698,39 @@ class ReportOutcomeService:
             r_of=r_of,
         )
 
-        return ReportPlanOutcome(
-            report_id=report.report_id,
-            symbol=report.symbol,
-            timeframe=timeframe,
-            plan_id=plan.plan_id,
-            direction=direction,
-            setup=plan.setup,
-            status=status,
-            invalidation_before_entry=invalidation_before_entry,
-            tp1_reached=tp1_reached,
-            entry_zone=plan.entry_zone,
-            entry_price=plain_decimal_str(entry_fill),
-            invalidation_level=plain_decimal_str(stop),
-            tp1_price=plain_decimal_str(targets.tp1) if targets.tp1 is not None else None,
-            tp2_price=plain_decimal_str(targets.tp2) if targets.tp2 is not None else None,
-            runner_price=plain_decimal_str(targets.runner) if targets.runner is not None else None,
-            as_of=as_of_dt,
-            evaluated_through=evaluated_through,
-            bars_evaluated=bars_evaluated,
-            entry_triggered_at=entry_at,
-            resolved_at=resolved_at,
-            latest_price=plain_decimal_str(latest_dec) if latest_dec is not None else None,
-            realized_r=_format_r(realized_r) if realized_r is not None else None,
-            blended_realized_r=_format_r(blended_r) if blended_r is not None else None,
-            blended_split_weights=blended_weights,
-            unrealized_r=_format_r(unrealized_r) if unrealized_r is not None else None,
-            mfe_r=_format_r(max_favorable) if entered else None,
-            mae_r=_format_r(max_adverse) if entered else None,
-            note_code=note_code,
+        last_closed_price = plain_decimal_str(last_bar.close) if last_bar is not None else None
+        return (
+            ReportPlanOutcome(
+                report_id=report.report_id,
+                symbol=report.symbol,
+                timeframe=timeframe,
+                plan_id=plan.plan_id,
+                direction=direction,
+                setup=plan.setup,
+                status=status,
+                invalidation_before_entry=invalidation_before_entry,
+                tp1_reached=tp1_reached,
+                entry_zone=plan.entry_zone,
+                entry_price=plain_decimal_str(entry_fill),
+                invalidation_level=plain_decimal_str(stop),
+                tp1_price=plain_decimal_str(targets.tp1) if targets.tp1 is not None else None,
+                tp2_price=plain_decimal_str(targets.tp2) if targets.tp2 is not None else None,
+                runner_price=plain_decimal_str(targets.runner)
+                if targets.runner is not None
+                else None,
+                as_of=as_of_dt,
+                evaluated_through=evaluated_through,
+                bars_evaluated=bars_evaluated,
+                entry_triggered_at=entry_at,
+                resolved_at=resolved_at,
+                latest_price=plain_decimal_str(latest_dec) if latest_dec is not None else None,
+                realized_r=_format_r(realized_r) if realized_r is not None else None,
+                blended_realized_r=_format_r(blended_r) if blended_r is not None else None,
+                blended_split_weights=blended_weights,
+                unrealized_r=_format_r(unrealized_r) if unrealized_r is not None else None,
+                mfe_r=_format_r(max_favorable) if entered else None,
+                mae_r=_format_r(max_adverse) if entered else None,
+                note_code=note_code,
+            ),
+            last_closed_price,
         )

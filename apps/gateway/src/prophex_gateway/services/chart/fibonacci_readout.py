@@ -24,7 +24,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, Overflow
 from typing import Any, Final, Literal
 
 from prophex_gateway.contracts import SHARED_CONSTANTS, decimal_tuple
@@ -174,24 +174,32 @@ def _readout(
     if origin is None or span is None:
         return None, "unreadable_anchor"
     quantum = _fib_quantum(prices, span)
-    if price_scale == "log":
-        if any(price <= 0 for price in prices):
-            return None, "non_positive_log_anchor"
-        ln_origin = origin.ln()
-        ln_span = (
-            (first.ln() - second.ln())
-            if kind == "fibonacci_retracement"
-            else (second.ln() - first.ln())
-        )
-        computed = [
-            (level, (ln_origin + ln_span * level).exp().quantize(quantum, ROUND_HALF_UP))
-            for level in _LEVELS_BY_KIND[kind]
-        ]
-    else:
-        computed = [
-            (level, (origin + span * level).quantize(quantum, ROUND_HALF_UP))
-            for level in _LEVELS_BY_KIND[kind]
-        ]
+    try:
+        if price_scale == "log":
+            if any(price <= 0 for price in prices):
+                return None, "non_positive_log_anchor"
+            ln_origin = origin.ln()
+            ln_span = (
+                (first.ln() - second.ln())
+                if kind == "fibonacci_retracement"
+                else (second.ln() - first.ln())
+            )
+            computed = []
+            for level in _LEVELS_BY_KIND[kind]:
+                ln_val = ln_origin + ln_span * level
+                if not ln_val.is_finite() or abs(ln_val) > Decimal("40"):
+                    return None, "numeric_overflow"
+                computed.append((level, ln_val.exp().quantize(quantum, ROUND_HALF_UP)))
+        else:
+            computed = [
+                (level, (origin + span * level).quantize(quantum, ROUND_HALF_UP))
+                for level in _LEVELS_BY_KIND[kind]
+            ]
+        # 起点在 0 上就没有"变化百分比"这回事（`Decimal` 除 0 直接抛）。报 null，不报 0。
+        change_pct = None if first == 0 else pct_value((second - first) / abs(first) * 100)
+        nearest = _nearest(computed, basis, quantum)
+    except (InvalidOperation, Overflow):
+        return None, "numeric_overflow"
     basis_block: dict[str, Any] = {"price": plain_decimal_str(basis), "source": BASIS_SOURCE}
     if price_scale == "log":
         basis_block["price_scale"] = "log"
@@ -204,15 +212,14 @@ def _readout(
         "leg": {
             "from": plain_decimal_str(first),
             "to": plain_decimal_str(second),
-            # 起点在 0 上就没有"变化百分比"这回事（`Decimal` 除 0 直接抛）。报 null，不报 0。
-            "change_pct": None if first == 0 else pct_value((second - first) / abs(first) * 100),
+            "change_pct": change_pct,
         },
         # 回撤没有第三个输入，所以这里是 null——"没有"与"没算出来"必须长得不一样。
         "origin": None if pivot is None else plain_decimal_str(pivot),
         "levels": [
             {"ratio": float(level), "price": plain_decimal_str(price)} for level, price in computed
         ],
-        "nearest": _nearest(computed, basis, quantum),
+        "nearest": nearest,
         "basis": basis_block,
     }, None
 

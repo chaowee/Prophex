@@ -1,5 +1,4 @@
 import type { ErrorFact } from "@/ui/lib/gateway-client";
-import { zhKey } from "@/ui/lib/i18n/ui-language";
 
 export interface ChartAssetSession {
   generation: number;
@@ -42,16 +41,6 @@ export function preferenceSaveKey(tool: string) {
 
 export function isPreferenceKey(key: string) {
   return key.startsWith("preference:");
-}
-
-/**
- * 建议操作在保存队列里的说法。它与图层写入共用同一条队列、同一个 `op="update"`，
- * 但失败句不能叫"更新图层未保存"——那会把人支去画布上找一条并没有变过的线。
- */
-export function decisionOperationLabel(keys: readonly string[]): string | null {
-  if (keys.length === 0) return null;
-  if (keys.every((key) => key.startsWith("suggestion:"))) return zhKey("建议操作");
-  return null;
 }
 
 function isLatestStateKey(key: string) {

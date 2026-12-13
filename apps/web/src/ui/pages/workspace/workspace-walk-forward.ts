@@ -1,4 +1,4 @@
-import { useCallback, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 
 import { logger } from "@/ui/lib/logger";
 
@@ -44,85 +44,120 @@ export function useWorkspaceWalkForward({
   refreshChart,
 }: UseWorkspaceWalkForwardOptions) {
   const forwardSliceInFlightRef = useRef(false);
+  const forwardAbortRef = useRef<AbortController | null>(null);
+
+  const abortForwardSlice = useCallback(() => {
+    forwardAbortRef.current?.abort();
+    forwardAbortRef.current = null;
+    forwardSliceInFlightRef.current = false;
+  }, []);
+
+  useEffect(() => abortForwardSlice, [abortForwardSlice]);
 
   const resetWalkForward = useCallback(() => {
-    forwardSliceInFlightRef.current = false;
+    abortForwardSlice();
     setHasTrimmedRightEdge(false);
-  }, [setHasTrimmedRightEdge]);
+  }, [abortForwardSlice, setHasTrimmedRightEdge]);
 
   const prepareReturnToLatest = useCallback(() => {
+    abortForwardSlice();
     setHasTrimmedRightEdge(false);
-  }, [setHasTrimmedRightEdge]);
+  }, [abortForwardSlice, setHasTrimmedRightEdge]);
 
   const returnToLatest = useCallback(() => {
+    abortForwardSlice();
     setHasTrimmedRightEdge(false);
     refreshChart(true);
-  }, [refreshChart, setHasTrimmedRightEdge]);
+  }, [abortForwardSlice, refreshChart, setHasTrimmedRightEdge]);
 
-  const loadNewerBars = useCallback(() => {
-    if (!trimmedRightEdgeRef.current || !selectedSymbolId) {
-      setHasTrimmedRightEdge(false);
-      refreshChart(true);
-      return;
-    }
-    if (forwardSliceInFlightRef.current) return;
-    const newestTs = pointsRef.current.at(-1)?.ts;
-    const stepMs = timeframeMs(timeframe);
-    const newestMs = newestTs ? Date.parse(newestTs) : Number.NaN;
-    const nextEndMs = newestMs + CHART_DISPLAY_LIMIT * stepMs;
-    if (!Number.isFinite(nextEndMs) || stepMs <= 0 || nextEndMs >= Date.now() - stepMs) {
-      setHasTrimmedRightEdge(false);
-      refreshChart(true);
-      return;
-    }
-    const expectedContext = `${selectedSymbolId}:${timeframe}`;
-    forwardSliceInFlightRef.current = true;
-    setIsLoadingHistory(true);
-    void loadMarketChart(selectedSymbolId, timeframe, {
-      limit: chartRequestLimit(warmupBarsRef.current),
-      endTime: new Date(nextEndMs).toISOString(),
-    })
-      .then((slice) => {
-        if (chartContextRef.current !== expectedContext || !trimmedRightEdgeRef.current) return;
-        const returnedNewest = slice.points.at(-1)?.ts;
-        if (!returnedNewest || !newestTs || returnedNewest <= newestTs) {
-          setHasTrimmedRightEdge(false);
-          refreshChart(true);
-          return;
-        }
-        const returnedNewestMs = Date.parse(returnedNewest);
-        if (Number.isFinite(returnedNewestMs) && returnedNewestMs >= Date.now() - stepMs * 1.5) {
-          setHasTrimmedRightEdge(false);
-        }
-        setChart((current) =>
-          mergeWindow(current, slice, {
-            metadataFrom: "incoming",
-            budget: chartWindowBars(warmupBarsRef.current),
-            keep: "newest",
-          }),
-        );
+  const loadNewerBars = useCallback(
+    (onSettled?: () => void) => {
+      if (!trimmedRightEdgeRef.current || !selectedSymbolId) {
+        abortForwardSlice();
+        setHasTrimmedRightEdge(false);
+        refreshChart(true);
+        onSettled?.();
+        return;
+      }
+      if (forwardSliceInFlightRef.current) {
+        onSettled?.();
+        return;
+      }
+      const newestTs = pointsRef.current.at(-1)?.ts;
+      const stepMs = timeframeMs(timeframe);
+      const newestMs = newestTs ? Date.parse(newestTs) : Number.NaN;
+      const nextEndMs = newestMs + CHART_DISPLAY_LIMIT * stepMs;
+      if (!Number.isFinite(nextEndMs) || stepMs <= 0 || nextEndMs >= Date.now() - stepMs) {
+        abortForwardSlice();
+        setHasTrimmedRightEdge(false);
+        refreshChart(true);
+        onSettled?.();
+        return;
+      }
+      const expectedContext = `${selectedSymbolId}:${timeframe}`;
+      const controller = new AbortController();
+      forwardAbortRef.current = controller;
+      forwardSliceInFlightRef.current = true;
+      setIsLoadingHistory(true);
+      void loadMarketChart(selectedSymbolId, timeframe, {
+        limit: chartRequestLimit(warmupBarsRef.current),
+        endTime: new Date(nextEndMs).toISOString(),
+        signal: controller.signal,
       })
-      .catch((error: unknown) => {
-        if (!isRequestAborted(error)) {
-          logger.debug("forward chart slice failed", { symbol: selectedSymbolId, timeframe, error: String(error) });
-        }
-      })
-      .finally(() => {
-        forwardSliceInFlightRef.current = false;
-        setIsLoadingHistory(false);
-      });
-  }, [
-    chartContextRef,
-    pointsRef,
-    refreshChart,
-    selectedSymbolId,
-    setChart,
-    setHasTrimmedRightEdge,
-    setIsLoadingHistory,
-    timeframe,
-    trimmedRightEdgeRef,
-    warmupBarsRef,
-  ]);
+        .then((slice) => {
+          if (
+            controller.signal.aborted ||
+            chartContextRef.current !== expectedContext ||
+            !trimmedRightEdgeRef.current
+          ) {
+            return;
+          }
+          const returnedNewest = slice.points.at(-1)?.ts;
+          if (!returnedNewest || !newestTs || returnedNewest <= newestTs) {
+            setHasTrimmedRightEdge(false);
+            refreshChart(true);
+            return;
+          }
+          const returnedNewestMs = Date.parse(returnedNewest);
+          if (Number.isFinite(returnedNewestMs) && returnedNewestMs >= Date.now() - stepMs * 1.5) {
+            setHasTrimmedRightEdge(false);
+          }
+          setChart((current) =>
+            mergeWindow(current, slice, {
+              metadataFrom: "incoming",
+              budget: chartWindowBars(warmupBarsRef.current),
+              keep: "newest",
+            }),
+          );
+        })
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted && !isRequestAborted(error)) {
+            logger.debug("forward chart slice failed", { symbol: selectedSymbolId, timeframe, error: String(error) });
+          }
+        })
+        .finally(() => {
+          if (forwardAbortRef.current === controller) {
+            forwardAbortRef.current = null;
+            forwardSliceInFlightRef.current = false;
+            setIsLoadingHistory(false);
+          }
+          onSettled?.();
+        });
+    },
+    [
+      abortForwardSlice,
+      chartContextRef,
+      pointsRef,
+      refreshChart,
+      selectedSymbolId,
+      setChart,
+      setHasTrimmedRightEdge,
+      setIsLoadingHistory,
+      timeframe,
+      trimmedRightEdgeRef,
+      warmupBarsRef,
+    ],
+  );
 
   return {
     loadNewerBars,

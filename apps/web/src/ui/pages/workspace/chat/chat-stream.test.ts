@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { applyLiveBaseline, applySseLine, draftHasContent, emptyDraft } from "./chat-stream";
+import { createSseDeltaBatcher } from "./chat-stream-controllers";
 
 describe("chat stream draft", () => {
   it("keeps step notices, compaction and tool metadata in the draft", () => {
@@ -202,5 +203,60 @@ describe("chat stream draft", () => {
     draft = applySseLine(draft, { seq: null, event: { type: "text_delta", text: "第二步回答", revision: 3 } }, vi.fn());
     expect(draft.thinking).toBe("第一步思考\n\n第二步思考");
     expect(draft.text).toBe("第一步说明\n\n第二步回答");
+  });
+
+  it("cancels pending rAF deltas without resurrecting a cleared draft and routes errors outside setStreaming", () => {
+    const rafQueue: Array<() => void> = [];
+    vi.stubGlobal("window", {
+      requestAnimationFrame: (cb: FrameRequestCallback) => {
+        rafQueue.push(() => cb(0));
+        return rafQueue.length;
+      },
+      cancelAnimationFrame: () => undefined,
+    });
+    try {
+      let state: ReturnType<typeof emptyDraft> | null = emptyDraft();
+      let insideUpdater = false;
+      const sideEffectsInUpdater: string[] = [];
+      const setStreaming = vi.fn((updater: unknown) => {
+        if (typeof updater === "function") {
+          insideUpdater = true;
+          state = (updater as (prev: ReturnType<typeof emptyDraft> | null) => ReturnType<typeof emptyDraft> | null)(
+            state,
+          );
+          insideUpdater = false;
+        } else {
+          state = updater as ReturnType<typeof emptyDraft> | null;
+        }
+      });
+      const setStreamError = vi.fn(() => {
+        if (insideUpdater) sideEffectsInUpdater.push("error");
+      });
+      const setStreamNotice = vi.fn(() => {
+        if (insideUpdater) sideEffectsInUpdater.push("notice");
+      });
+
+      const batcher = createSseDeltaBatcher(setStreaming, setStreamError, setStreamNotice);
+      // 首包直通上屏，同帧后续增量进入 rAF 队列
+      batcher.enqueue({ seq: null, event: { type: "text_delta", text: "A", revision: 1 } });
+      batcher.enqueue({ seq: null, event: { type: "text_delta", text: "B", revision: 2 } });
+      expect(state?.text).toBe("A");
+
+      // 非增量 notice/error 立即冲刷且不得在 setStreaming updater 内触发副作用
+      batcher.enqueue({ seq: null, event: { type: "notice", kind: "retry", message: "重试中" } });
+      expect(state?.text).toBe("AB");
+      expect(setStreamNotice).toHaveBeenCalledWith("重试中");
+      expect(sideEffectsInUpdater).toEqual([]);
+
+      // 流报错收口时清空草稿并 cancel：后续残留帧或事件绝不得复活草稿
+      batcher.enqueue({ seq: null, event: { type: "text_delta", text: "C", revision: 3 } });
+      batcher.enqueue({ seq: null, event: { type: "text_delta", text: "D", revision: 4 } });
+      batcher.cancel();
+      state = null;
+      while (rafQueue.length > 0) rafQueue.shift()?.();
+      expect(state).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

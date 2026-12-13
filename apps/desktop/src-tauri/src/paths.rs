@@ -70,6 +70,14 @@ impl DesktopPaths {
         })
     }
 
+    pub fn exports_dir(&self) -> PathBuf {
+        self.data_dir.join("exports")
+    }
+
+    pub fn last_export_dir_file(&self) -> PathBuf {
+        self.data_dir.join("last-export-dir.txt")
+    }
+
     pub fn ensure_ready(&self) -> Result<(), String> {
         if !self.python_exe.is_file() {
             return Err(format!(
@@ -103,7 +111,42 @@ impl DesktopPaths {
             )
         })?;
         let _ = fs::remove_file(&probe);
+        let exports_dir = self.exports_dir();
+        fs::create_dir_all(&exports_dir).map_err(|e| {
+            format!(
+                "无法创建导出目录（{}）：{e}。请将 Prophex 文件夹移至当前用户可写目录后再启动。",
+                exports_dir.display()
+            )
+        })?;
         Ok(())
+    }
+
+    /// 校验数据与 WebView 缓存目录是否可写；不可写时返回临时回退缓存目录与错误说明，
+    /// 确保窗口仍能打开并向用户呈现引导错误页，而不是在创建 WebView 阶段静默崩溃。
+    pub fn prepare_bootstrap_webview_dir(&self) -> (PathBuf, Option<String>) {
+        let writable = fs::create_dir_all(&self.data_dir).is_ok()
+            && fs::create_dir_all(&self.webview_dir).is_ok()
+            && {
+                let probe = self.webview_dir.join(".webview-write-probe");
+                let ok = fs::write(&probe, b"ok").is_ok();
+                let _ = fs::remove_file(&probe);
+                ok
+            };
+        if writable {
+            return (self.webview_dir.clone(), None);
+        }
+        let fallback_dir = std::env::temp_dir()
+            .join("prophex-bootstrap-webview")
+            .join(format!("pid-{}", std::process::id()));
+        let _ = fs::create_dir_all(&fallback_dir);
+        let reason = match self.ensure_ready() {
+            Err(msg) => msg,
+            Ok(()) => format!(
+                "浏览器缓存目录不可写（{}）。请将 Prophex 移至当前用户可写目录后再启动。",
+                self.webview_dir.display()
+            ),
+        };
+        (fallback_dir, Some(reason))
     }
 
     pub fn ensure_toast_icon(&self, icon_png_bytes: &[u8]) -> Option<PathBuf> {
@@ -123,7 +166,14 @@ fn resolve_data_dir(default_dir: &Path) -> PathBuf {
     if let Ok(raw) = std::env::var("PROPHEX_STATE_DIR") {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
+            let candidate = PathBuf::from(trimmed);
+            if candidate.is_absolute() {
+                return candidate;
+            }
+            if let Ok(cwd) = std::env::current_dir() {
+                return cwd.join(candidate);
+            }
+            return default_dir.parent().unwrap_or(default_dir).join(candidate);
         }
     }
     default_dir.to_path_buf()

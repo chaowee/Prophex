@@ -31,7 +31,9 @@ function NotificationCard({ item, closing }: { item: NotificationItem; closing: 
     >
       {/* 消息是调用方组的 zh 文案：渲染时统一过 t()——静态短语查词典，
           动态句子由调用方用 {name} 模板组（缺键原样透出中文，不编翻译）。 */}
-      <p className="notification-card__message type-body-xs">{formatErrorFact(item.message)}</p>
+      <p className="notification-card__message type-body-xs" title={item.title}>
+        {formatErrorFact(item.message)}
+      </p>
       <button
         aria-label={t("关闭通知")}
         className="notification-card__close"

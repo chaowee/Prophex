@@ -250,6 +250,20 @@ class ResearchRepository:
             )
         return items
 
+    def count_documents(self, *, symbol: str | None = None) -> int:
+        clauses: list[str] = []
+        params: list[object] = []
+        if symbol:
+            clauses.append("(symbol = ? OR symbol IS NULL)")
+            params.append(symbol.upper())
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._storage.read_connection() as conn:
+            row = conn.execute(
+                f"SELECT COUNT(*) AS cnt FROM research_documents {where_sql}",
+                params,
+            ).fetchone()
+        return int(row["cnt"]) if row is not None else 0
+
     def delete_document(self, research_id: str) -> bool:
         with self._storage.write_connection() as conn:
             cur = conn.execute(

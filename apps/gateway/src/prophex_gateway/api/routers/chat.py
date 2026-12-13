@@ -213,6 +213,9 @@ def _launch_turn_sse(
             resolve_error_message("chat_session_not_found", language),
             cause=exc,
         )
+    except BaseException:
+        runtime.chat_event_broker.unsubscribe(session_id, subscriber)
+        raise
     return StreamingResponse(
         live_stream(runtime, session_id, subscriber, stop_on_turn_id=turn_id),
         media_type="text/event-stream",
@@ -328,7 +331,7 @@ async def upload_chat_attachment(
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[ChatAttachmentModel]:
     """原图上传：body 是图片字节，文件名走 `X-Prophex-Filename`（可百分号编码）。"""
-    _session_or_404(runtime, session_id, language)
+    await asyncio.to_thread(_session_or_404, runtime, session_id, language)
     declared_length = request.headers.get("content-length")
     if (
         declared_length is not None

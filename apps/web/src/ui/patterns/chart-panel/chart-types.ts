@@ -260,7 +260,7 @@ export interface ChartPanelProps {
   /** 深度左滑超出窗口预算后裁掉了右端 K 线：当前窗口末根仍是历史切片而非实时当下。 */
   hasTrimmedRightEdge?: boolean;
   /** 回到最新：右边缘请求时重载最新窗口（整窗换掉，不是增量回补）。 */
-  onLoadNewerBars?: () => void;
+  onLoadNewerBars?: (onSettled?: () => void) => void;
   /**
    * 用户**显式**要求回到最新（工具条那枚入口）：每次递增一次。它与滚到右缘同义，都落在"停在当下"上
    * ——差别只是谁来置那个标记（引擎自己在 `getBars` 的 backward 分支，这一支由这里置）。

@@ -99,7 +99,9 @@ fn resolve_and_register_aumid(_icon_path: Option<&Path>) -> String {
 
 pub fn bring_main_window_to_front(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
+        if window.is_minimized().unwrap_or(false) {
+            let _ = window.unminimize();
+        }
         let _ = window.show();
         let _ = window.set_focus();
     }

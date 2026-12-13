@@ -3,11 +3,9 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import functools
-import json
 import os
 import socket
 import sys
-import tempfile
 import time
 from ctypes import wintypes
 from pathlib import Path
@@ -30,27 +28,6 @@ def _can_bind_port(host: str, port: int) -> bool:
         return False
     finally:
         probe.close()
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    content = json.dumps(payload, ensure_ascii=True, indent=2)
-    # 原子写入：先写临时文件，再 os.replace 覆盖（Windows 上 os.replace 是原子的）
-    fd, tmp_path = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(content)
-        try:
-            os.replace(tmp_path, path)
-        except PermissionError:
-            # 覆盖需要对目标有删除权；目标被只读收权挡住时就地恢复属主 modify 权限再重试一次。
-            if not ensure_owner_can_replace(path):
-                raise
-            os.replace(tmp_path, path)
-    except OSError:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp_path)
-        raise
 
 
 _ERROR_ACCESS_DENIED: Final = 5

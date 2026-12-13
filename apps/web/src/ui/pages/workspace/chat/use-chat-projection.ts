@@ -114,10 +114,11 @@ export function useChatProjection({
       } catch (err) {
         if (!isCurrent(sessionId, epoch)) return;
         setProjectionError(gatewayErrorFact(err, "会话"));
+        setStreamStatus((current) => (current === "reconnecting" ? "stalled" : current));
         setIsLoadingMessages(false);
       }
     },
-    [applyProjection, isCurrent, setIsLoadingMessages, setProjectionError, setStreamNotice],
+    [applyProjection, isCurrent, setIsLoadingMessages, setProjectionError, setStreamNotice, setStreamStatus],
   );
 
   const retryProjection = useCallback(() => {

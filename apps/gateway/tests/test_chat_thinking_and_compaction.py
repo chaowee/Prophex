@@ -8,10 +8,18 @@ from typing import cast
 
 import httpx
 import pytest
-from chat_harness import FakeChatClient, FakeCompaction, FakeToolExecutor, _text_result, _wait_turn
+from chat_harness import (
+    FakeChatClient,
+    FakeCompaction,
+    FakeReferenceLoader,
+    FakeSettingsSource,
+    FakeSummarizer,
+    FakeToolExecutor,
+    _text_result,
+    _wait_turn,
+)
 
 from prophex_gateway.models.chat import (
-    ChatRunParams,
     ChatToolCallPlan,
     ChatToolOutcome,
     ChatUiAssistantMessage,
@@ -30,7 +38,6 @@ from prophex_gateway.services.chat.provider import (
 )
 from prophex_gateway.services.chat.session_store import ChatSessionStore
 from prophex_gateway.services.chat.turn_bus import ChatEventBroker, ChatTurnRegistry
-from prophex_gateway.services.infra.provider_catalog import DEEPSEEK_VISION_MODELS
 from prophex_gateway.services.infra.storage import SQLiteStorage
 from prophex_gateway.services.settings.chat_prompt import ChatPromptSource
 
@@ -48,38 +55,6 @@ def storage(tmp_path: Path) -> Iterator[SQLiteStorage]:
 @pytest.fixture()
 def store(storage: SQLiteStorage) -> ChatSessionStore:
     return ChatSessionStore(storage)
-
-
-class ThinkingSettingsSource:
-    def __init__(self, *, thinking_enabled: bool = True) -> None:
-        self.thinking_enabled = thinking_enabled
-
-    def resolve_run_params(self, session_model: str | None) -> ChatRunParams:
-        model = session_model or "deepseek-v4-pro"
-        return ChatRunParams(
-            model=model,
-            base_url="https://mock",
-            api_key="sk-test",
-            max_tokens=100,
-            thinking_enabled=self.thinking_enabled,
-            reasoning_effort="high" if self.thinking_enabled else None,
-            supports_vision=model in DEEPSEEK_VISION_MODELS,
-        )
-
-
-class DummyReferenceLoader:
-    def load_reference(self, report_id: str) -> dict[str, object]:
-        return {"report_id": report_id, "report": {"title": report_id}, "inputs": {}}
-
-
-class FakeSummarizer:
-    def __init__(self, text: str = "累积摘要") -> None:
-        self.text = text
-        self.prompts: list[str] = []
-
-    def summarize(self, prompt: str, *, model: str, should_stop: object = None) -> str:
-        self.prompts.append(prompt)
-        return self.text
 
 
 def test_thinking_mode_multi_step_turn_sends_reasoning_content_only_for_active_turn(
@@ -123,8 +98,8 @@ def test_thinking_mode_multi_step_turn_sends_reasoning_content_only_for_active_t
         chat_client=client,
         tool_executor=executor,
         compaction=FakeCompaction(),
-        settings_source=ThinkingSettingsSource(thinking_enabled=True),
-        reference_loader=DummyReferenceLoader(),
+        settings_source=FakeSettingsSource(thinking_enabled=True, default_model="deepseek-v4-pro"),
+        reference_loader=FakeReferenceLoader(),
         prompt_source=ChatPromptSource(),
     )
     session_id = store.create_session(model="deepseek-v4-pro").session_id
@@ -513,8 +488,8 @@ def test_ui_projection_persists_step_prose_and_projects_partial_on_step2_cancel_
             {"get_market_snapshot": ChatToolOutcome(content='{"ok":true}', is_error=False)}
         ),
         compaction=FakeCompaction(),
-        settings_source=ThinkingSettingsSource(thinking_enabled=True),
-        reference_loader=DummyReferenceLoader(),
+        settings_source=FakeSettingsSource(thinking_enabled=True, default_model="deepseek-v4-pro"),
+        reference_loader=FakeReferenceLoader(),
         prompt_source=ChatPromptSource(),
     )
     cancel_loop.start_turn(

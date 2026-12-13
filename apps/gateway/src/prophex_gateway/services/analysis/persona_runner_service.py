@@ -154,6 +154,7 @@ class PersonaRunnerService:
         self._provider_registry: DeepSeekProviderClient | None = None
         self._prompt_builder: PromptBuilderService | None = None
         self._log_service = log_service
+        self._closed = False
 
     def configure(
         self,
@@ -167,7 +168,8 @@ class PersonaRunnerService:
         self._prompt_builder = prompt_builder
 
     def shutdown(self) -> None:
-        kwargs: dict[str, Any] = {"wait": True}
+        self._closed = True
+        kwargs: dict[str, Any] = {"wait": False}
         if sys.version_info >= (3, 9):
             kwargs["cancel_futures"] = True
         self._executor.shutdown(**kwargs)
@@ -179,6 +181,8 @@ class PersonaRunnerService:
         cancel_check: Callable[[], bool] | None = None,
         timeout_seconds: float | None = None,
     ) -> PersonaResult:
+        if self._closed:
+            return self._record_failure(prompt.persona, "runner_shutting_down")
         if cancel_check is not None and cancel_check():
             return self._record_failure(prompt.persona, "cancelled_before_start")
 
@@ -192,6 +196,8 @@ class PersonaRunnerService:
             )
         except QueueFull:
             return self._record_failure(prompt.persona, "queue_full")
+        except RuntimeError:
+            return self._record_failure(prompt.persona, "runner_shutting_down")
 
         deadline = None if timeout_seconds is None else perf_counter() + timeout_seconds
         try:
@@ -407,7 +413,7 @@ class PersonaRunnerService:
                 if body.startswith(tag):
                     body = body[len(tag) :].lstrip()
                     break
-            closing = body.find("```")
+            closing = body.rfind("```")
             if closing < 0:
                 raise ValueError("provider_json_markdown_fence")
             text = body[:closing].strip()

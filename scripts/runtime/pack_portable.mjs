@@ -19,8 +19,33 @@ const managedPython = path.join(repoRoot, ".runtime", "python", "windows-x64", "
 const defaultExePath = path.join(repoRoot, "apps", "desktop", "src-tauri", "target", "release", "Prophex.exe");
 const outputDir = path.join(repoRoot, "release");
 
-const SKIP_PYTHON_TOP_DIRS = new Set(["include", "libs", "Scripts"]);
-const SKIP_STDLIB_DIRS = new Set(["test", "idlelib", "turtledemo"]);
+const SKIP_PYTHON_TOP_DIRS = new Set(["include", "libs", "Scripts", "tcl"]);
+const SKIP_PYTHON_TOP_FILES = new Set(["pythonw.exe"]);
+const SKIP_STDLIB_DIRS = new Set([
+  "test",
+  "idlelib",
+  "turtledemo",
+  "tkinter",
+  "ensurepip",
+  "venv",
+  "pydoc_data",
+  "lib2to3",
+  "unittest",
+]);
+const SKIP_DLL_FILES = new Set([
+  "tcl86t.dll",
+  "tk86t.dll",
+  "_tkinter.pyd",
+  "_ctypes_test.pyd",
+  "_testbuffer.pyd",
+  "_testcapi.pyd",
+  "_testclinic.pyd",
+  "_testconsole.pyd",
+  "_testimportmultiple.pyd",
+  "_testinternalcapi.pyd",
+  "_testmultiphase.pyd",
+  "_testsinglephase.pyd",
+]);
 
 function fail(message) {
   console.error(`[portable-pack] ${message}`);
@@ -80,15 +105,15 @@ function copyTreeFiltered(source, destination, shouldSkip) {
   }
 }
 
-function removePycacheAndBin(rootDir) {
+function removePycacheAndBin(rootDir, isTopLevel = true) {
   if (!fs.existsSync(rootDir)) return;
   for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
     const full = path.join(rootDir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name === "__pycache__" || entry.name === "bin") {
+      if (entry.name === "__pycache__" || (isTopLevel && entry.name === "bin")) {
         fs.rmSync(full, { recursive: true, force: true });
       } else {
-        removePycacheAndBin(full);
+        removePycacheAndBin(full, false);
       }
     } else if (entry.name.endsWith(".pyc") || entry.name.endsWith(".pyo")) {
       fs.rmSync(full, { force: true });
@@ -198,10 +223,22 @@ async function smokeTestPortableRuntime(bundleRoot) {
     }
 
     const token = fs.readFileSync(path.join(smokeStateDir, ".token"), "utf8").trim();
+    if (!logs.includes("PROPHEX_GATEWAY_READY")) {
+      throw new Error(`冒烟网关未输出就绪标记 PROPHEX_GATEWAY_READY：\n${logs}`);
+    }
     const alertsRes = await fetch(`${baseUrl}/api/v1/alerts`, {
       headers: { "X-Prophex-Token": token },
     });
     if (!alertsRes.ok) throw new Error(`提醒接口响应异常：HTTP ${alertsRes.status}`);
+
+    const trayRes = await fetch(`${baseUrl}/api/v1/system/tray-summary`, {
+      headers: { "X-Prophex-Token": token },
+    });
+    if (!trayRes.ok) throw new Error(`托盘聚合接口响应异常：HTTP ${trayRes.status}`);
+    const trayBody = await trayRes.json();
+    if (typeof trayBody?.data?.armed_count !== "number" || typeof trayBody?.data?.language !== "string") {
+      throw new Error(`托盘聚合接口字段异常：${JSON.stringify(trayBody)}`);
+    }
 
     const shutdownRes = await fetch(`${baseUrl}/api/v1/system/shutdown`, {
       method: "POST",
@@ -273,7 +310,13 @@ async function main() {
       if (segments.length === 1 && entry.isDirectory() && SKIP_PYTHON_TOP_DIRS.has(entry.name)) {
         return true;
       }
+      if (segments.length === 1 && entry.isFile() && SKIP_PYTHON_TOP_FILES.has(entry.name)) {
+        return true;
+      }
       if (segments.length === 2 && segments[0] === "Lib" && entry.isDirectory() && SKIP_STDLIB_DIRS.has(entry.name)) {
+        return true;
+      }
+      if (segments.length === 2 && segments[0] === "DLLs" && entry.isFile() && SKIP_DLL_FILES.has(entry.name)) {
         return true;
       }
       return false;

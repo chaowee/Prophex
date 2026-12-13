@@ -1,4 +1,5 @@
 import { KeyedError } from "@/ui/lib/gateway-client";
+import { logger } from "@/ui/lib/logger";
 import { getLocalToken } from "@/ui/lib/runtime-config";
 
 export function sseHeaders(): HeadersInit {
@@ -8,6 +9,55 @@ export function sseHeaders(): HeadersInit {
     headers["X-Prophex-Token"] = token;
   }
   return headers;
+}
+
+const SSE_IDLE_TIMEOUT_MS = 180_000;
+
+function readChunkWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleTimeoutMs: number,
+  signal?: AbortSignal,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  return new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      void reader.cancel("sse_idle_timeout").catch((err: unknown) => {
+        logger.debug("SSE reader cancel failed", { error: String(err) });
+      });
+      reject(new KeyedError("会话连接长时间无响应"));
+    }, idleTimeoutMs);
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      reject(new DOMException("SSE read aborted", "AbortError"));
+    };
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    reader.read().then(
+      (result) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(result);
+      },
+      (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 /**
@@ -44,7 +94,7 @@ export async function readChatSseStream<
       if (signal?.aborted) {
         throw new DOMException("SSE read aborted", "AbortError");
       }
-      const { done, value } = await reader.read();
+      const { done, value } = await readChunkWithIdleTimeout(reader, SSE_IDLE_TIMEOUT_MS, signal);
       if (done) {
         finishLine();
         return lastSeq;

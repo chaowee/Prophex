@@ -2,22 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import NoReturn
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from prophex_gateway.api.deps import get_output_language, get_runtime, require_local_token
-from prophex_gateway.api.routers._shared import raise_api_error
+from prophex_gateway.api.routers._shared import normalize_symbol, raise_api_error
 from prophex_gateway.localization import OutputLanguage
 from prophex_gateway.models.common import DataEnvelope, ListEnvelope
 from prophex_gateway.models.research import (
     AnalogPresetId,
-    DailyHistoryFillRequest,
-    DailyHistoryFillResponse,
-    MacroSyncRequest,
-    MacroSyncResponse,
     ResearchCockpitResponse,
     ResearchDocument,
     ResearchDocumentSummaryItem,
@@ -30,7 +25,12 @@ from prophex_gateway.models.research_bridge import (
     ResearchContextBundleResponse,
     ResearchImportRequest,
 )
+from prophex_gateway.models.research_sync import ResearchSyncJob, ResearchSyncJobRequest
 from prophex_gateway.runtime import GatewayRuntime
+from prophex_gateway.services.research.sync_job_service import (
+    ResearchSyncConflictError,
+    ResearchSyncShuttingDownError,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["research"], dependencies=[Depends(require_local_token)])
 
@@ -54,7 +54,6 @@ def get_research_cockpit(
     symbol: str = Query(default="BTCUSDT"),
     analog_preset: AnalogPresetId = Query(default="extreme_oversold_volume"),
     lookback_days: int = Query(default=180, ge=30, le=730),
-    include_breadth: bool = Query(default=False),
     runtime: GatewayRuntime = Depends(get_runtime),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[ResearchCockpitResponse]:
@@ -63,7 +62,6 @@ def get_research_cockpit(
         symbol=normalized,
         analog_preset=analog_preset,
         lookback_days=lookback_days,
-        refresh_breadth=include_breadth,
         language=language,
     )
     scope = "global" if normalized == "BTCUSDT" else normalized
@@ -76,7 +74,6 @@ def get_research_context_bundle(
     symbol: str | None = Query(default=None),
     analog_preset: AnalogPresetId = Query(default="extreme_oversold_volume"),
     lookback_days: int = Query(default=180, ge=30, le=730),
-    include_breadth: bool = Query(default=False),
     runtime: GatewayRuntime = Depends(get_runtime),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[ResearchContextBundleResponse]:
@@ -86,7 +83,6 @@ def get_research_context_bundle(
         symbol=benchmark,
         analog_preset=analog_preset,
         lookback_days=lookback_days,
-        refresh_breadth=include_breadth,
         language=language,
     )
     bundle = runtime.research.context_bridge.build_and_dump_bundle(
@@ -106,49 +102,85 @@ def import_external_research(
     return DataEnvelope(data=doc)
 
 
-@router.post("/research/macro/sync", response_model=DataEnvelope[MacroSyncResponse])
-def sync_research_macro(
-    payload: MacroSyncRequest,
-    symbol: str = Query(default="BTCUSDT"),
+@router.post(
+    "/research/sync-jobs",
+    status_code=202,
+    response_model=DataEnvelope[ResearchSyncJob],
+)
+def start_research_sync_job(
+    payload: ResearchSyncJobRequest,
     runtime: GatewayRuntime = Depends(get_runtime),
     language: OutputLanguage = Depends(get_output_language),
-) -> DataEnvelope[MacroSyncResponse]:
-    currency = "ETH" if symbol.strip().upper().startswith("ETH") else "BTC"
-    statuses = runtime.research.macro_service.sync_sources(
-        sources=payload.sources,
-        currency=currency,
-        force=payload.force,
-    )
-    macro = runtime.research.facts_service.macro_regime(language=language)
-    option_wall = runtime.research.facts_service.option_wall(symbol)
-    normalized = symbol.strip().upper() or "BTCUSDT"
-    cockpit = runtime.research.cockpit_service.build_cockpit(
-        symbol=normalized,
-        language=language,
-    )
-    runtime.research.context_bridge.build_and_dump_bundle(
-        cockpit,
-        scope="global" if normalized == "BTCUSDT" else normalized,
-        language=language,
-    )
-    return DataEnvelope(
-        data=MacroSyncResponse(
-            synced_at=datetime.now(UTC),
-            sources=statuses,
-            macro=macro,
-            option_wall=option_wall,
+) -> DataEnvelope[ResearchSyncJob]:
+    normalized_payload = payload
+    if payload.symbol is not None and payload.symbol.strip():
+        normalized = normalize_symbol(
+            payload.symbol, include_symbol_in_error=False, language=language
         )
-    )
+        normalized_payload = payload.model_copy(update={"symbol": normalized})
+    try:
+        job = runtime.research.sync_job_service.start(normalized_payload, language=language)
+    except ResearchSyncShuttingDownError as exc:
+        raise_api_error(
+            503,
+            "gateway_shutting_down",
+            (
+                "Gateway is shutting down and cannot start a new research sync job."
+                if language == "en-US"
+                else "网关正在关闭，暂不接受新的研究同步任务。"
+            ),
+            cause=exc,
+        )
+    except ResearchSyncConflictError as exc:
+        raise_api_error(
+            409,
+            "research_sync_job_active",
+            (
+                "A research sync job is already running."
+                if language == "en-US"
+                else "已有研究同步任务正在运行。"
+            ),
+            cause=exc,
+            detail={
+                "job_id": exc.active_job.job_id,
+                "kind": exc.active_job.kind,
+                "status": exc.active_job.status,
+            },
+        )
+    return DataEnvelope(data=job)
 
 
-@router.post("/research/daily-history/fill", response_model=DataEnvelope[DailyHistoryFillResponse])
-def fill_research_daily_history(
-    payload: DailyHistoryFillRequest,
+@router.get("/research/sync-jobs/active", response_model=DataEnvelope[ResearchSyncJob | None])
+def get_active_research_sync_job(
     runtime: GatewayRuntime = Depends(get_runtime),
-) -> DataEnvelope[DailyHistoryFillResponse]:
-    sym = payload.symbol.strip().upper() or "BTCUSDT"
-    result = runtime.research.facts_service.fill_full_daily_history(sym)
-    return DataEnvelope(data=result)
+) -> DataEnvelope[ResearchSyncJob | None]:
+    return DataEnvelope(data=runtime.research.sync_job_service.active())
+
+
+@router.get("/research/sync-jobs/{job_id}", response_model=DataEnvelope[ResearchSyncJob])
+def get_research_sync_job(
+    job_id: str,
+    runtime: GatewayRuntime = Depends(get_runtime),
+    language: OutputLanguage = Depends(get_output_language),
+) -> DataEnvelope[ResearchSyncJob]:
+    try:
+        job = runtime.research.sync_job_service.get(job_id)
+    except KeyError as exc:
+        _not_found("research_sync_job", job_id, language, exc)
+    return DataEnvelope(data=job)
+
+
+@router.post("/research/sync-jobs/{job_id}/cancel", response_model=DataEnvelope[ResearchSyncJob])
+def cancel_research_sync_job(
+    job_id: str,
+    runtime: GatewayRuntime = Depends(get_runtime),
+    language: OutputLanguage = Depends(get_output_language),
+) -> DataEnvelope[ResearchSyncJob]:
+    try:
+        job = runtime.research.sync_job_service.cancel(job_id, language=language)
+    except KeyError as exc:
+        _not_found("research_sync_job", job_id, language, exc)
+    return DataEnvelope(data=job)
 
 
 @router.get("/research/documents", response_model=ListEnvelope[ResearchDocumentSummaryItem])
@@ -162,7 +194,8 @@ def list_research_documents(
     items = runtime.research.research_service.list_documents(
         symbol=normalized, limit=limit, offset=offset
     )
-    return ListEnvelope(items=items, total=len(items))
+    total = runtime.research.research_service.count_documents(symbol=normalized)
+    return ListEnvelope(items=items, total=total)
 
 
 @router.get("/research/documents/{research_id}", response_model=DataEnvelope[ResearchDocument])

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock
@@ -31,15 +31,28 @@ class MacroDataStore:
         self._database_file = Path(database_file)
         self._lock = RLock()
         self._conn: sqlite3.Connection | None = None
+        self._closed = False
+        self._series_cache: dict[tuple[str, str, int], list[tuple[str, float]]] = {}
+        self._status_cache: dict[str, MacroSourceStatusItem] = {}
+        self._option_wall_cache: dict[str, DeribitOptionWallSnapshot | None] = {}
+
+    def _clear_read_caches(self) -> None:
+        self._series_cache.clear()
+        self._status_cache.clear()
+        self._option_wall_cache.clear()
 
     def initialize(self) -> None:
         with self._lock:
+            self._closed = False
             if self._conn is not None:
                 return
             self._database_file.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(self._database_file, check_same_thread=False)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("PRAGMA temp_store = MEMORY")
+            conn.execute("PRAGMA cache_size = -16000")
             conn.execute("PRAGMA busy_timeout = 5000")
             conn.executescript(
                 """
@@ -51,8 +64,7 @@ class MacroDataStore:
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (source, series_id, trade_date)
                 );
-                CREATE INDEX IF NOT EXISTS idx_macro_series_lookup
-                    ON macro_series_points(source, series_id, trade_date ASC);
+                DROP INDEX IF EXISTS idx_macro_series_lookup;
 
                 CREATE TABLE IF NOT EXISTS macro_source_status (
                     source TEXT PRIMARY KEY,
@@ -78,6 +90,8 @@ class MacroDataStore:
 
     def close(self) -> None:
         with self._lock:
+            self._closed = True
+            self._clear_read_caches()
             if self._conn is None:
                 return
             with contextlib.suppress(sqlite3.Error):
@@ -86,36 +100,13 @@ class MacroDataStore:
             self._conn = None
 
     def _require_conn(self) -> sqlite3.Connection:
+        if self._closed:
+            raise RuntimeError("macro_store_closed")
         if self._conn is None:
             self.initialize()
-        assert self._conn is not None
+        if self._conn is None:
+            raise RuntimeError("macro_store_not_initialized")
         return self._conn
-
-    def upsert_series_points(
-        self,
-        *,
-        source: ResearchUpstreamSource,
-        series_id: str,
-        points: Sequence[tuple[str, float]],
-        updated_at: datetime,
-    ) -> int:
-        if not points:
-            return 0
-        iso_now = updated_at.astimezone(UTC).isoformat()
-        with self._lock:
-            conn = self._require_conn()
-            conn.executemany(
-                """
-                INSERT INTO macro_series_points (source, series_id, trade_date, value, updated_at)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(source, series_id, trade_date) DO UPDATE SET
-                  value = excluded.value,
-                  updated_at = excluded.updated_at
-                """,
-                [(source, series_id, day, float(val), iso_now) for day, val in points],
-            )
-            conn.commit()
-            return len(points)
 
     def read_series(
         self,
@@ -124,7 +115,11 @@ class MacroDataStore:
         series_id: str,
         limit: int = 400,
     ) -> list[tuple[str, float]]:
+        cache_key = (source, series_id, limit)
         with self._lock:
+            cached = self._series_cache.get(cache_key)
+            if cached is not None:
+                return list(cached)
             conn = self._require_conn()
             rows = conn.execute(
                 """
@@ -140,7 +135,169 @@ class MacroDataStore:
                 """,
                 (source, series_id, limit),
             ).fetchall()
-        return [(str(row["trade_date"]), float(row["value"])) for row in rows]
+            result = [(str(row["trade_date"]), float(row["value"])) for row in rows]
+            self._series_cache[cache_key] = result
+            return list(result)
+
+    def _upsert_source_status_in_conn(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        source: ResearchUpstreamSource,
+        health: ResearchSourceHealth,
+        updated_at: datetime,
+        last_success_at: datetime | None = None,
+        latest_data_date: str | None = None,
+        last_error_code: str | None = None,
+        last_error_detail: str | None = None,
+        egress_fingerprint: str | None = None,
+        cooldown_until: datetime | None = None,
+    ) -> None:
+        iso_now = updated_at.astimezone(UTC).isoformat()
+        existing = conn.execute(
+            "SELECT last_success_at, latest_data_date FROM macro_source_status WHERE source = ?",
+            (source,),
+        ).fetchone()
+        preserved_success = (
+            last_success_at.astimezone(UTC).isoformat()
+            if last_success_at is not None
+            else (
+                str(existing["last_success_at"])
+                if existing and existing["last_success_at"]
+                else None
+            )
+        )
+        preserved_date = (
+            latest_data_date
+            if latest_data_date is not None
+            else (
+                str(existing["latest_data_date"])
+                if existing and existing["latest_data_date"]
+                else None
+            )
+        )
+        conn.execute(
+            """
+            INSERT INTO macro_source_status (
+                source, health, last_success_at, latest_data_date,
+                last_error_code, last_error_detail, egress_fingerprint, cooldown_until, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source) DO UPDATE SET
+              health = excluded.health,
+              last_success_at = excluded.last_success_at,
+              latest_data_date = excluded.latest_data_date,
+              last_error_code = excluded.last_error_code,
+              last_error_detail = excluded.last_error_detail,
+              egress_fingerprint = excluded.egress_fingerprint,
+              cooldown_until = excluded.cooldown_until,
+              updated_at = excluded.updated_at
+            """,
+            (
+                source,
+                health,
+                preserved_success,
+                preserved_date,
+                last_error_code,
+                last_error_detail,
+                egress_fingerprint,
+                cooldown_until.astimezone(UTC).isoformat() if cooldown_until is not None else None,
+                iso_now,
+            ),
+        )
+
+    def commit_source_sync(
+        self,
+        *,
+        source: ResearchUpstreamSource,
+        series_points: Mapping[str, Sequence[tuple[str, float]]],
+        health: ResearchSourceHealth,
+        updated_at: datetime,
+        last_success_at: datetime | None = None,
+        latest_data_date: str | None = None,
+        last_error_code: str | None = None,
+        last_error_detail: str | None = None,
+        egress_fingerprint: str | None = None,
+        cooldown_until: datetime | None = None,
+    ) -> int:
+        """单事务原子提交一个上游源的全部序列点与源健康台账，避免读到半写入窗口。"""
+        iso_now = updated_at.astimezone(UTC).isoformat()
+        written = 0
+        with self._lock:
+            conn = self._require_conn()
+            try:
+                for series_id, points in series_points.items():
+                    if not points:
+                        continue
+                    conn.executemany(
+                        """
+                        INSERT INTO macro_series_points (source, series_id, trade_date, value, updated_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(source, series_id, trade_date) DO UPDATE SET
+                          value = excluded.value,
+                          updated_at = excluded.updated_at
+                        """,
+                        [(source, series_id, day, float(val), iso_now) for day, val in points],
+                    )
+                    written += len(points)
+                self._upsert_source_status_in_conn(
+                    conn,
+                    source=source,
+                    health=health,
+                    updated_at=updated_at,
+                    last_success_at=last_success_at,
+                    latest_data_date=latest_data_date,
+                    last_error_code=last_error_code,
+                    last_error_detail=last_error_detail,
+                    egress_fingerprint=egress_fingerprint,
+                    cooldown_until=cooldown_until,
+                )
+                conn.commit()
+                self._clear_read_caches()
+            except Exception:
+                conn.rollback()
+                raise
+        return written
+
+    def commit_option_wall_sync(
+        self,
+        *,
+        snapshot: DeribitOptionWallSnapshot,
+        updated_at: datetime,
+        egress_fingerprint: str | None = None,
+    ) -> None:
+        """单事务原子写入 Deribit 期权快照与源健康台账。"""
+        captured = snapshot.captured_at or updated_at
+        with self._lock:
+            conn = self._require_conn()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO option_wall_snapshots (currency, captured_at, payload_json)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(currency) DO UPDATE SET
+                      captured_at = excluded.captured_at,
+                      payload_json = excluded.payload_json
+                    """,
+                    (
+                        snapshot.currency.upper(),
+                        captured.astimezone(UTC).isoformat(),
+                        snapshot.model_dump_json(),
+                    ),
+                )
+                self._upsert_source_status_in_conn(
+                    conn,
+                    source="deribit",
+                    health="ok",
+                    updated_at=updated_at,
+                    last_success_at=updated_at,
+                    latest_data_date=updated_at.astimezone(UTC).strftime("%Y-%m-%d"),
+                    egress_fingerprint=egress_fingerprint,
+                )
+                conn.commit()
+                self._clear_read_caches()
+            except Exception:
+                conn.rollback()
+                raise
 
     def record_source_status(
         self,
@@ -155,82 +312,52 @@ class MacroDataStore:
         egress_fingerprint: str | None = None,
         cooldown_until: datetime | None = None,
     ) -> None:
-        iso_now = updated_at.astimezone(UTC).isoformat()
         with self._lock:
             conn = self._require_conn()
-            existing = conn.execute(
-                "SELECT last_success_at, latest_data_date FROM macro_source_status WHERE source = ?",
-                (source,),
-            ).fetchone()
-            preserved_success = (
-                last_success_at.astimezone(UTC).isoformat()
-                if last_success_at is not None
-                else (
-                    str(existing["last_success_at"])
-                    if existing and existing["last_success_at"]
-                    else None
-                )
-            )
-            preserved_date = (
-                latest_data_date
-                if latest_data_date is not None
-                else (
-                    str(existing["latest_data_date"])
-                    if existing and existing["latest_data_date"]
-                    else None
-                )
-            )
-            conn.execute(
-                """
-                INSERT INTO macro_source_status (
-                    source, health, last_success_at, latest_data_date,
-                    last_error_code, last_error_detail, egress_fingerprint, cooldown_until, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(source) DO UPDATE SET
-                  health = excluded.health,
-                  last_success_at = excluded.last_success_at,
-                  latest_data_date = excluded.latest_data_date,
-                  last_error_code = excluded.last_error_code,
-                  last_error_detail = excluded.last_error_detail,
-                  egress_fingerprint = excluded.egress_fingerprint,
-                  cooldown_until = excluded.cooldown_until,
-                  updated_at = excluded.updated_at
-                """,
-                (
-                    source,
-                    health,
-                    preserved_success,
-                    preserved_date,
-                    last_error_code,
-                    last_error_detail,
-                    egress_fingerprint,
-                    cooldown_until.astimezone(UTC).isoformat()
-                    if cooldown_until is not None
-                    else None,
-                    iso_now,
-                ),
+            self._upsert_source_status_in_conn(
+                conn,
+                source=source,
+                health=health,
+                updated_at=updated_at,
+                last_success_at=last_success_at,
+                latest_data_date=latest_data_date,
+                last_error_code=last_error_code,
+                last_error_detail=last_error_detail,
+                egress_fingerprint=egress_fingerprint,
+                cooldown_until=cooldown_until,
             )
             conn.commit()
+            self._status_cache.pop(source, None)
 
     def get_source_status(self, source: ResearchUpstreamSource) -> MacroSourceStatusItem:
         with self._lock:
+            cached = self._status_cache.get(source)
+            if cached is not None:
+                return cached
             conn = self._require_conn()
             row = conn.execute(
                 "SELECT * FROM macro_source_status WHERE source = ?",
                 (source,),
             ).fetchone()
-        if row is None:
-            return MacroSourceStatusItem(source=source, health="never_synced")
-        health_val: ResearchSourceHealth = row["health"]
-        return MacroSourceStatusItem(
-            source=source,
-            health=health_val,
-            last_success_at=_parse_iso_opt(row["last_success_at"]),
-            latest_data_date=str(row["latest_data_date"]) if row["latest_data_date"] else None,
-            last_error_code=str(row["last_error_code"]) if row["last_error_code"] else None,
-            last_error_detail=str(row["last_error_detail"]) if row["last_error_detail"] else None,
-            cooldown_until=_parse_iso_opt(row["cooldown_until"]),
-        )
+            if row is None:
+                item = MacroSourceStatusItem(source=source, health="never_synced")
+            else:
+                health_val: ResearchSourceHealth = row["health"]
+                item = MacroSourceStatusItem(
+                    source=source,
+                    health=health_val,
+                    last_success_at=_parse_iso_opt(row["last_success_at"]),
+                    latest_data_date=(
+                        str(row["latest_data_date"]) if row["latest_data_date"] else None
+                    ),
+                    last_error_code=str(row["last_error_code"]) if row["last_error_code"] else None,
+                    last_error_detail=(
+                        str(row["last_error_detail"]) if row["last_error_detail"] else None
+                    ),
+                    cooldown_until=_parse_iso_opt(row["cooldown_until"]),
+                )
+            self._status_cache[source] = item
+            return item
 
     def get_source_egress(self, source: ResearchUpstreamSource) -> str | None:
         with self._lock:
@@ -241,33 +368,20 @@ class MacroDataStore:
             ).fetchone()
         return str(row["egress_fingerprint"]) if row and row["egress_fingerprint"] else None
 
-    def save_option_wall(self, snapshot: DeribitOptionWallSnapshot) -> None:
-        captured = snapshot.captured_at or datetime.now(UTC)
-        with self._lock:
-            conn = self._require_conn()
-            conn.execute(
-                """
-                INSERT INTO option_wall_snapshots (currency, captured_at, payload_json)
-                VALUES (?, ?, ?)
-                ON CONFLICT(currency) DO UPDATE SET
-                  captured_at = excluded.captured_at,
-                  payload_json = excluded.payload_json
-                """,
-                (
-                    snapshot.currency.upper(),
-                    captured.astimezone(UTC).isoformat(),
-                    snapshot.model_dump_json(),
-                ),
-            )
-            conn.commit()
-
     def get_option_wall(self, currency: str) -> DeribitOptionWallSnapshot | None:
+        ccy = currency.upper()
         with self._lock:
+            if ccy in self._option_wall_cache:
+                return self._option_wall_cache[ccy]
             conn = self._require_conn()
             row = conn.execute(
                 "SELECT payload_json FROM option_wall_snapshots WHERE currency = ?",
-                (currency.upper(),),
+                (ccy,),
             ).fetchone()
-        if row is None:
-            return None
-        return DeribitOptionWallSnapshot.model_validate_json(str(row["payload_json"]))
+            snap = (
+                None
+                if row is None
+                else DeribitOptionWallSnapshot.model_validate_json(str(row["payload_json"]))
+            )
+            self._option_wall_cache[ccy] = snap
+            return snap

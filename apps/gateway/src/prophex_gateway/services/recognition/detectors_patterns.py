@@ -49,27 +49,40 @@ def _detect_converging_outline(
     if len(highs_p) < 2 or len(lows_p) < 2:
         return None
 
-    best: tuple[CandidateItem, list[KeyLevelZone]] | None = None
-
+    upper_pairs: list[tuple[int, int]] = []
     for ha in range(len(highs_p) - 1):
+        h1 = highs_p[ha]
+        uh1 = ctx.highs[h1]
         for hb in range(ha + 1, len(highs_p)):
-            h1, h2 = highs_p[ha], highs_p[hb]
+            h2 = highs_p[hb]
             if h2 - h1 < 6:
                 continue
-            for la in range(len(lows_p) - 1):
-                for lb in range(la + 1, len(lows_p)):
-                    l1, l2 = lows_p[la], lows_p[lb]
-                    if l2 - l1 < 6:
-                        continue
-                    pat_start = min(h1, l1)
-                    pat_second = max(h2, l2)
-                    if last_idx - pat_second > 18 or last_idx - pat_start < 12:
-                        continue
-                    candidate = _evaluate_four_point_outline(ctx, h1, h2, l1, l2)
-                    if candidate is not None and (
-                        best is None or candidate[0].score > best[0].score
-                    ):
-                        best = candidate
+            u_slope = (ctx.highs[h2] - uh1) / (h2 - h1)
+            if abs(u_slope / atr) <= 0.9 and uh1 + u_slope * (last_idx - h1) > 0:
+                upper_pairs.append((h1, h2))
+
+    lower_pairs: list[tuple[int, int]] = []
+    for la in range(len(lows_p) - 1):
+        l1 = lows_p[la]
+        ll1 = ctx.lows[l1]
+        for lb in range(la + 1, len(lows_p)):
+            l2 = lows_p[lb]
+            if l2 - l1 < 6:
+                continue
+            l_slope = (ctx.lows[l2] - ll1) / (l2 - l1)
+            if abs(l_slope / atr) <= 0.9 and ll1 + l_slope * (last_idx - l1) > 0:
+                lower_pairs.append((l1, l2))
+
+    best: tuple[CandidateItem, list[KeyLevelZone]] | None = None
+    for h1, h2 in upper_pairs:
+        for l1, l2 in lower_pairs:
+            pat_start = min(h1, l1)
+            pat_second = max(h2, l2)
+            if last_idx - pat_second > 18 or last_idx - pat_start < 12:
+                continue
+            candidate = _evaluate_four_point_outline(ctx, h1, h2, l1, l2)
+            if candidate is not None and (best is None or candidate[0].score > best[0].score):
+                best = candidate
     return best
 
 

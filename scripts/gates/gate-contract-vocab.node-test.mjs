@@ -20,8 +20,14 @@ const GENERATED_RESPONSE_CONTRACTS = "apps/web/src/generated/gateway-response-co
 const SHARED_CONSTANTS = "apps/gateway/src/prophex_gateway/contracts/shared_constants.json";
 const GW_MODELS = "apps/gateway/src/prophex_gateway/models";
 
+let cachedGatewayContracts = null;
+function gatewayContracts() {
+  cachedGatewayContracts ??= extractGatewayContracts();
+  return cachedGatewayContracts;
+}
+
 test("generated gateway contracts stay in sync with FastAPI OpenAPI and shared_constants.json", async () => {
-  const data = extractGatewayContracts();
+  const data = gatewayContracts();
   const [expectedContracts, expectedIndicators, expectedRequests, expectedResponses] = await Promise.all([
     buildGatewayContractsSource(data),
     buildGatewayIndicatorContractsSource(data),
@@ -44,7 +50,7 @@ test("generated gateway contracts stay in sync with FastAPI OpenAPI and shared_c
 });
 
 test("hand-written response interfaces cover exactly the gateway response fields", () => {
-  const data = extractGatewayContracts();
+  const data = gatewayContracts();
   const reportFields = [
     ...new Set([
       ...schemaFieldNames(data.response_schemas.AnalysisReport),

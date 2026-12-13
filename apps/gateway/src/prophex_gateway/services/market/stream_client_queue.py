@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import queue
 import threading
@@ -14,7 +13,7 @@ from collections.abc import Callable, Mapping
 logger = logging.getLogger(__name__)
 
 StreamEvent = dict[str, object]
-ClosedKlineJob = tuple[str, str, dict[str, object]]
+ClosedKlineJob = tuple[str, str, dict[str, object], Callable[[], None] | None]
 
 
 def _is_replaceable_event(event: StreamEvent) -> bool:
@@ -148,47 +147,65 @@ class KlinePersistenceQueue:
         maxsize: int = 512,
     ) -> None:
         self._writer = writer
-        self._queue: queue.Queue[ClosedKlineJob | None] = queue.Queue(maxsize=maxsize)
+        self._maxsize = max(1, maxsize)
+        self._items: deque[ClosedKlineJob] = deque()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._stopping = False
+
+    @property
+    def is_running(self) -> bool:
+        with self._lock:
+            return not self._stopping and self._thread is not None and self._thread.is_alive()
 
     def start(self) -> None:
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return
+            self._stopping = False
             self._thread = threading.Thread(
                 target=self._run, name="prophex-stream-kline-writer", daemon=True
             )
             self._thread.start()
 
     def stop(self) -> None:
-        with self._lock:
+        with self._cond:
+            self._stopping = True
             thread = self._thread
-            self._thread = None
+            self._cond.notify_all()
         if thread is None:
             return
-        with contextlib.suppress(queue.Full):
-            self._queue.put_nowait(None)
-        thread.join(timeout=3)
-
-    def submit(self, symbol: str, timeframe: str, point: Mapping[str, object]) -> bool:
-        """工作线程运行时异步排队并返回 True；未启动（如同步单测）返回 False 由调用方同步落库。"""
+        thread.join(timeout=5)
         with self._lock:
-            alive = self._thread is not None and self._thread.is_alive()
-        if not alive:
-            return False
-        try:
-            self._queue.put_nowait((symbol, timeframe, dict(point)))
+            if not thread.is_alive():
+                self._thread = None
+
+    def submit(
+        self,
+        symbol: str,
+        timeframe: str,
+        point: Mapping[str, object],
+        *,
+        after_write: Callable[[], None] | None = None,
+    ) -> bool:
+        """工作线程运行时异步排队并返回 True；未启动或队列已满返回 False 由调用方同步落库。"""
+        with self._cond:
+            alive = not self._stopping and self._thread is not None and self._thread.is_alive()
+            if not alive or len(self._items) >= self._maxsize:
+                return False
+            self._items.append((symbol, timeframe, dict(point), after_write))
+            self._cond.notify()
             return True
-        except queue.Full:
-            return False
 
     def _run(self) -> None:
         while True:
-            item = self._queue.get()
-            if item is None:
-                break
-            symbol, timeframe, point = item
+            with self._cond:
+                while not self._items and not self._stopping:
+                    self._cond.wait()
+                if not self._items and self._stopping:
+                    return
+                symbol, timeframe, point, after_write = self._items.popleft()
             try:
                 self._writer(symbol, timeframe, point)
             except Exception as exc:
@@ -198,3 +215,13 @@ class KlinePersistenceQueue:
                     timeframe,
                     exc,
                 )
+            if after_write is not None:
+                try:
+                    after_write()
+                except Exception as exc:
+                    logger.warning(
+                        "Stream closed-kline post-write callback failed symbol=%s timeframe=%s: %s",
+                        symbol,
+                        timeframe,
+                        exc,
+                    )

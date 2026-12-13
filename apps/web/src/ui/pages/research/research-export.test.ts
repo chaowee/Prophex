@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import "@/ui/testing/preload-en-copy";
 import { collapseDetailsForPrint } from "@/ui/pages/workspace/report-export";
 
 import { ResearchMemoView } from "./ResearchMemoView";

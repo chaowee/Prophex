@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Event, Lock, Thread
@@ -132,6 +134,10 @@ def _web_story_dedup_key(url: str, title: str) -> str:
     return f"title:{re.sub(r'[^a-z0-9\u4e00-\u9fff]+', '', title.lower())[:48]}"
 
 
+class _ResearchRunCancelled(RuntimeError):
+    """研究任务在阶段边界检测到取消信号，不落库也不消耗归档号。"""
+
+
 class ResearchService:
     """异步研究任务编排（独立于战术分析队列）、单点下钻与研报持久化。"""
 
@@ -155,11 +161,15 @@ class ResearchService:
         self._now_fn = now_fn or (lambda: datetime.now(UTC))
         self._runs_lock = Lock()
         self._runs: dict[str, _RunSlot] = {}
+        self._workers: set[Thread] = set()
 
     def list_documents(
         self, *, symbol: str | None = None, limit: int = 50, offset: int = 0
     ) -> list[ResearchDocumentSummaryItem]:
         return self._repo.list_document_summaries(symbol=symbol, limit=limit, offset=offset)
+
+    def count_documents(self, *, symbol: str | None = None) -> int:
+        return self._repo.count_documents(symbol=symbol)
 
     def get_document(self, research_id: str) -> ResearchDocument:
         doc = self._repo.get_document(research_id)
@@ -196,15 +206,18 @@ class ResearchService:
             self._runs[run_id] = slot
 
         worker = Thread(target=self._run_worker, args=(slot, request), daemon=True)
+        with self._runs_lock:
+            self._workers.add(worker)
+            response = self._slot_to_response(slot)
         worker.start()
-        return self._slot_to_response(slot)
+        return response
 
     def get_run(self, run_id: str) -> ResearchRunStatusResponse:
         with self._runs_lock:
             slot = self._runs.get(run_id)
-        if slot is None:
-            raise KeyError(run_id)
-        return self._slot_to_response(slot)
+            if slot is None:
+                raise KeyError(run_id)
+            return self._slot_to_response(slot)
 
     def cancel_run(self, run_id: str) -> ResearchRunStatusResponse:
         with self._runs_lock:
@@ -216,7 +229,7 @@ class ResearchService:
                 slot.status = "cancelled"
                 slot.stage = "cancelled"
                 slot.updated_at = self._now_fn().astimezone(UTC)
-        return self._slot_to_response(slot)
+            return self._slot_to_response(slot)
 
     def cancel_all(self) -> None:
         now = self._now_fn().astimezone(UTC)
@@ -227,6 +240,16 @@ class ResearchService:
                     slot.status = "cancelled"
                     slot.stage = "cancelled"
                     slot.updated_at = now
+
+    def join_workers(self, *, timeout: float = 2.0) -> None:
+        with self._runs_lock:
+            workers = list(self._workers)
+        deadline = time.monotonic() + max(0.0, timeout)
+        for worker in workers:
+            if not worker.is_alive():
+                continue
+            remaining = max(0.0, deadline - time.monotonic())
+            worker.join(timeout=remaining)
 
     def _slot_to_response(self, slot: _RunSlot) -> ResearchRunStatusResponse:
         return ResearchRunStatusResponse(
@@ -251,6 +274,8 @@ class ResearchService:
         error: str | None = None,
     ) -> None:
         with self._runs_lock:
+            if (slot.status == "cancelled" or slot.cancel_event.is_set()) and status != "cancelled":
+                return
             if status is not None:
                 slot.status = status
             slot.stage = stage
@@ -262,6 +287,8 @@ class ResearchService:
             slot.updated_at = self._now_fn().astimezone(UTC)
 
     def _run_worker(self, slot: _RunSlot, request: ResearchRunRequest) -> None:
+        import threading
+
         try:
             doc = self.execute_sync(
                 request,
@@ -279,6 +306,8 @@ class ResearchService:
                 status="completed",
                 research_id=doc.research_id,
             )
+        except _ResearchRunCancelled:
+            self._update_slot(slot, stage="cancelled", status="cancelled")
         except Exception as exc:
             if slot.cancel_event.is_set():
                 self._update_slot(slot, stage="cancelled", status="cancelled")
@@ -288,6 +317,10 @@ class ResearchService:
                     "gateway.research", f"Research run failed: {exc}", run_id=slot.run_id
                 )
             self._update_slot(slot, stage="failed", status="failed", error=str(exc))
+        finally:
+            current = threading.current_thread()
+            with self._runs_lock:
+                self._workers.discard(current)
 
     def _collect_web(
         self,
@@ -363,14 +396,20 @@ class ResearchService:
         cancel_check: Callable[[], bool] | None = None,
         on_stage: Callable[[str, str], None] | None = None,
     ) -> ResearchDocument:
+        en = request.output_language == "en-US"
         model = self._model_resolver()
         if model is None or not model.api_key:
-            raise RuntimeError("model_not_configured: 请先在设置页配置可用的 DeepSeek API Key。")
+            raise RuntimeError(
+                "model_not_configured: Please configure a valid DeepSeek API key in Settings."
+                if en
+                else "model_not_configured: 请先在设置页配置可用的 DeepSeek API Key。"
+            )
+        if cancel_check is not None and cancel_check():
+            raise _ResearchRunCancelled("cancelled")
 
         now = self._now_fn().astimezone(UTC)
         focus_symbol = (request.symbol or "").strip().upper() or None
         sym = focus_symbol or "BTCUSDT"
-        en = request.output_language == "en-US"
         question = (request.question or "").strip() or (
             _DEFAULT_LENS_QUESTIONS_EN[request.lens]
             if en
@@ -384,28 +423,71 @@ class ResearchService:
                 if en
                 else "正在计算确定性筹码、宏观与历史基率物证",
             )
-        cards, provenance = self._cockpit.collect_lens_evidence(
-            lens=request.lens,
-            symbol=sym,
-            reference_report_id=request.reference_report_id,
-            analog_preset=request.analog_preset,
-            lookback_days=request.lookback_days,
-            language=request.output_language,
-        )
-
         web_snippets: list[dict[str, str]] = []
-        if request.web_enabled:
-            if on_stage:
-                on_stage(
-                    "web_research",
-                    "Searching external macro and market catalysts"
-                    if en
-                    else "正在联网检索近期宏观催化与市场新闻",
+        web_prov: list[ResearchProvenanceEntry] = []
+        web_q = f"{sym} {question}"[:120]
+        if request.web_enabled and self._web is not None:
+            web_pool = ThreadPoolExecutor(max_workers=1)
+            aborted = False
+            try:
+                web_fut: Future[tuple[list[dict[str, str]], list[ResearchProvenanceEntry]]] = (
+                    web_pool.submit(
+                        self._collect_web,
+                        model=model,
+                        query=web_q,
+                        ori_question=question,
+                        now=now,
+                    )
                 )
-            web_q = f"{sym} {question}"[:120]
-            web_snippets, web_prov = self._collect_web(
-                model=model, query=web_q, ori_question=question, now=now
+                cards, provenance = self._cockpit.collect_lens_evidence(
+                    lens=request.lens,
+                    symbol=sym,
+                    reference_report_id=request.reference_report_id,
+                    analog_preset=request.analog_preset,
+                    lookback_days=request.lookback_days,
+                    language=request.output_language,
+                )
+                if cancel_check is not None and cancel_check():
+                    aborted = True
+                    web_fut.cancel()
+                    raise _ResearchRunCancelled("cancelled")
+                if on_stage:
+                    on_stage(
+                        "web_research",
+                        "Searching external macro and market catalysts"
+                        if en
+                        else "正在联网检索近期宏观催化与市场新闻",
+                    )
+                web_snippets, web_prov = web_fut.result()
+            except BaseException:
+                aborted = True
+                raise
+            finally:
+                web_pool.shutdown(wait=not aborted, cancel_futures=aborted)
+        else:
+            cards, provenance = self._cockpit.collect_lens_evidence(
+                lens=request.lens,
+                symbol=sym,
+                reference_report_id=request.reference_report_id,
+                analog_preset=request.analog_preset,
+                lookback_days=request.lookback_days,
+                language=request.output_language,
             )
+            if cancel_check is not None and cancel_check():
+                raise _ResearchRunCancelled("cancelled")
+            if request.web_enabled:
+                if on_stage:
+                    on_stage(
+                        "web_research",
+                        "Searching external macro and market catalysts"
+                        if en
+                        else "正在联网检索近期宏观催化与市场新闻",
+                    )
+                web_snippets, web_prov = self._collect_web(
+                    model=model, query=web_q, ori_question=question, now=now
+                )
+
+        if request.web_enabled:
             provenance.extend(web_prov)
             if web_snippets:
                 cards.append(
@@ -427,6 +509,8 @@ class ResearchService:
                     )
                 )
 
+        if cancel_check is not None and cancel_check():
+            raise _ResearchRunCancelled("cancelled")
         if on_stage:
             on_stage(
                 "synthesizing",
@@ -493,8 +577,11 @@ class ResearchService:
             fallback_title=title,
             fallback_thesis=exec_summary,
             now=now,
+            en=en,
         )
 
+        if cancel_check is not None and cancel_check():
+            raise _ResearchRunCancelled("cancelled")
         doc = ResearchDocument(
             research_id=research_id,
             lens=request.lens,
@@ -530,6 +617,7 @@ class ResearchService:
         fallback_title: str,
         fallback_thesis: str,
         now: datetime,
+        en: bool = False,
     ) -> StrategicAnchorCard:
         data = raw_anchor if isinstance(raw_anchor, dict) else {}
         bias_raw = str(data.get("strategic_bias") or "neutral").strip().lower()
@@ -575,7 +663,9 @@ class ResearchService:
             research_id=research_id,
             symbol=symbol,
             title=strip_emphasis_marks(str(data.get("title") or fallback_title).strip())[:120],
-            regime_label=str(data.get("regime_label") or "战略观察体制").strip()[:36],
+            regime_label=str(
+                data.get("regime_label") or ("Strategic Observation" if en else "战略观察体制")
+            ).strip()[:36],
             strategic_bias=bias,
             thesis=strip_emphasis_marks(str(data.get("thesis") or fallback_thesis).strip())[:1000],
             key_zones=extract_zones(data.get("key_zones")),

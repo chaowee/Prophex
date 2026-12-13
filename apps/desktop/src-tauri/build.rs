@@ -9,6 +9,7 @@ const APP_COMMANDS: &[&str] = &[
     "desktop_open_data_dir",
     "desktop_sync_state",
     "desktop_export_pdf",
+    "desktop_save_text_export",
     "desktop_quit",
 ];
 

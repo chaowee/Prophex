@@ -31,6 +31,7 @@ from prophex_gateway.services.research.cockpit_service import ResearchCockpitSer
 from prophex_gateway.services.research.context_bridge import ResearchContextBridgeService
 from prophex_gateway.services.research.research_service import ResearchService
 from prophex_gateway.services.research.strategic_anchor_service import StrategicAnchorService
+from prophex_gateway.services.research.sync_job_service import SyncJobService
 from prophex_gateway.services.research_facts.research_facts_service import ResearchFactsService
 from prophex_gateway.services.trading.watchlist_service import WatchlistService
 
@@ -79,13 +80,27 @@ class ResearchSubsystem:
     cockpit_service: ResearchCockpitService
     context_bridge: ResearchContextBridgeService
     research_service: ResearchService
+    sync_job_service: SyncJobService
 
     def initialize(self) -> None:
         self.macro_store.initialize()
 
-    def shutdown(self) -> None:
+    def request_shutdown(self) -> None:
         self.research_service.cancel_all()
-        self.macro_service.close()
+        self.sync_job_service.request_shutdown()
+        self.macro_service.close_clients()
+
+    def join_workers(self, *, timeout: float = 2.0) -> None:
+        self.research_service.join_workers(timeout=timeout)
+        self.sync_job_service.join_workers(timeout=timeout)
+
+    def close_store(self) -> None:
+        self.macro_service.close_store()
+
+    def shutdown(self) -> None:
+        self.request_shutdown()
+        self.join_workers()
+        self.close_store()
 
 
 class ResearchRuntimeHost(Protocol):
@@ -155,6 +170,13 @@ def build_research_subsystem(
         web_searcher=host.chat_web_client,
         log_service=host.log_service,
     )
+    sync_job_service = SyncJobService(
+        macro_service=macro_service,
+        facts_service=facts_service,
+        cockpit_service=cockpit_service,
+        context_bridge=context_bridge,
+        log_service=host.log_service,
+    )
     return ResearchSubsystem(
         repository=repository,
         macro_store=macro_store,
@@ -164,4 +186,5 @@ def build_research_subsystem(
         cockpit_service=cockpit_service,
         context_bridge=context_bridge,
         research_service=research_service,
+        sync_job_service=sync_job_service,
     )

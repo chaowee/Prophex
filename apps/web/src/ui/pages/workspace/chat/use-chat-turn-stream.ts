@@ -18,9 +18,11 @@ import type { ChatContextUsage } from "./chat-context-types";
 import { createTurnStartGate, emptyDraft, type ChatStreamStatus, type ChatStreamingDraft } from "./chat-stream";
 import {
   consumeSessionStream,
+  createSseDeltaBatcher,
   routeActiveSseEvent,
   scheduleStreamReconnect,
   useSessionStreamControllers,
+  type SseDeltaBatcher,
 } from "./chat-stream-controllers";
 import type { ChatSseLine, ChatUiItem, ChatUiUserMessage } from "./chat-types";
 
@@ -66,11 +68,20 @@ export function useChatTurnStream({
   const finalizedTurnRef = useRef<string | null>(null);
   const overflowedRef = useRef(false);
   const sawTurnEndRef = useRef(false);
+  const deltaBatcherRef = useRef<SseDeltaBatcher | null>(null);
   const scheduleReconnectRef = useRef<(sessionId: string, epoch: number) => void>(() => {});
   const { registerSessionController, releaseSessionController, abortSessionController, abortAllSessionControllers } =
     useSessionStreamControllers();
 
+  const ensureDeltaBatcher = useCallback(() => {
+    if (deltaBatcherRef.current === null) {
+      deltaBatcherRef.current = createSseDeltaBatcher(setStreaming, setStreamError, setStreamNotice);
+    }
+    return deltaBatcherRef.current;
+  }, [setStreamError, setStreamNotice, setStreaming]);
+
   const stopStream = useCallback(() => {
+    deltaBatcherRef.current?.cancel();
     const active = streamRef.current;
     if (active !== null) {
       releaseSessionController(active.sessionId, active.controller);
@@ -107,6 +118,8 @@ export function useChatTurnStream({
         setStreaming,
         setStreamStatus,
         setIsStopping,
+        onBeforeSettle: () => deltaBatcherRef.current?.flush(),
+        onCancelPending: () => deltaBatcherRef.current?.cancel(),
       }),
     [finalizeRef, isCurrent, releaseSessionController, setIsStopping, setStreamError, setStreamStatus, setStreaming],
   );
@@ -134,6 +147,7 @@ export function useChatTurnStream({
       sawTurnEndRef.current = false;
       const controller = registerSessionController(sessionId);
       streamRef.current = { sessionId, epoch, controller };
+      const batcher = ensureDeltaBatcher();
       const onEvent = (line: ChatSseLine) => {
         if (!isCurrent(sessionId, epoch)) return;
         routeActiveSseEvent({
@@ -147,6 +161,7 @@ export function useChatTurnStream({
           setStreamStatus,
           setStreaming,
           setStreamError,
+          deltaBatcher: batcher,
           onFinalizeTurn: () => {
             stopStream();
             void finalizeRef.current(sessionId, epoch);
@@ -159,6 +174,7 @@ export function useChatTurnStream({
     },
     [
       consumeStream,
+      ensureDeltaBatcher,
       finalizeRef,
       isCurrent,
       reconnectAttemptsRef,
@@ -222,6 +238,7 @@ export function useChatTurnStream({
         listed = true;
         void refreshSessions();
       };
+      const batcher = ensureDeltaBatcher();
       const onEvent = (line: ChatSseLine) => {
         if (line.event.type === "turn_start" || line.event.type === "turn_end") {
           turnStartedOnServer = true;
@@ -240,6 +257,7 @@ export function useChatTurnStream({
           setStreamStatus,
           setStreaming,
           setStreamError,
+          deltaBatcher: batcher,
           onFinalizeTurn: () => {
             stopStream();
             void finalizeRef.current(sessionId, epoch);
@@ -256,6 +274,7 @@ export function useChatTurnStream({
         .catch((err: unknown) => {
           gate.failStarted(err);
           if (!controller.signal.aborted && isCurrent(sessionId, epoch)) {
+            deltaBatcherRef.current?.cancel();
             setStreamError(gatewayErrorFact(err, "会话"));
             if (!turnStartedOnServer && onBeforeStartFailure) {
               onBeforeStartFailure();
@@ -283,6 +302,7 @@ export function useChatTurnStream({
     [
       activeSessionIdRef,
       consumeStream,
+      ensureDeltaBatcher,
       epochRef,
       finalizeRef,
       isCurrent,
@@ -313,7 +333,13 @@ export function useChatTurnStream({
     [abortSessionController, stopStream, streamRef],
   );
 
-  useEffect(() => () => abortAllSessionControllers(), [abortAllSessionControllers]);
+  useEffect(
+    () => () => {
+      deltaBatcherRef.current?.cancel();
+      abortAllSessionControllers();
+    },
+    [abortAllSessionControllers],
+  );
 
   return { stopStream, startReplayStream, openTurnStream, stopStreamIfSession };
 }

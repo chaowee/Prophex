@@ -15,11 +15,13 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from prophex_gateway._utils import utc_now_iso
+from prophex_gateway._utils import dt_from_iso, utc_now_iso
 from prophex_gateway.models.alerts import (
+    PriceAlertCondition,
     PriceAlertCreateRequest,
     PriceAlertResponse,
     PriceAlertStatus,
@@ -37,6 +39,18 @@ from prophex_gateway.services.infra.protocols import StorageBackend
 
 #: 实时行情跳动更新 `last_seen_price` 时的批量落盘最小间隔（秒）；停机时通过 `shutdown()` 强制刷盘。
 SEEN_PRICE_FLUSH_INTERVAL_SECONDS = 20.0
+
+
+@dataclass(slots=True)
+class _CompiledArmedAlert:
+    """实时跳价热路径专用的预解析提醒槽，避免每跳价扫描全品种与重建 20 字段 Pydantic 模型。"""
+
+    alert_id: str
+    condition: PriceAlertCondition
+    low: Decimal
+    high: Decimal
+    last_seen: Decimal | None
+    last_seen_str: str | None
 
 
 class AlertService:
@@ -67,17 +81,13 @@ class AlertService:
         self._monotonic = monotonic
         self._cache_lock = threading.RLock()
         self._armed_cache: dict[str, PriceAlertResponse] | None = None
+        self._armed_touch_by_symbol: dict[str, tuple[_CompiledArmedAlert, ...]] = {}
+        self._armed_close_by_key: dict[tuple[str, str], tuple[_CompiledArmedAlert, ...]] = {}
+        self._compiled_by_id: dict[str, _CompiledArmedAlert] = {}
+        self._cache_generation = 0
         self._dirty_seen_prices: dict[str, str] = {}
+        self._flushing_seen_prices: dict[str, str] = {}
         self._last_seen_flush_mono = self._monotonic()
-
-    def set_stream_callbacks(
-        self,
-        *,
-        on_streams_changed: Callable[[], None] | None = None,
-        on_alert_triggered: Callable[[PriceAlertResponse], None] | None = None,
-    ) -> None:
-        self._on_streams_changed = on_streams_changed
-        self._on_alert_triggered = on_alert_triggered
 
     def internal_streams(self) -> tuple[frozenset[str], frozenset[tuple[str, str]]]:
         """返回当前所有 `armed` 提醒所需的后台 `(ticker_symbols, kline_keys)` 订阅集合。"""
@@ -98,12 +108,13 @@ class AlertService:
     ) -> list[PriceAlertResponse]:
         models = self._repo.list_rows(symbol=symbol, status=status)
         with self._cache_lock:
-            if not self._dirty_seen_prices:
+            if not self._dirty_seen_prices and not self._flushing_seen_prices:
                 return models
-            dirty = dict(self._dirty_seen_prices)
+            pending = dict(self._flushing_seen_prices)
+            pending.update(self._dirty_seen_prices)
         return [
-            item.model_copy(update={"last_seen_price": dirty[item.alert_id]})
-            if item.status == "armed" and item.alert_id in dirty
+            item.model_copy(update={"last_seen_price": pending[item.alert_id]})
+            if item.status == "armed" and item.alert_id in pending
             else item
             for item in models
         ]
@@ -118,8 +129,7 @@ class AlertService:
             initial_price=initial_price,
             now=now,
         )
-        self._discard_dirty_seen(model.alert_id)
-        self._invalidate_cache_and_notify()
+        self._invalidate_cache_and_notify(discard_dirty=(model.alert_id,))
         return model
 
     def rearm_alert(self, alert_id: str) -> PriceAlertResponse:
@@ -128,8 +138,7 @@ class AlertService:
             raise KeyError(alert_id)
         initial_price = self._current_price_str(symbol)
         model = self._repo.rearm(alert_id, initial_price=initial_price, now=utc_now_iso())
-        self._discard_dirty_seen(alert_id)
-        self._invalidate_cache_and_notify()
+        self._invalidate_cache_and_notify(discard_dirty=(alert_id,))
         return model
 
     def acknowledge_alert(self, alert_id: str) -> PriceAlertResponse:
@@ -141,15 +150,13 @@ class AlertService:
     def delete_alert(self, alert_id: str) -> bool:
         deleted = self._repo.delete(alert_id)
         if deleted:
-            self._discard_dirty_seen(alert_id)
-            self._invalidate_cache_and_notify()
+            self._invalidate_cache_and_notify(discard_dirty=(alert_id,))
         return deleted
 
     def soft_delete_by_asset(self, asset_id: str) -> int:
         affected_ids = self._repo.soft_delete_by_asset(asset_id, now=utc_now_iso())
         if affected_ids:
-            self._discard_dirty_seen(*affected_ids)
-            self._invalidate_cache_and_notify()
+            self._invalidate_cache_and_notify(discard_dirty=affected_ids)
         return len(affected_ids)
 
     def restore_by_asset_paused(self, asset_id: str) -> int:
@@ -170,7 +177,8 @@ class AlertService:
             vwap_rows = self._repo.list_asset_vwap_alerts(asset.asset_id)
             if not vwap_rows:
                 return
-            updates: list[tuple[str, str, str | None, str, str]] = []
+            updates: list[tuple[str, str, str, str | None, str, str]] = []
+            timeframe_changed = False
             for alert_id, timeframe in vwap_rows:
                 row_tf = (
                     asset.visibility_timeframes[0]
@@ -180,13 +188,18 @@ class AlertService:
                 vwap_dec = finite_decimal(self._anchored_vwap_reader(asset.asset_id, row_tf))
                 if vwap_dec is None or vwap_dec <= 0:
                     continue
+                if row_tf != timeframe:
+                    timeframe_changed = True
                 vwap_plain = plain_decimal_str(vwap_dec)
-                updates.append((vwap_plain, vwap_plain, initial_price, now, alert_id))
+                updates.append((row_tf, vwap_plain, vwap_plain, initial_price, now, alert_id))
             if not updates:
                 return
             self._repo.update_vwap_bounds(updates)
-            self._discard_dirty_seen(*(item[4] for item in updates))
-            self._invalidate_cache()
+            affected = tuple(item[5] for item in updates)
+            if timeframe_changed:
+                self._invalidate_cache_and_notify(discard_dirty=affected)
+            else:
+                self._invalidate_cache(discard_dirty=affected)
             return
 
         bounds = extract_asset_bounds(asset)
@@ -201,8 +214,7 @@ class AlertService:
             now=now,
         )
         if affected_ids:
-            self._discard_dirty_seen(*affected_ids)
-            self._invalidate_cache()
+            self._invalidate_cache(discard_dirty=affected_ids)
 
     def evaluate_startup_gaps(self, *, symbol: str | None = None) -> list[PriceAlertResponse]:
         """启动或重连时核查断流期间是否已越界，并诚实标记 `triggered_offline`。
@@ -228,34 +240,73 @@ class AlertService:
                 if hit is not None:
                     triggered_list.append(hit)
                 continue
-            if prev_dec is None:
-                continue
-            curr_dec = finite_decimal(self._current_price_str(alert.symbol))
-            if curr_dec is None:
-                continue
-            crossed, matched = evaluate_crossing(
-                condition=alert.condition,
-                low=low_dec,
-                high=high_dec,
-                prev=prev_dec,
-                bar_low=curr_dec,
-                bar_high=curr_dec,
-                close=curr_dec,
-                close_only=True,
-            )
-            if crossed:
-                updated = self._mark_triggered(
-                    alert.alert_id,
-                    status="triggered_offline",
-                    triggered_price=plain_decimal_str(matched),
-                )
-                if updated is not None:
-                    triggered_list.append(updated)
-                    if self._on_alert_triggered is not None:
-                        self._on_alert_triggered(updated)
-            else:
-                self._update_seen_price(alert.alert_id, plain_decimal_str(curr_dec))
+            hit = self._evaluate_offline_touch_gap(alert, low_dec, high_dec, prev_dec)
+            if hit is not None:
+                triggered_list.append(hit)
         return triggered_list
+
+    def _evaluate_offline_touch_gap(
+        self,
+        alert: PriceAlertResponse,
+        low_dec: Decimal,
+        high_dec: Decimal,
+        prev_dec: Decimal | None,
+    ) -> PriceAlertResponse | None:
+        cursor = prev_dec
+        if self._closed_candles_reader is not None and cursor is not None:
+            bars = self._closed_candles_reader(alert.symbol, alert.timeframe, alert.updated_at)
+            for bar in bars:
+                # 若该 K 线在提醒设防/上次观测之前已开盘，其盘中影线可能早于设防时刻，仅校验收盘价。
+                crossed, matched = evaluate_crossing(
+                    condition=alert.condition,
+                    low=low_dec,
+                    high=high_dec,
+                    prev=cursor,
+                    bar_low=bar.low,
+                    bar_high=bar.high,
+                    close=bar.close,
+                    close_only=bar.opened_before_since,
+                )
+                if crossed:
+                    updated = self._mark_triggered(
+                        alert.alert_id,
+                        status="triggered_offline",
+                        triggered_price=plain_decimal_str(matched),
+                    )
+                    if updated is not None and self._on_alert_triggered is not None:
+                        self._on_alert_triggered(updated)
+                    return updated
+                cursor = bar.close
+        curr_dec = finite_decimal(self._current_price_str(alert.symbol))
+        if curr_dec is None:
+            if cursor is not None and cursor != prev_dec:
+                self._update_seen_price(alert.alert_id, plain_decimal_str(cursor))
+            return None
+        if cursor is None:
+            if not (low_dec <= curr_dec <= high_dec):
+                self._update_seen_price(alert.alert_id, plain_decimal_str(curr_dec))
+                return None
+        crossed, matched = evaluate_crossing(
+            condition=alert.condition,
+            low=low_dec,
+            high=high_dec,
+            prev=cursor,
+            bar_low=curr_dec,
+            bar_high=curr_dec,
+            close=curr_dec,
+            close_only=True,
+        )
+        if crossed:
+            updated = self._mark_triggered(
+                alert.alert_id,
+                status="triggered_offline",
+                triggered_price=plain_decimal_str(matched),
+            )
+            if updated is not None and self._on_alert_triggered is not None:
+                self._on_alert_triggered(updated)
+            return updated
+        self._update_seen_price(alert.alert_id, plain_decimal_str(curr_dec))
+        return None
 
     def _evaluate_offline_close_gap(
         self,
@@ -321,6 +372,15 @@ class AlertService:
             low_dec = finite_decimal(point.get("low"))
             if close_dec is None or high_dec is None or low_dec is None:
                 return
+            eval_mode = event.get("_alert_eval_mode")
+            if eval_mode == "touch_only":
+                self._evaluate_symbol_tick(symbol, close_dec)
+                return
+            if eval_mode == "close_only":
+                if closed:
+                    self._refresh_anchored_vwap_alerts(symbol, timeframe)
+                    self._evaluate_closed_kline(symbol, timeframe, low_dec, high_dec, close_dec)
+                return
             if closed:
                 self._refresh_anchored_vwap_alerts(symbol, timeframe)
                 self._evaluate_closed_kline(symbol, timeframe, low_dec, high_dec, close_dec)
@@ -335,28 +395,22 @@ class AlertService:
         bar_low: Decimal | None = None,
         bar_high: Decimal | None = None,
     ) -> None:
-        armed = [
-            item
-            for item in self._armed_snapshot().values()
-            if item.symbol == symbol and item.trigger_mode == "touch"
-        ]
+        armed = self._compiled_touch_for(symbol)
         if not armed:
             return
         probe_low = bar_low if bar_low is not None else price
         probe_high = bar_high if bar_high is not None else price
-        for alert in armed:
-            low_dec = finite_decimal(alert.price_low)
-            high_dec = finite_decimal(alert.price_high)
-            prev_dec = finite_decimal(alert.last_seen_price)
-            if low_dec is None or high_dec is None:
-                continue
-            if prev_dec is None and not (probe_low <= high_dec and probe_high >= low_dec):
-                self._update_seen_price(alert.alert_id, plain_decimal_str(price))
+        price_str: str | None = None
+        for entry, prev_dec in armed:
+            if prev_dec is None and not (probe_low <= entry.high and probe_high >= entry.low):
+                if price_str is None:
+                    price_str = plain_decimal_str(price)
+                self._update_seen_price(entry.alert_id, price_str, price_dec=price)
                 continue
             crossed, matched = evaluate_crossing(
-                condition=alert.condition,
-                low=low_dec,
-                high=high_dec,
+                condition=entry.condition,
+                low=entry.low,
+                high=entry.high,
                 prev=prev_dec,
                 bar_low=probe_low,
                 bar_high=probe_high,
@@ -365,14 +419,16 @@ class AlertService:
             )
             if crossed:
                 triggered = self._mark_triggered(
-                    alert.alert_id,
+                    entry.alert_id,
                     status="triggered",
                     triggered_price=plain_decimal_str(matched),
                 )
                 if triggered is not None and self._on_alert_triggered is not None:
                     self._on_alert_triggered(triggered)
             else:
-                self._update_seen_price(alert.alert_id, plain_decimal_str(price))
+                if price_str is None:
+                    price_str = plain_decimal_str(price)
+                self._update_seen_price(entry.alert_id, price_str, price_dec=price)
 
     def _evaluate_closed_kline(
         self,
@@ -382,28 +438,20 @@ class AlertService:
         bar_high: Decimal,
         close: Decimal,
     ) -> None:
-        armed = [
-            item
-            for item in self._armed_snapshot().values()
-            if item.symbol == symbol
-            and item.timeframe == timeframe
-            and item.trigger_mode == "close"
-        ]
+        armed = self._compiled_close_for(symbol, timeframe)
         if not armed:
             return
-        for alert in armed:
-            low_dec = finite_decimal(alert.price_low)
-            high_dec = finite_decimal(alert.price_high)
-            prev_dec = finite_decimal(alert.last_seen_price)
-            if low_dec is None or high_dec is None:
-                continue
-            if prev_dec is None and not (low_dec <= close <= high_dec):
-                self._update_seen_price(alert.alert_id, plain_decimal_str(close))
+        close_str: str | None = None
+        for entry, prev_dec in armed:
+            if prev_dec is None and not (entry.low <= close <= entry.high):
+                if close_str is None:
+                    close_str = plain_decimal_str(close)
+                self._update_seen_price(entry.alert_id, close_str, price_dec=close)
                 continue
             crossed, matched = evaluate_crossing(
-                condition=alert.condition,
-                low=low_dec,
-                high=high_dec,
+                condition=entry.condition,
+                low=entry.low,
+                high=entry.high,
                 prev=prev_dec,
                 bar_low=bar_low,
                 bar_high=bar_high,
@@ -412,14 +460,16 @@ class AlertService:
             )
             if crossed:
                 triggered = self._mark_triggered(
-                    alert.alert_id,
+                    entry.alert_id,
                     status="triggered",
                     triggered_price=plain_decimal_str(matched),
                 )
                 if triggered is not None and self._on_alert_triggered is not None:
                     self._on_alert_triggered(triggered)
             else:
-                self._update_seen_price(alert.alert_id, plain_decimal_str(close))
+                if close_str is None:
+                    close_str = plain_decimal_str(close)
+                self._update_seen_price(entry.alert_id, close_str, price_dec=close)
 
     def _refresh_anchored_vwap_alerts(self, symbol: str, timeframe: str) -> None:
         if self._anchored_vwap_reader is None:
@@ -452,8 +502,7 @@ class AlertService:
         )
         if model is None:
             return None
-        self._discard_dirty_seen(alert_id)
-        self._invalidate_cache_and_notify()
+        self._invalidate_cache_and_notify(discard_dirty=(alert_id,))
         if self._log_service is not None:
             self._log_service.info(
                 "gateway.alerts",
@@ -462,37 +511,60 @@ class AlertService:
         return model
 
     def flush_seen_prices(self) -> int:
-        """将内存中节流暂存的 `last_seen_price` 一次性批量落盘。"""
+        """将内存中节流暂存的 `last_seen_price` 一次性批量落盘并同步刷新缓存时间戳。"""
         with self._cache_lock:
             if not self._dirty_seen_prices:
                 self._last_seen_flush_mono = self._monotonic()
                 return 0
             pending = list(self._dirty_seen_prices.items())
+            self._flushing_seen_prices.update(self._dirty_seen_prices)
             self._dirty_seen_prices.clear()
             self._last_seen_flush_mono = self._monotonic()
+        flushed_now = utc_now_iso()
         try:
-            self._repo.flush_seen_prices(pending)
+            self._repo.flush_seen_prices(pending, now=flushed_now)
         except Exception:
             with self._cache_lock:
                 for alert_id, price_str in pending:
                     self._dirty_seen_prices.setdefault(alert_id, price_str)
+                    if self._flushing_seen_prices.get(alert_id) == price_str:
+                        self._flushing_seen_prices.pop(alert_id, None)
             raise
+        flushed_dt = dt_from_iso(flushed_now)
+        with self._cache_lock:
+            for alert_id, price_str in pending:
+                if self._flushing_seen_prices.get(alert_id) == price_str:
+                    self._flushing_seen_prices.pop(alert_id, None)
+                if self._armed_cache is not None and alert_id in self._armed_cache:
+                    cached = self._armed_cache[alert_id]
+                    self._armed_cache[alert_id] = cached.model_copy(
+                        update={
+                            "last_seen_price": price_str,
+                            "updated_at": flushed_dt,
+                        }
+                    )
         return len(pending)
 
     def shutdown(self) -> None:
         """网关停机前强制刷出暂存的 `last_seen_price`，保持重启离线补核基线完整。"""
         self.flush_seen_prices()
 
-    def _update_seen_price(self, alert_id: str, price_str: str) -> None:
+    def _update_seen_price(
+        self, alert_id: str, price_str: str, *, price_dec: Decimal | None = None
+    ) -> None:
         should_flush = False
         with self._cache_lock:
-            if self._armed_cache is not None and alert_id in self._armed_cache:
-                existing = self._armed_cache[alert_id]
-                if existing.last_seen_price == price_str:
+            compiled = self._compiled_by_id.get(alert_id)
+            if compiled is not None:
+                if compiled.last_seen_str == price_str:
                     return
-                self._armed_cache[alert_id] = existing.model_copy(
-                    update={"last_seen_price": price_str}
+                compiled.last_seen_str = price_str
+                compiled.last_seen = (
+                    price_dec if price_dec is not None else finite_decimal(price_str)
                 )
+            elif self._armed_cache is not None and alert_id in self._armed_cache:
+                if self._armed_cache[alert_id].last_seen_price == price_str:
+                    return
             self._dirty_seen_prices[alert_id] = price_str
             if (
                 self._monotonic() - self._last_seen_flush_mono
@@ -501,33 +573,102 @@ class AlertService:
         if should_flush:
             self.flush_seen_prices()
 
-    def _discard_dirty_seen(self, *alert_ids: str) -> None:
-        if not alert_ids:
-            return
-        with self._cache_lock:
-            for alert_id in alert_ids:
-                self._dirty_seen_prices.pop(alert_id, None)
+    def _compiled_touch_for(
+        self, symbol: str
+    ) -> tuple[tuple[_CompiledArmedAlert, Decimal | None], ...]:
+        while True:
+            with self._cache_lock:
+                if self._armed_cache is not None:
+                    return tuple(
+                        (entry, entry.last_seen)
+                        for entry in self._armed_touch_by_symbol.get(symbol, ())
+                    )
+            self._armed_snapshot()
+
+    def _compiled_close_for(
+        self, symbol: str, timeframe: str
+    ) -> tuple[tuple[_CompiledArmedAlert, Decimal | None], ...]:
+        while True:
+            with self._cache_lock:
+                if self._armed_cache is not None:
+                    return tuple(
+                        (entry, entry.last_seen)
+                        for entry in self._armed_close_by_key.get((symbol, timeframe), ())
+                    )
+            self._armed_snapshot()
+
+    def _rebuild_compiled_index_locked(self, loaded: dict[str, PriceAlertResponse]) -> None:
+        touch_map: dict[str, list[_CompiledArmedAlert]] = {}
+        close_map: dict[tuple[str, str], list[_CompiledArmedAlert]] = {}
+        compiled_by_id: dict[str, _CompiledArmedAlert] = {}
+        for item in loaded.values():
+            low_dec = finite_decimal(item.price_low)
+            high_dec = finite_decimal(item.price_high)
+            if low_dec is None or high_dec is None:
+                continue
+            entry = _CompiledArmedAlert(
+                alert_id=item.alert_id,
+                condition=item.condition,
+                low=low_dec,
+                high=high_dec,
+                last_seen=finite_decimal(item.last_seen_price),
+                last_seen_str=item.last_seen_price,
+            )
+            compiled_by_id[item.alert_id] = entry
+            if item.trigger_mode == "touch":
+                touch_map.setdefault(item.symbol, []).append(entry)
+            else:
+                close_map.setdefault((item.symbol, item.timeframe), []).append(entry)
+        self._armed_touch_by_symbol = {sym: tuple(items) for sym, items in touch_map.items()}
+        self._armed_close_by_key = {key: tuple(items) for key, items in close_map.items()}
+        self._compiled_by_id = compiled_by_id
 
     def _armed_snapshot(self) -> dict[str, PriceAlertResponse]:
-        with self._cache_lock:
-            if self._armed_cache is not None:
+        while True:
+            with self._cache_lock:
+                if self._armed_cache is not None:
+                    if not self._dirty_seen_prices and not self._flushing_seen_prices:
+                        return dict(self._armed_cache)
+                    pending = dict(self._flushing_seen_prices)
+                    pending.update(self._dirty_seen_prices)
+                    return {
+                        aid: (
+                            item.model_copy(update={"last_seen_price": pending[aid]})
+                            if aid in pending and item.last_seen_price != pending[aid]
+                            else item
+                        )
+                        for aid, item in self._armed_cache.items()
+                    }
+                generation = self._cache_generation
+            loaded = {item.alert_id: item for item in self._repo.list_armed_rows()}
+            with self._cache_lock:
+                if self._cache_generation != generation:
+                    continue
+                pending = dict(self._flushing_seen_prices)
+                pending.update(self._dirty_seen_prices)
+                for aid, seen_price in pending.items():
+                    if aid in loaded:
+                        loaded[aid] = loaded[aid].model_copy(update={"last_seen_price": seen_price})
+                    else:
+                        self._dirty_seen_prices.pop(aid, None)
+                        self._flushing_seen_prices.pop(aid, None)
+                self._armed_cache = loaded
+                self._rebuild_compiled_index_locked(loaded)
                 return dict(self._armed_cache)
-        loaded = {item.alert_id: item for item in self._repo.list_armed_rows()}
-        with self._cache_lock:
-            for aid, seen_price in list(self._dirty_seen_prices.items()):
-                if aid in loaded:
-                    loaded[aid] = loaded[aid].model_copy(update={"last_seen_price": seen_price})
-                else:
-                    self._dirty_seen_prices.pop(aid, None)
-            self._armed_cache = loaded
-            return dict(self._armed_cache)
 
-    def _invalidate_cache(self) -> None:
+    def _invalidate_cache(self, *, discard_dirty: Sequence[str] = ()) -> None:
         with self._cache_lock:
+            for alert_id in discard_dirty:
+                self._dirty_seen_prices.pop(alert_id, None)
+                self._flushing_seen_prices.pop(alert_id, None)
+            self._cache_generation += 1
             self._armed_cache = None
+            self._armed_touch_by_symbol = {}
+            self._armed_close_by_key = {}
+            self._compiled_by_id = {}
 
-    def _invalidate_cache_and_notify(self) -> None:
-        self._invalidate_cache()
+    def _invalidate_cache_and_notify(self, *, discard_dirty: Sequence[str] = ()) -> None:
+        self._invalidate_cache(discard_dirty=discard_dirty)
         if self._on_streams_changed is not None:
             self._on_streams_changed()
 

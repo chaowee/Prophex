@@ -104,10 +104,11 @@ def major_swings(
     )
     if width > 3 and len(highs) >= 10:
         recent_cutoff = max(0, len(highs) - width * 2)
-        for idx in local_extremes(highs, valid, window=3, direction="high")[-3:]:
+        tail_valid = tuple(range(max(0, recent_cutoff - 3), len(highs)))
+        for idx in local_extremes(highs, tail_valid, window=3, direction="high")[-3:]:
             if idx >= recent_cutoff and idx not in high_indices:
                 high_indices.append(idx)
-        for idx in local_extremes(lows, valid, window=3, direction="low")[-3:]:
+        for idx in local_extremes(lows, tail_valid, window=3, direction="low")[-3:]:
             if idx >= recent_cutoff and idx not in low_indices:
                 low_indices.append(idx)
     items = [

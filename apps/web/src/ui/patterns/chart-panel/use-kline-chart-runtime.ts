@@ -257,6 +257,7 @@ export function useKlineChartRuntime({
     const context = `${symbol}:${timeframe}`;
     if (contextRef.current !== context) {
       contextRef.current = context;
+      rightEdgeLoadPendingRef.current = false;
       if (barFrameRef.current !== null) window.cancelAnimationFrame(barFrameRef.current);
       barFrameRef.current = null;
       pendingBarsRef.current = [];

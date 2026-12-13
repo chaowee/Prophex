@@ -47,11 +47,12 @@ Object.defineProperty(globalThis, "BroadcastChannel", {
   value: LocalBroadcastChannel,
 });
 
-import "@/ui/lib/i18n/en-copy";
 import { resetUiPreferencesStore } from "@/ui/lib/ui-preferences-store";
 
 beforeEach(() => {
   resetUiPreferencesStore();
-  window.dispatchEvent(new Event("prophex:test-reset"));
-  window.localStorage.clear();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("prophex:test-reset"));
+    window.localStorage.clear();
+  }
 });

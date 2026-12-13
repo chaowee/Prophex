@@ -112,7 +112,10 @@ def test_chart_asset_update_and_delete_sync_bound_alerts(tmp_path: Path) -> None
     storage.initialize()
     try:
         assets = ChartAssetService(storage)
-        alerts = AlertService(storage, live_price_reader=lambda _s: "95")
+        fired: list[PriceAlertResponse] = []
+        alerts = AlertService(
+            storage, live_price_reader=lambda _s: "95", on_alert_triggered=fired.append
+        )
         assets.set_lifecycle_callbacks(
             on_updated=alerts.sync_asset_updated,
             on_deleted=alerts.soft_delete_by_asset,
@@ -170,8 +173,7 @@ def test_chart_asset_update_and_delete_sync_bound_alerts(tmp_path: Path) -> None
         assert alerts.internal_streams() == (frozenset(), frozenset())
 
         # 暂停态越界不触发；拖动图层仍保持价位同步
-        fired: list[PriceAlertResponse] = []
-        alerts.set_stream_callbacks(on_alert_triggered=fired.append)
+        fired.clear()
         alerts.handle_stream_event({"type": "ticker", "symbol": "BTCUSDT", "price": "110"})
         assert fired == []
         assert alerts.evaluate_startup_gaps(symbol="BTCUSDT") == []
@@ -480,5 +482,107 @@ def test_seen_price_writes_are_throttled_and_flushed_on_shutdown(tmp_path: Path)
                 "SELECT last_seen_price FROM price_alerts WHERE alert_id = ?", (alert.alert_id,)
             ).fetchone()
         assert row is not None and row["last_seen_price"] == "105"
+    finally:
+        storage.close()
+
+
+def test_system_tray_summary_aggregates_language_mute_and_alerts(
+    client: TestClient, auth_headers: dict[str, str]
+) -> None:
+    app = cast(FastAPI, client.app)
+    mute_res = client.put(
+        "/api/v1/ui-preferences/alert_sound_muted",
+        headers=auth_headers,
+        json={"payload": True},
+    )
+    assert mute_res.status_code == 200
+
+    for label, price in (("突破 70000", "70000"), ("突破 80000", "80000")):
+        res = client.post(
+            "/api/v1/alerts",
+            headers=auth_headers,
+            json={
+                "symbol": "BTCUSDT",
+                "timeframe": "1h",
+                "source_kind": "manual",
+                "label": label,
+                "trigger_mode": "touch",
+                "condition": "cross_up",
+                "price_low": price,
+            },
+        )
+        assert res.status_code == 200
+
+    app.state.runtime.alert_service.handle_stream_event(
+        {"type": "ticker", "symbol": "BTCUSDT", "price": "69000"}
+    )
+    app.state.runtime.alert_service.handle_stream_event(
+        {"type": "ticker", "symbol": "BTCUSDT", "price": "70500"}
+    )
+
+    summary_res = client.get("/api/v1/system/tray-summary", headers=auth_headers)
+    assert summary_res.status_code == 200
+    body = summary_res.json()["data"]
+    assert body["language"] in ("zh-CN", "en-US")
+    assert body["sound_muted"] is True
+    assert body["armed_count"] == 1
+    assert body["unread_count"] == 1
+    assert body["offline_unread_ids"] == []
+    assert body["latest_unread"] is not None
+    assert body["latest_unread"]["symbol"] == "BTCUSDT"
+    assert body["latest_unread"]["label"] == "突破 70000"
+    assert body["latest_unread"]["price"] == "70500"
+
+
+def test_flush_seen_prices_updates_armed_cache_and_offline_touch_skips_pre_arming_wick(
+    tmp_path: Path,
+) -> None:
+    from prophex_gateway.services.alerts.crossing import ClosedCandleSample
+
+    storage = SQLiteStorage(tmp_path / "alerts-cache-wick.db")
+    storage.initialize()
+    clock = [100.0]
+    try:
+        # 1. flush_seen_prices 必须同步刷新内存缓存中的 last_seen_price，不回退到建仓初始价。
+        bars_to_return: list[ClosedCandleSample] = []
+        service = AlertService(
+            storage,
+            live_price_reader=lambda _sym: "110",
+            closed_candles_reader=lambda _sym, _tf, _since: list(bars_to_return),
+            monotonic=lambda: clock[0],
+        )
+        alert = service.create_alert(
+            PriceAlertCreateRequest(
+                symbol="BTCUSDT",
+                timeframe="1h",
+                source_kind="manual",
+                label="跌破 100",
+                trigger_mode="touch",
+                condition="cross_down",
+                price_low="100",
+            )
+        )
+        # 价格先涨到 120 后触发落盘；即使内存脏表已清空，武装快照仍应保持 120。
+        service.handle_stream_event({"type": "ticker", "symbol": "BTCUSDT", "price": "120"})
+        clock[0] = 130.0
+        service.flush_seen_prices()
+        snap = service._armed_snapshot()
+        assert snap[alert.alert_id].last_seen_price == "120"
+        assert service.list_alerts(symbol="BTCUSDT")[0].last_seen_price == "120"
+
+        # 2. 离线回查时，早于设防时刻开盘的 K 线影线（low=90 < 100，close=104）不得误触 triggered_offline。
+        from decimal import Decimal
+
+        bars_to_return.append(
+            ClosedCandleSample(
+                low=Decimal("90"),
+                high=Decimal("106"),
+                close=Decimal("104"),
+                opened_before_since=True,
+            )
+        )
+        triggered = service.evaluate_startup_gaps()
+        assert triggered == []
+        assert service.list_alerts(symbol="BTCUSDT")[0].status == "armed"
     finally:
         storage.close()

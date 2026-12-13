@@ -41,13 +41,11 @@ from prophex_gateway.services.technical.indicators import (
     _macd_cross_signal,
     _macd_histogram_state,
     _macd_zero_axis,
-    _obv,
     _rsi_regime,
     _rsi_zone,
 )
 from prophex_gateway.services.technical.indicators_extended import (
     _cvd,
-    _pvt,
     compute_spec_series,
 )
 
@@ -262,7 +260,7 @@ def _eval_flow_indicator(
         if any(v is not None for v in cum_s):
             divergence_map[f"cvd({ma_win})" if ma_win is not None else "cvd"] = cum_s
     elif t == "obv":
-        obv_raw: list[float | None] = [float(v) for v in _obv(inp.closes, inp.volumes)]
+        obv_raw = inp.raw_map["obv"][0]
         cur_ratio, prev_ratio = _window_flow_ratio(obv_raw, inp.volumes, _FLOW_RATIO_WINDOW)
         lines = [
             IndicatorLineReading(
@@ -279,7 +277,7 @@ def _eval_flow_indicator(
             )
         divergence_map[f"obv({ma_win})" if ma_win is not None else "obv"] = obv_raw
     else:
-        pvt_raw = _pvt(inp.closes, inp.volumes)
+        pvt_raw = inp.raw_map["pvt"][0]
         cur_ratio, prev_ratio = _window_flow_ratio(pvt_raw, inp.volumes, _FLOW_RATIO_WINDOW)
         lines = [
             IndicatorLineReading(
@@ -618,16 +616,28 @@ def evaluate_indicators(
     for spec in specs:
         meta = get_indicator_meta(spec.type)
         label = format_indicator_spec(spec)
-        raw_map = compute_spec_series(
-            spec,
-            opens=opens,
-            highs=highs,
-            lows=lows,
-            closes=closes,
-            volumes=volumes,
-            taker_buy_volumes=taker_buy_volumes,
-        )
-        warmup_bars = max((warmup for _, warmup in raw_map.values()), default=1)
+        if spec.type in {"ichimoku", "superTrend", "sar", "cvd"}:
+            p = spec.params
+            raw_map: dict[str, tuple[list[float | None], int]] = {}
+            if spec.type == "ichimoku":
+                warmup_bars = max(int(p[0]), int(p[1]), int(p[2])) + int(p[1])
+            elif spec.type == "superTrend":
+                warmup_bars = int(p[0]) + 1
+            elif spec.type == "sar":
+                warmup_bars = 2
+            else:
+                warmup_bars = int(p[0]) if p else 1
+        else:
+            raw_map = compute_spec_series(
+                spec,
+                opens=opens,
+                highs=highs,
+                lows=lows,
+                closes=closes,
+                volumes=volumes,
+                taker_buy_volumes=taker_buy_volumes,
+            )
+            warmup_bars = max((warmup for _, warmup in raw_map.values()), default=1)
         if spec.type in OVERLAY_INDICATOR_TYPES:
             overlay_reading, b_rail, k_rail = build_overlay_reading(
                 spec,

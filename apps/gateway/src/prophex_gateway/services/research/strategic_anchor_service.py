@@ -115,8 +115,7 @@ def evaluate_anchor_guardrail(
                 if en
                 else "宏观高收益信用利差进入信用预警体制。",
             )
-        match = _MACRO_RULE_RE.search(rule)
-        if match is not None:
+        for match in _MACRO_RULE_RE.finditer(rule):
             key_norm = " ".join(match.group("metric").upper().split())
             series_id = _MACRO_METRIC_ALIASES.get(key_norm, key_norm)
             op = match.group("op")
@@ -172,11 +171,22 @@ class StrategicAnchorService:
         if not anchor.is_active:
             return anchor
         now = self._now_fn().astimezone(UTC)
-        live = self._live_price_for(anchor.symbol)
+        already_expired = anchor.expires_at is not None and now >= anchor.expires_at.astimezone(UTC)
+        live = (
+            self._live_price_for(anchor.symbol)
+            if not already_expired and anchor.invalidation_price
+            else None
+        )
         eff_macro = (
             macro
             if macro is not None
-            else (self._macro.macro_regime(language=language) if self._macro is not None else None)
+            else (
+                self._macro.macro_regime(language=language)
+                if not already_expired
+                and anchor.invalidation_macro_rule
+                and self._macro is not None
+                else None
+            )
         )
         new_status, reason = evaluate_anchor_guardrail(
             anchor, live_price=live, macro=eff_macro, now=now, language=language
@@ -246,6 +256,14 @@ class StrategicAnchorService:
             raise KeyError(anchor_id)
         now = self._now_fn().astimezone(UTC)
         updates: dict[str, object] = {"updated_at": now}
+        clearable_fields = frozenset(
+            {
+                "invalidation_price",
+                "invalidation_direction",
+                "invalidation_macro_rule",
+                "expires_at",
+            }
+        )
         for field_name in (
             "title",
             "strategic_bias",
@@ -259,13 +277,28 @@ class StrategicAnchorService:
             "is_active",
         ):
             val = getattr(patch, field_name)
-            if val is not None:
+            if val is not None or (
+                field_name in clearable_fields and field_name in patch.model_fields_set
+            ):
                 updates[field_name] = val
 
         candidate = existing.model_copy(update=updates)
         if candidate.is_active:
-            live = self._live_price_for(candidate.symbol)
-            macro = self._macro.macro_regime(language=language) if self._macro is not None else None
+            already_expired = (
+                candidate.expires_at is not None and now >= candidate.expires_at.astimezone(UTC)
+            )
+            live = (
+                self._live_price_for(candidate.symbol)
+                if not already_expired and candidate.invalidation_price
+                else None
+            )
+            macro = (
+                self._macro.macro_regime(language=language)
+                if not already_expired
+                and candidate.invalidation_macro_rule
+                and self._macro is not None
+                else None
+            )
             g_status, g_reason = evaluate_anchor_guardrail(
                 candidate, live_price=live, macro=macro, now=now, language=language
             )

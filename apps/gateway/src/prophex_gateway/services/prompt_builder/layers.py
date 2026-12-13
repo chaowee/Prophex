@@ -92,15 +92,20 @@ def add_json_layer(
     *,
     note: str | None = None,
     present: set[str] | None = None,
+    raw_json: str | None = None,
 ) -> None:
-    if payload is None:
+    if payload is None and raw_json is None:
         return
     if present is not None:
         present.add(key)
     lines = [section_heading(key, normalized_language)]
     if note is not None:
         lines.append(note)
-    lines.append(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    lines.append(
+        raw_json
+        if raw_json is not None
+        else json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    )
     layers[index] = "\n".join(lines)
 
 
@@ -191,26 +196,59 @@ def populate_data_layers(
             section_heading("trading_style", normalized_language) + "\n" + trading_style.strip()
         )
 
+    shared_inputs = getattr(request, "shared_inputs", None)
+
     if receives(result.persona, "market_facts"):
-        market_dump = result.market_facts.model_dump(mode="json")
-        # Sentiment 只读基础市场规模与客观背景，不向其倾倒周期摆动点位以减少越权干扰。
         if result.persona == "Sentiment":
-            market_dump = {
-                key: market_dump[key]
-                for key in ("symbol", "timeframe", "quote_volume_24h", "trade_count_24h")
-                if key in market_dump
-            }
-        add_json_layer(
-            layers,
-            4,
-            "market_facts",
-            market_dump,
-            normalized_language,
-            note=market_facts_note(request, normalized_language)
-            if result.persona != "Sentiment"
-            else None,
-            present=present,
-        )
+            mf_json = (
+                shared_inputs.cached_json(
+                    "market_facts_sentiment",
+                    normalized_language,
+                    lambda: {
+                        key: val
+                        for key, val in result.market_facts.model_dump(mode="json").items()
+                        if key in ("symbol", "timeframe", "quote_volume_24h", "trade_count_24h")
+                    },
+                )
+                if shared_inputs is not None
+                else None
+            )
+            add_json_layer(
+                layers,
+                4,
+                "market_facts",
+                None
+                if mf_json is not None
+                else {
+                    key: val
+                    for key, val in result.market_facts.model_dump(mode="json").items()
+                    if key in ("symbol", "timeframe", "quote_volume_24h", "trade_count_24h")
+                },
+                normalized_language,
+                note=None,
+                present=present,
+                raw_json=mf_json,
+            )
+        else:
+            mf_json = (
+                shared_inputs.cached_json(
+                    "market_facts",
+                    normalized_language,
+                    lambda: result.market_facts.model_dump(mode="json"),
+                )
+                if shared_inputs is not None
+                else None
+            )
+            add_json_layer(
+                layers,
+                4,
+                "market_facts",
+                None if mf_json is not None else result.market_facts.model_dump(mode="json"),
+                normalized_language,
+                note=market_facts_note(request, normalized_language),
+                present=present,
+                raw_json=mf_json,
+            )
 
     if receives(result.persona, "canvas_context"):
         canvas_kinds = tuple(
@@ -243,25 +281,50 @@ def populate_data_layers(
             present=present,
         )
 
-    append_technical_assessment_layer(layers, result, normalized_language, present)
-    append_sentiment_assessment_layer(layers, result, normalized_language, present)
+    append_technical_assessment_layer(
+        layers, result, normalized_language, present, shared_inputs=shared_inputs
+    )
+    append_sentiment_assessment_layer(
+        layers, result, normalized_language, present, shared_inputs=shared_inputs
+    )
 
     if receives(result.persona, "structured_levels"):
+        sl_json = (
+            shared_inputs.cached_json(
+                "structured_levels",
+                normalized_language,
+                lambda: result.deterministic_analysis.structured_levels.model_dump(mode="json"),
+            )
+            if shared_inputs is not None
+            else None
+        )
         add_json_layer(
             layers,
             9,
             "structured_levels",
-            result.deterministic_analysis.structured_levels.model_dump(mode="json"),
+            None
+            if sl_json is not None
+            else result.deterministic_analysis.structured_levels.model_dump(mode="json"),
             normalized_language,
             present=present,
+            raw_json=sl_json,
         )
     segment_context = result.deterministic_analysis.segment_context
     if segment_context is not None and receives(result.persona, "segment_context"):
+        sc_json = (
+            shared_inputs.cached_json(
+                "segment_context",
+                normalized_language,
+                lambda: segment_context.model_dump(mode="json"),
+            )
+            if shared_inputs is not None
+            else None
+        )
         add_json_layer(
             layers,
             10,
             "segment_context",
-            segment_context.model_dump(mode="json"),
+            None if sc_json is not None else segment_context.model_dump(mode="json"),
             normalized_language,
             note=(
                 "Machine read of the current box, the latest departure from it, and where "
@@ -271,15 +334,28 @@ def populate_data_layers(
                 "它是机器读数，不要用另一个箱体替换它。"
             ),
             present=present,
+            raw_json=sc_json,
         )
     if receives(result.persona, "execution_plans"):
+        ep_json = (
+            shared_inputs.cached_json(
+                "execution_plans",
+                normalized_language,
+                lambda: result.deterministic_analysis.execution_plans.model_dump(mode="json"),
+            )
+            if shared_inputs is not None
+            else None
+        )
         add_json_layer(
             layers,
             12,
             "execution_plans",
-            result.deterministic_analysis.execution_plans.model_dump(mode="json"),
+            None
+            if ep_json is not None
+            else result.deterministic_analysis.execution_plans.model_dump(mode="json"),
             normalized_language,
             present=present,
+            raw_json=ep_json,
         )
 
     cross_persona_alerts = result.cross_persona_alerts
@@ -307,8 +383,28 @@ def append_technical_assessment_layer(
     result: PromptBuildResult,
     normalized_language: str,
     present: set[str],
+    *,
+    shared_inputs: Any = None,
 ) -> None:
     if not receives(result.persona, "deterministic_technical_assessment"):
+        return
+    if shared_inputs is not None:
+        cached = shared_inputs.cached_json(
+            "deterministic_technical_assessment",
+            normalized_language,
+            lambda: result.deterministic_analysis.technical_assessment.model_dump(mode="json"),
+        )
+        if cached == "{}":
+            return
+        add_json_layer(
+            layers,
+            7,
+            "deterministic_technical_assessment",
+            None,
+            normalized_language,
+            present=present,
+            raw_json=cached,
+        )
         return
     deterministic_technical_assessment = (
         result.deterministic_analysis.technical_assessment.model_dump(mode="json")
@@ -330,8 +426,26 @@ def append_sentiment_assessment_layer(
     result: PromptBuildResult,
     normalized_language: str,
     present: set[str],
+    *,
+    shared_inputs: Any = None,
 ) -> None:
     if not receives(result.persona, "deterministic_sentiment_assessment"):
+        return
+    if shared_inputs is not None:
+        cached = shared_inputs.cached_json(
+            "deterministic_sentiment_assessment",
+            normalized_language,
+            lambda: result.deterministic_analysis.sentiment_assessment.model_dump(mode="json"),
+        )
+        add_json_layer(
+            layers,
+            8,
+            "deterministic_sentiment_assessment",
+            None,
+            normalized_language,
+            present=present,
+            raw_json=cached,
+        )
         return
     deterministic_sentiment_assessment = (
         result.deterministic_analysis.sentiment_assessment.model_dump(mode="json")

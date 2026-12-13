@@ -19,6 +19,7 @@ import {
   usePriceAlerts,
 } from "@/ui/lib/alerts-client";
 import { isDesktopHost } from "@/ui/lib/desktop-bridge";
+import { formatErrorFact, gatewayErrorFact } from "@/ui/lib/gateway-client";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { formatTimeframeLabel } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button";
@@ -89,10 +90,28 @@ export function ChartAlertPopover({
   const [priceInput, setPriceInput] = useState("");
   const [triggerMode, setTriggerMode] = useState<PriceAlertTriggerMode>("touch");
   const [submitting, setSubmitting] = useState(false);
+  const [ackingAll, setAckingAll] = useState(false);
+  const [busyAlertIds, setBusyAlertIds] = useState<Set<string>>(() => new Set());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [notifPerm, setNotifPerm] = useState(() => desktopNotificationPermission());
+  const busyAlertIdsRef = useRef<Set<string>>(new Set());
+
+  const runAlertAction = (alertId: string, action: () => Promise<unknown>) => {
+    if (busyAlertIdsRef.current.has(alertId)) return;
+    busyAlertIdsRef.current.add(alertId);
+    setBusyAlertIds(new Set(busyAlertIdsRef.current));
+    setErrorMsg(null);
+    void action()
+      .catch((error: unknown) => {
+        setErrorMsg(formatErrorFact(gatewayErrorFact(error, "触价提醒")));
+      })
+      .finally(() => {
+        busyAlertIdsRef.current.delete(alertId);
+        setBusyAlertIds(new Set(busyAlertIdsRef.current));
+      });
+  };
 
   useChartPopoverDismiss({ onDismiss, panelRef: rootRef, triggerRef });
   useEffect(() => rootRef.current?.focus(), []);
@@ -113,6 +132,7 @@ export function ChartAlertPopover({
 
   const handleCreateManual = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting) return;
     const trimmed = priceInput.trim();
     const num = Number(trimmed);
     if (!trimmed || !Number.isFinite(num) || num <= 0) {
@@ -132,8 +152,8 @@ export function ChartAlertPopover({
         price_low: trimmed,
       });
       setPriceInput("");
-    } catch {
-      setErrorMsg(t("提醒创建失败，请稍后重试。"));
+    } catch (error: unknown) {
+      setErrorMsg(formatErrorFact(gatewayErrorFact(error, "触价提醒")));
     } finally {
       setSubmitting(false);
     }
@@ -168,12 +188,20 @@ export function ChartAlertPopover({
           ) : null}
           {unreadCount > 0 ? (
             <Button
+              disabled={ackingAll}
               size="dense"
               variant="ghost"
               onClick={() => {
-                void acknowledgeAllPriceAlerts().catch(() => {
-                  setErrorMsg(t("提醒操作失败，请稍后重试。"));
-                });
+                if (ackingAll) return;
+                setAckingAll(true);
+                setErrorMsg(null);
+                void acknowledgeAllPriceAlerts()
+                  .catch((error: unknown) => {
+                    setErrorMsg(formatErrorFact(gatewayErrorFact(error, "触价提醒")));
+                  })
+                  .finally(() => {
+                    setAckingAll(false);
+                  });
               }}
             >
               {t("全部已读")}
@@ -273,11 +301,10 @@ export function ChartAlertPopover({
                     <button
                       type="button"
                       className="chart-panel__layer-locate"
+                      disabled={busyAlertIds.has(item.alert_id)}
                       onClick={() => {
                         if (isUnread) {
-                          void acknowledgePriceAlert(item.alert_id).catch(() => {
-                            setErrorMsg(t("提醒操作失败，请稍后重试。"));
-                          });
+                          runAlertAction(item.alert_id, () => acknowledgePriceAlert(item.alert_id));
                         }
                         if (boundAsset) {
                           onLocateAsset(boundAsset);
@@ -296,12 +323,9 @@ export function ChartAlertPopover({
                         type="button"
                         className="chart-panel__layer-icon-btn"
                         aria-label={t("标记提醒已读")}
+                        disabled={busyAlertIds.has(item.alert_id)}
                         title={t("标为已读")}
-                        onClick={() =>
-                          void acknowledgePriceAlert(item.alert_id).catch(() => {
-                            setErrorMsg(t("提醒操作失败，请稍后重试。"));
-                          })
-                        }
+                        onClick={() => runAlertAction(item.alert_id, () => acknowledgePriceAlert(item.alert_id))}
                       >
                         <Check aria-hidden="true" size={13} />
                       </button>
@@ -311,12 +335,9 @@ export function ChartAlertPopover({
                         type="button"
                         className="chart-panel__layer-icon-btn"
                         aria-label={item.status === "paused" ? t("重新启用提醒") : t("重新设防提醒")}
+                        disabled={busyAlertIds.has(item.alert_id)}
                         title={item.status === "paused" ? t("重新启用") : t("重新设防")}
-                        onClick={() =>
-                          void rearmPriceAlert(item.alert_id).catch(() => {
-                            setErrorMsg(t("提醒操作失败，请稍后重试。"));
-                          })
-                        }
+                        onClick={() => runAlertAction(item.alert_id, () => rearmPriceAlert(item.alert_id))}
                       >
                         <RotateCcw aria-hidden="true" size={13} />
                       </button>
@@ -342,13 +363,15 @@ export function ChartAlertPopover({
                     message={t("删除这条触价提醒？此操作不可撤销。")}
                     onCancel={() => setConfirmDeleteId(null)}
                     onConfirm={() => {
+                      if (deletingId === item.alert_id) return;
                       setDeletingId(item.alert_id);
+                      setErrorMsg(null);
                       void deletePriceAlert(item.alert_id)
                         .then(() => {
                           setConfirmDeleteId(null);
                         })
-                        .catch(() => {
-                          setErrorMsg(t("提醒操作失败，请稍后重试。"));
+                        .catch((error: unknown) => {
+                          setErrorMsg(formatErrorFact(gatewayErrorFact(error, "触价提醒")));
                         })
                         .finally(() => {
                           setDeletingId(null);

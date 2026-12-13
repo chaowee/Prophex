@@ -52,6 +52,7 @@ class MarketSymbolService:
         self._read_snapshot = read_snapshot
         self._last_live_refresh_at = last_live_refresh_at
         self._stream_tickers: dict[str, tuple[float, datetime, dict[str, str]]] = {}
+        self._stream_kline_prices: dict[str, tuple[float, datetime, str]] = {}
         self._stream_ticker_lock = threading.Lock()
 
     @staticmethod
@@ -103,7 +104,7 @@ class MarketSymbolService:
                 items = self._match_symbols(items, query)
             total = len(items)
             result = (
-                [self._with_runtime_status(item) for item in items[offset : offset + limit]],
+                self._with_runtime_statuses(items[offset : offset + limit]),
                 total,
             )
             if self._log_service:
@@ -138,10 +139,13 @@ class MarketSymbolService:
         if source == "unavailable":
             raise ValueError(MARKET_LIVE_UNAVAILABLE)
         live_items = {item.symbol: item for item in self._build_live_symbol_items(source)}
+        ordered: list[MarketSymbolListItem] = []
         for symbol in symbols:
             if symbol not in live_items:
                 raise KeyError(symbol)
-            result[symbol] = self._with_runtime_status(live_items[symbol])
+            ordered.append(live_items[symbol])
+        for item in self._with_runtime_statuses(ordered):
+            result[item.symbol] = item
         return result
 
     def list_symbol_items(self, symbols: list[str]) -> list[MarketSymbolListItem]:
@@ -156,17 +160,14 @@ class MarketSymbolService:
             validate_symbol(symbol)
         source = self._source_state()
         if source == "unavailable":
-            return [self._with_runtime_status(self._unavailable_item(symbol)) for symbol in symbols]
+            return self._with_runtime_statuses(
+                [self._unavailable_item(symbol) for symbol in symbols]
+            )
         # 快照只建一次；逐项取值，缺报价的那一项退到无报价行——一个标的没有 ticker 不该让
         # 整张自选列表失败（从这里抛 `KeyError` 且路由没接住的话，结果是一整个 500）。
         live_items = {item.symbol: item for item in self._build_live_symbol_items(source)}
-        items: list[MarketSymbolListItem] = []
-        for symbol in symbols:
-            item = live_items.get(symbol)
-            if item is None:
-                item = self._unavailable_item(symbol)
-            items.append(self._with_runtime_status(item))
-        return items
+        raw_items = [live_items.get(symbol) or self._unavailable_item(symbol) for symbol in symbols]
+        return self._with_runtime_statuses(raw_items)
 
     def _unavailable_item(self, symbol: str) -> MarketSymbolListItem:
         """这一格没有报价时的行：占位值用 `--`，来源与状态字段逐项如实标注。"""
@@ -291,13 +292,24 @@ class MarketSymbolService:
         base = tickers.get(symbol) if isinstance(tickers, dict) else None
         merged = dict(base) if isinstance(base, dict) else {}
         with self._stream_ticker_lock:
+            now_mono = time.monotonic()
+            ticker_observed = -1.0
             entry = self._stream_tickers.get(symbol)
             if entry is not None:
                 observed_at, _observed_wall, streamed = entry
-                if time.monotonic() - observed_at <= CACHE_TTL:
+                if now_mono - observed_at <= CACHE_TTL:
                     merged.update(streamed)
+                    ticker_observed = observed_at
                 else:
                     self._stream_tickers.pop(symbol, None)
+            kline_entry = self._stream_kline_prices.get(symbol)
+            if kline_entry is not None:
+                kline_observed, _kline_wall, kline_price = kline_entry
+                if now_mono - kline_observed <= CACHE_TTL:
+                    if kline_observed > ticker_observed:
+                        merged["price"] = kline_price
+                else:
+                    self._stream_kline_prices.pop(symbol, None)
         return merged
 
     def live_symbol_ticker_times(self, symbol: str) -> tuple[datetime | None, datetime | None]:
@@ -308,12 +320,27 @@ class MarketSymbolService:
         """
         snapshot_at = self._last_live_refresh_at()
         with self._stream_ticker_lock:
+            now_mono = time.monotonic()
+            best_mono = -1.0
+            best_wall: datetime | None = None
             entry = self._stream_tickers.get(symbol)
             if entry is not None:
                 observed_at, observed_wall, _streamed = entry
-                if time.monotonic() - observed_at <= CACHE_TTL:
-                    return observed_wall, snapshot_at
-                self._stream_tickers.pop(symbol, None)
+                if now_mono - observed_at <= CACHE_TTL:
+                    best_mono = observed_at
+                    best_wall = observed_wall
+                else:
+                    self._stream_tickers.pop(symbol, None)
+            kline_entry = self._stream_kline_prices.get(symbol)
+            if kline_entry is not None:
+                kline_observed, kline_wall, _kline_price = kline_entry
+                if now_mono - kline_observed <= CACHE_TTL:
+                    if kline_observed > best_mono:
+                        best_wall = kline_wall
+                else:
+                    self._stream_kline_prices.pop(symbol, None)
+            if best_wall is not None:
+                return best_wall, snapshot_at
         return snapshot_at, snapshot_at
 
     def apply_stream_ticker(self, symbol: str, *, price: str, change_pct: str) -> None:
@@ -325,6 +352,17 @@ class MarketSymbolService:
                 datetime.now(UTC),
                 {"price": price, "change_pct": change_pct},
             )
+
+    def apply_stream_kline_price(self, symbol: str, *, price: object) -> None:
+        """记录流式 K 线最新成交价，独立于 `24hrTicker` 新鲜度判断以免干扰流存活语义。"""
+        if price is None:
+            return
+        price_text = str(price).strip()
+        if not price_text:
+            return
+        observed_at = time.monotonic()
+        with self._stream_ticker_lock:
+            self._stream_kline_prices[symbol] = (observed_at, datetime.now(UTC), price_text)
 
     def stream_ticker_is_fresh(self, symbol: str) -> bool:
         """**这个标的**的 ticker 新鲜吗——图表取数用它。
@@ -356,6 +394,46 @@ class MarketSymbolService:
                 if now - value[0] <= CACHE_TTL
             }
             return bool(self._stream_tickers)
+
+    def _with_runtime_statuses(
+        self, items: list[MarketSymbolListItem]
+    ) -> list[MarketSymbolListItem]:
+        if not items:
+            return []
+        batch_reader = getattr(self._report_service, "latest_conclusions_for_symbols", None)
+        if not callable(batch_reader):
+            return [self._with_runtime_status(item) for item in items]
+        running_symbols = {
+            item.symbol
+            for item in items
+            if self._task_service.get_symbol_status(item.symbol) == "running"
+        }
+        query_symbols = [item.symbol for item in items if item.symbol not in running_symbols]
+        conclusions: dict[str, tuple[str | None, datetime]] = (
+            batch_reader(query_symbols, statuses={"completed", "partial"}) if query_symbols else {}
+        )
+        enriched: list[MarketSymbolListItem] = []
+        for item in items:
+            if item.symbol in running_symbols:
+                enriched.append(item.model_copy(update={"analysis_status": "running"}))
+                continue
+            conclusion = conclusions.get(item.symbol)
+            if conclusion is None:
+                enriched.append(
+                    item.model_copy(update={"analysis_status": "idle", "last_conclusion_at": None})
+                )
+            else:
+                direction, updated_at = conclusion
+                enriched.append(
+                    item.model_copy(
+                        update={
+                            "analysis_status": "ready",
+                            "direction": direction,
+                            "last_conclusion_at": updated_at,
+                        }
+                    )
+                )
+        return enriched
 
     def _with_runtime_status(self, item: MarketSymbolListItem) -> MarketSymbolListItem:
         active_status = self._task_service.get_symbol_status(item.symbol)

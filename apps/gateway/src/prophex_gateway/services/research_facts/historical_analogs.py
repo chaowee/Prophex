@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right, insort
+from collections import deque
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from statistics import median
@@ -72,7 +74,10 @@ def _sma(values: Sequence[float], period: int) -> list[float | None]:
     running = sum(values[:period])
     out[period - 1] = running / period
     for idx in range(period, len(values)):
-        running += values[idx] - values[idx - period]
+        leaving = values[idx - period]
+        running += values[idx] - leaving
+        if (idx & 255) == 0 or abs(leaving) > abs(running):
+            running = sum(values[idx + 1 - period : idx + 1])
         out[idx] = running / period
     return out
 
@@ -89,8 +94,8 @@ def _realized_vol_20d(closes: Sequence[float]) -> list[float | None]:
     for idx in range(20, n):
         window = rets[idx - 19 : idx + 1]
         mean = sum(window) / 20.0
-        var = sum((x - mean) ** 2 for x in window) / 20.0
-        out[idx] = math.sqrt(var)
+        var = sum((r - mean) ** 2 for r in window) / 20.0
+        out[idx] = math.sqrt(var) if var > 0.0 else 0.0
     return out
 
 
@@ -159,13 +164,13 @@ def scan_historical_analogs(
 
     history_days = max(1, (parsed[-1][0] - parsed[0][0]).days + 1)
     as_of = parsed[-1][0]
-    if history_days < MIN_HISTORY_DAYS:
+    if len(parsed) < MIN_HISTORY_DAYS or history_days < MIN_HISTORY_DAYS:
         return HistoricalAnalogSummary(
             symbol=symbol.upper(),
             preset=preset,
             rule_description=rule_desc,
             status="insufficient_history",
-            history_days_covered=history_days,
+            history_days_covered=min(len(parsed), history_days),
             as_of=as_of,
         )
 
@@ -174,17 +179,55 @@ def scan_historical_analogs(
     closes = [item[3] for item in parsed]
     vols = [item[4] for item in parsed]
 
-    rsi14 = _wilder_rsi(closes, 14)
-    vol_ma20 = _sma(vols, 20)
-    sma200 = _sma(closes, 200)
-    rv20 = _realized_vol_20d(closes)
+    rsi14 = (
+        _wilder_rsi(closes, 14)
+        if preset in {"extreme_oversold_volume", "extreme_overbought_volume"}
+        else []
+    )
+    vol_ma20 = (
+        _sma(vols, 20) if preset in {"extreme_oversold_volume", "extreme_overbought_volume"} else []
+    )
+    sma200 = _sma(closes, 200) if preset == "ma200_breakdown" else []
+    rv20 = _realized_vol_20d(closes) if preset == "volatility_squeeze" else []
 
     trigger_indices: list[int] = []
     last_trigger = -_COOLDOWN_BARS - 1
 
     # 预留最后 7 根避免当下正在发生的事件被误当成已完成样本
     scan_end = max(0, len(parsed) - 7)
+    dd_dq: deque[int] = deque()
+    rv_sorted: list[float] = []
+    if preset == "deep_drawdown":
+        for pre in range(min(20, scan_end)):
+            h = highs[pre]
+            while dd_dq and highs[dd_dq[-1]] <= h:
+                dd_dq.pop()
+            dd_dq.append(pre)
+    elif preset == "volatility_squeeze":
+        for pre in range(min(20, scan_end)):
+            val = rv20[pre]
+            if val is not None:
+                insort(rv_sorted, val)
+
     for idx in range(20, scan_end):
+        if preset == "deep_drawdown":
+            h = highs[idx]
+            while dd_dq and highs[dd_dq[-1]] <= h:
+                dd_dq.pop()
+            dd_dq.append(idx)
+            if dd_dq[0] < idx - 180:
+                dd_dq.popleft()
+        elif preset == "volatility_squeeze":
+            cur_val = rv20[idx]
+            if cur_val is not None:
+                insort(rv_sorted, cur_val)
+            if idx >= 180:
+                old_val = rv20[idx - 180]
+                if old_val is not None:
+                    pos = bisect_left(rv_sorted, old_val)
+                    if pos < len(rv_sorted) and rv_sorted[pos] == old_val:
+                        rv_sorted.pop(pos)
+
         if idx - last_trigger < _COOLDOWN_BARS:
             continue
         matched = False
@@ -202,18 +245,15 @@ def scan_historical_analogs(
                 matched = r_val >= rsi_lim and (vols[idx] / v_avg) >= 1.5
         elif preset == "deep_drawdown":
             dd_lim = float(threshold) if threshold is not None else 25.0
-            win_start = max(0, idx - 180)
-            peak = max(highs[win_start : idx + 1])
+            peak = highs[dd_dq[0]]
             if peak > 0:
                 dd_pct = (peak - closes[idx]) / peak * 100.0
                 matched = dd_pct >= dd_lim
         elif preset == "volatility_squeeze":
             cur_rv = rv20[idx]
-            if cur_rv is not None and idx >= 180:
-                hist_rv = [x for x in rv20[idx - 179 : idx + 1] if x is not None]
-                if len(hist_rv) >= 90:
-                    rank = sum(1 for x in hist_rv if x <= cur_rv) / len(hist_rv)
-                    matched = rank <= 0.10
+            if cur_rv is not None and idx >= 180 and len(rv_sorted) >= 90:
+                rank = bisect_right(rv_sorted, cur_rv) / len(rv_sorted)
+                matched = rank <= 0.10
         elif preset == "ma200_breakdown":
             ma_now = sma200[idx]
             ma_prev = sma200[idx - 1]
@@ -230,6 +270,7 @@ def scan_historical_analogs(
     for idx in trigger_indices:
         dt = parsed[idx][0]
         base_close = closes[idx]
+        base_high = highs[idx]
         base_low = lows[idx]
         ret7 = (
             round((closes[idx + 7] - base_close) / base_close * 100.0, 2)
@@ -250,15 +291,23 @@ def scan_historical_analogs(
         retested_30d: bool | None = None
         mae_30d: float | None = None
         if idx + 30 < len(parsed):
-            fut30_lows = lows[idx + 1 : idx + 31]
-            min_30 = min(fut30_lows)
-            retested_30d = min_30 <= base_low * 1.02
-            mae_30d = round((min_30 - base_close) / base_close * 100.0, 2)
+            if is_bearish_event:
+                max_30 = max(highs[idx + 1 : idx + 31])
+                retested_30d = max_30 >= base_high * 0.98
+                mae_30d = round((base_close - max_30) / base_close * 100.0, 2)
+            else:
+                min_30 = min(lows[idx + 1 : idx + 31])
+                retested_30d = min_30 <= base_low * 1.02
+                mae_30d = round((min_30 - base_close) / base_close * 100.0, 2)
 
         mfe_90d: float | None = None
         if idx + 90 < len(parsed):
-            fut90_highs = highs[idx + 1 : idx + 91]
-            mfe_90d = round((max(fut90_highs) - base_close) / base_close * 100.0, 2)
+            if is_bearish_event:
+                min_90 = min(lows[idx + 1 : idx + 91])
+                mfe_90d = round((base_close - min_90) / base_close * 100.0, 2)
+            else:
+                fut90_highs = highs[idx + 1 : idx + 91]
+                mfe_90d = round((max(fut90_highs) - base_close) / base_close * 100.0, 2)
 
         failed_90d = (ret90 > 0 if is_bearish_event else ret90 < 0) if ret90 is not None else False
         matches.append(

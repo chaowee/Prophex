@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from time import sleep
-from typing import cast
+from typing import Any, cast
 
 from prophex_gateway.json_types import JSONObject
 from prophex_gateway.models.prompting import (
@@ -131,6 +132,47 @@ class AnalysisWorkflowStages:
             return True
         return self._check_timeout(req)
 
+    @staticmethod
+    def _make_should_stop(
+        task_service: TaskServiceProtocol, task_id: str, run: ExecutionRunContext
+    ) -> Callable[[], bool]:
+        cancel_fn = getattr(task_service, "should_cancel", None)
+        return lambda: (
+            (bool(cancel_fn(task_id)) if callable(cancel_fn) else False)
+            or is_task_service_shutting_down(task_service)
+            or run.timeout_event.is_set()
+        )
+
+    @staticmethod
+    def _stage_progress_cb(
+        task_service: TaskServiceProtocol,
+        task_id: str,
+        stage_id: str,
+        current_index: int,
+        total_stages: int,
+        *,
+        fixed_extra: dict[str, Any] | None = None,
+    ) -> Callable[..., None]:
+        def _cb(note: str, **extra: Any) -> None:
+            payload: dict[str, Any] = {
+                "stage_id": stage_id,
+                "note": note,
+                **(fixed_extra or {}),
+                **extra,
+            }
+            task_service.record_stage_event(
+                task_id,
+                stage_id,
+                "stage_progress",
+                payload,
+                total_stages=total_stages,
+                current_index=current_index,
+                current_label=stage_id,
+                current_note=note,
+            )
+
+        return _cb
+
     def gather_data_stage(
         self,
         task_service: TaskServiceProtocol,
@@ -141,7 +183,6 @@ class AnalysisWorkflowStages:
         """数据采集阶段：技术快照与一次跨周期衍生品背景。"""
         stage_specs = run.stage_specs
         total_stages = run.total_stages
-        timeout_event = run.timeout_event
         completed_stages = 0
         task_service.record_workflow_started(task_id, total_stages=total_stages)
         data_stage_index = stage_index(stage_specs, "data_gathering")
@@ -154,45 +195,23 @@ class AnalysisWorkflowStages:
             "market_core_loading",
         )
 
-        def stop_gather() -> bool:
-            return (
-                task_service.should_cancel(task_id)
-                or is_task_service_shutting_down(task_service)
-                or timeout_event.is_set()
-            )
-
+        stop_gather = self._make_should_stop(task_service, task_id, run)
+        gather_progress = self._stage_progress_cb(
+            task_service, task_id, "data_gathering", data_stage_index, total_stages
+        )
         snapshot = self._market_service.build_snapshot(
             request.symbol,
             timeframe=request.timeframe,
             output_language=request.output_language,
             should_stop=stop_gather,
-            # **extra：补数可见化把根数账（backfill_detail）随事件带进时间线。
-            progress_callback=lambda note, **extra: task_service.record_stage_event(
-                task_id,
-                "data_gathering",
-                "stage_progress",
-                {"stage_id": "data_gathering", "note": note, **extra},
-                total_stages=total_stages,
-                current_index=data_stage_index,
-                current_label="data_gathering",
-                current_note=note,
-            ),
+            progress_callback=gather_progress,
         )
         if self._abort_pre_context(task_service, task_id, request, run):
             return None
         with background_budget_pacing(should_stop=stop_gather):
             derivatives_context = self._market_service.build_derivatives_context(
                 request.symbol,
-                progress_callback=lambda note, **extra: task_service.record_stage_event(
-                    task_id,
-                    "data_gathering",
-                    "stage_progress",
-                    {"stage_id": "data_gathering", "note": note, **extra},
-                    total_stages=total_stages,
-                    current_index=data_stage_index,
-                    current_label="data_gathering",
-                    current_note=note,
-                ),
+                progress_callback=gather_progress,
             )
         if self._abort_pre_context(task_service, task_id, request, run):
             return None
@@ -266,46 +285,33 @@ class AnalysisWorkflowStages:
             "technical_facts_computing",
         )
         technical_facts = tech.facts(self._technical_analysis_service, request, snapshot)
+        should_stop = self._make_should_stop(task_service, task_id, run)
 
-        cancel_fn = getattr(task_service, "should_cancel", None)
-
-        def should_stop() -> bool:
-            return (
-                (bool(cancel_fn(task_id)) if callable(cancel_fn) else False)
-                or is_task_service_shutting_down(task_service)
-                or run.timeout_event.is_set()
-            )
-
-        reference_snapshots: list[MarketAnalysisSnapshot] = []
-        for timeframe in request.reference_timeframes:
-            if self._abort_pre_context(task_service, task_id, request, run):
-                return None
+        def _load_reference(timeframe: str) -> MarketAnalysisSnapshot:
             ref_snap = self._market_service.build_snapshot(
                 request.symbol,
                 timeframe=timeframe,
                 output_language=request.output_language,
-                progress_callback=lambda note, reference_timeframe=timeframe, **extra: (
-                    task_service.record_stage_event(
-                        task_id,
-                        "technical_facts",
-                        "stage_progress",
-                        {
-                            "stage_id": "technical_facts",
-                            "note": note,
-                            "reference_timeframe": reference_timeframe,
-                            **extra,
-                        },
-                        total_stages=total_stages,
-                        current_index=technical_stage_index,
-                        current_label="technical_facts",
-                        current_note=note,
-                    )
+                progress_callback=self._stage_progress_cb(
+                    task_service,
+                    task_id,
+                    "technical_facts",
+                    technical_stage_index,
+                    total_stages,
+                    fixed_extra={"reference_timeframe": timeframe},
                 ),
                 should_stop=should_stop,
             )
-            if self._abort_pre_context(task_service, task_id, request, run):
-                return None
-            reference_snapshots.append(tech.align_snapshot_anchor(snapshot, ref_snap))
+            return tech.align_snapshot_anchor(snapshot, ref_snap)
+
+        loaded_refs = tech.load_reference_snapshots(
+            request.reference_timeframes,
+            _load_reference,
+            lambda: self._abort_pre_context(task_service, task_id, request, run),
+        )
+        if loaded_refs is None:
+            return None
+        reference_snapshots = loaded_refs
         if self._abort_pre_context(task_service, task_id, request, run):
             return None
         reference_technical_facts = tech.reference(

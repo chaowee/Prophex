@@ -1,9 +1,32 @@
 /// <reference types="vitest" />
-import { defineConfig } from "vite";
+import fs from "node:fs";
+import path from "node:path";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath, URL } from "node:url";
 
-import { prophexBuildStamp } from "./scripts/build-stamp-plugin.mjs";
+function assertMarketStreamPath(): Plugin {
+  let outDir = "dist";
+  return {
+    name: "prophex-assert-market-stream",
+    apply: "build",
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      const assetsDir = path.join(outDir, "assets");
+      const bundles = fs.existsSync(assetsDir) ? fs.readdirSync(assetsDir).filter((name) => name.endsWith(".js")) : [];
+      const found = bundles.some((name) =>
+        fs.readFileSync(path.join(assetsDir, name), "utf8").includes("/api/v1/market/stream"),
+      );
+      if (!found) {
+        throw new Error(
+          "Web build is missing /api/v1/market/stream; the runtime token lookup must not be a build-time constant.",
+        );
+      }
+    },
+  };
+}
 
 function normalizeOrigin(origin: string): string {
   return origin.replace(/\/+$/, "");
@@ -24,7 +47,7 @@ export default defineConfig(() => {
   };
 
   return {
-    plugins: [react(), prophexBuildStamp()],
+    plugins: [react(), assertMarketStreamPath()],
     resolve: {
       alias: {
         "@": fileURLToPath(new URL("./src", import.meta.url)),
@@ -76,10 +99,57 @@ export default defineConfig(() => {
         },
       },
     },
-    test: {
-      environment: "jsdom",
-      globals: true,
-      setupFiles: ["./src/test-setup.ts"],
-    },
+    test: (() => {
+      const jsdomTsTests = [
+        "src/ui/lib/runtime-config.test.ts",
+        "src/ui/lib/export-save.test.ts",
+        "src/ui/lib/ui-preferences-store.test.ts",
+        "src/ui/pages/research/research-export.test.ts",
+        "src/ui/pages/research/use-research-sync-job.test.ts",
+        "src/ui/pages/workspace/report-export.test.ts",
+        "src/ui/pages/workspace/report-print.test.ts",
+        "src/ui/pages/workspace/use-analysis-facts.test.ts",
+        "src/ui/pages/workspace/use-chart-gap-heal.test.ts",
+        "src/ui/pages/workspace/chat/chat-attachment-client.test.ts",
+        "src/ui/pages/workspace/chat/chat-client.test.ts",
+        "src/ui/pages/workspace/chat/chat-scroll-memory.test.ts",
+        "src/ui/pages/workspace/chat/use-chat-drafts.test.ts",
+        "src/ui/pages/workspace/chat/use-chat-tabs.test.ts",
+        "src/ui/patterns/chart-panel/chart-anchored-vwap-overlay.test.ts",
+        "src/ui/patterns/chart-panel/chart-panel-runtime.test.ts",
+        "src/ui/patterns/chart-panel/chart-right-margin.test.ts",
+        "src/ui/patterns/chart-panel/chart-selection.test.ts",
+        "src/ui/patterns/chart-panel/indicator-cross-language-parity.test.ts",
+        "src/ui/patterns/chart-panel/prophex-extra-indicators.test.ts",
+        "src/ui/patterns/chart-panel/prophex-modern-indicators.test.ts",
+        "src/ui/patterns/chart-panel/use-chart-overlay-sync.test.ts",
+        "src/ui/patterns/chart-panel/use-chart-panel-feedback.test.ts",
+        "src/ui/patterns/chart-panel/use-chart-stream-liveness.test.ts",
+        "src/ui/streams/market-stream-socket.test.ts",
+      ];
+      return {
+        globals: true,
+        setupFiles: ["./src/test-setup.ts"],
+        projects: [
+          {
+            extends: true,
+            test: {
+              name: "node",
+              environment: "node",
+              include: ["src/**/*.test.ts"],
+              exclude: jsdomTsTests,
+            },
+          },
+          {
+            extends: true,
+            test: {
+              name: "jsdom",
+              environment: "jsdom",
+              include: ["src/**/*.test.tsx", ...jsdomTsTests],
+            },
+          },
+        ],
+      };
+    })(),
   };
 });

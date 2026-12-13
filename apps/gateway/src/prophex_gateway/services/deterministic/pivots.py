@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -68,27 +69,48 @@ def local_extremes(
     与 `window * 2 + 1` 的长度守卫一起，都是 `find_swing_points` 原有的语义。
     """
     indices = tuple(valid_indices)
-    if window < 1 or len(indices) < window * 2 + 1:
+    length = len(indices)
+    span = window * 2 + 1
+    if window < 1 or length < span:
         return ()
     found: list[int] = []
-    for position in range(window, len(indices) - window):
-        index = indices[position]
-        value = values[index]
-        if value is None:
-            continue
-        neighbors = [
-            neighbor
-            for offset in range(position - window, position + window + 1)
-            if offset != position
-            for neighbor in [values[indices[offset]]]
-            if neighbor is not None
-        ]
-        if not neighbors:
-            continue
-        if direction == "high" and all(value >= item for item in neighbors):
-            found.append(index)
-        elif direction == "low" and all(value <= item for item in neighbors):
-            found.append(index)
+    dq: deque[tuple[int, float]] = deque()
+    non_none = 0
+    nan_count = 0
+    is_high = direction == "high"
+    for right in range(length):
+        raw_val = values[indices[right]]
+        if raw_val is not None:
+            non_none += 1
+            if raw_val != raw_val:
+                nan_count += 1
+            else:
+                if is_high:
+                    while dq and dq[-1][1] <= raw_val:
+                        dq.pop()
+                else:
+                    while dq and dq[-1][1] >= raw_val:
+                        dq.pop()
+                dq.append((right, raw_val))
+        expired = right - span
+        if expired >= 0:
+            old_val = values[indices[expired]]
+            if old_val is not None:
+                non_none -= 1
+                if old_val != old_val:
+                    nan_count -= 1
+            if dq and dq[0][0] <= expired:
+                dq.popleft()
+        if right >= span - 1 and nan_count == 0 and non_none >= 2 and dq:
+            center_idx = indices[right - window]
+            center_val = values[center_idx]
+            if center_val is None:
+                continue
+            if is_high:
+                if center_val >= dq[0][1]:
+                    found.append(center_idx)
+            elif center_val <= dq[0][1]:
+                found.append(center_idx)
     return tuple(found)
 
 

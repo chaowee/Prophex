@@ -126,12 +126,16 @@ def fmt_outcome_status(status: str, *, en: bool) -> str:
     if en:
         return status.replace("_", " ")
     return {
+        "awaiting_entry": "待入场触发",
+        "entered_open": "已触发持仓中",
         "tp1_hit": "已触达第一目标",
         "tp2_hit": "已触达第二目标",
+        "target_hit": "已触达最终目标",
         "invalidated": "已触及失效位",
-        "entered_open": "已触发持仓中",
-        "pending_entry": "待入场触发",
-        "expired_untriggered": "到期未触发",
+        "missed": "踏空未入场",
+        "ambiguous_intrabar": "同根 K 线先后不可判定",
+        "data_gap": "事后 K 线存在缺口",
+        "no_post_data": "暂无事后已收盘 K 线",
         "not_applicable": "无激活方案",
     }.get(status, status)
 
@@ -365,26 +369,33 @@ def build_analogs_evidence(
 ) -> tuple[ResearchEvidenceCard, ResearchProvenanceEntry]:
     facts = [f"Rule: {an.rule_description}" if en else f"触发条件：{an.rule_description}"]
     if an.status == "ok":
+        win30 = f"{an.win_rate_30d_pct}%" if an.win_rate_30d_pct is not None else "--"
+        med30 = (
+            f"{an.median_return_30d_pct:+.1f}%" if an.median_return_30d_pct is not None else "--"
+        )
+        retest30 = f"{an.retest_rate_30d_pct}%" if an.retest_rate_30d_pct is not None else "--"
+        mae30 = f"{an.median_mae_30d_pct}%" if an.median_mae_30d_pct is not None else "--"
+        win90 = f"{an.win_rate_90d_pct}%" if an.win_rate_90d_pct is not None else "--"
+        med90 = (
+            f"{an.median_return_90d_pct:+.1f}%" if an.median_return_90d_pct is not None else "--"
+        )
+        mfe90 = f"{an.median_mfe_90d_pct}%" if an.median_mfe_90d_pct is not None else "--"
         if en:
             facts.append(
-                f"30D path: win {an.win_rate_30d_pct}% (med {an.median_return_30d_pct:+.1f}%) · retest {an.retest_rate_30d_pct}% · med MAE {an.median_mae_30d_pct}%"
+                f"30D path: win {win30} (med {med30}) · retest {retest30} · med MAE {mae30}"
             )
-            facts.append(
-                f"90D path: win {an.win_rate_90d_pct}% (med {an.median_return_90d_pct:+.1f}%) · med MFE {an.median_mfe_90d_pct}%"
-            )
+            facts.append(f"90D path: win {win90} (med {med90}) · med MFE {mfe90}")
             if an.failed_sample_dates:
                 facts.append(f"Failed 90D dates: {', '.join(an.failed_sample_dates)}")
-            summary = f"{an.sample_count} samples ({an.history_days_covered}d) · 30D win {an.win_rate_30d_pct}% · 90D win {an.win_rate_90d_pct}%"
+            summary = f"{an.sample_count} samples ({an.history_days_covered}d) · 30D win {win30} · 90D win {win90}"
         else:
             facts.append(
-                f"30 日分布：胜率 {an.win_rate_30d_pct}%（中位收益 {an.median_return_30d_pct:+.1f}%）· 二次回踩率 {an.retest_rate_30d_pct}% · 中位回撤 {an.median_mae_30d_pct}%"
+                f"30 日分布：胜率 {win30}（中位收益 {med30}）· 二次回踩率 {retest30} · 中位回撤 {mae30}"
             )
-            facts.append(
-                f"90 日分布：胜率 {an.win_rate_90d_pct}%（中位收益 {an.median_return_90d_pct:+.1f}%）· 中位最大浮盈 {an.median_mfe_90d_pct}%"
-            )
+            facts.append(f"90 日分布：胜率 {win90}（中位收益 {med90}）· 中位最大浮盈 {mfe90}")
             if an.failed_sample_dates:
                 facts.append(f"90 日走坏反例日期：{'、'.join(an.failed_sample_dates)}")
-            summary = f"命中 {an.sample_count} 次样本（覆盖 {fmt_int(an.history_days_covered)} 天）· 30 日胜率 {an.win_rate_30d_pct}% · 90 日胜率 {an.win_rate_90d_pct}%"
+            summary = f"命中 {an.sample_count} 次样本（覆盖 {fmt_int(an.history_days_covered)} 天）· 30 日胜率 {win30} · 90 日胜率 {win90}"
     else:
         st = fmt_status_label(an.status, en=en)
         facts.append(
@@ -558,9 +569,9 @@ def build_report_review_evidence(
     ov = rev.overall
     decision_labels_zh = {
         "adopted": "已采纳",
-        "modified": "调整执行",
+        "adjusted": "调整执行",
         "skipped": "已跳过",
-        "unrecorded": "未记录",
+        "unmarked": "未记录",
     }
     if en:
         facts = [

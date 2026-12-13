@@ -45,10 +45,8 @@ from prophex_gateway.services.deterministic.plan_triggers import (
     evaluate_failure_reversal,
 )
 from prophex_gateway.services.deterministic.plans import (
-    _with_current_pricing,
-    apply_structure_penalty,
+    finalize_actionable_plan,
     grade_plan,
-    plan_structure_penalty_for,
 )
 from prophex_gateway.services.deterministic.prior_box import prior_reference_box
 from prophex_gateway.services.deterministic.values import fmt_price, fmt_rr, to_float
@@ -208,25 +206,15 @@ def build_trend_plan(
             + f"; regime {technical_facts.structure_context.state_code}."
         ),
     )
-    if status == "actionable":
-        plan = apply_structure_penalty(
-            plan,
-            plan_structure_penalty_for(
-                plan=plan,
-                technical_facts=technical_facts,
-                output_language=output_language,
-            ),
-        )
-        return _with_current_pricing(
-            plan,
-            price=current_price,
-            technical_facts=technical_facts,
-            technical_assessment=technical_assessment,
-            sentiment_assessment=sentiment_assessment,
-            windows=technical_facts.multi_window_structure,
-            forming_bar=forming_bar,
-        )
-    return plan
+    return finalize_actionable_plan(
+        plan,
+        technical_facts=technical_facts,
+        technical_assessment=technical_assessment,
+        sentiment_assessment=sentiment_assessment,
+        current_price=current_price,
+        forming_bar=forming_bar,
+        output_language=output_language,
+    )
 
 
 def build_breakout_retest_plan(
@@ -377,25 +365,15 @@ def build_breakout_retest_plan(
                 f"target {fmt_price(primary.price)} from {primary.source}."
             ),
         )
-        if status == "actionable":
-            plan = apply_structure_penalty(
-                plan,
-                plan_structure_penalty_for(
-                    plan=plan,
-                    technical_facts=technical_facts,
-                    output_language=output_language,
-                ),
-            )
-            return _with_current_pricing(
-                plan,
-                price=current_price,
-                technical_facts=technical_facts,
-                technical_assessment=technical_assessment,
-                sentiment_assessment=sentiment_assessment,
-                windows=technical_facts.multi_window_structure,
-                forming_bar=effective_forming,
-            )
-        return plan
+        return finalize_actionable_plan(
+            plan,
+            technical_facts=technical_facts,
+            technical_assessment=technical_assessment,
+            sentiment_assessment=sentiment_assessment,
+            current_price=current_price,
+            forming_bar=effective_forming,
+            output_language=output_language,
+        )
 
     # 未触发：止损仍是"突破失败、回到区间另一侧"的暂定失效位；触发后会用真实回抽极值重算。
     if direction == "long":
@@ -632,26 +610,16 @@ def build_failure_reversal_plan(
                 f"target the opposite edge {fmt_price(chosen_entry.price)}."
             ),
         )
-        if status == "actionable":
-            plan = apply_structure_penalty(
-                plan,
-                plan_structure_penalty_for(
-                    plan=plan,
-                    technical_facts=technical_facts,
-                    output_language=output_language,
-                ),
-            )
-            return _with_current_pricing(
-                plan,
-                price=current_price,
-                technical_facts=technical_facts,
-                technical_assessment=technical_assessment,
-                sentiment_assessment=sentiment_assessment,
-                windows=technical_facts.multi_window_structure,
-                forming_bar=forming_bar
-                or (snapshot.forming_bar_candle if snapshot is not None else None),
-            )
-        return plan
+        return finalize_actionable_plan(
+            plan,
+            technical_facts=technical_facts,
+            technical_assessment=technical_assessment,
+            sentiment_assessment=sentiment_assessment,
+            current_price=current_price,
+            forming_bar=forming_bar
+            or (snapshot.forming_bar_candle if snapshot is not None else None),
+            output_language=output_language,
+        )
 
     stop = trigger - buffer if direction == "long" else trigger + buffer
     if _risk(edge, stop, direction) is None:

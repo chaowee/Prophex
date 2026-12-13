@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Bell, Check } from "lucide-react";
 
 import { createPriceAlert, usePriceAlerts } from "@/ui/lib/alerts-client";
+import { notifyDesktopPdfExportSettled } from "@/ui/lib/export-save";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { formatTimestampOrDash } from "@/ui/lib/presentation";
 import { useOptionalNotify } from "@/ui/notifications/notification-contract";
@@ -65,8 +66,13 @@ export function ResearchMemoView({
 
   const printBaseName = researchExportBaseName(doc);
   useEffect(() => {
-    return registerPrintLifecycle("details.research-memo__details", printBaseName, () => memoRef.current);
-  }, [printBaseName]);
+    return registerPrintLifecycle(
+      "details.research-memo__details",
+      printBaseName,
+      () => memoRef.current,
+      (settled) => notifyDesktopPdfExportSettled(notify, t, settled),
+    );
+  }, [notify, printBaseName, t]);
 
   useEffect(() => {
     setInvDraft(doc.anchor?.invalidation_price ?? "");

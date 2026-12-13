@@ -37,6 +37,8 @@ export function useWorkspaceReportRail({
 }) {
   const notify = useNotify();
   const language = useUiLanguage();
+  const activeSymbolRef = useRef(selectedSymbolId);
+  activeSymbolRef.current = selectedSymbolId;
   const [referenceReportId, setReferenceReportId] = useState("");
   const [previewDisabledIds, setPreviewDisabledIds] = useState<Set<string>>(() => new Set());
 
@@ -193,15 +195,18 @@ export function useWorkspaceReportRail({
 
   const deleteReport = useCallback(
     async (reportId: string): Promise<string | null> => {
+      const requestSymbol = selectedSymbolId;
       try {
         await deleteReportRequest(reportId);
         markReportDeleted(reportId);
         removeAlertsByReportIdInStore(reportId);
-        if (referenceReportId === reportId) {
-          setReferenceReportId("");
-          setReferenceLevelsError(null);
+        if (activeSymbolRef.current === requestSymbol) {
+          if (referenceReportId === reportId) {
+            setReferenceReportId("");
+            setReferenceLevelsError(null);
+          }
+          refreshReports(true);
         }
-        refreshReports(true);
         notify.success(keyFact("报告已删除。"), {
           key: `report.delete:${reportId}`,
           scope: "workspace",
@@ -216,7 +221,7 @@ export function useWorkspaceReportRail({
         return formatErrorFact(fact);
       }
     },
-    [markReportDeleted, notify, referenceReportId, refreshReports],
+    [markReportDeleted, notify, referenceReportId, refreshReports, selectedSymbolId],
   );
 
   const handleTaskSettled = useCallback(

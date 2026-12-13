@@ -30,6 +30,7 @@ from prophex_gateway.services.infra.legacy_payload_migrations import (
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.report_migrations import (
     _apply_document_serial_numbers,
+    _apply_performance_indexes_and_outcome_cache,
     _apply_refresh_reports_payload_sync_trigger,
     _apply_report_inputs_schema,
     _apply_report_summary_projection_and_indexes,
@@ -357,6 +358,11 @@ GATEWAY_MIGRATIONS = (
         name="document_serial_numbers",
         apply=_apply_document_serial_numbers,
     ),
+    MigrationRecord(
+        version=42,
+        name="performance_indexes_and_outcome_cache",
+        apply=_apply_performance_indexes_and_outcome_cache,
+    ),
 )
 
 BACKUP_KEEP = 3
@@ -370,8 +376,8 @@ def backup_paths(
 
 
 def verify_integrity(conn: sqlite3.Connection, database_file: Path) -> None:
-    """迁移前做 PRAGMA quick_check，失败立即抛错并附恢复指引，不静默继续。"""
-    row = conn.execute("PRAGMA quick_check").fetchone()
+    """迁移前做 PRAGMA quick_check(1)，失败立即抛错并附恢复指引，不静默继续。"""
+    row = conn.execute("PRAGMA quick_check(1)").fetchone()
     result = "ok" if row is None else str(row[0])
     if result.lower() != "ok":
         backups = ", ".join(str(p) for p in backup_paths(database_file) if p.exists())

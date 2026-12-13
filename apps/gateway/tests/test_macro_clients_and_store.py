@@ -244,12 +244,19 @@ def test_macro_service_isolates_deribit_451_and_computes_correlations_and_credit
         yahoo_pace_seconds=0.0,
     )
     try:
-        statuses = service.sync_sources(force=False)
+        progress_events: list[tuple[str, str, str | None]] = []
+        statuses = service.sync_sources(
+            force=False,
+            progress=lambda src, st, detail, _code: progress_events.append((src, st, detail)),
+        )
         by_source = {s.source: s for s in statuses}
         assert by_source["fred"].health == "ok"
         assert by_source["yahoo"].health == "ok"
         assert by_source["deribit"].health == "region_restricted"
         assert deribit_fake.calls == 1
+        assert ("fred", "ok", "FRED 5/11") in progress_events
+        assert ("yahoo", "ok", "YAHOO 3/8") in progress_events
+        assert any(src == "deribit" and st == "error" for src, st, _ in progress_events)
 
         # 同一出口冷却期内不重复撞 Deribit
         service.sync_sources(sources=["deribit"], force=False)

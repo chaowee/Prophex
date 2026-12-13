@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from decimal import ROUND_DOWN, Decimal, InvalidOperation, Overflow
 from typing import cast
 
 from prophex_gateway.localization import format_position_summary, normalize_output_language
@@ -51,46 +51,37 @@ class PositionService:
             direction if direction in TRADE_SIDES else "neutral",
         )
         max_loss_amount = capital * risk
+        capital_text = self._fmt(capital)
+        max_loss_text = self._fmt(max_loss_amount)
+
+        def watch_only(
+            reason: str,
+            *,
+            risk_per_unit: str | None = None,
+            rr_text: str | None = None,
+        ) -> PositionResult:
+            return self._watch_only_result(
+                symbol=symbol,
+                direction=direction,
+                entry_price_hint=entry_price_hint,
+                stop_loss_hint=stop_loss_hint,
+                target_price_hint=target_price_hint,
+                account_capital=capital_text,
+                risk_per_trade=risk_per_trade,
+                max_loss_amount=max_loss_text,
+                reason=reason,
+                output_language=output_language,
+                risk_per_unit=risk_per_unit,
+                rr=rr_text,
+            )
+
         if direction_bias == "neutral":
-            return self._watch_only_result(
-                symbol=symbol,
-                direction=direction,
-                entry_price_hint=entry_price_hint,
-                stop_loss_hint=stop_loss_hint,
-                target_price_hint=target_price_hint,
-                account_capital=self._fmt(capital),
-                risk_per_trade=risk_per_trade,
-                max_loss_amount=self._fmt(max_loss_amount),
-                reason="no directional bias",
-                output_language=output_language,
-            )
+            return watch_only("no directional bias")
         if stop_price is None or stop_price <= Decimal("0"):
-            return self._watch_only_result(
-                symbol=symbol,
-                direction=direction,
-                entry_price_hint=entry_price_hint,
-                stop_loss_hint=stop_loss_hint,
-                target_price_hint=target_price_hint,
-                account_capital=self._fmt(capital),
-                risk_per_trade=risk_per_trade,
-                max_loss_amount=self._fmt(max_loss_amount),
-                reason="invalid stop distance",
-                output_language=output_language,
-            )
+            return watch_only("invalid stop distance")
         price_gap = abs(basis_price - stop_price)
         if price_gap <= Decimal("0"):
-            return self._watch_only_result(
-                symbol=symbol,
-                direction=direction,
-                entry_price_hint=entry_price_hint,
-                stop_loss_hint=stop_loss_hint,
-                target_price_hint=target_price_hint,
-                account_capital=self._fmt(capital),
-                risk_per_trade=risk_per_trade,
-                max_loss_amount=self._fmt(max_loss_amount),
-                reason="invalid stop distance",
-                output_language=output_language,
-            )
+            return watch_only("invalid stop distance")
         # 距离与回报都取 `abs`，所以"价位与方向矛盾"必须显式判——算术不会替你判：
         # 多头把止损摆在入场价之上、或把 target 填在入场价之下，`abs` 会把它算成一个
         # 合格的盈亏比，界面就把一笔按方向必亏的单子摆成机会。neutral 没有方向可判，保持不判。
@@ -100,77 +91,47 @@ class PositionService:
         short_side_ok = stop_price > basis_price and (
             target_price is None or target_price < basis_price
         )
+        gap_text = self._fmt_price_gap(price_gap)
         if not (long_side_ok if direction_bias == "long" else short_side_ok):
-            return self._watch_only_result(
-                symbol=symbol,
-                direction=direction,
-                entry_price_hint=entry_price_hint,
-                stop_loss_hint=stop_loss_hint,
-                target_price_hint=target_price_hint,
-                account_capital=self._fmt(capital),
-                risk_per_trade=risk_per_trade,
-                max_loss_amount=self._fmt(max_loss_amount),
-                reason="stop/target on the wrong side of entry",
-                output_language=output_language,
-                risk_per_unit=self._fmt_price_gap(price_gap),
-            )
+            return watch_only("stop/target on the wrong side of entry", risk_per_unit=gap_text)
         rr = None
         if target_price is not None:
             reward = abs(target_price - basis_price)
             rr = reward / price_gap if price_gap > 0 else None
             if rr is not None and rr < min_rr_decimal:
-                return self._watch_only_result(
-                    symbol=symbol,
-                    direction=direction,
-                    entry_price_hint=entry_price_hint,
-                    stop_loss_hint=stop_loss_hint,
-                    target_price_hint=target_price_hint,
-                    account_capital=self._fmt(capital),
-                    risk_per_trade=risk_per_trade,
-                    max_loss_amount=self._fmt(max_loss_amount),
-                    reason=f"RR below {min_rr}",
-                    output_language=output_language,
-                    risk_per_unit=self._fmt_price_gap(price_gap),
-                    rr=self._fmt(rr),
+                return watch_only(
+                    f"RR below {min_rr}", risk_per_unit=gap_text, rr_text=self._fmt(rr)
                 )
         raw_size = max_loss_amount / price_gap
         suggested_size = self._quantize_size_down(raw_size)
         if suggested_size <= Decimal("0"):
-            return self._watch_only_result(
-                symbol=symbol,
-                direction=direction,
-                entry_price_hint=entry_price_hint,
-                stop_loss_hint=stop_loss_hint,
-                target_price_hint=target_price_hint,
-                account_capital=self._fmt(capital),
-                risk_per_trade=risk_per_trade,
-                max_loss_amount=self._fmt(max_loss_amount),
-                reason="position size rounds down to zero",
-                output_language=output_language,
-                risk_per_unit=self._fmt_price_gap(price_gap),
-                rr=self._fmt(rr) if rr is not None else None,
+            return watch_only(
+                "position size rounds down to zero",
+                risk_per_unit=gap_text,
+                rr_text=self._fmt(rr) if rr is not None else None,
             )
         suggested_notional = suggested_size * basis_price
+        notional_text = self._fmt(suggested_notional)
         size_str = format(suggested_size.normalize(), "f")
         return PositionResult(
             bias=direction_bias,
             entry_price_hint=entry_price_hint,
             stop_loss_hint=stop_loss_hint,
             target_price_hint=target_price_hint,
-            risk_per_unit=self._fmt_price_gap(price_gap),
+            risk_per_unit=gap_text,
             rr=self._fmt(rr) if rr is not None else None,
             watch_only_reason=None,
-            account_capital=self._fmt(capital),
+            account_capital=capital_text,
             risk_per_trade=risk_per_trade,
-            max_loss_amount=self._fmt(max_loss_amount),
-            suggested_notional=self._fmt(suggested_notional),
+            max_loss_amount=max_loss_text,
+            suggested_notional=notional_text,
             suggested_size=size_str,
             summary=format_position_summary(
                 symbol=symbol,
                 direction=direction_bias,
-                account_capital=self._fmt(capital),
+                account_capital=capital_text,
                 risk_per_trade=risk_per_trade,
-                suggested_notional=self._fmt(suggested_notional),
+                suggested_notional=notional_text,
                 language=output_language,
             ),
         )
@@ -246,10 +207,18 @@ class PositionService:
     @staticmethod
     def _quantize_size_down(value: Decimal) -> Decimal:
         """仓位数量保守向下截断（1E-6 步进，极小仓位退至 1E-8），绝不向上进位突破单笔最大风险。"""
-        quantized = value.quantize(Decimal("1E-6"), rounding=ROUND_DOWN)
-        if quantized == 0 and value > 0:
-            quantized = value.quantize(Decimal("1E-8"), rounding=ROUND_DOWN)
-        return quantized
+        try:
+            quantized = value.quantize(Decimal("1E-6"), rounding=ROUND_DOWN)
+            if quantized == 0 and value > 0:
+                quantized = value.quantize(Decimal("1E-8"), rounding=ROUND_DOWN)
+            return quantized
+        except (InvalidOperation, Overflow):
+            if value >= Decimal("1"):
+                try:
+                    return value.to_integral_value(rounding=ROUND_DOWN)
+                except (InvalidOperation, Overflow):
+                    return Decimal("0")
+            return Decimal("0")
 
     @staticmethod
     def _fmt_price_gap(value: Decimal) -> str:
@@ -257,10 +226,13 @@ class PositionService:
 
     @staticmethod
     def _fmt(value: Decimal) -> str:
-        quantized = value.quantize(Decimal("0.01"))
-        if quantized == 0 and value != 0:
-            # `"0"` 是 `_watch_only_result` 表示"没有仓位"的那个串。一个确实算出来、只是小到
-            # 两位小数装不下的仓位不能借用它——同一个串不能同时说"有，很小"和"没有"。
-            # 只在这种情况下放宽精度，其余金额的两位小数显示不变。
-            quantized = value.quantize(Decimal("1E-8"))
-        return format(quantized.normalize(), "f")
+        try:
+            quantized = value.quantize(Decimal("0.01"))
+            if quantized == 0 and value != 0:
+                # `"0"` 是 `_watch_only_result` 表示"没有仓位"的那个串。一个确实算出来、只是小到
+                # 两位小数装不下的仓位不能借用它——同一个串不能同时说"有，很小"和"没有"。
+                # 只在这种情况下放宽精度，其余金额的两位小数显示不变。
+                quantized = value.quantize(Decimal("1E-8"))
+            return format(quantized.normalize(), "f")
+        except (InvalidOperation, Overflow):
+            return plain_decimal_str(value)

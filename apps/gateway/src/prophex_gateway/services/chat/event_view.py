@@ -48,13 +48,16 @@ def active_summary_events(events: Sequence[ChatEventView]) -> list[ChatEventView
         and event.payload_ok
         and str(event.payload.get("summary") or "").strip()
     ]
-    superseded: set[int] = set()
-    for index, summary in enumerate(summaries):
-        for later in summaries[index + 1 :]:
-            if summary.seq in _summary_shadowed_seqs(later):
-                superseded.add(summary.seq)
-                break
-    return [summary for summary in summaries if summary.seq not in superseded]
+    if len(summaries) <= 1:
+        return summaries
+    shadowed_by_later: set[int] = set()
+    active_reversed: list[ChatEventView] = []
+    for summary in reversed(summaries):
+        if summary.seq not in shadowed_by_later:
+            active_reversed.append(summary)
+        shadowed_by_later.update(_summary_shadowed_seqs(summary))
+    active_reversed.reverse()
+    return active_reversed
 
 
 def shadowed_event_seqs(events: Sequence[ChatEventView]) -> set[int]:

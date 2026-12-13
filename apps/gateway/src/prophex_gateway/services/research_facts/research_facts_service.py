@@ -38,6 +38,7 @@ from prophex_gateway.services.research_facts.historical_analogs import (
 )
 from prophex_gateway.services.research_facts.market_breadth import (
     BreadthMarketClient,
+    BreadthProgressCallback,
     MarketBreadthScanner,
 )
 from prophex_gateway.services.research_facts.position_simulator import (
@@ -51,6 +52,28 @@ from prophex_gateway.services.research_facts.session_flow import compute_session
 from prophex_gateway.services.research_facts.volume_profile import compute_volume_profile
 
 _DAY_MS = TIMEFRAME_MS["1d"]
+_DAILY_FILL_MAX_PAGES = 3
+
+
+class DailyHistoryFillCancelled(RuntimeError):
+    """日线全历史补齐在分页检查点收到取消信号。"""
+
+
+DailyHistoryProgressCallback = Callable[[int, int], None]
+
+
+def _row_epoch_ms(row: dict[str, object]) -> int | None:
+    raw_ts = row.get("ts")
+    if isinstance(raw_ts, int):
+        return raw_ts
+    if isinstance(raw_ts, str):
+        try:
+            parsed = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+            dt = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+            return int(dt.timestamp() * 1000)
+        except ValueError:
+            return None
+    return None
 
 
 class FactsKlineStore(Protocol):
@@ -66,6 +89,8 @@ class FactsKlineStore(Protocol):
         end_epoch: int,
         *,
         max_pages: int | None = None,
+        should_stop: Callable[[], bool] | None = None,
+        on_page: Callable[[int], None] | None = None,
     ) -> object: ...
 
 
@@ -330,23 +355,61 @@ class ResearchFactsService:
             language=language,
         )
 
-    def fill_full_daily_history(self, symbol: str) -> DailyHistoryFillResponse:
-        """显式按需拉取全历史 1D 日线（约 2 次分页请求覆盖 6–7 年，绝不在只读路径隐式调用）。"""
+    def fill_full_daily_history(
+        self,
+        symbol: str,
+        *,
+        force: bool = False,
+        should_stop: Callable[[], bool] | None = None,
+        progress: DailyHistoryProgressCallback | None = None,
+    ) -> DailyHistoryFillResponse:
+        """显式按需拉取全历史 1D 日线（约 2–3 次分页请求覆盖 6–7 年，绝不在只读路径隐式调用）。"""
         sym = symbol.upper()
+        if should_stop is not None and should_stop():
+            raise DailyHistoryFillCancelled("daily_history_fill_cancelled")
         end_ms = last_closed_epoch(self._now_ms(), "1d")
         # 2019-09-01 UTC（Binance USDⓈ-M 永续上线起点）
         start_ms = int(datetime(2019, 9, 1, tzinfo=UTC).timestamp() * 1000)
         existing = self._kline_store.read_window(sym, "1d", start_ms, end_ms)
-        if len(existing) >= 1800:
+        earliest_ms = _row_epoch_ms(existing[0]) if existing else None
+        latest_ms = _row_epoch_ms(existing[-1]) if existing else None
+        contiguous = (
+            earliest_ms is not None
+            and latest_ms is not None
+            and ((latest_ms - earliest_ms) // _DAY_MS + 1) == len(existing)
+        )
+        if (
+            not force
+            and len(existing) >= 1800
+            and latest_ms is not None
+            and latest_ms >= end_ms
+            and contiguous
+        ):
             return DailyHistoryFillResponse(
                 symbol=sym,
                 status="already_sufficient",
                 bars_stored=len(existing),
                 history_days_covered=len(existing),
             )
+        if progress is not None:
+            progress(0, _DAILY_FILL_MAX_PAGES)
         try:
-            self._kline_store.ensure_range(sym, "1d", start_ms, end_ms, max_pages=3)
+            self._kline_store.ensure_range(
+                sym,
+                "1d",
+                start_ms,
+                end_ms,
+                max_pages=_DAILY_FILL_MAX_PAGES,
+                should_stop=should_stop,
+                on_page=(
+                    (lambda page: progress(min(page, _DAILY_FILL_MAX_PAGES), _DAILY_FILL_MAX_PAGES))
+                    if progress is not None
+                    else None
+                ),
+            )
         except (BinanceClientError, RuntimeError, ValueError, OSError) as exc:
+            if should_stop is not None and should_stop():
+                raise DailyHistoryFillCancelled("daily_history_fill_cancelled") from exc
             return DailyHistoryFillResponse(
                 symbol=sym,
                 status="upstream_unavailable",
@@ -354,6 +417,8 @@ class ResearchFactsService:
                 history_days_covered=len(existing),
                 detail=str(exc),
             )
+        if should_stop is not None and should_stop():
+            raise DailyHistoryFillCancelled("daily_history_fill_cancelled")
         updated = self._kline_store.read_window(sym, "1d", start_ms, end_ms)
         return DailyHistoryFillResponse(
             symbol=sym,
@@ -364,15 +429,26 @@ class ResearchFactsService:
         )
 
     def market_breadth(
-        self, *, top_n: int = 50, force: bool = False, language: str = "zh-CN"
+        self,
+        *,
+        top_n: int = 50,
+        force: bool = False,
+        language: str = "zh-CN",
+        should_stop: Callable[[], bool] | None = None,
+        progress: BreadthProgressCallback | None = None,
     ) -> MarketBreadthSummary:
         watch = self._watchlist.list_symbols() if self._watchlist is not None else []
         return self._breadth.scan(
-            watchlist_symbols=watch, top_n=top_n, force=force, language=language
+            watchlist_symbols=watch,
+            top_n=top_n,
+            force=force,
+            language=language,
+            should_stop=should_stop,
+            progress=progress,
         )
 
-    def cached_market_breadth(self) -> MarketBreadthSummary:
-        cached = self._breadth.cached_latest()
+    def cached_market_breadth(self, *, language: str = "zh-CN") -> MarketBreadthSummary:
+        cached = self._breadth.cached_latest(language=language)
         if cached is not None:
             return cached
         return MarketBreadthSummary(status="not_scanned")
@@ -395,7 +471,13 @@ class ResearchFactsService:
         self, *, symbol: str | None = None, limit: int = 40
     ) -> ReportOutcomeAggregate:
         reports = self._reports.list(symbol=symbol, limit=max(1, min(limit, 100)), offset=0)
-        pairs = [(rpt, self._outcomes.evaluate(rpt)) for rpt in reports]
+        batch_eval = getattr(self._outcomes, "evaluate_many", None)
+        outcomes = (
+            batch_eval(reports)
+            if callable(batch_eval)
+            else [self._outcomes.evaluate(rpt) for rpt in reports]
+        )
+        pairs = list(zip(reports, outcomes, strict=True))
         decisions = self._decisions.list_report_decisions([rpt.report_id for rpt in reports])
         return aggregate_report_outcomes(
             pairs,
