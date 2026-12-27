@@ -5,7 +5,7 @@
 > `license` 字段是自由文本，不保证是 SPDX 表达式；"包内无许可文件"的那几行里，
 > `react-remove-scroll-bar` 的文本是上游补拉的（见 `THIRD_PARTY_NOTICES.md`）。
 
-- 安装总数（去重后 name@version）：496
+- 安装总数（去重后 name@version）：534
 - 运行时闭包（从 `apps/web/package.json` 的 dependencies 出发沿 `dependencies` 边遍历）：150
 - 直接依赖（dependencies + devDependencies）：34
 - 落文本范围：运行时闭包 + 全部直接依赖；包内许可文件已逐字复制到本目录对应子目录。
@@ -13,8 +13,14 @@
 
 | 包@版本 | license 字段 | 在运行时闭包 | 是直接依赖 | 许可文件（包内） |
 |---|---|---|---|---|
+| @acemir/cssom@0.9.33 | MIT |  |  | LICENSE.txt |
 | @alloc/quick-lru@5.3.0 | MIT |  |  | license |
 | @asamuzakjp/css-color@3.2.0 | MIT |  |  | LICENSE |
+| @asamuzakjp/css-color@4.1.2 | MIT |  |  | LICENSE |
+| @asamuzakjp/css-color@5.1.11 | MIT |  |  | LICENSE |
+| @asamuzakjp/dom-selector@6.8.1 | MIT |  |  | LICENSE |
+| @asamuzakjp/generational-cache@1.0.1 | MIT |  |  | LICENSE |
+| @asamuzakjp/nwsapi@2.3.9 | MIT |  |  | LICENSE |
 | @babel/code-frame@7.29.7 | MIT |  |  | LICENSE |
 | @babel/compat-data@7.29.7 | MIT |  |  | LICENSE |
 | @babel/core@7.29.16 | MIT |  |  | LICENSE |
@@ -32,13 +38,20 @@
 | @babel/template@7.29.7 | MIT |  |  | LICENSE |
 | @babel/traverse@7.29.16 | MIT |  |  | LICENSE |
 | @babel/types@7.29.15 | MIT |  |  | LICENSE |
+| @bramus/specificity@2.4.7 | MIT |  |  | LICENSE |
 | @cacheable/memory@2.2.2 | MIT |  |  | LICENSE |
 | @cacheable/utils@2.5.2 | MIT |  |  | LICENSE |
 | @csstools/color-helpers@5.1.0 | MIT-0 |  |  | LICENSE.md |
+| @csstools/color-helpers@6.1.3 | MIT-0 |  |  | LICENSE.md |
 | @csstools/css-calc@2.1.4 | MIT |  |  | LICENSE.md |
+| @csstools/css-calc@3.4.4 | MIT |  |  | LICENSE.md |
 | @csstools/css-color-parser@3.1.0 | MIT |  |  | LICENSE.md |
+| @csstools/css-color-parser@4.2.8 | MIT |  |  | LICENSE.md |
 | @csstools/css-parser-algorithms@3.0.5 | MIT |  |  | LICENSE.md |
+| @csstools/css-parser-algorithms@4.0.3 | MIT |  |  | LICENSE.md |
+| @csstools/css-syntax-patches-for-csstree@1.1.17 | MIT-0 |  |  | LICENSE.md |
 | @csstools/css-tokenizer@3.0.4 | MIT |  |  | LICENSE.md |
+| @csstools/css-tokenizer@4.0.3 | MIT |  |  | LICENSE.md |
 | @eslint-community/eslint-utils@4.10.1 | MIT |  |  | LICENSE |
 | @eslint-community/regexpp@4.12.4 | MIT |  |  | LICENSE |
 | @eslint/config-array@0.23.7 | Apache-2.0 |  |  | LICENSE |
@@ -47,6 +60,7 @@
 | @eslint/js@10.0.1 | MIT |  | 是 | LICENSE |
 | @eslint/object-schema@3.0.5 | Apache-2.0 |  |  | LICENSE |
 | @eslint/plugin-kit@0.7.3 | Apache-2.0 |  |  | LICENSE |
+| @exodus/bytes@1.16.0 | MIT |  |  | LICENSE |
 | @floating-ui/core@1.8.0 | MIT | 是 |  | LICENSE |
 | @floating-ui/dom@1.8.0 | MIT | 是 |  | LICENSE |
 | @floating-ui/react-dom@2.1.9 | MIT | 是 |  | LICENSE |
@@ -157,6 +171,7 @@
 | balanced-match@1.0.2 | MIT |  |  | LICENSE.md |
 | balanced-match@4.0.4 | MIT |  |  | LICENSE.md |
 | baseline-browser-mapping@2.11.41 | Apache-2.0 |  |  | LICENSE.txt |
+| bidi-js@1.1.0 | MIT |  |  | LICENSE.txt |
 | brace-expansion@1.1.22 | MIT |  |  | LICENSE |
 | brace-expansion@5.1.2 | MIT |  |  | LICENSE |
 | browserslist@4.29.6 | MIT |  |  | LICENSE |
@@ -177,10 +192,15 @@
 | concat-map@0.0.1 | MIT |  |  | LICENSE |
 | convert-source-map@2.0.0 | MIT |  |  | LICENSE |
 | cross-spawn@7.1.2 | MIT |  |  | LICENSE |
+| css-tree@3.2.1 | MIT |  |  | LICENSE |
 | cssstyle@4.6.0 | MIT |  |  | LICENSE |
+| cssstyle@5.3.7 | MIT |  |  | LICENSE |
+| cssstyle@6.2.0 | MIT |  |  | LICENSE |
 | csstype@3.2.4 | MIT |  |  | LICENSE |
 | damerau-levenshtein@1.0.8 | BSD-2-Clause |  |  | LICENSE |
 | data-urls@5.0.0 | MIT |  |  | LICENSE.txt |
+| data-urls@6.0.1 | MIT |  |  | LICENSE.txt |
+| data-urls@7.0.0 | MIT |  |  | LICENSE.txt |
 | data-view-buffer@1.0.2 | MIT |  |  | LICENSE |
 | data-view-byte-length@1.0.2 | MIT |  |  | LICENSE |
 | data-view-byte-offset@1.0.1 | MIT |  |  | LICENSE |
@@ -200,6 +220,7 @@
 | emoji-regex@9.2.2 | MIT |  |  | LICENSE-MIT.txt |
 | enhanced-resolve@5.27.3 | MIT |  |  | LICENSE |
 | entities@6.0.1 | BSD-2-Clause |  |  | LICENSE |
+| entities@9.0.0 | BSD-2-Clause |  |  | LICENSE |
 | es-abstract@1.24.2 | MIT |  |  | LICENSE |
 | es-abstract-get@1.0.0 | MIT |  |  | LICENSE |
 | es-define-property@1.0.1 | MIT |  |  | LICENSE |
@@ -266,6 +287,7 @@
 | hookified@1.15.1 | MIT |  |  | LICENSE |
 | hookified@3.3.1 | MIT |  |  | LICENSE |
 | html-encoding-sniffer@4.0.0 | MIT |  |  | LICENSE.txt |
+| html-encoding-sniffer@6.0.0 | MIT |  |  | LICENSE.txt |
 | html-url-attributes@3.0.1 | MIT | 是 |  | license |
 | http-proxy-agent@7.0.2 | MIT |  |  | LICENSE |
 | https-proxy-agent@7.0.6 | MIT |  |  | LICENSE |
@@ -310,6 +332,8 @@
 | jiti@2.7.0 | MIT |  |  | LICENSE |
 | js-tokens@4.0.0 | MIT |  |  | LICENSE |
 | jsdom@26.1.0 | MIT |  | 是 | LICENSE.txt |
+| jsdom@27.4.0 | MIT |  | 是 | LICENSE.txt |
+| jsdom@28.1.0 | MIT |  | 是 | LICENSE.txt |
 | jsesc@3.1.0 | MIT |  |  | LICENSE-MIT.txt |
 | json-schema-traverse@0.4.1 | MIT |  |  | LICENSE |
 | json-stable-stringify-without-jsonify@1.0.1 | MIT |  |  | LICENSE |
@@ -325,6 +349,7 @@
 | locate-path@6.0.0 | MIT |  |  | license |
 | longest-streak@3.1.0 | MIT | 是 |  | license |
 | lru-cache@10.4.3 | ISC |  |  | LICENSE |
+| lru-cache@11.6.8 | BlueOak-1.0.0 |  |  | LICENSE.md |
 | lru-cache@5.1.1 | ISC |  |  | LICENSE |
 | lucide-react@0.511.0 | ISC | 是 | 是 | LICENSE |
 | lz-string@1.5.0 | MIT |  |  | LICENSE |
@@ -346,6 +371,7 @@
 | mdast-util-to-hast@13.2.2 | MIT | 是 |  | license |
 | mdast-util-to-markdown@2.2.5 | MIT | 是 |  | license |
 | mdast-util-to-string@4.0.0 | MIT | 是 |  | license |
+| mdn-data@2.27.1 | CC0-1.0 |  |  | LICENSE |
 | micromark@4.0.3 | MIT | 是 |  | license |
 | micromark-core-commonmark@2.0.4 | MIT | 是 |  | license |
 | micromark-extension-gfm@3.0.0 | MIT | 是 |  | license |
@@ -395,6 +421,7 @@
 | p-locate@5.0.0 | MIT |  |  | license |
 | parse-entities@4.0.2 | MIT | 是 |  | license |
 | parse5@7.3.0 | MIT |  |  | LICENSE |
+| parse5@8.1.1 | MIT |  |  | LICENSE |
 | path-exists@4.0.0 | MIT |  |  | license |
 | path-key@3.1.1 | MIT |  |  | license |
 | picocolors@1.1.1 | ISC |  |  | LICENSE |
@@ -422,6 +449,7 @@
 | remark-parse@11.0.0 | MIT | 是 |  | license |
 | remark-rehype@11.1.2 | MIT | 是 |  | license |
 | remark-stringify@11.0.0 | MIT | 是 |  | license |
+| require-from-string@2.0.2 | MIT |  |  | license |
 | rolldown@1.6.0 | MIT |  |  | LICENSE |
 | rrweb-cssom@0.8.0 | MIT |  |  | LICENSE.txt |
 | safe-array-concat@1.1.4 | MIT |  |  | LICENSE |
@@ -459,9 +487,13 @@
 | tinyexec@1.4.0 | MIT |  |  | LICENSE |
 | tinyglobby@0.2.17 | MIT |  |  | LICENSE |
 | tldts@6.1.86 | MIT |  |  | LICENSE |
+| tldts@7.6.10 | MIT |  |  | LICENSE |
 | tldts-core@6.1.86 | MIT |  |  | LICENSE |
+| tldts-core@7.6.10 | MIT |  |  | LICENSE |
 | tough-cookie@5.1.2 | BSD-3-Clause |  |  | LICENSE |
+| tough-cookie@6.1.1 | BSD-3-Clause |  |  | LICENSE |
 | tr46@5.1.1 | MIT |  |  | LICENSE.md |
+| tr46@6.0.0 | MIT |  |  | LICENSE.md |
 | trim-lines@3.0.1 | MIT | 是 |  | license |
 | trough@2.2.0 | MIT | 是 |  | license |
 | ts-api-utils@2.5.0 | MIT |  |  | LICENSE.md |
@@ -474,6 +506,7 @@
 | typescript@6.0.3 | Apache-2.0 |  | 是 | LICENSE.txt |
 | typescript-eslint@8.77.0 | MIT |  | 是 | LICENSE |
 | unbox-primitive@1.1.0 | MIT |  |  | LICENSE |
+| undici@7.30.5 | MIT |  |  | LICENSE |
 | undici-types@6.21.0 | MIT |  |  | LICENSE |
 | unified@11.0.5 | MIT | 是 |  | license |
 | unist-util-is@6.0.1 | MIT | 是 |  | license |
@@ -491,9 +524,13 @@
 | vitest@5.1.2 | MIT |  | 是 | LICENSE.md |
 | w3c-xmlserializer@5.0.0 | MIT |  |  | LICENSE.md |
 | webidl-conversions@7.0.0 | BSD-2-Clause |  |  | LICENSE.md |
+| webidl-conversions@8.0.1 | BSD-2-Clause |  |  | LICENSE.md |
 | whatwg-encoding@3.1.1 | MIT |  |  | LICENSE.txt |
 | whatwg-mimetype@4.0.0 | MIT |  |  | LICENSE.txt |
+| whatwg-mimetype@5.0.0 | MIT |  |  | LICENSE.txt |
 | whatwg-url@14.2.0 | MIT |  |  | LICENSE.txt |
+| whatwg-url@15.1.0 | MIT |  |  | LICENSE.txt |
+| whatwg-url@16.0.1 | MIT |  |  | LICENSE.txt |
 | which@2.0.2 | ISC |  |  | LICENSE |
 | which-boxed-primitive@1.1.1 | MIT |  |  | LICENSE |
 | which-builtin-type@1.2.1 | MIT |  |  | LICENSE |
@@ -502,6 +539,7 @@
 | why-is-node-running@3.2.1 | MIT |  |  | LICENSE |
 | word-wrap@1.2.5 | MIT |  |  | LICENSE |
 | ws@8.23.1 | MIT |  |  | LICENSE |
+| ws@8.23.4 | MIT |  |  | LICENSE |
 | xml-name-validator@5.0.0 | Apache-2.0 |  |  | LICENSE.txt |
 | xmlchars@2.2.0 | MIT |  |  | LICENSE |
 | yallist@3.1.1 | ISC |  |  | LICENSE |

@@ -20,7 +20,8 @@ describe("Button accessible name", () => {
     );
 
     expect(screen.getByRole("button", { name: "保存" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "MA 5, 20" })).toBeTruthy();
+    // 测试环境不加载样式表，flex 子项不会块化，相邻 span 之间不会有空格；只要求两段可见文字都进入可访问名。
+    expect(screen.getByRole("button", { name: /^MA\s*5, 20$/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "按钮" })).toBeNull();
   });
 

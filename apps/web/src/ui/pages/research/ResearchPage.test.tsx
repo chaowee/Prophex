@@ -255,7 +255,8 @@ describe("ResearchPage", () => {
     await waitFor(() => {
       expect(researchClient.deleteResearchDocument).toHaveBeenCalledWith("res_1");
     });
-  });
+    // 整页交互用例反复按可访问名查询；jsdom 对每个节点计算样式，并发跑全量时会超过默认 5s。
+  }, 30_000);
 
   it("distinguishes unscanned breadth from upstream scan failure honestly", async () => {
     vi.mocked(researchClient.loadResearchCockpit)

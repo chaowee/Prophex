@@ -26,6 +26,11 @@ import {
 
 const maInstance = { id: "ma-1", type: "ma" as const, params: [5, 20] };
 
+/** 指标条目的名称后面紧跟参数与主/副图；测试环境不加载样式表，块间空格可有可无，同时不能误中同前缀类型（如 MACD）。 */
+function indicatorButtonName(label: string): RegExp {
+  return new RegExp(`^${label}(?![A-Z])`);
+}
+
 async function openIndicatorMenu() {
   await waitFor(() => expect(chart.setDataLoader).toHaveBeenCalled());
   fireEvent.click(screen.getByTestId("indicator-menu-trigger"));
@@ -428,7 +433,7 @@ describe("ChartPanel", () => {
     fireEvent.click(screen.getByTestId("indicator-menu-trigger"));
     const menu = await screen.findByTestId("indicator-menu");
     // 类型即开关：同一类型只保留一个实例，再点一次是整体移除。
-    fireEvent.click(within(menu).getByRole("button", { name: /^MA / }));
+    fireEvent.click(within(menu).getByRole("button", { name: indicatorButtonName("MA") }));
     expect(onChange).toHaveBeenCalledWith([]);
   });
 
@@ -657,8 +662,8 @@ describe("ChartPanel indicator menu", () => {
     );
     const menu = await openIndicatorMenu();
 
-    fireEvent.click(within(menu).getByRole("button", { name: /^MA / }));
-    fireEvent.click(within(menu).getByRole("button", { name: /^BOLL / }));
+    fireEvent.click(within(menu).getByRole("button", { name: indicatorButtonName("MA") }));
+    fireEvent.click(within(menu).getByRole("button", { name: indicatorButtonName("BOLL") }));
 
     expect(onChange).toHaveBeenNthCalledWith(1, [expect.objectContaining({ type: "ma" })]);
     expect(onChange).toHaveBeenNthCalledWith(2, [expect.objectContaining({ type: "boll" })]);
@@ -675,7 +680,7 @@ describe("ChartPanel indicator menu", () => {
     );
     const menu = await openIndicatorMenu();
 
-    const entry = within(menu).getByRole("button", { name: /^MA / });
+    const entry = within(menu).getByRole("button", { name: indicatorButtonName("MA") });
     expect(entry.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(entry);
     expect(onChange).toHaveBeenCalledWith([]);
@@ -729,10 +734,10 @@ describe("ChartPanel indicator menu", () => {
 
     const catalog = within(menu).getByLabelText("指标目录");
     const settings = within(menu).getByLabelText("已启用指标");
-    expect(within(catalog).getByRole("button", { name: /^MA / })).toBeTruthy();
+    expect(within(catalog).getByRole("button", { name: indicatorButtonName("MA") })).toBeTruthy();
     expect(within(settings).getByLabelText(/参数（逗号分隔）/)).toBeTruthy();
     expect(within(catalog).queryByLabelText(/参数（逗号分隔）/)).toBeNull();
-    expect(within(settings).queryByRole("button", { name: /^MA / })).toBeNull();
+    expect(within(settings).queryByRole("button", { name: indicatorButtonName("MA") })).toBeNull();
   });
 
   it("points the empty state at the left column", async () => {
@@ -756,8 +761,8 @@ describe("ChartPanel indicator menu", () => {
     );
     const catalog = within(await openIndicatorMenu()).getByLabelText("指标目录");
 
-    expect(within(catalog).getByRole("button", { name: /^MA / }).textContent).toContain("主图");
-    expect(within(catalog).getByRole("button", { name: /^MACD / }).textContent).toContain("副图");
+    expect(within(catalog).getByRole("button", { name: indicatorButtonName("MA") }).textContent).toContain("主图");
+    expect(within(catalog).getByRole("button", { name: indicatorButtonName("MACD") }).textContent).toContain("副图");
   });
 
   it("shows how many panes the enabled indicators occupy", async () => {
