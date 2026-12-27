@@ -122,7 +122,7 @@ def test_the_stage_runner_hands_the_finished_report_to_the_evaluator() -> None:
     （这正是实机上发生过的那件事）。
     """
     from prophex_gateway.models.prompting import AnalysisExecutionContext
-    from prophex_gateway.services.analysis.workflow_helpers import fill_final_report_slots
+    from prophex_gateway.services.analysis.workflow_stages import fill_final_report_slots
 
     report = _fake_report(status="partial")
     context = SimpleNamespace(

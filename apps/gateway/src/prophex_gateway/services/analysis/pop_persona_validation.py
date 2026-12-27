@@ -1,7 +1,7 @@
-"""角色专属字段的降级判定（从 `pop_normalizer` 分出的规则层）。
+"""角色专属字段的降级判定规则层。
 
 每个角色一族判据，`validate_persona_specific_fields` 按固定顺序调用；新增角色规则只加一支，
-不再往同一个函数里叠分支。
+把每条规则收敛为独立的小步骤。
 """
 
 from __future__ import annotations

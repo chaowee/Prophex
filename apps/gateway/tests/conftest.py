@@ -62,7 +62,7 @@ def client(_default_gateway_env: object) -> Iterator[TestClient]:
     等价于各自打在干净空库上。`isolated_rate_limit_buckets` 仍在它上面清进程级限流桶。
     """
     app = create_app()
-    with TestClient(app) as test_client:
+    with TestClient(app, base_url="http://127.0.0.1:18432") as test_client:
         yield test_client
 
 

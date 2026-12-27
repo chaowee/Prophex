@@ -9,10 +9,14 @@ import type {
   ChartAssetDraft,
   ChartViewportFocusRequest,
   RecognitionPreviewOverlay,
-} from "@/ui/patterns/chart-panel";
-import { EMPTY_RECOGNITION_PREVIEWS } from "@/ui/patterns/chart-panel/chart-types";
+} from "@/ui/domains/workspace/chart-panel";
+import { EMPTY_RECOGNITION_PREVIEWS } from "@/ui/domains/workspace/chart-panel/chart-types";
 
-import { loadRecognitionScan, type RecognitionItemResponse, type RecognitionScanPayload } from "./recognition-client";
+import {
+  loadRecognitionScan,
+  type RecognitionItemResponse,
+  type RecognitionScanPayload,
+} from "@/ui/domains/workspace/recognition-client";
 
 export type RecognitionFilter = "all" | RecognitionCategory;
 

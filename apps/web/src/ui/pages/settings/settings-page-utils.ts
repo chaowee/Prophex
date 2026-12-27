@@ -1,6 +1,6 @@
 import type { OutputLanguage, PromptTemplateGroupId } from "@/generated/gateway-contracts";
 import { normalizeOutputLanguage } from "@/ui/lib/output-language";
-import type { DeepSeekModelResponse, SettingsDataResponse, ThinkingLevel } from "./settings-client";
+import type { DeepSeekModelResponse, SettingsDataResponse, ThinkingLevel } from "@/ui/domains/settings/settings-client";
 
 /** 分析与 Chat 共用的思考等级选项：off 关闭，其余开启并发送 effort。 */
 export const THINKING_LEVEL_OPTIONS: Array<{ value: ThinkingLevel; label: string }> = [
@@ -161,7 +161,7 @@ export function runtimeLabel(model: DeepSeekModelResponse): string {
 
 type ModelRuntimePill = { label: string; tone: "connected" | "error" | "attention" };
 
-export type ModelRuntimeState = "connected" | "probing" | "unconfigured" | "failed" | "unknown";
+type ModelRuntimeState = "connected" | "probing" | "unconfigured" | "failed" | "unknown";
 
 /**
  * 一次诊断检查背后的**事实**。措辞留给各界面自己定，判据只住这一处——
@@ -180,7 +180,7 @@ export function modelRuntimeStateFromCheck(
   if (check.status === "attention") return "probing";
   if (check.status === "fail") {
     // 不匹配 detail 的中文原文——文案一改判断就静默失效（会把"连接失败"显示成别的）。
-    // 缺 reason 的旧响应按"连接失败"处理，与之前的行为一致。
+    // 缺 reason 的旧响应按"连接失败"处理。
     return "failed";
   }
   // 没见过的状态词：不猜它是失败。

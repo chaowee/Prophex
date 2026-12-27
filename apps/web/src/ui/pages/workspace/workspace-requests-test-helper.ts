@@ -1,7 +1,7 @@
-import { settingsResponse } from "../settings/settings-response-test-helper";
-import type { MarketChartResponse, MarketSymbolDetailResponse } from "./market-client";
-import type { ReportListPage, ReportRecordResponse } from "./report-client";
-import type { TaskResponse } from "./task-client";
+import { settingsResponse } from "@/ui/domains/settings/settings-response-test-helper";
+import type { MarketChartResponse, MarketSymbolDetailResponse } from "@/ui/domains/workspace/market-client";
+import type { ReportListPage, ReportRecordResponse } from "@/ui/domains/report/report-client";
+import type { TaskResponse } from "@/ui/domains/workspace/task-client";
 
 /**
  * `WorkspacePage.test.tsx` 的请求桩夹具。
@@ -29,6 +29,8 @@ export function resolveWorkspaceRequests(stubs: ResolvableClientStubs): void {
     market_available: true,
     status_message: null,
     snapshot_at: null,
+    status_code: null,
+    refreshed_at: null,
     // 完整性声明是必填的。
     coverage: { missing: [] },
   });
@@ -40,6 +42,8 @@ export function resolveWorkspaceRequests(stubs: ResolvableClientStubs): void {
     market_available: true,
     status_message: null,
     snapshot_at: null,
+    status_code: null,
+    refreshed_at: null,
   });
   // 详情接口**不返回 null**（`loadReportDetail` 的返回类型就是 `ReportRecordResponse`）。
   // 这里原先是 `mockResolvedValue(null)`，靠裸 `vi.fn()` 逃过了检查——而控制器会把它直接
@@ -53,6 +57,37 @@ export function resolveWorkspaceRequests(stubs: ResolvableClientStubs): void {
     output_language: "zh-CN",
     created_at: "2026-07-19T00:00:00Z",
     updated_at: "2026-07-19T00:00:00Z",
+    document_no: null,
+    content_scope: null,
+    summary: null,
+    digest: null,
+    structured_levels: null,
+    price_ladder: [],
+    signal_events: [],
+    persona_views: [],
+    sentiment_states: null,
+    execution_plans: null,
+    segment_context: null,
+    timeframe_alignment: null,
+    position_result: null,
+    quality_score: null,
+    quality_issues: [],
+    data_quality: null,
+    derivatives_context: null,
+    reference: null,
+    partial_reason: null,
+    failed_stage: null,
+    degraded_stages: [],
+    provenance: null,
+    live_price: null,
+    live_price_at: null,
+    older_report_id: null,
+    newer_report_id: null,
+    strategic_anchor_id: null,
+    strategic_anchor_title: null,
+    strategic_anchor_bias: null,
+    strategic_tension: null,
+    user_decision: null,
   });
   // 列表信封带真总数：`total` 与 `items` 同源，翻页判据读它。
   stubs.loadReports.mockResolvedValue({ items: [], total: 0 });

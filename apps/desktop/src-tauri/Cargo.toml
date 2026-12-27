@@ -1,6 +1,6 @@
 [package]
 name = "prophex-desktop"
-version = "0.4.1"
+version = "0.4.2"
 description = "Prophex — 本地优先的主观交易工作站（Tauri v2 Windows 便携桌面壳）"
 edition = "2021"
 license = "Apache-2.0"
@@ -25,7 +25,6 @@ tauri = { version = "~2.13", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
 tokio-tungstenite = "0.26"
-url = "2"
 
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.7"
@@ -33,6 +32,7 @@ webview2-com = "0.39"
 windows-core = "0.62"
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",
+  "Win32_Globalization",
   "Win32_Graphics_Dwm",
   "Win32_Media_Audio",
   "Win32_Security",

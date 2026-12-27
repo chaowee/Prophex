@@ -1,27 +1,19 @@
 /** 出站 turn 的发送原语。
  *
- * 从 `use-chat-messages` 拆出：普通发送、草稿首条发送（显式绑定目标会话）与首条失败
+ * 发送流程：普通发送、草稿首条发送（显式绑定目标会话）与首条失败
  * 的本地清理。SSE 生命周期、投影与重连仍由 `use-chat-messages` 持有。
  */
 
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { useCallback } from "react";
 
-import { useT } from "@/ui/lib/i18n/ui-language";
 import type { ErrorFact } from "@/ui/lib/gateway-client";
-import { editChatTurn, openChatMessageStream, retryChatTurn } from "./chat-client";
-import type { ChatAttachment, ChatSseLine, ChatTurnContext, ChatUiItem, ChatUiUserMessage } from "./chat-types";
+import { openChatMessageStream } from "@/ui/domains/chat/chat-client";
+import type { ChatTurnContext, ChatUiItem } from "@/ui/domains/chat/chat-types";
+import type { ChatAttachmentModel, ChatUiUserMessage } from "@/generated/gateway-response-contracts";
 import type { ChatStreamStatus, ChatStreamingDraft } from "./chat-stream";
-
-interface OpenTurnStreamInput {
-  targetSessionId?: string;
-  optimisticUser: ChatUiUserMessage | null;
-  open: (sessionId: string, onEvent: (line: ChatSseLine) => void, signal: AbortSignal) => Promise<number | null>;
-  finalizeOnFailure?: boolean;
-  onBeforeStartFailure?: () => void;
-}
-
-type OpenTurnStream = (input: OpenTurnStreamInput) => Promise<void>;
+import type { OpenTurnStream } from "./chat-turn-send-types";
+import { useChatTurnRetryEdit } from "./use-chat-turn-retry-edit";
 
 interface ChatTurnSendState {
   openTurnStream: OpenTurnStream;
@@ -50,15 +42,17 @@ interface ChatTurnSendState {
 function optimisticUser(
   content: string,
   referencedReportIds: string[],
-  attachments: ChatAttachment[],
+  attachments: ChatAttachmentModel[],
 ): ChatUiUserMessage {
   return {
     kind: "user",
     seq: Number.MAX_SAFE_INTEGER,
     message_id: `optimistic-${Date.now()}`,
+    turn_id: "",
     content,
     referenced_report_ids: referencedReportIds,
     attachments,
+    edited: false,
   };
 }
 
@@ -79,12 +73,11 @@ export function useChatTurnSend({
   setStreamError,
   setProjectionError,
 }: ChatTurnSendState) {
-  const t = useT();
   const send = useCallback(
     async (
       content: string,
       referencedReportIds: string[],
-      attachments: ChatAttachment[] = [],
+      attachments: ChatAttachmentModel[] = [],
       targetSessionId?: string,
       turnContext?: ChatTurnContext,
     ) => {
@@ -140,7 +133,7 @@ export function useChatTurnSend({
       sessionId: string,
       content: string,
       referencedReportIds: string[],
-      attachments: ChatAttachment[] = [],
+      attachments: ChatAttachmentModel[] = [],
       turnContext?: ChatTurnContext,
     ) => {
       const attachmentIds = attachments.map((attachment) => attachment.attachment_id);
@@ -203,74 +196,15 @@ export function useChatTurnSend({
     ],
   );
 
-  const retryLastTurn = useCallback(async () => {
-    const sessionId = activeSessionIdRef.current;
-    const turnId = retryableTurnId;
-    if (sessionId === null || turnId === null) throw new Error(t("当前没有可重试的轮次"));
-    if (streaming !== null) throw new Error(t("本轮还在生成，请先停止或等待完成"));
-    const previousItems = items;
-    setItems((current) =>
-      current.filter((item) => {
-        if (item.kind === "assistant" || item.kind === "error" || item.kind === "turn_notice") {
-          return item.turn_id !== turnId;
-        }
-        return true;
-      }),
-    );
-    await openTurnStream({
-      targetSessionId: sessionId,
-      optimisticUser: null,
-      onBeforeStartFailure: () => {
-        setItems(previousItems);
-        setRetryableTurnId(turnId);
-      },
-      open: (activeId, onEvent, signal) => retryChatTurn(activeId, turnId, onEvent, signal),
-    });
-  }, [activeSessionIdRef, items, openTurnStream, retryableTurnId, setItems, setRetryableTurnId, streaming, t]);
-
-  const editLastTurn = useCallback(
-    async (content: string, turnContext?: ChatTurnContext) => {
-      const sessionId = activeSessionIdRef.current;
-      const turnId = retryableTurnId;
-      const trimmed = content.trim();
-      if (sessionId === null || turnId === null) throw new Error(t("当前没有可编辑的轮次"));
-      if (!trimmed) throw new Error(t("编辑后的消息不能为空"));
-      if (streaming !== null) throw new Error(t("本轮还在生成，请先停止或等待完成"));
-      const lastUser = [...items].reverse().find((item): item is ChatUiUserMessage => item.kind === "user");
-      if (lastUser === undefined) throw new Error(t("没有可编辑的用户消息"));
-      const hasTurnContext = Boolean(turnContext?.workspaceSymbol || turnContext?.workspaceTimeframe);
-      const previousItems = items;
-      setItems((current) =>
-        current.filter(
-          (item) =>
-            !(item.kind === "user" && item.message_id === lastUser.message_id) &&
-            !("turn_id" in item && item.turn_id === turnId),
-        ),
-      );
-      await openTurnStream({
-        targetSessionId: sessionId,
-        optimisticUser: {
-          kind: "user",
-          seq: Number.MAX_SAFE_INTEGER,
-          message_id: `optimistic-edit-${Date.now()}`,
-          turn_id: "",
-          content: trimmed,
-          referenced_report_ids: lastUser.referenced_report_ids,
-          ...(lastUser.attachments ? { attachments: lastUser.attachments } : {}),
-          edited: true,
-        },
-        onBeforeStartFailure: () => {
-          setItems(previousItems);
-          setRetryableTurnId(turnId);
-        },
-        open: (activeId, onEvent, signal) =>
-          hasTurnContext
-            ? editChatTurn(activeId, turnId, trimmed, onEvent, signal, turnContext)
-            : editChatTurn(activeId, turnId, trimmed, onEvent, signal),
-      });
-    },
-    [activeSessionIdRef, items, openTurnStream, retryableTurnId, setItems, setRetryableTurnId, streaming, t],
-  );
+  const { retryLastTurn, editLastTurn } = useChatTurnRetryEdit({
+    openTurnStream,
+    activeSessionIdRef,
+    items,
+    retryableTurnId,
+    streaming,
+    setItems,
+    setRetryableTurnId,
+  });
 
   return { send, sendToSession, armDraftBinding, discardFirstSend, retryLastTurn, editLastTurn };
 }

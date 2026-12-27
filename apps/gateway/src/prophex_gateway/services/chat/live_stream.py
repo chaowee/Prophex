@@ -6,22 +6,22 @@
 - **生产端不按 chunk 计数**：provider 每个 chunk 一条 SSE 会把 1024 条订阅队列打满；
   这里按 `LIVE_FLUSH_INTERVAL_SECONDS` 合并成少量 frame。
 - **重连有基线**：`snapshot` 只报**已 flush 边界**的正文与 revision；投影带上它，
-  客户端先落基线、再按 revision 接后续 frame，溢出不再丢一段正文。
+  客户端先落基线、再按 revision 接后续 frame，溢出时正文保持连续。
 
-delta 不落库（与 dsh 一致）：进程崩溃时本轮投影仍是 interrupted，已流出文字不补写。
+delta 不落库：进程崩溃时本轮投影仍是 interrupted，已流出文字不补写。
 基线只取 flushed 边界——pending 里尚未发布的文本不进基线，否则“基线已含、后续 frame
-又带”会重复。控制事件（工具/turn 结束/错误）之前由 agent loop 强制 flush。
+又带”会重复。工具/终态/控制事件之前由 agent loop 强制 flush。
 """
 
 from __future__ import annotations
 
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
 from prophex_gateway.models.chat import ChatMessagesResponse, ChatUiGenerating, ChatUiItem
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK
 
 #: 合并窗口：约 20 帧/秒。SSE 没有独立于 TCP 的流控，只能由生产端限速。
 LIVE_FLUSH_INTERVAL_SECONDS = 0.05
@@ -55,7 +55,7 @@ class ChatLiveAttempt:
         *,
         turn_id: str,
         flush_interval: float = LIVE_FLUSH_INTERVAL_SECONDS,
-        now: Callable[[], float] = time.monotonic,
+        now: Callable[[], float] = SYSTEM_CLOCK.monotonic,
     ) -> None:
         self._turn_id = turn_id
         self._flush_interval = flush_interval

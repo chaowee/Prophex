@@ -1,4 +1,4 @@
-"""`GatewayRuntime.reconnect_upstreams` 的编排：强刷代理、行情取证、流重连、模型探针各一次。
+"""`NetworkReconnectService.reconnect` 的编排：强刷代理、行情取证、流重连、模型探针各一次。
 
 client 池按代理代际自动换代（`HttpClientPool`），编排里不再有逐个重建 client 的动作。
 """
@@ -8,7 +8,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any, cast
 
-from prophex_gateway.runtime import GatewayRuntime
+from prophex_gateway.services.infra.network_reconnect import NetworkReconnectService
 from prophex_gateway.services.infra.proxy import ProxyPlan, ProxyRuntime
 
 
@@ -70,20 +70,21 @@ class _Alerts:
         return 0
 
 
-def _runtime(*, egress_changed: bool) -> tuple[GatewayRuntime, dict[str, object]]:
-    runtime = GatewayRuntime.__new__(GatewayRuntime)
+def _service(*, egress_changed: bool) -> tuple[NetworkReconnectService, dict[str, object]]:
     proxy = _Proxy(egress_changed=egress_changed)
     market = _Market()
     stream = _Stream()
     readiness = _Readiness()
     alerts = _Alerts()
-    runtime.proxy_runtime = cast(ProxyRuntime, proxy)
-    runtime.market_service = cast(Any, market)
-    runtime.market_stream_service = cast(Any, stream)
-    runtime.readiness_service = cast(Any, readiness)
-    runtime.alert_service = cast(Any, alerts)
-    runtime.log_service = cast(Any, SimpleNamespace(info=lambda *args: None))
-    return runtime, {
+    service = NetworkReconnectService(
+        proxy_runtime=cast(ProxyRuntime, proxy),
+        market_service=cast(Any, market),
+        alert_service=cast(Any, alerts),
+        market_stream_service=cast(Any, stream),
+        readiness_provider=lambda: cast(Any, readiness),
+        log_service=cast(Any, SimpleNamespace(info=lambda *args: None)),
+    )
+    return service, {
         "proxy": proxy,
         "market": market,
         "stream": stream,
@@ -93,9 +94,9 @@ def _runtime(*, egress_changed: bool) -> tuple[GatewayRuntime, dict[str, object]
 
 
 def test_reconnect_forces_the_proxy_reread_and_reprobes_every_direction() -> None:
-    runtime, parts = _runtime(egress_changed=True)
+    service, parts = _service(egress_changed=True)
 
-    result = runtime.reconnect_upstreams()
+    result = service.reconnect()
 
     assert cast(_Proxy, parts["proxy"]).refreshes == 1
     assert cast(_Market, parts["market"]).calls == 1
@@ -110,9 +111,9 @@ def test_reconnect_forces_the_proxy_reread_and_reprobes_every_direction() -> Non
 
 
 def test_reconnect_reports_when_the_egress_is_unchanged() -> None:
-    runtime, parts = _runtime(egress_changed=False)
+    service, _parts = _service(egress_changed=False)
 
-    result = runtime.reconnect_upstreams()
+    result = service.reconnect()
 
     assert result.egress_changed is False
     assert result.market_status == "ok"

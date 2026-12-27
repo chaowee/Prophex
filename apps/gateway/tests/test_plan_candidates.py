@@ -5,6 +5,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
+from prophex_gateway.contracts.generated import (
+    StructureRole,
+)
 from prophex_gateway.models.prompting import (
     SentimentAssessmentBlock,
     TechnicalAssessmentBlock,
@@ -17,7 +20,6 @@ from prophex_gateway.models.technical import (
     NumericIndicator,
     RangeZone,
     StructureContext,
-    StructureRole,
     SwingPoint,
     TechnicalFacts,
 )

@@ -10,14 +10,14 @@ import type {
   MarketDownloadJobStatus,
   MarketStorageReportResponse,
   MarketStoreEntryResponse,
-} from "./market-data-client";
+} from "@/ui/domains/settings/market-data-client";
 
 /**
  * MarketDataModal 测试的共享装置（同族：主测试文件顶到 500 行预算后，把与断言无关的
  * mock 与夹具搬出来）。
  *
  * 本模块**刻意不 import 组件**（同 `settings-page-test-harness`）：测试文件里那个
- * `vi.mock("./market-data-client", ...)` 的工厂要动态 import 这里的包，而组件也会 import
+ * `vi.mock("@/ui/domains/settings/market-data-client", ...)` 的工厂要动态 import 这里的包，而组件也会 import
  * `market-data-client`——两边一起出现就是一条循环，vitest 会卡在收集阶段（试过）。
  * 因此 `renderModal`（它需要组件）留在各自测试文件里，这里只放包与夹具。
  */

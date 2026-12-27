@@ -4,6 +4,9 @@ use std::sync::OnceLock;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
+#[cfg(target_os = "windows")]
+use crate::desktop_copy::{self, Language};
+
 const APP_USER_MODEL_ID: &str = "Prophex.Desktop";
 static ACTIVE_AUMID: OnceLock<String> = OnceLock::new();
 
@@ -77,7 +80,10 @@ fn resolve_and_register_aumid(icon_path: Option<&Path>) -> String {
         }
     };
 
-    let name_ok = write_sz("DisplayName", "Prophex") == ERROR_SUCCESS;
+    let name_ok = write_sz(
+        "DisplayName",
+        desktop_copy::text(Language::ZhCn, "app.name"),
+    ) == ERROR_SUCCESS;
     if let Some(icon) = icon_path {
         let _ = write_sz("IconUri", &icon.to_string_lossy());
     }
@@ -146,7 +152,8 @@ pub fn show_alert_toast(
                     }
                     Ok(())
                 });
-            if toast.show().is_err() && aumid != tauri_winrt_notification::Toast::POWERSHELL_APP_ID {
+            if toast.show().is_err() && aumid != tauri_winrt_notification::Toast::POWERSHELL_APP_ID
+            {
                 let fallback_app = app_handle.clone();
                 let _ = tauri_winrt_notification::Toast::new(
                     tauri_winrt_notification::Toast::POWERSHELL_APP_ID,

@@ -36,7 +36,7 @@ function webTreeFiles() {
       });
     }
   })(path.join(repoRoot, "apps/web/src"));
-  entries.sort((left, right) => left.relative.localeCompare(right.relative));
+  entries.sort((left, right) => (left.relative < right.relative ? -1 : left.relative > right.relative ? 1 : 0));
   cachedWebTree = entries;
   return cachedWebTree;
 }

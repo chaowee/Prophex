@@ -1,9 +1,9 @@
 import { CHART_REQUEST_MAX_LIMIT } from "@/generated/gateway-contracts";
-import type { ChartIndicatorInstance } from "@/ui/patterns/chart-panel";
+import type { ChartIndicatorInstance } from "@/ui/domains/workspace/chart-panel";
 
-import type { MarketChartResponse } from "./market-client";
+import type { MarketChartResponse } from "@/ui/domains/workspace/market-client";
 import type { MarketStreamEvent } from "@/ui/lib/market-contracts";
-import type { TaskResponse } from "./task-client";
+import type { TaskResponse } from "@/ui/domains/workspace/task-client";
 import type { WorkspaceTaskStatus } from "@/ui/streams/task-status-context";
 
 export function isRequestAborted(cause: unknown) {
@@ -224,7 +224,7 @@ export function liveFramePrice(event: MarketStreamEvent, symbol: string): { symb
 }
 
 /** 一屏里的一段洞：首根缺失 K 线的开盘时间 + 根数 + 网格。 */
-export interface WindowHole {
+interface WindowHole {
   /** 首个缺的那一根的开盘时间。 */
   start: string;
   /** 缺几根（按推断出来的网格算）。 */

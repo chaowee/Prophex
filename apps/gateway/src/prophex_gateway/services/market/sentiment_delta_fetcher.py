@@ -18,22 +18,22 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Literal
 
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
 from prophex_gateway.json_types import JSONObject, JSONValue, is_json_value
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.coverage import (
+    grid_floor,
+    last_closed_epoch,
+)
 from prophex_gateway.services.infra.protocols import (
     DerivativeStoreBackend,
     MarketDataStoreBackend,
 )
+from prophex_gateway.services.infra.time_utils import iso_to_epoch_ms
 from prophex_gateway.services.market.binance_client import BinanceClient
-from prophex_gateway.services.market_store.coverage import (
-    TIMEFRAME_MS,
-    grid_floor,
-    last_closed_epoch,
-)
-from prophex_gateway.services.market_store.time_utils import iso_to_epoch_ms
 
 _FIVE_MINUTES_MS = 5 * 60 * 1000
 _DERIVATIVE_PERIOD_MS: dict[str, int] = {
@@ -86,11 +86,12 @@ class SentimentDeltaFetcher:
         market_data_store: MarketDataStoreBackend | None = None,
         derivative_store: DerivativeStoreBackend | None = None,
         now_ms: Callable[[], int] | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._client = binance_client
         self._market_data_store = market_data_store
         self._derivative_store = derivative_store
-        self._now_ms: Callable[[], int] = now_ms or (lambda: int(time.time() * 1000))
+        self._now_ms: Callable[[], int] = now_ms or clock.now_ms
 
     def fetch_price_klines(self, symbol: str, *, timeframe: str, limit: int) -> list[JSONObject]:
         """读取已收盘价格 K 线：支持行情库的周期（1h/4h）直接复用 `MarketDataStore`，

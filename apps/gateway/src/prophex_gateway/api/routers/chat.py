@@ -15,12 +15,18 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
 
 from prophex_gateway.api.deps import (
+    get_chat_agent_loop,
+    get_chat_attachments,
+    get_chat_event_broker,
+    get_chat_store,
+    get_chat_turn_registry,
     get_output_language,
-    get_runtime,
+    get_settings_service,
     require_local_token,
 )
 from prophex_gateway.api.routers._chat_stream import live_stream, replay_then_live_stream
 from prophex_gateway.api.routers._shared import raise_api_error
+from prophex_gateway.contracts.generated import OutputLanguage
 from prophex_gateway.error_codes import (
     CHAT_ATTACHMENT_FILE_MISSING,
     CHAT_ATTACHMENT_NOT_FOUND,
@@ -33,24 +39,26 @@ from prophex_gateway.error_codes import (
     CHAT_TURN_NOT_LATEST,
     CHAT_TURN_NOT_RETRYABLE,
 )
-from prophex_gateway.localization import OutputLanguage, resolve_error_message
+from prophex_gateway.localization import resolve_error_message
 from prophex_gateway.models.chat import (
     ChatAttachmentModel,
+    ChatDeleteResponse,
     ChatMessageEditRequest,
     ChatMessagePostRequest,
     ChatMessagesResponse,
     ChatSessionCreateRequest,
     ChatSessionModel,
     ChatSessionPatchRequest,
+    ChatStopResponse,
 )
 from prophex_gateway.models.common import DataEnvelope, ListEnvelope
-from prophex_gateway.runtime import GatewayRuntime
 from prophex_gateway.services.chat.agent_loop import ChatAgentLoop
 from prophex_gateway.services.chat.attachments import (
     MAX_IMAGE_BYTES,
     AttachmentValidationError,
     ChatAttachmentFileMissingError,
     ChatAttachmentNotFoundError,
+    ChatAttachmentService,
 )
 from prophex_gateway.services.chat.run_params import ChatModelUnavailableError
 from prophex_gateway.services.chat.session_lifecycle import (
@@ -63,11 +71,17 @@ from prophex_gateway.services.chat.session_lifecycle import (
 from prophex_gateway.services.chat.session_store import (
     ChatEventFormatUnsupported,
     ChatEventUnknownType,
+    ChatSessionStore,
     ChatTurnNotFoundError,
     ChatTurnNotLatestError,
     ChatTurnNotRetryableError,
 )
-from prophex_gateway.services.chat.turn_bus import ChatTurnActiveError
+from prophex_gateway.services.chat.turn_bus import (
+    ChatEventBroker,
+    ChatTurnActiveError,
+    ChatTurnRegistry,
+)
+from prophex_gateway.services.settings.settings_service import SettingsService
 
 router = APIRouter(prefix="/api/v1", tags=["chat"], dependencies=[Depends(require_local_token)])
 
@@ -76,42 +90,47 @@ router = APIRouter(prefix="/api/v1", tags=["chat"], dependencies=[Depends(requir
 CHAT_ATTACHMENT_FILENAME_HEADER = "X-Prophex-Filename"
 
 
-def _agent_loop(runtime: GatewayRuntime, language: OutputLanguage) -> ChatAgentLoop:
+def _agent_loop(chat_agent_loop: ChatAgentLoop | None, language: OutputLanguage) -> ChatAgentLoop:
     """startup 之前 chat 不可用（缺设置源）：如实 503，不是悄悄崩。"""
-    if runtime.chat_agent_loop is None:
+    if chat_agent_loop is None:
         raise_api_error(
             503, "chat_unavailable", resolve_error_message("chat_unavailable", language)
         )
-    return runtime.chat_agent_loop
+    return chat_agent_loop
 
 
-def _with_active_flag(runtime: GatewayRuntime, session: ChatSessionModel) -> ChatSessionModel:
-    active = runtime.chat_turn_registry.is_active(session.session_id)
+def _with_active_flag(
+    turn_registry: ChatTurnRegistry, session: ChatSessionModel
+) -> ChatSessionModel:
+    active = turn_registry.is_active(session.session_id)
     if session.has_active_turn == active:
         return session
     return session.model_copy(update={"has_active_turn": active})
 
 
 def _session_or_404(
-    runtime: GatewayRuntime, session_id: str, language: OutputLanguage
+    store: ChatSessionStore,
+    turn_registry: ChatTurnRegistry,
+    session_id: str,
+    language: OutputLanguage,
 ) -> ChatSessionModel:
-    session = runtime.chat_store.get_session(session_id)
+    session = store.get_session(session_id)
     if session is None:
         raise_api_error(
             404, CHAT_SESSION_NOT_FOUND, resolve_error_message("chat_session_not_found", language)
         )
-    return _with_active_flag(runtime, session)
+    return _with_active_flag(turn_registry, session)
 
 
 def _assert_session_format(
-    runtime: GatewayRuntime,
+    store: ChatSessionStore,
     session_id: str,
     language: OutputLanguage,
     *,
     message_key: str,
 ) -> None:
     try:
-        runtime.chat_store.assert_supported_format(session_id)
+        store.assert_supported_format(session_id)
     except (ChatEventFormatUnsupported, ChatEventUnknownType) as exc:
         raise_api_error(
             409,
@@ -122,30 +141,31 @@ def _assert_session_format(
 
 
 def _launch_turn_sse(
-    runtime: GatewayRuntime,
+    *,
+    store: ChatSessionStore,
+    turn_registry: ChatTurnRegistry,
+    event_broker: ChatEventBroker,
+    chat_agent_loop: ChatAgentLoop | None,
     session_id: str,
     language: OutputLanguage,
     launch: Callable[[ChatAgentLoop], str],
-    *,
     not_found_key: str = "chat_turn_not_found_retry",
     not_latest_key: str = "chat_turn_not_latest_retry",
     not_retryable_key: str = "chat_turn_not_retryable",
 ) -> StreamingResponse:
     """订阅先于启动 turn，保证 `turn_start` 不遗漏；启动异常统一退订并翻译 HTTP 错误。"""
-    _session_or_404(runtime, session_id, language)
-    _assert_session_format(
-        runtime, session_id, language, message_key="chat_event_format_unsupported"
-    )
-    subscriber = runtime.chat_event_broker.subscribe(session_id)
+    _session_or_404(store, turn_registry, session_id, language)
+    _assert_session_format(store, session_id, language, message_key="chat_event_format_unsupported")
+    subscriber = event_broker.subscribe(session_id)
     try:
-        turn_id = launch(_agent_loop(runtime, language))
+        turn_id = launch(_agent_loop(chat_agent_loop, language))
     except AttachmentValidationError as exc:
-        runtime.chat_event_broker.unsubscribe(session_id, subscriber)
+        event_broker.unsubscribe(session_id, subscriber)
         raise_api_error(
             422, exc.code, resolve_error_message(exc.code, language, **exc.params), cause=exc
         )
     except ChatAttachmentNotFoundError as exc:
-        runtime.chat_event_broker.unsubscribe(session_id, subscriber)
+        event_broker.unsubscribe(session_id, subscriber)
         raise_api_error(
             422,
             CHAT_ATTACHMENT_NOT_FOUND,
@@ -153,7 +173,7 @@ def _launch_turn_sse(
             cause=exc,
         )
     except ChatModelUnavailableError as exc:
-        runtime.chat_event_broker.unsubscribe(session_id, subscriber)
+        event_broker.unsubscribe(session_id, subscriber)
         raise_api_error(
             409,
             "model_unavailable",
@@ -166,7 +186,7 @@ def _launch_turn_sse(
             cause=exc,
         )
     except ChatTurnActiveError as exc:
-        runtime.chat_event_broker.unsubscribe(session_id, subscriber)
+        event_broker.unsubscribe(session_id, subscriber)
         raise_api_error(
             409,
             CHAT_TURN_ACTIVE,
@@ -174,7 +194,7 @@ def _launch_turn_sse(
             cause=exc,
         )
     except ChatTurnNotFoundError as exc:
-        runtime.chat_event_broker.unsubscribe(session_id, subscriber)
+        event_broker.unsubscribe(session_id, subscriber)
         raise_api_error(
             404,
             CHAT_TURN_NOT_FOUND,
@@ -182,7 +202,7 @@ def _launch_turn_sse(
             cause=exc,
         )
     except ChatTurnNotLatestError as exc:
-        runtime.chat_event_broker.unsubscribe(session_id, subscriber)
+        event_broker.unsubscribe(session_id, subscriber)
         raise_api_error(
             409,
             CHAT_TURN_NOT_LATEST,
@@ -190,7 +210,7 @@ def _launch_turn_sse(
             cause=exc,
         )
     except ChatTurnNotRetryableError as exc:
-        runtime.chat_event_broker.unsubscribe(session_id, subscriber)
+        event_broker.unsubscribe(session_id, subscriber)
         raise_api_error(
             409,
             CHAT_TURN_NOT_RETRYABLE,
@@ -198,7 +218,7 @@ def _launch_turn_sse(
             cause=exc,
         )
     except (ChatEventFormatUnsupported, ChatEventUnknownType) as exc:
-        runtime.chat_event_broker.unsubscribe(session_id, subscriber)
+        event_broker.unsubscribe(session_id, subscriber)
         raise_api_error(
             409,
             CHAT_EVENT_FORMAT_UNSUPPORTED,
@@ -206,7 +226,7 @@ def _launch_turn_sse(
             cause=exc,
         )
     except KeyError as exc:
-        runtime.chat_event_broker.unsubscribe(session_id, subscriber)
+        event_broker.unsubscribe(session_id, subscriber)
         raise_api_error(
             404,
             CHAT_SESSION_NOT_FOUND,
@@ -214,10 +234,16 @@ def _launch_turn_sse(
             cause=exc,
         )
     except BaseException:
-        runtime.chat_event_broker.unsubscribe(session_id, subscriber)
+        event_broker.unsubscribe(session_id, subscriber)
         raise
     return StreamingResponse(
-        live_stream(runtime, session_id, subscriber, stop_on_turn_id=turn_id),
+        live_stream(
+            event_broker,
+            language,
+            session_id,
+            subscriber,
+            stop_on_turn_id=turn_id,
+        ),
         media_type="text/event-stream",
     )
 
@@ -225,16 +251,18 @@ def _launch_turn_sse(
 @router.post("/chat/sessions", response_model=DataEnvelope[ChatSessionModel])
 def create_chat_session(
     request: ChatSessionCreateRequest | None = None,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chat_store: ChatSessionStore = Depends(get_chat_store),
+    turn_registry: ChatTurnRegistry = Depends(get_chat_turn_registry),
+    settings_service: SettingsService = Depends(get_settings_service),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[ChatSessionModel]:
     """创建会话：服务端生成 ID，或接受客户端预分配 ID（草稿页签首条消息）。"""
     try:
         session = create_or_reuse_session(
-            runtime.chat_store,
+            chat_store,
             request or ChatSessionCreateRequest(),
-            available_models=runtime.chat_available_models(),
-            default_model=runtime.chat_default_model(),
+            available_models=settings_service.chat_available_models(),
+            default_model=settings_service.chat_default_model(),
         )
     except ChatSessionValidationError as exc:
         raise_api_error(
@@ -243,47 +271,51 @@ def create_chat_session(
             resolve_error_message(exc.message_key, language, **exc.params),
             cause=exc,
         )
-    return DataEnvelope(data=_with_active_flag(runtime, session))
+    return DataEnvelope(data=_with_active_flag(turn_registry, session))
 
 
 @router.get("/chat/sessions", response_model=ListEnvelope[ChatSessionModel])
 def list_chat_sessions(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chat_store: ChatSessionStore = Depends(get_chat_store),
+    turn_registry: ChatTurnRegistry = Depends(get_chat_turn_registry),
 ) -> ListEnvelope[ChatSessionModel]:
     sessions = [
-        _with_active_flag(runtime, session)
-        for session in runtime.chat_store.list_sessions(limit=limit, offset=offset)
+        _with_active_flag(turn_registry, session)
+        for session in chat_store.list_sessions(limit=limit, offset=offset)
     ]
-    return ListEnvelope(items=sessions, total=runtime.chat_store.count_sessions())
+    return ListEnvelope(items=sessions, total=chat_store.count_sessions())
 
 
 @router.get("/chat/sessions/{session_id}", response_model=DataEnvelope[ChatSessionModel])
 def get_chat_session(
     session_id: str,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chat_store: ChatSessionStore = Depends(get_chat_store),
+    turn_registry: ChatTurnRegistry = Depends(get_chat_turn_registry),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[ChatSessionModel]:
     """单会话读取：页签恢复只校验一个 ID，不为一粒标题拉整页消息/分页。"""
-    return DataEnvelope(data=_session_or_404(runtime, session_id, language))
+    return DataEnvelope(data=_session_or_404(chat_store, turn_registry, session_id, language))
 
 
 @router.patch("/chat/sessions/{session_id}", response_model=DataEnvelope[ChatSessionModel])
 def patch_chat_session(
     session_id: str,
     request: ChatSessionPatchRequest,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chat_store: ChatSessionStore = Depends(get_chat_store),
+    turn_registry: ChatTurnRegistry = Depends(get_chat_turn_registry),
+    settings_service: SettingsService = Depends(get_settings_service),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[ChatSessionModel]:
     """PATCH 字段级语义：`model` 不能显式清空——会话必须有具体模型。改名给空串被拒。"""
-    session = _session_or_404(runtime, session_id, language)
+    session = _session_or_404(chat_store, turn_registry, session_id, language)
     try:
         updated = patch_session_fields(
-            runtime.chat_store,
+            chat_store,
             session,
             request,
-            available_models=runtime.chat_available_models(),
+            available_models=settings_service.chat_available_models(),
         )
     except ChatSessionValidationError as exc:
         raise_api_error(
@@ -292,21 +324,23 @@ def patch_chat_session(
             resolve_error_message(exc.message_key, language, **exc.params),
             cause=exc,
         )
-    return DataEnvelope(data=_with_active_flag(runtime, updated))
+    return DataEnvelope(data=_with_active_flag(turn_registry, updated))
 
 
-@router.delete("/chat/sessions/{session_id}", response_model=DataEnvelope[dict[str, bool]])
+@router.delete("/chat/sessions/{session_id}", response_model=DataEnvelope[ChatDeleteResponse])
 def delete_chat_session(
     session_id: str,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chat_store: ChatSessionStore = Depends(get_chat_store),
+    turn_registry: ChatTurnRegistry = Depends(get_chat_turn_registry),
+    chat_attachments: ChatAttachmentService = Depends(get_chat_attachments),
     language: OutputLanguage = Depends(get_output_language),
-) -> DataEnvelope[dict[str, bool]]:
-    _session_or_404(runtime, session_id, language)
+) -> DataEnvelope[ChatDeleteResponse]:
+    _session_or_404(chat_store, turn_registry, session_id, language)
     try:
         delete_session_with_attachments(
-            runtime.chat_store,
-            runtime.chat_turn_registry,
-            runtime.chat_attachments,
+            chat_store,
+            turn_registry,
+            chat_attachments,
             session_id,
         )
     except ChatTurnActiveError as exc:
@@ -316,7 +350,7 @@ def delete_chat_session(
             resolve_error_message("chat_turn_active_delete", language),
             cause=exc,
         )
-    return DataEnvelope(data={"deleted": True})
+    return DataEnvelope(data=ChatDeleteResponse(deleted=True))
 
 
 @router.post(
@@ -327,11 +361,13 @@ def delete_chat_session(
 async def upload_chat_attachment(
     session_id: str,
     request: Request,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chat_store: ChatSessionStore = Depends(get_chat_store),
+    turn_registry: ChatTurnRegistry = Depends(get_chat_turn_registry),
+    chat_attachments: ChatAttachmentService = Depends(get_chat_attachments),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[ChatAttachmentModel]:
     """原图上传：body 是图片字节，文件名走 `X-Prophex-Filename`（可百分号编码）。"""
-    await asyncio.to_thread(_session_or_404, runtime, session_id, language)
+    await asyncio.to_thread(_session_or_404, chat_store, turn_registry, session_id, language)
     declared_length = request.headers.get("content-length")
     if (
         declared_length is not None
@@ -348,7 +384,7 @@ async def upload_chat_attachment(
     data = await request.body()
     try:
         attachment = await asyncio.to_thread(
-            runtime.chat_attachments.create,
+            chat_attachments.create,
             session_id,
             data,
             request.headers.get(CHAT_ATTACHMENT_FILENAME_HEADER),
@@ -361,11 +397,11 @@ async def upload_chat_attachment(
 @router.get("/chat/attachments/{attachment_id}", response_class=Response)
 def get_chat_attachment(
     attachment_id: str,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chat_attachments: ChatAttachmentService = Depends(get_chat_attachments),
     language: OutputLanguage = Depends(get_output_language),
 ) -> Response:
     try:
-        attachment, data = runtime.chat_attachments.read(attachment_id)
+        attachment, data = chat_attachments.read(attachment_id)
     except ChatAttachmentNotFoundError as exc:
         raise_api_error(
             404,
@@ -395,15 +431,17 @@ def get_chat_attachment(
 )
 def get_chat_messages(
     session_id: str,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chat_store: ChatSessionStore = Depends(get_chat_store),
+    turn_registry: ChatTurnRegistry = Depends(get_chat_turn_registry),
+    chat_agent_loop: ChatAgentLoop | None = Depends(get_chat_agent_loop),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[ChatMessagesResponse]:
-    session = _session_or_404(runtime, session_id, language)
+    session = _session_or_404(chat_store, turn_registry, session_id, language)
     try:
         projection = build_session_messages_view(
-            runtime.chat_store,
-            runtime.chat_turn_registry,
-            runtime.chat_agent_loop,
+            chat_store,
+            turn_registry,
+            chat_agent_loop,
             session,
             language=language,
         )
@@ -421,15 +459,21 @@ def get_chat_messages(
 def post_chat_message(
     session_id: str,
     request: ChatMessagePostRequest,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chat_store: ChatSessionStore = Depends(get_chat_store),
+    turn_registry: ChatTurnRegistry = Depends(get_chat_turn_registry),
+    event_broker: ChatEventBroker = Depends(get_chat_event_broker),
+    chat_agent_loop: ChatAgentLoop | None = Depends(get_chat_agent_loop),
     language: OutputLanguage = Depends(get_output_language),
 ) -> StreamingResponse:
     """发消息并返回 SSE。"""
     return _launch_turn_sse(
-        runtime,
-        session_id,
-        language,
-        lambda loop: loop.start_turn(
+        store=chat_store,
+        turn_registry=turn_registry,
+        event_broker=event_broker,
+        chat_agent_loop=chat_agent_loop,
+        session_id=session_id,
+        language=language,
+        launch=lambda loop: loop.start_turn(
             session_id,
             content=request.content,
             referenced_report_ids=request.referenced_report_ids,
@@ -445,15 +489,21 @@ def post_chat_message(
 def retry_chat_turn(
     session_id: str,
     turn_id: str,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chat_store: ChatSessionStore = Depends(get_chat_store),
+    turn_registry: ChatTurnRegistry = Depends(get_chat_turn_registry),
+    event_broker: ChatEventBroker = Depends(get_chat_event_broker),
+    chat_agent_loop: ChatAgentLoop | None = Depends(get_chat_agent_loop),
     language: OutputLanguage = Depends(get_output_language),
 ) -> StreamingResponse:
     """重试/重新生成最后一条 turn：复用原用户消息与引用，不追加第二条 user/message。"""
     return _launch_turn_sse(
-        runtime,
-        session_id,
-        language,
-        lambda loop: loop.start_retry(session_id, turn_id),
+        store=chat_store,
+        turn_registry=turn_registry,
+        event_broker=event_broker,
+        chat_agent_loop=chat_agent_loop,
+        session_id=session_id,
+        language=language,
+        launch=lambda loop: loop.start_retry(session_id, turn_id),
         not_found_key="chat_turn_not_found_retry",
         not_latest_key="chat_turn_not_latest_retry",
         not_retryable_key="chat_turn_not_retryable",
@@ -465,7 +515,10 @@ def edit_chat_turn(
     session_id: str,
     turn_id: str,
     request: ChatMessageEditRequest,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chat_store: ChatSessionStore = Depends(get_chat_store),
+    turn_registry: ChatTurnRegistry = Depends(get_chat_turn_registry),
+    event_broker: ChatEventBroker = Depends(get_chat_event_broker),
+    chat_agent_loop: ChatAgentLoop | None = Depends(get_chat_agent_loop),
     language: OutputLanguage = Depends(get_output_language),
 ) -> StreamingResponse:
     """编辑最后一条用户消息并重发：引用沿用原消息，旧消息/旧回答被遮蔽。"""
@@ -475,10 +528,13 @@ def edit_chat_turn(
             422, CHAT_INVALID_CONTENT, resolve_error_message("chat_invalid_content", language)
         )
     return _launch_turn_sse(
-        runtime,
-        session_id,
-        language,
-        lambda loop: loop.start_edit(
+        store=chat_store,
+        turn_registry=turn_registry,
+        event_broker=event_broker,
+        chat_agent_loop=chat_agent_loop,
+        session_id=session_id,
+        language=language,
+        launch=lambda loop: loop.start_edit(
             session_id,
             turn_id,
             content=content,
@@ -495,33 +551,43 @@ def edit_chat_turn(
 def stream_chat_session(
     session_id: str,
     after_seq: int = Query(default=0, ge=0),
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chat_store: ChatSessionStore = Depends(get_chat_store),
+    turn_registry: ChatTurnRegistry = Depends(get_chat_turn_registry),
+    event_broker: ChatEventBroker = Depends(get_chat_event_broker),
     language: OutputLanguage = Depends(get_output_language),
 ) -> StreamingResponse:
-    _session_or_404(runtime, session_id, language)
+    _session_or_404(chat_store, turn_registry, session_id, language)
     _assert_session_format(
-        runtime, session_id, language, message_key="chat_event_format_newer_resume"
+        chat_store, session_id, language, message_key="chat_event_format_newer_resume"
     )
-    subscriber = runtime.chat_event_broker.subscribe(session_id)
-    running = runtime.chat_turn_registry.get(session_id)
+    subscriber = event_broker.subscribe(session_id)
+    running = turn_registry.get(session_id)
     initial_snapshot = running.live.snapshot() if running is not None else None
     return StreamingResponse(
         replay_then_live_stream(
-            runtime, session_id, subscriber, after_seq, initial_snapshot=initial_snapshot
+            chat_store,
+            turn_registry,
+            event_broker,
+            language,
+            session_id,
+            subscriber,
+            after_seq,
+            initial_snapshot=initial_snapshot,
         ),
         media_type="text/event-stream",
     )
 
 
-@router.post("/chat/sessions/{session_id}/stop", response_model=DataEnvelope[dict[str, bool]])
+@router.post("/chat/sessions/{session_id}/stop", response_model=DataEnvelope[ChatStopResponse])
 def stop_chat_turn(
     session_id: str,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chat_store: ChatSessionStore = Depends(get_chat_store),
+    turn_registry: ChatTurnRegistry = Depends(get_chat_turn_registry),
     language: OutputLanguage = Depends(get_output_language),
-) -> DataEnvelope[dict[str, bool]]:
-    _session_or_404(runtime, session_id, language)
-    if not runtime.chat_turn_registry.cancel(session_id):
+) -> DataEnvelope[ChatStopResponse]:
+    _session_or_404(chat_store, turn_registry, session_id, language)
+    if not turn_registry.cancel(session_id):
         raise_api_error(
             409, CHAT_NO_ACTIVE_TURN, resolve_error_message("chat_no_active_turn", language)
         )
-    return DataEnvelope(data={"stopped": True})
+    return DataEnvelope(data=ChatStopResponse(stopped=True))

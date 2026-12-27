@@ -50,7 +50,7 @@ from prophex_gateway.services.trading.position_service import PositionService
 
 START = datetime(2025, 12, 17, tzinfo=timezone.utc)
 BARS = 240
-#: 末根已收盘那根的收盘价——确定性分析里的"基准价"就是它（`deterministic.helpers` 的约定）。
+#: 末根已收盘那根的收盘价——确定性分析里的"基准价"就是它（`deterministic.trend_readings` 的约定）。
 LAST_CLOSE = "100"
 #: 这一跑里上场角色的集合（`build_persona_plan` 给的计划 + 终稿 + 评估）。
 ASSERTED_PERSONAS = (

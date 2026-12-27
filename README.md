@@ -222,7 +222,7 @@ flowchart LR
 - **HTTP 451 / 限流 / 代理配置**：网关仅使用 HTTP/HTTPS 系统代理或 `HTTPS_PROXY` / `ALL_PROXY`，请确认代理软件开启 HTTP 或混合端口；若遇 HTTP 451（美/加/英/荷/新/港/日节点常被拦）或限流冷却，切换至台湾或非受限欧洲节点后点击「重试连接」即可。
 - **模型未配置 / 测试失败**：核对 API Key、接口地址与网络，确认接口支持内置 DeepSeek 模型清单。
 - **启动失败或界面打不开**：确认已完整解压至可写目录（非 `Program Files` 或压缩包预览目录），查看 `data/gateway-stdout.log` 与 `data/gateway.log`；Windows 10 请确认已安装 Microsoft Edge WebView2 Runtime。
-- **端口被占用**：便携版自动从 18432 起探测可用回环端口（18432–18447）；源码模式默认网关 18432、前端开发 5174。
+- **端口被占用**：便携版自动从 18432 起探测可用回环端口（18432–18441）；源码模式默认网关 18432、前端开发 5174。
 
 </details>
 
@@ -241,15 +241,15 @@ flowchart LR
 <details>
 <summary><strong>源码开发命令、便携构建与仓库结构</strong></summary>
 
-源码开发需要 Windows x64、Node.js 20+ 与 pnpm 10（`corepack enable`）；无需本机预装 Python，首次运行网关命令会自动下载并校验受管运行时（约 48 MB）。
+源码开发需要 Windows x64、Node.js 22.12+、pnpm 10（`corepack enable`）与 Rust 稳定工具链（`cargo`，供依赖一致性门禁与桌面壳构建）；无需本机预装 Python，首次运行网关命令会自动下载并校验受管运行时（约 57 MB）。
 
 ```powershell
 pnpm install          # 首次安装前端依赖
 pnpm runtime:fetch    # 可选：预先下载受管 Python 运行时
 pnpm gateway:dev      # 终端 1：启动本地网关 API（18432）
 pnpm dev              # 终端 2：启动前端开发服务器（5174）
-pnpm desktop:smoke    # 隔离验证便携运行时与前端产物启动
-pnpm check            # 完整 15 段质量门禁
+pnpm check            # 完整 15 段质量门禁（同时构建前端并准备受管运行时）
+pnpm desktop:smoke    # 隔离验证便携运行时与已构建前端产物启动
 ```
 
 便携版由 GitHub Actions `.github/workflows/release-portable.yml` 在 `windows-latest` 上编译 Tauri 桌面壳并产出 `Prophex-*-windows-x64-portable.zip` 与 `SHA256SUMS.txt`（推送 `v*` 标签生成 Draft Release，亦支持手动触发预览构建）。
@@ -271,7 +271,7 @@ notices         第三方许可全文
 
 ## 项目状态、安全与许可
 
-- **项目状态**：当前为 `0.4.1` Beta。1.0 之前接口与数据库结构仍可能调整，升级前请备份 `data/`（开发模式为 `.runtime/local-state/`）。
+- **项目状态**：当前为 `0.4.2` Beta。1.0 之前接口与数据库结构仍可能调整，升级前请备份 `data/`（开发模式为 `.runtime/local-state/`）。
 - **安全报告**：请通过仓库 **Security → Advisories → Report a vulnerability** 私下报告，不要开公开 Issue；要求与范围见 [`SECURITY.md`](SECURITY.md)（仅支持最新版本）。
 - **赞助支持**：如 Prophex 对你有帮助，可在应用内「设置 → 关于」找到赞助入口；赞助不影响任何功能。
 - **风险声明**：Prophex 是研究与分析工具，不构成投资建议，也不承诺任何收益。交易有风险，软件按 Apache-2.0 许可“按现状”提供，不附带任何明示或暗示担保。

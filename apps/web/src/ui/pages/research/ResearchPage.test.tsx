@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as alertsClient from "@/ui/lib/alerts-client";
 
-import * as researchClient from "./research-client";
+import * as researchClient from "@/ui/domains/research/research-client";
 import { splitResearchSectionBlocks } from "./research-labels";
 import { MOCK_COCKPIT, MOCK_DOC } from "./research-page-test-helper";
 import { ResearchPage } from "./ResearchPage";
@@ -22,13 +22,35 @@ describe("ResearchPage", () => {
       stage: "done",
       progress: { done: 3, total: 3 },
       sources: [
-        { source: "fred", status: "ok" },
-        { source: "yahoo", status: "ok" },
-        { source: "deribit", status: "ok" },
+        {
+          source: "fred",
+          status: "ok",
+          detail: null,
+          error_code: null,
+        },
+        {
+          source: "yahoo",
+          status: "ok",
+          detail: null,
+          error_code: null,
+        },
+        {
+          source: "deribit",
+          status: "ok",
+          detail: null,
+          error_code: null,
+        },
       ],
-      result: { macro_sources: MOCK_COCKPIT.macro.sources },
+      result: {
+        macro_sources: MOCK_COCKPIT.macro.sources,
+        breadth: null,
+        daily_history: null,
+      },
       started_at: "2026-06-01T12:00:00Z",
       updated_at: "2026-06-01T12:00:01Z",
+      detail: null,
+      error_code: null,
+      error_detail: null,
     });
     vi.spyOn(researchClient, "listResearchDocuments").mockResolvedValue([
       {
@@ -39,6 +61,8 @@ describe("ResearchPage", () => {
         status: "finalized",
         anchor_active: false,
         updated_at: "2026-06-01T12:00:00Z",
+        document_no: null,
+        guardrail_status: null,
       },
     ]);
     vi.spyOn(researchClient, "loadResearchDocument").mockResolvedValue(MOCK_DOC);
@@ -51,6 +75,8 @@ describe("ResearchPage", () => {
       detail: "正在采集确定性宏观与盘面物证",
       started_at: "2026-06-01T12:00:00Z",
       updated_at: "2026-06-01T12:00:00Z",
+      research_id: null,
+      error: null,
     });
     vi.spyOn(researchClient, "updateStrategicAnchor").mockImplementation(async (_id, patch) => ({
       ...MOCK_DOC.anchor!,
@@ -235,7 +261,19 @@ describe("ResearchPage", () => {
     vi.mocked(researchClient.loadResearchCockpit)
       .mockResolvedValueOnce({
         ...MOCK_COCKPIT,
-        market_breadth: { status: "not_scanned", universe_size: 0, candidates: [] },
+        market_breadth: {
+          status: "not_scanned",
+          universe_size: 0,
+          candidates: [],
+          captured_at: null,
+          advancing_pct: null,
+          median_change_24h_pct: null,
+          median_funding_rate: null,
+          btc_volume_share_pct: null,
+          above_ma20_pct: null,
+          regime_note: null,
+          error_detail: null,
+        },
       })
       .mockResolvedValueOnce({
         ...MOCK_COCKPIT,
@@ -244,6 +282,13 @@ describe("ResearchPage", () => {
           universe_size: 0,
           candidates: [],
           error_detail: "proxy_error",
+          captured_at: null,
+          advancing_pct: null,
+          median_change_24h_pct: null,
+          median_funding_rate: null,
+          btc_volume_share_pct: null,
+          above_ma20_pct: null,
+          regime_note: null,
         },
       });
     vi.mocked(researchClient.startResearchSyncJob).mockResolvedValueOnce({
@@ -257,7 +302,21 @@ describe("ResearchPage", () => {
       progress: { done: 0, total: 1 },
       sources: [],
       result: {
-        breadth: { status: "upstream_unavailable", universe_size: 0, candidates: [], error_detail: "proxy_error" },
+        breadth: {
+          status: "upstream_unavailable",
+          universe_size: 0,
+          candidates: [],
+          error_detail: "proxy_error",
+          captured_at: null,
+          advancing_pct: null,
+          median_change_24h_pct: null,
+          median_funding_rate: null,
+          btc_volume_share_pct: null,
+          above_ma20_pct: null,
+          regime_note: null,
+        },
+        macro_sources: null,
+        daily_history: null,
       },
       error_code: "upstream_unavailable",
       error_detail: "proxy_error",

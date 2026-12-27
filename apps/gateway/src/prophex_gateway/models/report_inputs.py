@@ -12,7 +12,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from prophex_gateway.localization import OutputLanguage
+from prophex_gateway.contracts.generated import (
+    OutputLanguage,
+)
 from prophex_gateway.models.prompting import (
     DeterministicAnalysisBundle,
     HistoricalReferenceCard,

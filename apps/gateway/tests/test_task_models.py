@@ -4,8 +4,8 @@ from typing import Any
 
 import pytest
 
+from prophex_gateway.contracts.generated import AnalysisTimeframe
 from prophex_gateway.models.tasks import (
-    AnalysisTimeframe,
     PositionInputs,
     Task,
     TaskCreateRequest,
@@ -36,10 +36,15 @@ def test_position_step_and_inputs_are_required_together() -> None:
         )
 
 
-def test_task_symbol_rejects_trailing_newlines() -> None:
+def test_task_symbol_normalizes_edges_and_rejects_inner_whitespace() -> None:
+    request = TaskCreateRequest(
+        symbol=" btcusdt\n",
+        workflow=WorkflowConfig(core_steps=["technical"]),
+    )
+    assert request.symbol == "BTCUSDT"
     with pytest.raises(ValueError, match="Invalid symbol format"):
         TaskCreateRequest(
-            symbol="BTCUSDT\n",
+            symbol="BTC USDT",
             workflow=WorkflowConfig(core_steps=["technical"]),
         )
 

@@ -16,20 +16,22 @@ from pathlib import Path
 import pytest
 from _market_store_helpers import _kline
 
-from prophex_gateway.services.market.binance_client import BinanceClient
-from prophex_gateway.services.market_store.coverage import (
+from prophex_gateway.contracts.generated import (
     TIMEFRAME_GRID_ORIGIN_MS,
     TIMEFRAME_MS,
+)
+from prophex_gateway.services.infra.coverage import (
     closed_boundary,
     grid_floor,
     last_closed_epoch,
 )
-from prophex_gateway.services.market_store.store import MarketDataStore
-from prophex_gateway.services.market_store.time_utils import (
+from prophex_gateway.services.infra.time_utils import (
     datetime_to_epoch_ms,
     epoch_ms_to_iso,
     iso_to_epoch_ms,
 )
+from prophex_gateway.services.market.binance_client import BinanceClient
+from prophex_gateway.services.market_store.store import MarketDataStore
 
 HOUR_MS = TIMEFRAME_MS["1h"]
 DAY_MS = TIMEFRAME_MS["1d"]
@@ -208,7 +210,7 @@ def test_live_grid_matches_the_real_upstream_open_times() -> None:
                 assert grid_floor(open_ms, timeframe) == open_ms, (
                     f"{timeframe} 的真实开盘时间 {epoch_ms_to_iso(open_ms)} 不在声明的网格上"
                     f"（取整得到 {epoch_ms_to_iso(grid_floor(open_ms, timeframe))}）："
-                    "请核对 services/market_store/coverage.py 的 TIMEFRAME_GRID_ORIGIN_MS。"
+                    "请核对 services/infra/coverage.py 的 TIMEFRAME_GRID_ORIGIN_MS。"
                 )
     finally:
         client.shutdown()

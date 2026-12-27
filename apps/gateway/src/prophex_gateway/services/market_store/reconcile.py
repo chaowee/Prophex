@@ -11,16 +11,14 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import sqlite3
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
-from prophex_gateway._utils import utc_now_iso
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.market_store.coverage_facts import CoverageFacts
 from prophex_gateway.services.market_store.observed_coverage import coverage_from_opens
 from prophex_gateway.services.market_store.storage_tables import MarketStoreDatabase
@@ -44,13 +42,14 @@ class CoverageReconcileResult:
 
 def _open_readonly_reconcile(db_path: Path) -> sqlite3.Connection:
     uri_base = f"file:{quote(db_path.resolve().as_posix(), safe='/:')}?mode=ro"
+    connection: sqlite3.Connection | None = None
     try:
         connection = sqlite3.connect(uri_base, uri=True)
         connection.execute("PRAGMA busy_timeout = 5000")
         connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
         return connection
     except sqlite3.OperationalError:
-        if "connection" in locals():
+        if connection is not None:
             connection.close()
         # 崩溃残留孤立 WAL（缺 -shm）时只读 dry-run 不触碰磁盘，回退 immutable=1 只读主库。
         fallback = sqlite3.connect(f"{uri_base}&immutable=1", uri=True)
@@ -95,9 +94,11 @@ def _read_coverage_readonly(
     )
 
 
-def reconcile_market_coverage(state_dir: Path, *, apply: bool) -> list[CoverageReconcileResult]:
+def reconcile_market_coverage(
+    state_dir: Path, *, apply: bool, clock: Clock = SYSTEM_CLOCK
+) -> list[CoverageReconcileResult]:
     """对账全部行情库；`apply=False` 只读不写，退出前始终释放连接池。"""
-    database = MarketStoreDatabase(Path(state_dir) / "market-data")
+    database = MarketStoreDatabase(Path(state_dir) / "market-data", clock=clock)
     facts = CoverageFacts(database)
     results: list[CoverageReconcileResult] = []
     try:
@@ -125,7 +126,7 @@ def reconcile_market_coverage(state_dir: Path, *, apply: bool) -> list[CoverageR
                         after_from,
                         after_to,
                         after_holes,
-                        utc_now_iso(),
+                        clock.now_iso(),
                     )
                     applied = True
                 results.append(
@@ -145,50 +146,3 @@ def reconcile_market_coverage(state_dir: Path, *, apply: bool) -> list[CoverageR
         return results
     finally:
         database.close_all()
-
-
-def _format_result(result: CoverageReconcileResult) -> str:
-    marker = "APPLY" if result.applied else ("DIFF" if result.changed else "ok")
-    return (
-        f"{marker:5} {result.symbol:10} {result.timeframe:4}"
-        f" before=({result.before_from},{result.before_to},{result.before_holes} holes)"
-        f" after=({result.after_from},{result.after_to},{result.after_holes} holes)"
-    )
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Reconcile market-store coverage cache against actual candles."
-    )
-    parser.add_argument(
-        "--state-dir",
-        type=Path,
-        default=Path(".runtime/local-state"),
-        help="Prophex local state directory (default: .runtime/local-state)",
-    )
-    parser.add_argument(
-        "--apply",
-        action="store_true",
-        help="write the reconciled coverage spans; default is a read-only dry run",
-    )
-    args = parser.parse_args(argv)
-    state_dir = args.state_dir.resolve()
-    lock_path = state_dir / "gateway.lock"
-    if lock_path.exists():
-        print(f"Gateway is running ({lock_path}); quit Prophex or stop the gateway first.")
-        return 2
-    if args.apply:
-        print(
-            "Writing coverage spans. Ensure you copied .runtime/local-state to an external backup."
-        )
-    results = reconcile_market_coverage(state_dir, apply=args.apply)
-    for result in results:
-        print(_format_result(result))
-    changed = sum(1 for result in results if result.changed)
-    applied = sum(1 for result in results if result.applied)
-    print(f"checked={len(results)} changed={changed} applied={applied}")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -10,31 +10,36 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timezone
 
 from prophex_gateway._utils import safe_float
+from prophex_gateway.contracts.generated import (
+    IndicatorMode,
+    PriceVsAverage,
+    StructureRole,
+    StructureState,
+)
 from prophex_gateway.models.technical import (
     PRESET_INDICATOR_SPECS,
     CandleSignal,
-    IndicatorMode,
     IndicatorSpec,
     MarketAnalysisSnapshot,
     MultiWindowStructure,
-    PriceVsAverage,
     RangeZone,
     StructureContext,
-    StructureRole,
-    StructureState,
     TechnicalFacts,
     _missing_numeric_indicator,
 )
-from prophex_gateway.services.deterministic.pivots import alternating_chain
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.pivots import alternating_chain
 from prophex_gateway.services.infra.price_metrics import atr_to_price_ratio, reference_range
 from prophex_gateway.services.market.market_levels import volume_profile_zones
 from prophex_gateway.services.technical.candle_signals import SIGNAL_NAMES, candle_signals_at
 from prophex_gateway.services.technical.divergence import divergence_readings
 from prophex_gateway.services.technical.indicator_semantics import evaluate_indicators
 from prophex_gateway.services.technical.indicator_semantics_overlays import price_vs_level
+from prophex_gateway.services.technical.indicator_spec_series import (
+    _midpoint as _rolling_midpoint,
+)
 from prophex_gateway.services.technical.indicator_summary_copy import (
     structure_insufficient_copy,
     structure_state_copy,
@@ -45,9 +50,6 @@ from prophex_gateway.services.technical.indicators import (
     _numeric_indicator,
     _stddev,
 )
-from prophex_gateway.services.technical.indicators_extended import (
-    _midpoint as _rolling_midpoint,
-)
 from prophex_gateway.services.technical.swing_view import window_swings
 from prophex_gateway.services.technical.swing_window import (
     DEFAULT_WINDOW,
@@ -56,6 +58,9 @@ from prophex_gateway.services.technical.swing_window import (
 
 
 class TechnicalAnalysisService:
+    def __init__(self, *, clock: Clock = SYSTEM_CLOCK) -> None:
+        self._clock = clock
+
     def compute(
         self,
         snapshot: MarketAnalysisSnapshot,
@@ -76,7 +81,7 @@ class TechnicalAnalysisService:
             return TechnicalFacts(
                 symbol=snapshot.symbol,
                 timeframe=snapshot.timeframe,
-                generated_at=datetime.now(timezone.utc),
+                generated_at=self._clock.now(),
                 indicator_mode=indicator_mode,
                 price="0.0000",
                 atr=_missing_numeric_indicator(),

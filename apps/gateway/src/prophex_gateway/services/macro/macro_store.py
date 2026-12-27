@@ -9,11 +9,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock
 
+from prophex_gateway.contracts.generated import (
+    ResearchSourceHealth,
+    ResearchUpstreamSource,
+)
 from prophex_gateway.models.research import (
     DeribitOptionWallSnapshot,
     MacroSourceStatusItem,
-    ResearchSourceHealth,
-    ResearchUpstreamSource,
 )
 
 

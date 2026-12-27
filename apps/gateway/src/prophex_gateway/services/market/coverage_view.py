@@ -8,19 +8,19 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
 from prophex_gateway.models.market_data import (
     MarketDataCoverage,
     MarketDataCoverageEntry,
     MarketDataWindowDepth,
 )
 from prophex_gateway.models.market_store import CoverageRecord
-from prophex_gateway.services.infra.protocols import MarketDataStoreBackend
-from prophex_gateway.services.market.analysis_window import ANALYSIS_WINDOW_BARS
-from prophex_gateway.services.market_store.coverage import (
-    TIMEFRAME_MS,
+from prophex_gateway.services.infra.coverage import (
     count_bars,
     window_gaps,
 )
+from prophex_gateway.services.infra.protocols import MarketDataStoreBackend
+from prophex_gateway.services.market.analysis_window import ANALYSIS_WINDOW_BARS
 from prophex_gateway.services.market_store.observed_coverage import upstream_empty_bar_count
 
 

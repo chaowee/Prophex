@@ -6,11 +6,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from prophex_gateway.contracts.generated import (
+    MarketDataSource,
+)
 from prophex_gateway.models.market import (
     MarketChartCoverage,
     MarketChartPoint,
     MarketChartResponse,
-    MarketDataSource,
 )
 from prophex_gateway.models.percent import readable_percent
 from prophex_gateway.models.tasks import PositionInputs, TaskCreateRequest, WorkflowConfig
@@ -18,10 +20,8 @@ from prophex_gateway.services.infra.event_bus import EventBus
 from prophex_gateway.services.infra.protocols import MarketDataStoreBackend
 from prophex_gateway.services.market.binance_client import BinanceClient
 from prophex_gateway.services.market.fact_window import read_fact_snapshot
-from prophex_gateway.services.market.market_service import (
-    MarketReadinessSnapshot,
-    MarketService,
-)
+from prophex_gateway.services.market.market_readiness import MarketReadinessSnapshot
+from prophex_gateway.services.market.market_service import MarketService
 from prophex_gateway.services.market_store.store import MarketDataStore
 from prophex_gateway.services.task.task_service import TaskService
 
@@ -41,14 +41,14 @@ def test_refresh_success_clears_stale_degraded_readiness_snapshot() -> None:
     task_service = TaskService(EventBus(), monitor_interval_seconds=60)
     try:
         service = MarketService(task_service)
-        service._readiness_snapshot = MarketReadinessSnapshot(
+        service._readiness.readiness_snapshot = MarketReadinessSnapshot(
             status="attention",
             data_source="cached",
             detail="cached snapshot (last_success_at=old; http_451)",
             checked_at=datetime(2026, 11, 22, 9, 0, tzinfo=UTC),
         )
-        service._apply_refresh_success([], {})
-        assert service._readiness_snapshot is None
+        service._snapshots.apply_refresh_success([], {})
+        assert service._readiness.readiness_snapshot is None
     finally:
         task_service.shutdown()
 
@@ -140,7 +140,7 @@ def test_expired_queued_task_records_queue_timeout_error_code() -> None:
         with service._lock:
             queued = service._tasks[second.task_id]
             queued.queued_at = datetime.now(UTC) - timedelta(seconds=120)
-        service.check_queue_timeout()
+        service.queue.check_queue_timeout()
         expired = service.get_task(second.task_id)
         assert expired.status.value == "cancelled"
         assert expired.error == "queue_timeout"

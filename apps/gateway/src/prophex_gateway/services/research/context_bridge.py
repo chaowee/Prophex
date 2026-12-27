@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
+from prophex_gateway.localization import localize
 from prophex_gateway.models.research import (
     ResearchCockpitResponse,
     ResearchDocument,
@@ -23,6 +24,7 @@ from prophex_gateway.models.research_bridge import (
     ResearchContextBundleResponse,
     ResearchImportRequest,
 )
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.storage_research import ResearchRepository
 from prophex_gateway.services.prompt_builder.pop_normalizer import strip_emphasis_marks
@@ -112,22 +114,8 @@ def _atomic_write_text(path: Path, text: str) -> None:
         raise
 
 
-def render_context_markdown(
-    cockpit: ResearchCockpitResponse,
-    *,
-    scope: str,
-    language: str,
-) -> str:
-    """将 0-Token 态势舱确定性事实渲染为 SOTA 模型最易消化的买方 Markdown 简报。"""
-    en = language == "en-US"
-    lines: list[str] = [
-        f"# Prophex Strategic Research Fact Bundle ({scope})"
-        if en
-        else f"# Prophex 战略研究确定性事实包（{scope}）",
-        "",
-        f"- Generated At (UTC): `{cockpit.as_of.isoformat()}`",
-        f"- Benchmark / Focus Symbol: `{cockpit.symbol}`",
-        f"- Macro Regime / Pressure: `{cockpit.macro.regime}` / `{cockpit.macro.pressure}` — {cockpit.macro.summary}",
+def _macro_section_lines(cockpit: ResearchCockpitResponse) -> list[str]:
+    lines = [
         "",
         "## 1. Macro Liquidity & Cross-Asset Regime (FRED + Yahoo Finance)",
         "",
@@ -149,8 +137,11 @@ def render_context_markdown(
             lines.append(
                 f"- {c.label} (`{c.asset_id}`): 20D={c.corr_recent_20d} | 120D={c.corr_baseline_120d} | shift={c.shift} | 252D DD={c.drawdown_from_high_pct}%"
             )
+    return lines
 
-    lines.extend(["", f"## 2. Cycle Position & Long-Range Volume Profile ({cockpit.symbol})", ""])
+
+def _cycle_volume_section_lines(cockpit: ResearchCockpitResponse) -> list[str]:
+    lines = ["", f"## 2. Cycle Position & Long-Range Volume Profile ({cockpit.symbol})", ""]
     cp = cockpit.cycle_position
     if cp is not None and cp.close is not None:
         lines.append(
@@ -177,8 +168,11 @@ def render_context_markdown(
             )
     else:
         lines.append(f"- Volume Profile unavailable (`{vp.status}`, bars={vp.bars_scanned}).")
+    return lines
 
-    lines.extend(["", f"## 3. Global UTC Session Taker Flow ({cockpit.symbol})", ""])
+
+def _session_flow_section_lines(cockpit: ResearchCockpitResponse) -> list[str]:
+    lines = ["", f"## 3. Global UTC Session Taker Flow ({cockpit.symbol})", ""]
     sf = cockpit.session_flow
     if sf.status == "ok":
         lines.append(
@@ -191,8 +185,11 @@ def render_context_markdown(
             )
     else:
         lines.append(f"- Session flow unavailable (`{sf.status}`).")
+    return lines
 
-    lines.extend(["", "## 4. Historical Cycle Analogs & Deribit Option Walls", ""])
+
+def _analogs_and_options_section_lines(cockpit: ResearchCockpitResponse) -> list[str]:
+    lines = ["", "## 4. Historical Cycle Analogs & Deribit Option Walls", ""]
     an = cockpit.historical_analogs
     lines.append(f"- Preset `{an.preset}`: {an.rule_description}")
     if an.status == "ok":
@@ -235,8 +232,11 @@ def render_context_markdown(
             )
     else:
         lines.append(f"- Deribit Option Wall: `{opt.status}` ({opt.error_detail or 'not synced'})")
+    return lines
 
-    lines.extend(["", "## 5. Ephemeral Market-Wide Breadth & Rotation", ""])
+
+def _breadth_section_lines(cockpit: ResearchCockpitResponse) -> list[str]:
+    lines = ["", "## 5. Ephemeral Market-Wide Breadth & Rotation", ""]
     br = cockpit.market_breadth
     if br.status == "ok" and br.universe_size > 0:
         lines.append(
@@ -250,8 +250,11 @@ def render_context_markdown(
         lines.append(
             f"- Breadth: `{br.status}` ({br.error_detail or 'not scanned yet; ephemeral scan leaves zero disk files'})"
         )
+    return lines
 
-    lines.extend(["", "## 6. Data Source Health & Active Anchor", ""])
+
+def _health_section_lines(cockpit: ResearchCockpitResponse) -> list[str]:
+    lines = ["", "## 6. Data Source Health & Active Anchor", ""]
     for src in cockpit.macro.sources:
         lines.append(
             f"- `{src.source}`: `{src.health}` (latest={src.latest_data_date or '-'}, detail={src.last_error_detail or 'ok'})"
@@ -261,27 +264,51 @@ def render_context_markdown(
         lines.append(
             f"- Active Strategic Anchor: **{anc.title}** (`{anc.symbol or 'global'}` / `{anc.strategic_bias}` / invalidation `{anc.invalidation_price or '-'}`)"
         )
+    return lines
 
-    lines.extend(
-        [
-            "",
-            "## 7. Instructions for External SOTA Model (Importable JSON Output)",
-            "",
-            "Synthesize ONLY from the verified numbers above (plus web search if available; clearly flag divergences).",
-            "Do not fabricate unprovided numbers. For inline emphasis in executive_summary, section bodies, "
-            "counter_evidence, and comparison_table stance, you may use only four closed markers: "
-            "`**…**` neutral strong (<= 10 overall, <= 2/section), `++…++` bullish, `--…--` bearish, `!!…!!` warning "
-            "(<= 4 each; never nested; no HTML; use `—` for dashes; keep titles/headings/key_levels plain). "
-            "Omit leading numbers from section headings, split each section body into 2–4 concise newline-separated bullets, "
-            "format prices with commas (<= 2 decimals), and keep anchor.regime_label concise (4–10 chars in zh / 2–5 words in en).",
-            "To import your memo & Strategic Anchor back into Prophex, return a JSON object matching:",
-            "",
-            "```json",
-            _IMPORT_SCHEMA_EXAMPLE,
-            "```",
-            "",
-        ]
-    )
+
+def _import_instructions_lines() -> list[str]:
+    return [
+        "",
+        "## 7. Instructions for External SOTA Model (Importable JSON Output)",
+        "",
+        "Synthesize ONLY from the verified numbers above (plus web search if available; clearly flag divergences).",
+        "Do not fabricate unprovided numbers. For inline emphasis in executive_summary, section bodies, "
+        "counter_evidence, and comparison_table stance, you may use only four closed markers: "
+        "`**…**` neutral strong (<= 10 overall, <= 2/section), `++…++` bullish, `--…--` bearish, `!!…!!` warning "
+        "(<= 4 each; never nested; no HTML; use `—` for dashes; keep titles/headings/key_levels plain). "
+        "Omit leading numbers from section headings, split each section body into 2–4 concise newline-separated bullets, "
+        "format prices with commas (<= 2 decimals), and keep anchor.regime_label concise (4–10 chars in zh / 2–5 words in en).",
+        "To import your memo & Strategic Anchor back into Prophex, return a JSON object matching:",
+        "",
+        "```json",
+        _IMPORT_SCHEMA_EXAMPLE,
+        "```",
+        "",
+    ]
+
+
+def render_context_markdown(
+    cockpit: ResearchCockpitResponse,
+    *,
+    scope: str,
+    language: str,
+) -> str:
+    """将 0-Token 态势舱确定性事实渲染为 SOTA 模型最易消化的买方 Markdown 简报。"""
+    lines: list[str] = [
+        localize("research.bridge.markdown_title", language, scope=scope),
+        "",
+        f"- Generated At (UTC): `{cockpit.as_of.isoformat()}`",
+        f"- Benchmark / Focus Symbol: `{cockpit.symbol}`",
+        f"- Macro Regime / Pressure: `{cockpit.macro.regime}` / `{cockpit.macro.pressure}` — {cockpit.macro.summary}",
+    ]
+    lines.extend(_macro_section_lines(cockpit))
+    lines.extend(_cycle_volume_section_lines(cockpit))
+    lines.extend(_session_flow_section_lines(cockpit))
+    lines.extend(_analogs_and_options_section_lines(cockpit))
+    lines.extend(_breadth_section_lines(cockpit))
+    lines.extend(_health_section_lines(cockpit))
+    lines.extend(_import_instructions_lines())
     return "\n".join(lines)
 
 
@@ -297,13 +324,14 @@ class ResearchContextBridgeService:
         anchors: StrategicAnchorService,
         log_service: LogService | None = None,
         now_fn: Callable[[], datetime] | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._context_dir = context_dir
         self._repo = repository
         self._cockpit = cockpit
         self._anchors = anchors
         self._log = log_service
-        self._now_fn = now_fn or (lambda: datetime.now(UTC))
+        self._now_fn = now_fn or clock.now
 
     @property
     def context_dir(self) -> Path:
@@ -364,15 +392,14 @@ class ResearchContextBridgeService:
             allow_live_breadth=False,
             language=request.output_language,
         )
-        en_import = request.output_language == "en-US"
         provenance.insert(
             0,
             ResearchProvenanceEntry(
                 source_kind="external_sota",
-                label=(
-                    f"External SOTA synthesis ({request.source_model.strip()})"
-                    if en_import
-                    else f"外部 SOTA 研报综合（{request.source_model.strip()}）"
+                label=localize(
+                    "research.bridge.import_label",
+                    request.output_language,
+                    source_model=request.source_model.strip(),
                 ),
                 retrieved_at=now,
             ),
@@ -408,7 +435,7 @@ class ResearchContextBridgeService:
                 symbol=focus_symbol,
                 title=strip_emphasis_marks(anc_in.title.strip()),
                 regime_label=anc_in.regime_label.strip()[:36]
-                or ("Strategic Context" if en_import else "战略观察体制"),
+                or localize("research.bridge.default_regime", request.output_language),
                 strategic_bias=anc_in.strategic_bias,
                 thesis=strip_emphasis_marks(anc_in.thesis.strip()),
                 key_zones=anc_in.key_zones[:8],

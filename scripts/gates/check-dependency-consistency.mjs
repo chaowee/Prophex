@@ -9,7 +9,9 @@
 //
 // 同时也校验构建后端：lock 的 `# Build` 段必须与 rebuild-wheelhouse.mjs 的
 // BUILD_DEPENDENCIES 完全一致，否则 wheelhouse 构建与按 lock 安装会各用一套后端版本。
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,6 +20,8 @@ const gatewayDir = path.join(repoRoot, "apps", "gateway");
 const pyprojectPath = path.join(gatewayDir, "pyproject.toml");
 const lockPath = path.join(gatewayDir, "requirements-lock.txt");
 const rebuildScriptPath = path.join(repoRoot, "scripts", "runtime", "rebuild-wheelhouse.mjs");
+const cargoManifestPath = path.join(repoRoot, "apps", "desktop", "src-tauri", "Cargo.toml");
+const cargoLockPath = path.join(repoRoot, "apps", "desktop", "src-tauri", "Cargo.lock");
 
 // 名称按 PEP 503 归一化，与 rebuild-wheelhouse.mjs 的 parseLock 保持一致。
 function normalize(name) {
@@ -35,11 +39,11 @@ function parseLock(lockText) {
       else if (/^#/.test(trimmed)) section = "runtime";
       continue;
     }
-    const match = /^([A-Za-z0-9_.-]+)==([^\s]+)$/.exec(trimmed);
+    const match = /^([A-Za-z0-9_.-]+)==([^\s]+)\s+--hash=sha256:([0-9a-f]{64})$/.exec(trimmed);
     if (!match) {
-      throw new Error(`Malformed lock line (expected name==version): ${trimmed}`);
+      throw new Error(`Malformed lock line (expected name==version --hash=sha256:<64 hex>): ${trimmed}`);
     }
-    entries.push({ name: normalize(match[1]), version: match[2], section });
+    entries.push({ name: normalize(match[1]), version: match[2], hash: match[3], section });
   }
   return entries;
 }
@@ -155,6 +159,43 @@ if (buildFromLock.length === 0) {
       `    rebuild-wheelhouse : ${buildFromScript.join(", ")}\n` +
       `    These two must agree; installs follow the lock, the wheelhouse is built from the script.`,
   );
+}
+
+function findCargo() {
+  const candidates = [
+    process.env.CARGO,
+    process.platform === "win32" ? path.join(os.homedir(), ".cargo", "bin", "cargo.exe") : null,
+    "cargo",
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    const probe = spawnSync(candidate, ["--version"], { stdio: "ignore" });
+    if (probe.status === 0) return candidate;
+  }
+  return null;
+}
+
+if (!fs.existsSync(cargoLockPath)) {
+  problems.push(
+    "apps/desktop/src-tauri/Cargo.lock is missing — the desktop executable would be built from " +
+      "unpinned Cargo.toml ranges instead of a committed lockfile.",
+  );
+} else {
+  const cargo = findCargo();
+  if (!cargo) {
+    problems.push("Cargo is unavailable, so the desktop Cargo.lock cannot be verified against Cargo.toml.");
+  } else {
+    const metadata = spawnSync(
+      cargo,
+      ["metadata", "--manifest-path", cargoManifestPath, "--locked", "--no-deps", "--format-version", "1"],
+      { encoding: "utf8" },
+    );
+    if (metadata.status !== 0) {
+      problems.push(
+        `apps/desktop/src-tauri/Cargo.lock is out of sync with Cargo.toml:\n` +
+          `${(metadata.stderr || metadata.stdout || "").trim()}`,
+      );
+    }
+  }
 }
 
 if (problems.length > 0) {

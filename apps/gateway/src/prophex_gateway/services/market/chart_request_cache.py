@@ -1,8 +1,8 @@
 """图表请求的合并与短缓存：同一 cache_key 只让一个请求去取，其余等它的结果。
 
 **为什么单独一层**：这一段只关心"同一次取数被并发要了两遍时怎么办"，与行情源的判据、
-本地库的补数策略、响应来源的盖章都无关。搬出来之后 `MarketService` 仍然只做装配与转发，
-这张表也能被直接测（并发、失败传播、TTL 缓存三件事各有一个入口）。
+本地库的补数策略、响应来源的盖章都无关。`MarketService` 只做装配与转发，
+这张表独立成类后可分别验证并发、失败传播与 TTL 缓存。
 
 **失败也要传给等在门口的人**：先到的那个取数失败时，后来者会拿到同一个异常，而不是自己再取
 一次——一次上游抖动不该被放大成 N 次请求。失败不进缓存（TTL 缓存只存成功的结果）。
@@ -10,16 +10,17 @@
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable
-from dataclasses import dataclass
 
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
 from prophex_gateway.error_codes import MARKET_LIVE_UNAVAILABLE
 from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.market import MarketChartResponse
 from prophex_gateway.services.infra.cache_utils import TTLLRUCache
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.coverage import last_closed_epoch
+from prophex_gateway.services.infra.single_flight import ResolvedValue, SingleFlightGate
 from prophex_gateway.services.market.constants import CHART_CACHE_TTL_SECONDS
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS, last_closed_epoch
 
 CHART_CACHE_MAX_SIZE = 50
 
@@ -41,13 +42,6 @@ def build_chart_cache_key(
     )
 
 
-@dataclass
-class ChartFetchInFlight:
-    event: threading.Event
-    result: MarketChartResponse | None = None
-    error: Exception | None = None
-
-
 class ChartRequestCache:
     """按 `cache_key` 合并并缓存图表响应；`cache_key=None` 的请求不合并也不缓存。"""
 
@@ -56,10 +50,12 @@ class ChartRequestCache:
         *,
         max_size: int = CHART_CACHE_MAX_SIZE,
         ttl_seconds: float = CHART_CACHE_TTL_SECONDS,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
-        self._cache = TTLLRUCache[MarketChartResponse](max_size=max_size, ttl_seconds=ttl_seconds)
-        self._lock = threading.Lock()
-        self._fetches: dict[str, ChartFetchInFlight] = {}
+        self._cache = TTLLRUCache[MarketChartResponse](
+            max_size=max_size, ttl_seconds=ttl_seconds, clock=clock
+        )
+        self._flights = SingleFlightGate[MarketChartResponse]()
 
     def clear(self) -> None:
         self._cache.clear()
@@ -76,36 +72,27 @@ class ChartRequestCache:
         if cached is not None:
             return cached
 
-        with self._lock:
-            cached = self._cache.get(cache_key)
-            if cached is not None:
-                return cached
-            in_flight = self._fetches.get(cache_key)
-            if in_flight is None:
-                in_flight = ChartFetchInFlight(event=threading.Event())
-                self._fetches[cache_key] = in_flight
-                owns_fetch = True
-            else:
-                owns_fetch = False
+        acquired = self._flights.acquire(cache_key, resolve=lambda: self._cache.get(cache_key))
+        if isinstance(acquired, ResolvedValue):
+            return acquired.value
+        flight = acquired.flight
 
-        if not owns_fetch:
-            in_flight.event.wait()
-            if in_flight.result is not None:
-                return in_flight.result
-            if in_flight.error is not None:
-                raise in_flight.error
+        if not acquired.leader:
+            flight.wait()
+            shared_result = flight.result
+            if shared_result is not None:
+                return shared_result
+            flight.raise_if_error()
             raise ValueError(MARKET_LIVE_UNAVAILABLE)
 
         try:
             result = fetch()
             if result.data_source == "live":
                 self._cache.set(cache_key, result)
-            in_flight.result = result
+            flight.set_result(result)
             return result
         except Exception as exc:
-            in_flight.error = exc
+            flight.set_error(exc)
             raise
         finally:
-            with self._lock:
-                self._fetches.pop(cache_key, None)
-                in_flight.event.set()
+            self._flights.release(acquired)

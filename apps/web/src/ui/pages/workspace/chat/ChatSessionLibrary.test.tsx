@@ -8,6 +8,7 @@ const SESSION = (sessionId: string, title: string, updatedAt = "2026-11-07T00:00
   title,
   model: "deepseek-flash",
   web_enabled: false,
+  has_active_turn: false,
   created_at: "2026-11-07T00:00:00+00:00",
   updated_at: updatedAt,
 });

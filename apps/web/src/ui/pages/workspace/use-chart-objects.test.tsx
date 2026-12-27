@@ -2,8 +2,8 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { factText } from "@/ui/testing/error-fact-assertions";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ChartAsset, ChartAssetDraft } from "@/ui/patterns/chart-panel";
-import type { ChartAssetCreateDraft } from "./chart-objects-client";
+import type { ChartAsset, ChartAssetDraft } from "@/ui/domains/workspace/chart-panel";
+import type { ChartAssetCreateDraft } from "@/ui/domains/workspace/chart-objects-client";
 import { GatewayRequestError } from "@/ui/lib/gateway-client";
 
 const mocks = vi.hoisted(() => ({
@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   savePreference: vi.fn(),
 }));
 
-vi.mock("./chart-objects-client", () => ({
+vi.mock("@/ui/domains/workspace/chart-objects-client", () => ({
   createChartAsset: mocks.create,
   deleteChartAsset: mocks.delete,
   loadChartAssets: mocks.load,
@@ -24,7 +24,7 @@ vi.mock("./chart-objects-client", () => ({
   updateChartAsset: mocks.update,
 }));
 
-vi.mock("./chart-workspace-client", () => ({
+vi.mock("@/ui/domains/workspace/chart-workspace-client", () => ({
   loadChartPreferences: mocks.loadPreferences,
   saveChartPreference: mocks.savePreference,
 }));

@@ -11,21 +11,21 @@ import {
   formatTimeframeLabel,
   formatTimestampOrDash,
 } from "@/ui/lib/presentation";
-import { formatAnalysisPresetLabel } from "@/ui/patterns/chart-panel/analysis-indicator-preferences";
+import { formatAnalysisPresetLabel } from "@/ui/domains/workspace/chart-panel/analysis-indicator-preferences";
 import { DocumentExportMenu } from "@/ui/patterns/document-export-menu";
 import { Button } from "@/ui/primitives/button/Button";
 
 import type { OutcomeLoadState } from "./ReportOutcomeSection";
-import type { ReportRecordResponse } from "./report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 import {
   exportReportFile,
   printWithCollapsedDetails,
   registerPrintLifecycle,
   reportExportBaseName,
   REPORT_PRINT_COLLAPSE_SELECTOR,
-} from "./report-export";
+} from "@/ui/domains/report/report-export";
 import { exportReportMarkdownFile } from "./report-markdown-export";
-import { formatReportNumber, formatReportRange } from "./report-numbers";
+import { formatReportNumber, formatReportRange } from "@/ui/domains/report/report-numbers";
 import { formatReferenceAlignment, formatSegmentLocation } from "./report-quality-labels";
 
 type ReportTranslator = ReturnType<typeof useT>;

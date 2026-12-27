@@ -4,15 +4,45 @@ import type { PriceAlertCreatePayload } from "@/generated/gateway-request-contra
 import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
 import { notifyDesktopStateChanged } from "@/ui/lib/desktop-bridge";
 import { fetchGatewayJson } from "@/ui/lib/gateway-client";
+import type { AlertStreamStatus } from "@/ui/lib/market-contracts";
 import { buildQuery } from "@/ui/lib/query-utils";
 
 type Listener = () => void;
 type TriggerListener = (item: PriceAlertItem) => void;
+type AlertStreamOpenedListener = (reconnected: boolean) => void;
+type AlertStreamStatusListener = (status: AlertStreamStatus) => void;
 
 let alertsSnapshot: readonly PriceAlertItem[] = [];
+let alertStreamStatus: AlertStreamStatus = "connecting";
 const listeners = new Set<Listener>();
 const triggerListeners = new Set<TriggerListener>();
 const openPopoverListeners = new Set<Listener>();
+const alertStreamStatusListeners = new Set<AlertStreamStatusListener>();
+const alertStreamOpenedListeners = new Set<AlertStreamOpenedListener>();
+
+export function getAlertStreamStatus(): AlertStreamStatus {
+  return alertStreamStatus;
+}
+
+export function setAlertStreamStatus(status: AlertStreamStatus): void {
+  if (alertStreamStatus === status) return;
+  alertStreamStatus = status;
+  for (const listener of alertStreamStatusListeners) listener(status);
+}
+
+export function subscribeAlertStreamStatus(listener: AlertStreamStatusListener): () => void {
+  alertStreamStatusListeners.add(listener);
+  return () => alertStreamStatusListeners.delete(listener);
+}
+
+export function notifyAlertStreamOpened(reconnected: boolean): void {
+  for (const listener of alertStreamOpenedListeners) listener(reconnected);
+}
+
+export function subscribeAlertStreamOpened(listener: AlertStreamOpenedListener): () => void {
+  alertStreamOpenedListeners.add(listener);
+  return () => alertStreamOpenedListeners.delete(listener);
+}
 
 export function requestOpenChartAlertsPopover(): void {
   for (const listener of openPopoverListeners) listener();
@@ -63,7 +93,7 @@ export function upsertPriceAlertInStore(item: PriceAlertItem): void {
   emitAlertsChange();
 }
 
-export function removePriceAlertFromStore(alertId: string): void {
+function removePriceAlertFromStore(alertId: string): void {
   const next = alertsSnapshot.filter((entry) => entry.alert_id !== alertId);
   if (next.length !== alertsSnapshot.length) {
     alertsSnapshot = next;
@@ -92,6 +122,8 @@ export function removeAlertsByReportIdInStore(reportId: string): void {
 
 export function resetPriceAlertsStoreForTests(): void {
   alertsSnapshot = [];
+  alertStreamStatus = "connecting";
+  for (const listener of alertStreamStatusListeners) listener("connecting");
   emitAlertsChange();
 }
 

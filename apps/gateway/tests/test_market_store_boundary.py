@@ -15,10 +15,10 @@ from pathlib import Path
 import pytest
 from _market_store_helpers import _kline, _window_ts, _write
 
+from prophex_gateway.services.infra.coverage import grid_floor
+from prophex_gateway.services.infra.time_utils import iso_to_epoch_ms
 from prophex_gateway.services.market.binance_client import BinanceClientError
-from prophex_gateway.services.market_store.coverage import grid_floor
 from prophex_gateway.services.market_store.store import TIMEFRAME_MS, MarketDataStore
-from prophex_gateway.services.market_store.time_utils import iso_to_epoch_ms
 
 HOUR_MS = TIMEFRAME_MS["1h"]
 START = iso_to_epoch_ms("2026-01-01T00:00:00+00:00")

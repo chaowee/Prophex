@@ -32,7 +32,7 @@ jobs:
           version: 10.11.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 20
+          node-version: 24
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -42,8 +42,12 @@ jobs:
         run: pnpm check
       - name: Run settings test suite
         run: pnpm --filter web test:settings
-      - name: Verify npm third-party license notices
-        run: node scripts/licenses/scan-npm-licenses.mjs --check
+      - name: Verify npm and Python third-party license notices
+        run: |
+          node scripts/licenses/scan-npm-licenses.mjs --check
+          node scripts/licenses/scan-python-licenses.mjs --check
+      - name: Audit Python and npm dependencies
+        run: pnpm dependencies:audit
       - name: Smoke-test portable Python runtime bundle
         run: node scripts/runtime/pack_portable.mjs --smoke-runtime-only
 
@@ -66,8 +70,10 @@ jobs:
           restore-keys: |
             cargo-check-win-x64-
       - name: Lint Tauri desktop Rust crate with Clippy
-        run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: Run Tauri desktop Rust unit tests
-        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Verify Rust dependency license notices
+        run: node scripts/licenses/scan-rust-licenses.mjs --check
       - name: Check Tauri desktop Rust crate
-        run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
+        run: cargo check --locked --manifest-path apps/desktop/src-tauri/Cargo.toml

@@ -10,7 +10,7 @@ type CanvasSurface = ReturnType<typeof resolveCanvasSurface>;
 
 /**
  * 工作台中栏的连接门与离线状态卡推导。
- * 从 WorkspacePage 拆出，保持主页面容器职责聚焦且留足行数预算余量。
+ * 独立于 WorkspacePage 的展示组件，保持主页面容器职责聚焦。
  */
 export function buildWorkspaceOfflineCard({
   canvasGateClosed,

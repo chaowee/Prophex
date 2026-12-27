@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { InputProvenanceSection } from "./report-input-provenance";
-import type { ReportInputProvenance } from "./report-client";
+import type { ReportInputProvenance } from "@/generated/gateway-response-contracts";
 
 const provenance: ReportInputProvenance = {
   primary_timeframe: "1d",
@@ -27,6 +27,8 @@ const provenance: ReportInputProvenance = {
         note: null,
         readout_summary: "线价 105 · 距现价 1.09% · 上方",
         citations: [],
+        reference_price: null,
+        range_text: null,
       },
     ],
     uncited_asset_ids: ["a1"],
@@ -57,6 +59,12 @@ const provenance: ReportInputProvenance = {
       timeframe: null,
     },
   ],
+  objective_timeframe: null,
+  indicator_preset: null,
+  recognized_structures: null,
+  strategic_anchor_id: null,
+  strategic_anchor_title: null,
+  strategic_anchor_invalidated_reason: null,
 };
 
 describe("InputProvenanceSection", () => {
@@ -69,6 +77,15 @@ describe("InputProvenanceSection", () => {
       chart_content: { total: 0 },
       backgrounds: [],
       degradations: [],
+      objective_timeframe: null,
+      indicator_mode: null,
+      indicator_preset: null,
+      indicators_used: [],
+      canvas_evidence: { entries: [], uncited_asset_ids: [] },
+      recognized_structures: null,
+      strategic_anchor_id: null,
+      strategic_anchor_title: null,
+      strategic_anchor_invalidated_reason: null,
     };
     const { rerender } = render(<InputProvenanceSection provenance={{ ...base, objective_timeframe: "1d" }} />);
     const objectiveValue = () => screen.getByText("目标周期").nextElementSibling?.textContent;

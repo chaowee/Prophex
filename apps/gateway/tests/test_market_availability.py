@@ -15,7 +15,10 @@ from typing import Any, cast
 
 import pytest
 
-from prophex_gateway.models.market import MarketChartResponse, MarketDataSource
+from prophex_gateway.contracts.generated import (
+    MarketDataSource,
+)
+from prophex_gateway.models.market import MarketChartResponse
 from prophex_gateway.services.market.market_symbol_service import MarketSymbolService
 from prophex_gateway.services.report.report_service import ReportService
 
@@ -89,7 +92,7 @@ def test_chart_response_defaults_to_unavailable_until_a_producer_proves_otherwis
 def test_status_message_sentences_follow_the_request_language() -> None:
     """`status_message` 的三句话按请求语言取：源与缓存两态出各自的句子，
     unavailable 带上游原话时两语言同形，不带时用语言表那句。"""
-    from prophex_gateway.services.market.helpers import status_message_for_source
+    from prophex_gateway.services.market.market_formatting import status_message_for_source
 
     assert status_message_for_source("live", language="zh-CN") == "实时行情连接正常。"
     assert status_message_for_source("live", language="en-US") == "Live market data is connected."

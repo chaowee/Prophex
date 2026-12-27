@@ -3,22 +3,20 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from prophex_gateway.contracts.generated import (
+    ResearchSyncJobKind,
+    ResearchSyncJobSourceStatus,
+    ResearchSyncJobStage,
+    ResearchSyncJobStatus,
+)
 from prophex_gateway.models.research import (
     DailyHistoryFillResponse,
     MacroSourceStatusItem,
     MarketBreadthSummary,
 )
-
-ResearchSyncJobKind = Literal["macro", "breadth", "daily_history"]
-ResearchSyncJobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
-ResearchSyncJobStage = Literal[
-    "queued", "catalog", "daily", "macro_source", "daily_history", "done"
-]
-ResearchSyncJobSourceStatus = Literal["pending", "running", "ok", "skipped", "error", "cancelled"]
 
 
 class ResearchSyncJobProgress(BaseModel):

@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Sequence
 
-from prophex_gateway.localization import OutputLanguage, normalize_output_language
-from prophex_gateway.models.recognition import (
+from prophex_gateway.contracts.generated import (
+    OutputLanguage,
     RecognitionScale,
-    RecognitionScanResponse,
 )
+from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.models.recognition import RecognitionScanResponse
 from prophex_gateway.models.technical import IndicatorSpec, MarketSnapshotCandle
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.recognition.confluence import deduplicate_and_annotate_confluence
 from prophex_gateway.services.recognition.context import (
     MIN_MACRO_BARS,
@@ -33,8 +34,13 @@ from prophex_gateway.services.recognition.intrabar_overlay import annotate_intra
 class RecognitionService:
     """扫描已收盘 K 线产出趋势线、通道、支阻、斐波那契、经典形态、谐波、背离与关键位 K 线信号。"""
 
-    def __init__(self, *, now_ms: Callable[[], int] | None = None) -> None:
-        self._now_ms = now_ms
+    def __init__(
+        self,
+        *,
+        now_ms: Callable[[], int] | None = None,
+        clock: Clock = SYSTEM_CLOCK,
+    ) -> None:
+        self._now_ms: Callable[[], int] = now_ms or clock.now_ms
 
     def scan(
         self,
@@ -50,11 +56,7 @@ class RecognitionService:
     ) -> RecognitionScanResponse:
         resolved_lang: OutputLanguage = normalize_output_language(language)
         min_bars = MIN_STANDARD_BARS if scale == "standard" else MIN_MACRO_BARS
-        effective_now = (
-            now_ms
-            if now_ms is not None
-            else (self._now_ms() if self._now_ms is not None else int(time.time() * 1000))
-        )
+        effective_now = now_ms if now_ms is not None else self._now_ms()
         closed = filter_closed_candles(candles, timeframe=timeframe, now_ms=effective_now)
 
         if not closed:

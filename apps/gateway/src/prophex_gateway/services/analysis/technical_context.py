@@ -1,7 +1,6 @@
 """分析腿的技术事实入口：结构摆动窗口固定 base 5，按周期自动换算。
 
-这层单独存在是为了让 `orchestrator_workflow.py` 不因多传一个参数而越过 750 行预算；
-窗口公式本身仍只在 `technical.swing_window` 一处。分析请求不再带检测参数。
+窗口公式只在 `technical.swing_window` 一处；检测参数由市场层默认规则决定，分析请求不携带。
 """
 
 from __future__ import annotations

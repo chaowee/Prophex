@@ -13,19 +13,22 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
+from contextvars import copy_context
 from datetime import datetime
-from typing import Any, Literal, cast
+from typing import Any, cast
 
-from prophex_gateway._utils import utc_now_iso
+from prophex_gateway.contracts.generated import (
+    TIMEFRAME_MS,
+    IndicatorMode,
+    PriceScale,
+)
 from prophex_gateway.models.chart_objects import normalize_chart_symbol
 from prophex_gateway.models.chat import ChatToolCallPlan, ChatToolOutcome
 from prophex_gateway.models.technical import (
     PRESET_INDICATOR_SPECS,
-    IndicatorMode,
     IndicatorSpec,
 )
 from prophex_gateway.services.chart.fibonacci_readout import fibonacci_readouts_for
@@ -46,6 +49,7 @@ from prophex_gateway.services.chat.contracts import (
     ChatWebClient,
     ToolRunBudget,
 )
+from prophex_gateway.services.chat.formatting import bounded_str
 from prophex_gateway.services.chat.search import WebSearchError, validate_fetch_url
 from prophex_gateway.services.chat.tool_kline import (
     optional_strict_int,
@@ -75,6 +79,11 @@ from prophex_gateway.services.chat.tool_limits import (
 from prophex_gateway.services.chat.tool_limits import (
     SEARCH_URL_MAX_CHARS as _SEARCH_URL_MAX_CHARS,
 )
+from prophex_gateway.services.chat.tool_outcome import (
+    error_outcome,
+    ok_outcome,
+    web_error_outcome,
+)
 from prophex_gateway.services.chat.tool_recognition import scan_chart_recognition_tool
 from prophex_gateway.services.chat.tool_report_outcome import read_report_outcome_tool
 from prophex_gateway.services.chat.tool_research import (
@@ -88,39 +97,16 @@ from prophex_gateway.services.chat.tool_trading import (
     get_watchlist_tool,
     list_alerts_tool,
 )
+from prophex_gateway.services.evidence.payloads import technical_appendix
 from prophex_gateway.services.geometry_readout import geometry_readouts_for
-from prophex_gateway.services.market.helpers import usable_live_price
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.market.market_formatting import usable_live_price
 from prophex_gateway.services.prompt_builder.canvas_context import (
     chart_content_payloads,
     level_payloads,
 )
-from prophex_gateway.services.prompt_builder.payloads import technical_appendix
 
 JsonDict = dict[str, Any]
-
-
-def _json_default(value: object) -> object:
-    """工具结果序列化的兜底：模型字段里混进 `datetime` 时给 ISO 文本，不让整个工具
-    炸成 `tool_failed`（json.dumps 的 TypeError 是我们自己的事故，不是模型的失败）。"""
-    if isinstance(value, datetime):
-        return value.isoformat()
-    return str(value)
-
-
-def _error_outcome(code: str, message: str) -> ChatToolOutcome:
-    return ChatToolOutcome(
-        content=json.dumps(
-            {"code": code, "message": message}, ensure_ascii=False, default=_json_default
-        ),
-        is_error=True,
-    )
-
-
-def _ok_outcome(payload: JsonDict, meta: dict[str, object] | None = None) -> ChatToolOutcome:
-    return ChatToolOutcome(
-        content=json.dumps(payload, ensure_ascii=False, default=_json_default), meta=meta or {}
-    )
 
 
 def _parse_arguments(call: ChatToolCallPlan) -> JsonDict:
@@ -162,6 +148,7 @@ class ChatToolRegistry:
         language_resolver: Callable[[], str] | None = None,
         max_parallel: int = 10,
         tool_timeout_seconds: float = 60.0,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._market_service = market_service
         self._market_data_store = market_data_store
@@ -181,6 +168,7 @@ class ChatToolRegistry:
         self._language_resolver = language_resolver
         self._max_parallel = max_parallel
         self._tool_timeout_seconds = tool_timeout_seconds
+        self._clock = clock
         # Search 有账号级 5 QPS 限制：用 200ms 时间槽预约起点间隔，网络请求在锁外并行。
         self._search_lock = threading.Lock()
         self._next_search_slot = 0.0
@@ -207,10 +195,16 @@ class ChatToolRegistry:
                 language=self._language_resolver() if self._language_resolver else "zh-CN",
             ),
             "list_alerts": lambda args, _b: list_alerts_tool(
-                args, alert_service=self._alert_service, market_service=self._market_service
+                args,
+                alert_service=self._alert_service,
+                market_service=self._market_service,
+                clock=self._clock,
             ),
             "get_watchlist": lambda args, _b: get_watchlist_tool(
-                args, watchlist_service=self._watchlist_service, market_service=self._market_service
+                args,
+                watchlist_service=self._watchlist_service,
+                market_service=self._market_service,
+                clock=self._clock,
             ),
             "estimate_position": lambda args, _b: estimate_position_tool(
                 args,
@@ -244,27 +238,37 @@ class ChatToolRegistry:
         budget.should_stop = should_stop
         pool = ThreadPoolExecutor(max_workers=self._max_parallel)
         try:
-            deadline = time.monotonic() + self._tool_timeout_seconds
-            futures: dict[Future[ChatToolOutcome], ChatToolCallPlan] = {
-                pool.submit(self._execute_one, call, web_enabled, budget, should_stop): call
-                for call in calls
-            }
+            deadline = self._clock.monotonic() + self._tool_timeout_seconds
+            futures: dict[Future[ChatToolOutcome], ChatToolCallPlan] = {}
+            for call in calls:
+                context = copy_context()
+                future = pool.submit(
+                    context.run,
+                    self._execute_one,
+                    call,
+                    web_enabled,
+                    budget,
+                    should_stop,
+                )
+                futures[future] = call
             outcomes: list[ChatToolOutcome] = []
             for future, call in futures.items():
                 if future.done():
                     outcomes.append(future.result())
                     continue
                 if should_stop() and future.cancel():
-                    outcomes.append(_error_outcome("cancelled", "turn 已停止，工具未执行"))
+                    outcomes.append(error_outcome("cancelled", params={}))
                     continue
                 try:
-                    outcomes.append(future.result(timeout=max(0.0, deadline - time.monotonic())))
+                    outcomes.append(
+                        future.result(timeout=max(0.0, deadline - self._clock.monotonic()))
+                    )
                 except FutureTimeoutError:
                     future.cancel()
                     outcomes.append(
-                        _error_outcome(
+                        error_outcome(
                             "tool_timeout",
-                            f"{call.name} 超过 {self._tool_timeout_seconds:g} 秒未完成，已放弃",
+                            params={"tool": call.name, "seconds": self._tool_timeout_seconds},
                         )
                     )
             return outcomes
@@ -281,22 +285,22 @@ class ChatToolRegistry:
         if should_stop():
             # 派发前的取消（对齐 dsh 的 ABORTED_BEFORE_DISPATCH）：同批尚未开始的
             # 工具以错误结局弃收，事件日志如实记「已取消」，不假装跑过。
-            return _error_outcome("cancelled", "turn 已停止，工具未执行")
+            return error_outcome("cancelled", params={})
         handler = self._handlers.get(call.name)
         if handler is None:
-            return _error_outcome("unknown_tool", f"没有名为 {call.name} 的工具")
+            return error_outcome("unknown_tool", params={"tool": call.name})
         try:
             args = _parse_arguments(call)
             if call.name in ("web_search", "web_fetch") and not web_enabled:
-                return _error_outcome("web_disabled", "本会话没有开启联网")
+                return error_outcome("web_disabled", params={})
             return handler(args, budget)
         except ValueError as exc:
-            return _error_outcome("invalid_arguments", str(exc))
+            return error_outcome("invalid_arguments", params={"reason": str(exc)})
         except WebSearchError as exc:
             # Search/Fetch 的本地校验与端点失败都带着自己的码，如实交给模型。
-            return _error_outcome(exc.code, exc.detail or exc.code)
+            return web_error_outcome(exc)
         except Exception as exc:  # 工具失败是结局不是异常：模型需要读得到失败。
-            return _error_outcome("tool_failed", f"工具执行失败：{exc}")
+            return error_outcome("tool_failed", params={"reason": str(exc)})
 
     # --- 行情与画布 ---
 
@@ -346,7 +350,7 @@ class ChatToolRegistry:
             live_price = None
         raw_scale = args.get("price_scale")
         if raw_scale in {"linear", "log"}:
-            price_scale = cast(Literal["linear", "log"], raw_scale)
+            price_scale = cast(PriceScale, raw_scale)
         else:
             scale_reader = getattr(self._chart_asset_service, "current_price_scale", None)
             price_scale = scale_reader() if callable(scale_reader) else "linear"
@@ -371,7 +375,7 @@ class ChatToolRegistry:
             payload["readouts_price_at"] = price_at.isoformat()
         if source == "none":
             payload["readouts_unavailable_reason"] = "no_market_data"
-        return _ok_outcome(payload, {"as_of": as_of, "source": source})
+        return ok_outcome(payload, {"as_of": as_of, "source": source})
 
     def _get_market_snapshot(
         self, args: JsonDict, _budget: ToolRunBudget | None = None
@@ -380,13 +384,19 @@ class ChatToolRegistry:
         try:
             ticker = self._market_service.live_symbol_ticker(symbol)
         except (KeyError, ValueError) as exc:
-            return _error_outcome("no_data", f"{symbol} 当前没有行情快照：{exc}")
+            return error_outcome(
+                "no_data",
+                params={"symbol": symbol, "reason": str(exc)},
+                message_key="chat.tool.outcome.no_data.market_reason",
+            )
         if not isinstance(ticker, dict) or not ticker.get("price"):
-            return _error_outcome(
-                "no_data", f"{symbol} 当前没有行情快照（可能不在自选、也从未刷新过）"
+            return error_outcome(
+                "no_data",
+                params={"symbol": symbol},
+                message_key="chat.tool.outcome.no_data.market_missing",
             )
         price_at, snapshot_at = self._market_service.live_symbol_ticker_times(symbol)
-        return _ok_outcome(
+        return ok_outcome(
             {
                 "symbol": symbol,
                 "price": ticker.get("price"),
@@ -409,8 +419,9 @@ class ChatToolRegistry:
         return read_kline_range_outcome(
             self._market_data_store,
             args,
-            ok_outcome=_ok_outcome,
-            error_outcome=_error_outcome,
+            ok_outcome=ok_outcome,
+            error_outcome=error_outcome,
+            clock=self._clock,
         )
 
     def _get_technical_facts(
@@ -434,13 +445,17 @@ class ChatToolRegistry:
         try:
             fact = self._market_service.build_fact_snapshot(symbol, timeframe)
         except ValueError as exc:
-            return _error_outcome("no_data", f"{symbol} {timeframe} 本地没有可用行情：{exc}")
+            return error_outcome(
+                "no_data",
+                params={"symbol": symbol, "timeframe": timeframe, "reason": str(exc)},
+                message_key="chat.tool.outcome.no_data.technical_facts",
+            )
         facts = self._technical_analysis_service.compute(
             fact.snapshot, indicators=specs, indicator_mode=mode
         )
         candles = fact.snapshot.candles
         as_of = candles[-1].ts.isoformat() if candles else None
-        return _ok_outcome(
+        return ok_outcome(
             {
                 "symbol": symbol,
                 "timeframe": timeframe,
@@ -464,7 +479,7 @@ class ChatToolRegistry:
         facts, unavailable = self._objective_facts_service.read_many(
             symbol, [str(item) for item in timeframes]
         )
-        return _ok_outcome(
+        return ok_outcome(
             {
                 "symbol": symbol,
                 "backgrounds": [
@@ -488,12 +503,9 @@ class ChatToolRegistry:
         symbol = normalize_chart_symbol(_require_str(args, "symbol"))
         snapshot = self._market_service.cached_derivatives_context(symbol)
         if snapshot is None:
-            return _error_outcome(
-                "not_collected",
-                f"{symbol} 当前没有已采集的衍生品数据；它会在后台预热、行情下载或分析运行时采集，本助手不现场采集。",
-            )
+            return error_outcome("not_collected", params={"symbol": symbol})
         as_of = snapshot.context.collected_at.isoformat()
-        return _ok_outcome(
+        return ok_outcome(
             {
                 "symbol": symbol,
                 "source": snapshot.data_source,
@@ -552,7 +564,7 @@ class ChatToolRegistry:
             normalize_chart_symbol(symbol) if isinstance(symbol, str) and symbol.strip() else None
         )
         items, total = self._report_service.list(limit=limit, offset=offset, symbol=symbol_filter)
-        return _ok_outcome(
+        return ok_outcome(
             {
                 "total": total,
                 "limit": limit,
@@ -587,11 +599,11 @@ class ChatToolRegistry:
         try:
             report = self._report_service.get(report_id)
         except KeyError:
-            return _error_outcome("report_not_found", f"没有报告 {report_id}")
+            return error_outcome("report_not_found", params={"report_id": report_id})
         payload = report.model_dump(mode="json")
         # 单跳：B 的引用边不跟过来；B 当时看到的 A 卡片在 get_report_inputs(B) 里。
         payload.pop("reference", None)
-        return _ok_outcome(
+        return ok_outcome(
             {"report_id": report.report_id, "report": payload},
             {
                 "symbol": report.symbol,
@@ -608,10 +620,10 @@ class ChatToolRegistry:
         try:
             self._report_service.get(report_id)
         except KeyError:
-            return _error_outcome("report_not_found", f"没有报告 {report_id}")
+            return error_outcome("report_not_found", params={"report_id": report_id})
         response = self._report_service.get_inputs(report_id)
         if response.available and response.snapshot is not None:
-            return _ok_outcome(
+            return ok_outcome(
                 {
                     "report_id": report_id,
                     "snapshot": response.snapshot.model_dump(mode="json"),
@@ -619,7 +631,7 @@ class ChatToolRegistry:
                 {"source": "report_inputs"},
             )
         reason = response.unavailable_reason or "not_captured"
-        return _ok_outcome(
+        return ok_outcome(
             {"report_id": report_id, "available": False, "unavailable_reason": reason},
             {"source": "report_inputs", "unavailable_reason": reason},
         )
@@ -636,19 +648,19 @@ class ChatToolRegistry:
             raise ValueError("count 必须是 1..10")
         credentials = self._web_credentials()
         if credentials is None:
-            return _error_outcome("web_not_configured", "没有配置 DeepSeek API key，联网不可用")
+            return error_outcome("web_not_configured", params={})
         base_url, api_key = credentials
         limit = count if isinstance(count, int) else 10
         with self._search_lock:
-            now = time.monotonic()
+            now = self._clock.monotonic()
             scheduled_at = max(now, self._next_search_slot)
             self._next_search_slot = scheduled_at + _SEARCH_MIN_INTERVAL_SECONDS
-        while (remaining := scheduled_at - time.monotonic()) > 1e-6:
+        while (remaining := scheduled_at - self._clock.monotonic()) > 1e-6:
             if budget.is_stopped():
-                return _error_outcome("cancelled", "turn 已停止，工具未执行")
-            time.sleep(min(_SEARCH_MIN_INTERVAL_SECONDS, remaining))
+                return error_outcome("cancelled", params={})
+            self._clock.sleep(min(_SEARCH_MIN_INTERVAL_SECONDS, remaining))
         if budget.is_stopped():
-            return _error_outcome("cancelled", "turn 已停止，工具未执行")
+            return error_outcome("cancelled", params={})
         try:
             response = self._web_client.search(
                 base_url=base_url,
@@ -658,7 +670,7 @@ class ChatToolRegistry:
                 ori_question=budget.turn_question or None,
             )
         except WebSearchError as exc:
-            return _error_outcome(exc.code, exc.detail or exc.code)
+            return web_error_outcome(exc)
         results = response.get("results")
         shaped: list[JsonDict] = []
         truncated = False
@@ -671,10 +683,10 @@ class ChatToolRegistry:
                 if not isinstance(item, dict):
                     truncated = True
                     continue
-                url, url_cut = _bounded_str(item.get("url"), _SEARCH_URL_MAX_CHARS)
-                title, title_cut = _bounded_str(item.get("title"), _SEARCH_TITLE_MAX_CHARS)
-                snippet, snippet_cut = _bounded_str(item.get("snippet"), _SEARCH_SNIPPET_MAX_CHARS)
-                summary, summary_cut = _bounded_str(item.get("summary"), _SEARCH_SUMMARY_MAX_CHARS)
+                url, url_cut = bounded_str(item.get("url"), _SEARCH_URL_MAX_CHARS)
+                title, title_cut = bounded_str(item.get("title"), _SEARCH_TITLE_MAX_CHARS)
+                snippet, snippet_cut = bounded_str(item.get("snippet"), _SEARCH_SNIPPET_MAX_CHARS)
+                summary, summary_cut = bounded_str(item.get("summary"), _SEARCH_SUMMARY_MAX_CHARS)
                 truncated = truncated or url_cut or title_cut or snippet_cut or summary_cut
                 entry_chars = len(summary or "") + len(snippet or "")
                 if text_chars + entry_chars > _SEARCH_TOTAL_MAX_CHARS:
@@ -698,12 +710,12 @@ class ChatToolRegistry:
                 if text_chars >= _SEARCH_TOTAL_MAX_CHARS:
                     truncated = True
                     break
-        return _ok_outcome(
+        return ok_outcome(
             {
                 "query": query,
                 "results": shaped,
                 "truncated": truncated,
-                "retrieved_at": utc_now_iso(),
+                "retrieved_at": self._clock.now_iso(),
             },
             {"source": "deepseek_search", "truncated": truncated},
         )
@@ -712,35 +724,26 @@ class ChatToolRegistry:
         url = validate_fetch_url(_require_str(args, "url"))
         credentials = self._web_credentials()
         if credentials is None:
-            return _error_outcome("web_not_configured", "没有配置 DeepSeek API key，联网不可用")
+            return error_outcome("web_not_configured", params={})
         if not budget.try_take_fetch():
-            return _error_outcome("fetch_budget_exhausted", "本轮的网页抓取配额（3 页）已用完")
+            return error_outcome("fetch_budget_exhausted", params={})
         base_url, api_key = credentials
         try:
             response = self._web_client.fetch(base_url=base_url, api_key=api_key, url=url)
         except WebSearchError as exc:
             budget.release_fetch()
-            return _error_outcome(exc.code, exc.detail or exc.code)
+            return web_error_outcome(exc)
         content = response.get("content")
         if not isinstance(content, str):
             budget.release_fetch()
-            return _error_outcome("invalid_response_shape", "Fetch 返回里没有正文")
+            return error_outcome("invalid_response_shape", params={})
         truncated = len(content) > _FETCH_MAX_CHARS
-        return _ok_outcome(
+        return ok_outcome(
             {
                 "url": url,
                 "content": content[:_FETCH_MAX_CHARS],
                 "truncated": truncated,
-                "retrieved_at": utc_now_iso(),
+                "retrieved_at": self._clock.now_iso(),
             },
             {"source": "deepseek_fetch", "truncated": truncated},
         )
-
-
-def _bounded_str(value: object, limit: int) -> tuple[str | None, bool]:
-    """截断并返回“是否截过”，让搜索结果的 `truncated` 不是静默的。"""
-    if not isinstance(value, str):
-        return None, False
-    if len(value) <= limit:
-        return value, False
-    return value[:limit] + "…", True

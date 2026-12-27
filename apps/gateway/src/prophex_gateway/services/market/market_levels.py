@@ -22,21 +22,27 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
-from prophex_gateway.models.levels import LevelKind
+from prophex_gateway.contracts.generated import (
+    LevelKind,
+)
 from prophex_gateway.models.technical import MarketSnapshotCandle
 from prophex_gateway.services.infra.price_metrics import (
     finite_price,
     format_price,
     price_decimals,
 )
+from prophex_gateway.services.market.volume_profile_core import (
+    BUCKET_WIDTH_DIVISOR,
+    MAX_ADAPTIVE_BUCKETS,
+    VolumeProfileBar,
+    buckets_by_width,
+    expand_value_area,
+    poc_index,
+    scan_runs,
+)
 
-#: 价值区占比（CME 扩展法的经典定值，§11.7）。
-VALUE_AREA_SHARE: Final = 0.70
-
-#: 桶宽 = 中位 K 线振幅 ÷ 这个数（"一根典型 K 线五等分"，§11.7）。
-BUCKET_WIDTH_DIVISOR: Final = 5
 #: 极端插针或跨度异常时的最大桶数护栏，防止 O(N) 桶列表分配暴涨。
-MAX_BUCKETS: Final = 4000
+MAX_BUCKETS: Final = MAX_ADAPTIVE_BUCKETS
 #: 显著筹码峰簇门槛（相对最高桶量占比）与双峰间低量流动性真空带（LVN）相对密度上限。
 PEAK_PROMINENCE_SHARE: Final = 0.35
 LVN_MAX_DENSITY_RATIO: Final = 0.30
@@ -95,8 +101,8 @@ def volume_profile_levels(
     total = sum(volumes)
     if total <= 0:
         return []
-    poc_index = max(range(len(volumes)), key=lambda index: (volumes[index], -index))
-    low_index, high_index, share = _expand_value_area(volumes, poc_index)
+    poc = poc_index(volumes)
+    low_index, high_index, share = expand_value_area(volumes, poc, tie="lower")
     decimals = price_decimals(candles)
     close = finite_price(candles[-1].close) if candles else None
     vah = base + (high_index + 1) * width
@@ -112,7 +118,7 @@ def volume_profile_levels(
     return [
         LevelReadout(
             kind="poc",
-            price=format_price(base + (poc_index + 0.5) * width, decimals),
+            price=format_price(base + (poc + 0.5) * width, decimals),
             time=last_stamp,
             window_start=first_stamp,
             window_end=last_stamp,
@@ -152,70 +158,28 @@ def volume_buckets(
     （只有聚合量，没有逐笔分布）。解析不出价格的 K 线既不分摊也不占位。
 
     公开给 `deterministic.price_volume` 的高量区共用：POC/VAH/VAL 与"高量价区"必须是同一套桶，
-    否则同一段行情会在两处给出两套价位。绝对价步长（旧 `BUCKET_STEP=200`）对低价标的会把整窗
-    塌进一两个桶，这里按中位 K 线振幅缩放，标的之间才可比。
+    否则同一段行情会在两处给出两套价位。绝对值步长对低价标的会把整窗塌进一两个桶，这里按中位
+    K 线振幅缩放，标的之间才可比。分桶算术本身住在 `volume_profile_core`，与研究侧共享。
     """
     if reference_range <= 0:
         return None
-    width = reference_range / BUCKET_WIDTH_DIVISOR
-    rows: list[tuple[float, float, float]] = []
+    bars: list[VolumeProfileBar] = []
     for candle in candles:
         high = finite_price(candle.high)
         low = finite_price(candle.low)
         volume = finite_price(candle.volume)
         if high is None or low is None or volume is None or high < low:
             continue
-        rows.append((low, high, volume))
-    if not rows:
+        bars.append(VolumeProfileBar(low=low, high=high, volume=volume))
+    buckets = buckets_by_width(
+        bars,
+        reference_range,
+        width_divisor=BUCKET_WIDTH_DIVISOR,
+        max_buckets=MAX_BUCKETS,
+    )
+    if buckets is None:
         return None
-    base = min(low for low, _high, _volume in rows)
-    ceiling = max(high for _low, high, _volume in rows)
-    span_all = ceiling - base
-    if span_all > 0 and span_all / width > MAX_BUCKETS:
-        width = span_all / MAX_BUCKETS
-    bucket_count = int(span_all / width) + 1 if span_all > 0 else 1
-    volumes = [0.0] * bucket_count
-    max_written = -1
-    for low, high, volume in rows:
-        span = high - low
-        first = int((low - base) / width)
-        last = int((high - base) / width)
-        if span <= 0:
-            volumes[first] += volume
-            if first > max_written:
-                max_written = first
-            continue
-        inv_span = volume / span
-        for index in range(first, last + 1):
-            overlap = min(high, base + (index + 1) * width) - max(low, base + index * width)
-            if overlap > 0:
-                volumes[index] += overlap * inv_span
-                if index > max_written:
-                    max_written = index
-    return base, width, volumes[: max_written + 1] if max_written >= 0 else []
-
-
-def _expand_value_area(volumes: Sequence[float], poc_index: int) -> tuple[int, int, float]:
-    """CME 扩展法：从 POC 桶起，上下相邻桶**大者并入**，直到累计 ≥ 价值区占比。
-
-    并列时**取下方**（本仓既不发明优先级、也不许它取决于遍历顺序——同类的取向取舍在别处也有先例）。
-    上下都没有可并入的桶时停（窗口边界）。
-    """
-    low_index = high_index = poc_index
-    total = volumes[poc_index]
-    target = VALUE_AREA_SHARE * sum(volumes)
-    while total < target:
-        below = volumes[low_index - 1] if low_index > 0 else None
-        above = volumes[high_index + 1] if high_index + 1 < len(volumes) else None
-        if below is None and above is None:
-            break
-        if above is None or (below is not None and below >= above):
-            low_index -= 1
-            total += volumes[low_index]
-        else:
-            high_index += 1
-            total += volumes[high_index]
-    return low_index, high_index, total
+    return buckets.base, buckets.width, buckets.volumes
 
 
 def volume_profile_zones(
@@ -240,28 +204,20 @@ def volume_profile_zones(
 
     max_vol = max(volumes)
     mean_vol = sum(non_zero) / len(non_zero)
-    poc_index = max(range(len(volumes)), key=lambda idx: (volumes[idx], -idx))
+    poc = poc_index(volumes)
     raw_decimals = price_decimals(candles)
     zone_decimals = max(raw_decimals, 4)
 
     poc_wall_price: str | None = None
     if len(non_zero) >= 4 and mean_vol > 0 and (max_vol / mean_vol) >= POC_WALL_PROMINENCE_RATIO:
-        poc_wall_price = format_price(base + (poc_index + 0.5) * width, raw_decimals)
+        poc_wall_price = format_price(base + (poc + 0.5) * width, raw_decimals)
 
     # 1. 合并相邻高量桶形成连续 HVN 筹码密集簇（门槛兼顾均量放大与峰值占比，兼容单桶与宽台地）。
     hvn_threshold = max(mean_vol * 1.15, max_vol * 0.45)
-    clusters: list[tuple[int, int, float]] = []
-    idx = 0
-    while idx < len(volumes):
-        if volumes[idx] >= hvn_threshold and volumes[idx] > 0:
-            start = idx
-            cluster_vol = 0.0
-            while idx < len(volumes) and volumes[idx] >= hvn_threshold and volumes[idx] > 0:
-                cluster_vol += volumes[idx]
-                idx += 1
-            clusters.append((start, idx - 1, cluster_vol))
-        else:
-            idx += 1
+    clusters: list[tuple[int, int, float]] = [
+        (start, end, sum(volumes[start : end + 1]))
+        for start, end in scan_runs(volumes, lambda value: value >= hvn_threshold and value > 0)
+    ]
     if not clusters:
         ranked = sorted(range(len(volumes)), key=lambda i: volumes[i], reverse=True)[:3]
         clusters = [(i, i, volumes[i]) for i in ranked if volumes[i] > 0]
@@ -282,18 +238,10 @@ def volume_profile_zones(
 
     # 2. 识别夹在两个显著筹码峰区域之间的内部低成交量流动性真空带（LVN），严格排除首尾外侧空影线。
     peak_floor = max_vol * PEAK_PROMINENCE_SHARE
-    peak_regions: list[tuple[int, int, float]] = []
-    cursor = 0
-    while cursor < len(volumes):
-        if volumes[cursor] >= peak_floor:
-            p_start = cursor
-            p_max = volumes[cursor]
-            while cursor < len(volumes) and volumes[cursor] >= peak_floor:
-                p_max = max(p_max, volumes[cursor])
-                cursor += 1
-            peak_regions.append((p_start, cursor - 1, p_max))
-        else:
-            cursor += 1
+    peak_regions: list[tuple[int, int, float]] = [
+        (start, end, max(volumes[start : end + 1]))
+        for start, end in scan_runs(volumes, lambda value: value >= peak_floor)
+    ]
 
     lvn_candidates: list[tuple[float, int, int]] = []
     for region_idx in range(len(peak_regions) - 1):
@@ -307,19 +255,19 @@ def volume_profile_zones(
         if adj_peak_mean <= 0:
             continue
         vacuum_ceiling = adj_peak_mean * LVN_MAX_DENSITY_RATIO
-        v_idx = gap_start
-        while v_idx <= gap_end:
-            if volumes[v_idx] <= vacuum_ceiling:
-                v_start = v_idx
-                v_sum = 0.0
-                while v_idx <= gap_end and volumes[v_idx] <= vacuum_ceiling:
-                    v_sum += volumes[v_idx]
-                    v_idx += 1
-                v_end = v_idx - 1
-                density = (v_sum / (v_end - v_start + 1)) / adj_peak_mean
-                lvn_candidates.append((density, v_start, v_end))
-            else:
-                v_idx += 1
+
+        def is_vacuum(value: float, ceiling: float = vacuum_ceiling) -> bool:
+            return value <= ceiling
+
+        for v_start, v_end in scan_runs(
+            volumes,
+            is_vacuum,
+            start=gap_start,
+            end=gap_end,
+        ):
+            v_sum = sum(volumes[v_start : v_end + 1])
+            density = (v_sum / (v_end - v_start + 1)) / adj_peak_mean
+            lvn_candidates.append((density, v_start, v_end))
 
     lvn_candidates.sort(key=lambda item: item[0])
     low_volume_zones: list[dict[str, float | str]] = [

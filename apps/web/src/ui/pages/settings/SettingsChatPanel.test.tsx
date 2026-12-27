@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { SettingsChatPane } from "./SettingsChatPanel";
-import type { SettingsDataResponse } from "./settings-client";
+import type { SettingsDataResponse } from "@/ui/domains/settings/settings-client";
 
 function chatWith(thinkingLevel: SettingsDataResponse["chat_model"]["thinking_level"] = "high") {
   return {

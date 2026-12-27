@@ -37,7 +37,7 @@ from prophex_gateway.models.technical import (
 )
 from prophex_gateway.services.analysis.plan_selection import apply_judge_neutral_ruling
 from prophex_gateway.services.deterministic.assessments import technical_assessment
-from prophex_gateway.services.deterministic.helpers import structured_levels
+from prophex_gateway.services.deterministic.plan_levels import structured_levels
 from prophex_gateway.services.deterministic.plan_map import build_plan_map
 from prophex_gateway.services.deterministic.plans import (
     apply_structure_penalty,

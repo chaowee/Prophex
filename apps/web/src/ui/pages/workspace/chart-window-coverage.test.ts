@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import type { WindowGapReason } from "@/generated/gateway-contracts";
-import { summarizeChartGaps } from "@/ui/patterns/chart-panel/chart-gap-model";
+import { summarizeChartGaps } from "@/ui/domains/workspace/chart-panel/chart-gap-model";
 import type { WindowCoverage } from "./chart-window-coverage";
 import { healRequest, mergeWindow, pendingHoles, windowCoverageOf } from "./chart-window-coverage";
-import type { MarketChartResponse } from "./market-client";
+import type { MarketChartResponse } from "@/ui/domains/workspace/market-client";
 
 const HOUR = 3_600_000;
 const START = Date.parse("2026-09-24T00:00:00Z");
@@ -28,11 +28,17 @@ function response(
       low: "99",
       close: "100",
       volume: "1",
+      quote_volume: null,
+      trade_count: null,
+      taker_buy_base_volume: null,
+      taker_buy_quote_volume: null,
     })),
     data_source: "live",
     market_available: true,
     status_message: null,
+    status_code: null,
     snapshot_at: null,
+    refreshed_at: null,
     coverage: { missing },
     ...over,
   };

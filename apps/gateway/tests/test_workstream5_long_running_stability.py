@@ -13,11 +13,11 @@ from fastapi.testclient import TestClient
 
 from prophex_gateway.app import create_app
 from prophex_gateway.config import AppSettings
+from prophex_gateway.contracts.generated import TIMEFRAME_MS, TaskStatus
 from prophex_gateway.models.tasks import (
     Session,
     Task,
     TaskCreateRequest,
-    TaskStatus,
     WorkflowConfig,
 )
 from prophex_gateway.services.analysis.analysis_orchestrator_service import (
@@ -25,7 +25,7 @@ from prophex_gateway.services.analysis.analysis_orchestrator_service import (
 )
 from prophex_gateway.services.infra.event_bus import EventBus
 from prophex_gateway.services.infra.storage import SQLiteStorage
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
+from prophex_gateway.services.infra.time_utils import epoch_ms_to_iso
 from prophex_gateway.services.market_store.coverage_facts import CoverageFacts
 from prophex_gateway.services.market_store.derivative_tables import (
     read_derivative_tail,
@@ -34,7 +34,6 @@ from prophex_gateway.services.market_store.derivative_tables import (
 from prophex_gateway.services.market_store.fetch import fill_gaps
 from prophex_gateway.services.market_store.reconcile import reconcile_market_coverage
 from prophex_gateway.services.market_store.storage_tables import MarketStoreDatabase
-from prophex_gateway.services.market_store.time_utils import epoch_ms_to_iso
 from prophex_gateway.services.task.task_service import TaskService
 
 
@@ -363,10 +362,13 @@ def test_market_stream_rejects_malformed_json_without_dropping_socket(
     monkeypatch.setattr(GatewayRuntime, "_run_background_full_probe", lambda _self: None)
     settings = AppSettings.load()
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1:18432") as client:
         with client.websocket_connect(
             "/api/v1/market/stream",
-            headers={"Origin": "http://testserver"},
+            headers={
+                "Host": "127.0.0.1:18432",
+                "Origin": "http://127.0.0.1:18432",
+            },
             subprotocols=["prophex-v1", settings.token],
         ) as ws:
             ws.send_text("{not-valid-json")

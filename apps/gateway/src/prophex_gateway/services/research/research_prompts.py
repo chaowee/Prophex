@@ -6,13 +6,16 @@ import json
 import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Literal
 
+from prophex_gateway.contracts.generated import (
+    ResearchLensId,
+    StrategicZoneRole,
+)
+from prophex_gateway.localization import localize
 from prophex_gateway.models.research import (
     ResearchComparisonRow,
     ResearchDrillBranch,
     ResearchEvidenceCard,
-    ResearchLensId,
     ResearchProvenanceEntry,
     ResearchSection,
     StrategicZoneBand,
@@ -268,7 +271,7 @@ def extract_branches(raw_branches: object) -> list[ResearchDrillBranch]:
 def extract_zones(raw_zones: object) -> list[StrategicZoneBand]:
     if not isinstance(raw_zones, list):
         return []
-    role_map: dict[str, Literal["support", "resistance", "accumulate", "no_chase_mid"]] = {
+    role_map: dict[str, StrategicZoneRole] = {
         "support": "support",
         "resistance": "resistance",
         "accumulate": "accumulate",
@@ -300,7 +303,6 @@ def audit_research_provenance(
 ) -> list[str]:
     """核对外部信源时效与缺失发布日期并产出诚实审计提示。"""
     warnings: list[str] = []
-    en = language == "en-US"
     stale_count = 0
     missing_date_count = 0
     for idx, entry in enumerate(provenance):
@@ -319,17 +321,9 @@ def audit_research_provenance(
             missing_date_count += 1
             provenance[idx] = entry.model_copy(update={"stale_warning": True})
     if missing_date_count:
-        warnings.append(
-            f"{missing_date_count} web source(s) lacked an explicit publication date."
-            if en
-            else f"有 {missing_date_count} 条联网信源未标明发布日期，阅读外部催化结论时请核查时效。"
-        )
+        warnings.append(localize("research.audit.missing_date", language, count=missing_date_count))
     if stale_count:
-        warnings.append(
-            f"{stale_count} web source(s) are older than 30 days."
-            if en
-            else f"有 {stale_count} 条联网信源发布时间早于 30 天前，可能已滞后于当前盘面。"
-        )
+        warnings.append(localize("research.audit.stale", language, count=stale_count))
     return warnings
 
 

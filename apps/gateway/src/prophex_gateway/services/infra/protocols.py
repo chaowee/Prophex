@@ -112,14 +112,16 @@ class AnalysisOrchestratorProtocol(Protocol):
     def execute(self, task_service: TaskServiceProtocol, task_id: str) -> None: ...
 
 
-class StorageBackend(Protocol):
-    """Storage operations consumed by settings, diagnostics, chart, event, and task services.
+class StorageConnections(Protocol):
+    """共享连接出口：直接执行 SQL 的仓储只依赖这两个上下文管理器。"""
 
-    非破环协议，用途是统一 storage 类型契约：
-    - settings / diagnostics / encryption 域经高层 payload 方法消费；
-    - chart 域经 ``read_connection`` / ``write_connection`` 上下文管理器消费；
-    - event / task 域经 runtime_task 数据方法消费。
-    """
+    def read_connection(self) -> AbstractContextManager[sqlite3.Connection]: ...
+
+    def write_connection(self) -> AbstractContextManager[sqlite3.Connection]: ...
+
+
+class StorageLifecycle(Protocol):
+    """存储初始化、关闭、连接可用性与运行库 schema 迁移状态。"""
 
     def initialize(self) -> None: ...
 
@@ -127,11 +129,19 @@ class StorageBackend(Protocol):
 
     def is_connected(self) -> bool: ...
 
+    def get_migration_state(self) -> MigrationState: ...
+
+
+class SettingsStorage(Protocol):
+    """设置载荷的持久化契约。"""
+
     def get_settings_payload(self, settings_key: str) -> str | None: ...
 
     def upsert_settings_payload(self, settings_key: str, payload_json: str) -> None: ...
 
-    def get_migration_state(self) -> MigrationState: ...
+
+class ReportStorage(StorageConnections, Protocol):
+    """报告、输入快照与事后核验缓存的持久化契约。"""
 
     def upsert_report_payload(
         self,
@@ -166,9 +176,35 @@ class StorageBackend(Protocol):
         self, *, symbol: str, statuses: set[str] | None = None
     ) -> str | None: ...
 
+    def latest_report_conclusions(
+        self, *, symbols: Sequence[str], statuses: set[str] | None = None
+    ) -> dict[str, tuple[str | None, datetime]]: ...
+
+    def get_report_plan_outcomes(
+        self, report_ids: Sequence[str]
+    ) -> dict[tuple[str, str, str], str]: ...
+
+    def upsert_report_plan_outcomes(self, entries: Sequence[tuple[str, str, str, str]]) -> None: ...
+
+    def delete_report_plan_outcomes_for_symbol(self, symbol: str) -> int: ...
+
+    def is_report_referenced(self, report_id: str) -> bool: ...
+
     def delete_report_and_history(self, report_id: str, *, strict: bool = False) -> bool: ...
 
+
+class WatchlistStorage(SettingsStorage, Protocol):
+    """自选交易对列表与初始化标记的持久化契约。"""
+
     def list_watchlist_rows(self) -> list[sqlite3.Row]: ...
+
+    def seed_watchlist_defaults(
+        self,
+        symbols: Sequence[str],
+        *,
+        marker_key: str,
+        marker_payload: str,
+    ) -> None: ...
 
     def upsert_watchlist_symbol(self, symbol: str, *, max_entries: int | None = None) -> bool: ...
 
@@ -176,13 +212,12 @@ class StorageBackend(Protocol):
 
     def reorder_watchlist_symbols(self, symbols: Sequence[str]) -> bool: ...
 
-    # 连接上下文管理器（chart_object_service / chart_object_repository /
-    # report_suggestion_service 消费）
-    def read_connection(self) -> AbstractContextManager[sqlite3.Connection]: ...
 
-    def write_connection(self) -> AbstractContextManager[sqlite3.Connection]: ...
+class RuntimeTaskStorage(Protocol):
+    """运行期任务持久化契约；任务恢复前先以 ``is_connected`` 判断库是否可用。"""
 
-    # 运行期任务持久化（task_service 消费）
+    def is_connected(self) -> bool: ...
+
     def upsert_runtime_task(
         self,
         *,
@@ -203,7 +238,10 @@ class StorageBackend(Protocol):
 
     def delete_runtime_task(self, task_id: str) -> None: ...
 
-    # 运行期任务事件（event_bus 消费）
+
+class TaskEventStorage(Protocol):
+    """运行期任务事件日志的追加与读取契约。"""
+
     def append_runtime_task_event(
         self, task_id: str, seq: int, payload_json: str, created_at: str
     ) -> None: ...
@@ -212,7 +250,10 @@ class StorageBackend(Protocol):
 
     def max_runtime_task_event_seq(self, task_id: str) -> int: ...
 
-    # Chat 会话与事件（chat 域服务消费，/）
+
+class ChatStorage(Protocol):
+    """Chat 会话与只追加事件日志的持久化契约。"""
+
     def upsert_chat_session(
         self,
         *,
@@ -241,7 +282,7 @@ class StorageBackend(Protocol):
         event_type: str,
         payload_json: str,
         created_at: str,
-        format_version: int,
+        format_version: int = 1,
         ignorable: int = 0,
     ) -> None: ...
 
@@ -254,6 +295,12 @@ class StorageBackend(Protocol):
     def get_chat_event(self, session_id: str, seq: int) -> sqlite3.Row | None: ...
 
     def max_chat_event_format_version(self, session_id: str | None = None) -> int: ...
+
+    def list_open_turn_session_ids(self) -> list[str]: ...
+
+    def find_unknown_chat_event(
+        self, known_types: Sequence[str]
+    ) -> tuple[str, int, str] | None: ...
 
 
 class ChatEventView(Protocol):
@@ -275,7 +322,7 @@ class ChatEventView(Protocol):
 class ChatEventReader(Protocol):
     """`turn_recovery` 消费的最小日志契约。
 
-    不复用 `StorageBackend`：恢复只需要读事件与补写两条，接口隔离也避免
+    不复用 `ChatStorage`：恢复只需要读事件与补写两条，接口隔离也避免
     `session_store`（它调用恢复）与恢复模块之间出现具体类型的循环导入。
     """
 

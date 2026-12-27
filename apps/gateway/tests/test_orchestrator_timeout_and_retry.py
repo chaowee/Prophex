@@ -33,7 +33,7 @@ from prophex_gateway.services.analysis.orchestrator_types import (
 from prophex_gateway.services.analysis.orchestrator_workflow import AnalysisWorkflowStages
 from prophex_gateway.services.analysis.persona_runner_service import PersonaResult
 from prophex_gateway.services.analysis.pop_validator_service import PopValidatorService
-from prophex_gateway.services.analysis.workflow_helpers import apply_round2_evaluator_fatal_defects
+from prophex_gateway.services.analysis.workflow_defects import apply_round2_evaluator_fatal_defects
 from prophex_gateway.services.infra.event_bus import EventBus
 from prophex_gateway.services.infra.storage import SQLiteStorage
 from prophex_gateway.services.market.request_budget import current_pacing_policy

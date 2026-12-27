@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from prophex_gateway.models.technical import MarketAnalysisSnapshot, MarketSnapshotCandle
-from prophex_gateway.services.prompt_builder.payloads import reference_summaries
+from prophex_gateway.services.evidence.payloads import reference_summaries
 from prophex_gateway.services.technical.technical_analysis_service import TechnicalAnalysisService
 
 

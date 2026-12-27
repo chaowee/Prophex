@@ -261,6 +261,10 @@ export const EN_COPY_SHELL: Record<string, string> = {
   "触价提醒：{symbol} · {label}（{price}）": "Price alert: {symbol} · {label} ({price})",
   "本机触价提醒列表初始化未读到，已设防提醒与离线越界状态暂未同步。":
     "Local price alerts could not be loaded on startup; armed alerts and offline crossing status are not synced yet.",
+  "提醒事件通道鉴权失败，触价提醒无法实时送达；请检查本机 token 后重开 Prophex。":
+    "The alert event stream failed authentication; price alerts cannot arrive in real time. Check the local token and reopen Prophex.",
+  "提醒事件通道已满，触价提醒暂时无法实时送达；稍后会自动重连。":
+    "The alert event stream is full; price alerts cannot arrive in real time right now. It will reconnect automatically.",
   有已触发提醒待查看: "Triggered alert pending review",
   已设防触价提醒: "Price alert armed",
   窗口控制: "Window controls",

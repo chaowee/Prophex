@@ -3,6 +3,9 @@ use std::path::PathBuf;
 use serde::Serialize;
 use tauri::AppHandle;
 
+use crate::desktop_copy::Language;
+use crate::desktop_error::ErrorPayload;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct PdfExportResult {
     pub saved: bool,
@@ -18,11 +21,13 @@ mod platform {
 
     use tauri::{AppHandle, Manager};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_PRINT_ORIENTATION_PORTRAIT, ICoreWebView2Environment6, ICoreWebView2_7,
+        ICoreWebView2Environment6, ICoreWebView2_7, COREWEBVIEW2_PRINT_ORIENTATION_PORTRAIT,
     };
     use webview2_com::PrintToPdfCompletedHandler;
     use windows_core::{Interface, HSTRING};
 
+    use crate::desktop_copy::{self, Language};
+    use crate::desktop_error::ErrorPayload;
     use crate::save_export::pick_save_file_path;
 
     use super::PdfExportResult;
@@ -32,17 +37,20 @@ mod platform {
     const A4_HEIGHT_MM: f64 = 297.0;
     const MARGIN_VERTICAL_MM: f64 = 16.0;
     const MARGIN_HORIZONTAL_MM: f64 = 15.0;
-    const PDF_FILTER_SPEC: &str = "PDF (*.pdf)\0*.pdf\0\0";
 
     type PdfCompletionSender =
-        Arc<Mutex<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>>;
+        Arc<Mutex<Option<tokio::sync::oneshot::Sender<Result<(), ErrorPayload>>>>>;
 
-    fn finish_tx(tx: &PdfCompletionSender, result: Result<(), String>) {
+    fn finish_tx(tx: &PdfCompletionSender, result: Result<(), ErrorPayload>) {
         if let Ok(mut guard) = tx.lock() {
             if let Some(sender) = guard.take() {
                 let _ = sender.send(result);
             }
         }
+    }
+
+    fn pdf_filter_spec(language: Language) -> String {
+        format!("{}\0*.pdf\0\0", desktop_copy::text(language, "pdf.filter"))
     }
 
     /// 通过 Windows 原生保存对话框与 WebView2 `PrintToPdf` 导出纵向 A4 PDF：
@@ -51,10 +59,11 @@ mod platform {
         app: AppHandle,
         default_dir: PathBuf,
         suggested_file_name: String,
-    ) -> Result<PdfExportResult, String> {
+        language: Language,
+    ) -> Result<PdfExportResult, ErrorPayload> {
         let window = app
             .get_webview_window("main")
-            .ok_or_else(|| "主窗口不存在。".to_string())?;
+            .ok_or_else(|| ErrorPayload::new("error.main_window_missing"))?;
         let owner_hwnd_raw = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
         let initial_url = window.url().ok();
 
@@ -63,7 +72,7 @@ mod platform {
             default_dir,
             suggested_file_name,
             "pdf",
-            PDF_FILTER_SPEC,
+            &pdf_filter_spec(language),
         )
         .await?;
 
@@ -76,59 +85,89 @@ mod platform {
         };
 
         if initial_url.is_some() && window.url().ok() != initial_url {
-            return Err("保存对话框打开期间页面已跳转，已取消本次 PDF 导出，请返回原页面重试。".to_string());
+            return Err(ErrorPayload::new("error.pdf_page_navigated"));
         }
 
         let output_path = output_path_buf.to_string_lossy().to_string();
-        let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), ErrorPayload>>();
         let shared_tx: PdfCompletionSender = Arc::new(Mutex::new(Some(tx)));
         let tx_for_webview = Arc::clone(&shared_tx);
         let path_for_webview = output_path.clone();
 
         window
             .with_webview(move |webview| {
-                let start_result: Result<(), String> = (|| {
+                let start_result: Result<(), ErrorPayload> = (|| {
                     let controller = webview.controller();
-                    let core_webview = unsafe { controller.CoreWebView2() }
-                        .map_err(|e| format!("无法获取 WebView2 内核实例：{e}"))?;
-                    let webview7: ICoreWebView2_7 = core_webview
-                        .cast()
-                        .map_err(|e| format!("当前 WebView2 运行时不支持原生 PDF 导出：{e}"))?;
-                    let env6: ICoreWebView2Environment6 = webview
-                        .environment()
-                        .cast()
-                        .map_err(|e| format!("当前 WebView2 环境不支持打印配置：{e}"))?;
-                    let settings = unsafe { env6.CreatePrintSettings() }
-                        .map_err(|e| format!("创建 PDF 打印参数失败：{e}"))?;
+                    let core_webview = unsafe { controller.CoreWebView2() }.map_err(|error| {
+                        ErrorPayload::new("error.pdf_webview").with_text("error", error.to_string())
+                    })?;
+                    let webview7: ICoreWebView2_7 = core_webview.cast().map_err(|error| {
+                        ErrorPayload::new("error.pdf_webview_version")
+                            .with_text("error", error.to_string())
+                    })?;
+                    let env6: ICoreWebView2Environment6 =
+                        webview.environment().cast().map_err(|error| {
+                            ErrorPayload::new("error.pdf_webview_env")
+                                .with_text("error", error.to_string())
+                        })?;
+                    let settings = unsafe { env6.CreatePrintSettings() }.map_err(|error| {
+                        ErrorPayload::new("error.pdf_print_settings")
+                            .with_text("error", error.to_string())
+                    })?;
 
                     unsafe {
                         settings
                             .SetOrientation(COREWEBVIEW2_PRINT_ORIENTATION_PORTRAIT)
-                            .map_err(|e| format!("设置 PDF 纵向排布失败：{e}"))?;
+                            .map_err(|error| {
+                                ErrorPayload::new("error.pdf_set_orientation")
+                                    .with_text("error", error.to_string())
+                            })?;
                         settings
                             .SetPageWidth(A4_WIDTH_MM / MM_PER_INCH)
-                            .map_err(|e| format!("设置 A4 纸宽失败：{e}"))?;
+                            .map_err(|error| {
+                                ErrorPayload::new("error.pdf_set_page_width")
+                                    .with_text("error", error.to_string())
+                            })?;
                         settings
                             .SetPageHeight(A4_HEIGHT_MM / MM_PER_INCH)
-                            .map_err(|e| format!("设置 A4 纸高失败：{e}"))?;
+                            .map_err(|error| {
+                                ErrorPayload::new("error.pdf_set_page_height")
+                                    .with_text("error", error.to_string())
+                            })?;
                         settings
                             .SetMarginTop(MARGIN_VERTICAL_MM / MM_PER_INCH)
-                            .map_err(|e| format!("设置上页边距失败：{e}"))?;
+                            .map_err(|error| {
+                                ErrorPayload::new("error.pdf_set_margin_top")
+                                    .with_text("error", error.to_string())
+                            })?;
                         settings
                             .SetMarginBottom(MARGIN_VERTICAL_MM / MM_PER_INCH)
-                            .map_err(|e| format!("设置下页边距失败：{e}"))?;
+                            .map_err(|error| {
+                                ErrorPayload::new("error.pdf_set_margin_bottom")
+                                    .with_text("error", error.to_string())
+                            })?;
                         settings
                             .SetMarginLeft(MARGIN_HORIZONTAL_MM / MM_PER_INCH)
-                            .map_err(|e| format!("设置左页边距失败：{e}"))?;
+                            .map_err(|error| {
+                                ErrorPayload::new("error.pdf_set_margin_left")
+                                    .with_text("error", error.to_string())
+                            })?;
                         settings
                             .SetMarginRight(MARGIN_HORIZONTAL_MM / MM_PER_INCH)
-                            .map_err(|e| format!("设置右页边距失败：{e}"))?;
-                        settings
-                            .SetShouldPrintBackgrounds(true)
-                            .map_err(|e| format!("启用 PDF 背景着色失败：{e}"))?;
+                            .map_err(|error| {
+                                ErrorPayload::new("error.pdf_set_margin_right")
+                                    .with_text("error", error.to_string())
+                            })?;
+                        settings.SetShouldPrintBackgrounds(true).map_err(|error| {
+                            ErrorPayload::new("error.pdf_set_backgrounds")
+                                .with_text("error", error.to_string())
+                        })?;
                         settings
                             .SetShouldPrintHeaderAndFooter(false)
-                            .map_err(|e| format!("关闭默认页眉页脚失败：{e}"))?;
+                            .map_err(|error| {
+                                ErrorPayload::new("error.pdf_set_header_footer")
+                                    .with_text("error", error.to_string())
+                            })?;
                     }
 
                     let tx_for_handler = Arc::clone(&tx_for_webview);
@@ -138,8 +177,9 @@ mod platform {
                               -> windows_core::Result<()> {
                             let outcome = match error_code {
                                 Ok(()) if is_successful => Ok(()),
-                                Ok(()) => Err("WebView2 未能完成 PDF 写入。".to_string()),
-                                Err(err) => Err(format!("WebView2 导出 PDF 失败：{err}")),
+                                Ok(()) => Err(ErrorPayload::new("error.pdf_write_failed")),
+                                Err(error) => Err(ErrorPayload::new("error.pdf_export_failed")
+                                    .with_text("error", error.to_string())),
                             };
                             finish_tx(&tx_for_handler, outcome);
                             Ok(())
@@ -150,16 +190,21 @@ mod platform {
                     unsafe {
                         webview7
                             .PrintToPdf(&path_hstring, Some(&settings), Some(&handler))
-                            .map_err(|e| format!("启动 PDF 导出失败：{e}"))?;
+                            .map_err(|error| {
+                                ErrorPayload::new("error.pdf_start_failed")
+                                    .with_text("error", error.to_string())
+                            })?;
                     }
                     Ok(())
                 })();
 
-                if let Err(err) = start_result {
-                    finish_tx(&tx_for_webview, Err(err));
+                if let Err(error) = start_result {
+                    finish_tx(&tx_for_webview, Err(error));
                 }
             })
-            .map_err(|e| format!("调度主窗口 WebView2 失败：{e}"))?;
+            .map_err(|error| {
+                ErrorPayload::new("error.pdf_dispatch_failed").with_text("error", error.to_string())
+            })?;
 
         match tokio::time::timeout(Duration::from_secs(60), rx).await {
             Ok(Ok(Ok(()))) => Ok(PdfExportResult {
@@ -167,9 +212,9 @@ mod platform {
                 cancelled: false,
                 path: Some(output_path),
             }),
-            Ok(Ok(Err(err))) => Err(err),
-            Ok(Err(_)) => Err("PDF 导出回调未正常返回。".to_string()),
-            Err(_) => Err("PDF 导出超时，请稍后重试。".to_string()),
+            Ok(Ok(Err(error))) => Err(error),
+            Ok(Err(_)) => Err(ErrorPayload::new("error.pdf_callback_missing")),
+            Err(_) => Err(ErrorPayload::new("error.pdf_timeout")),
         }
     }
 }
@@ -179,14 +224,18 @@ mod platform {
     use std::path::PathBuf;
     use tauri::AppHandle;
 
+    use crate::desktop_copy::Language;
+    use crate::desktop_error::ErrorPayload;
+
     use super::PdfExportResult;
 
     pub async fn export_pdf(
         _app: AppHandle,
         _default_dir: PathBuf,
         _suggested_file_name: String,
-    ) -> Result<PdfExportResult, String> {
-        Err("仅 Windows 桌面端支持原生 PDF 导出。".to_string())
+        _language: Language,
+    ) -> Result<PdfExportResult, ErrorPayload> {
+        Err(ErrorPayload::new("error.pdf_unsupported"))
     }
 }
 
@@ -194,6 +243,7 @@ pub async fn export_current_page_to_pdf(
     app: AppHandle,
     default_dir: PathBuf,
     suggested_file_name: String,
-) -> Result<PdfExportResult, String> {
-    platform::export_pdf(app, default_dir, suggested_file_name).await
+    language: Language,
+) -> Result<PdfExportResult, ErrorPayload> {
+    platform::export_pdf(app, default_dir, suggested_file_name, language).await
 }

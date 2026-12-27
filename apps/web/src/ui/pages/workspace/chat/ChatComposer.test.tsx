@@ -3,7 +3,7 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { ChatComposer } from "./ChatComposer";
-import type { ChatDraftAttachment } from "./use-chat-drafts";
+import type { ChatDraftAttachment } from "./chat-draft-types";
 
 function attachment(status: ChatDraftAttachment["status"] = "ready"): ChatDraftAttachment {
   return {
@@ -48,34 +48,38 @@ function Harness({
   const [value, setValue] = useState(initial);
   return (
     <ChatComposer
-      availableModels={["deepseek-flash"]}
-      visionModels={["deepseek-flash"]}
-      attachments={attachments}
-      attachmentError={null}
-      attachmentHint={attachmentsEnabled ? null : "当前模型不能读图"}
-      attachmentsEnabled={attachmentsEnabled}
-      canRetryFailed={canRetryFailed}
-      context={null}
-      disabled={false}
-      isStreaming={isStreaming}
-      isStopping={false}
-      pendingReferences={["rpt_a"]}
-      onAddAttachments={onAddAttachments}
-      onRemoveAttachment={vi.fn()}
-      onRetryFailedAttachments={onRetryFailedAttachments}
-      referencedReports={{ rpt_a: "BTC 日报" }}
-      sessionModel="deepseek-flash"
-      sessionWebEnabled={false}
-      referencePickerOpen={false}
-      value={value}
-      onValueChange={setValue}
-      onRemoveReference={vi.fn()}
-      onSend={onSend}
-      onSessionModelChange={vi.fn()}
-      onSessionWebEnabledChange={vi.fn()}
-      onStop={vi.fn()}
-      onToggleReferencePicker={vi.fn()}
-      reports={[]}
+      actions={{
+        onValueChange: setValue,
+        onAddAttachments,
+        onRemoveAttachment: vi.fn(),
+        onRetryFailedAttachments,
+        onRemoveReference: vi.fn(),
+        onSend,
+        onSessionModelChange: vi.fn(),
+        onSessionWebEnabledChange: vi.fn(),
+        onStop: vi.fn(),
+        onToggleReferencePicker: vi.fn(),
+      }}
+      draft={{
+        value,
+        pendingReferences: ["rpt_a"],
+        attachments,
+        attachmentError: null,
+        attachmentHint: attachmentsEnabled ? null : "当前模型不能读图",
+        attachmentsEnabled,
+        canRetryFailed,
+        context: null,
+      }}
+      session={{
+        availableModels: ["deepseek-flash"],
+        visionModels: ["deepseek-flash"],
+        sessionModel: "deepseek-flash",
+        sessionWebEnabled: false,
+        reports: [],
+        referencedReports: { rpt_a: "BTC 日报" },
+        referencePickerOpen: false,
+      }}
+      status={{ disabled: false, isStreaming, isStopping: false }}
     />
   );
 }
@@ -286,43 +290,47 @@ describe("ChatComposer", () => {
   it("renders a readable strategic research label for res_ reference chips", () => {
     render(
       <ChatComposer
-        availableModels={["deepseek-flash"]}
-        visionModels={["deepseek-flash"]}
-        attachments={[]}
-        attachmentError={null}
-        attachmentHint={null}
-        attachmentsEnabled={true}
-        canRetryFailed={true}
-        context={null}
-        disabled={false}
-        isStreaming={false}
-        isStopping={false}
-        pendingReferences={["res_macro_1"]}
-        onAddAttachments={vi.fn()}
-        onRemoveAttachment={vi.fn()}
-        onRetryFailedAttachments={vi.fn()}
-        referencedReports={{}}
-        sessionModel="deepseek-flash"
-        sessionWebEnabled={false}
-        referencePickerOpen={false}
-        value=""
-        onValueChange={vi.fn()}
-        onRemoveReference={vi.fn()}
-        onSend={vi.fn(async () => undefined)}
-        onSessionModelChange={vi.fn()}
-        onSessionWebEnabledChange={vi.fn()}
-        onStop={vi.fn()}
-        onToggleReferencePicker={vi.fn()}
-        reports={[
-          {
-            report_id: "res_macro_1",
-            kind: "strategic_research",
-            title: "全维战略：宏观紧缩与真空带",
-            symbol: "BTCUSDT",
-            status: "completed",
-            updated_at: "2026-12-10T01:00:00Z",
-          },
-        ]}
+        actions={{
+          onValueChange: vi.fn(),
+          onAddAttachments: vi.fn(),
+          onRemoveAttachment: vi.fn(),
+          onRetryFailedAttachments: vi.fn(),
+          onRemoveReference: vi.fn(),
+          onSend: vi.fn(async () => undefined),
+          onSessionModelChange: vi.fn(),
+          onSessionWebEnabledChange: vi.fn(),
+          onStop: vi.fn(),
+          onToggleReferencePicker: vi.fn(),
+        }}
+        draft={{
+          value: "",
+          pendingReferences: ["res_macro_1"],
+          attachments: [],
+          attachmentError: null,
+          attachmentHint: null,
+          attachmentsEnabled: true,
+          canRetryFailed: true,
+          context: null,
+        }}
+        session={{
+          availableModels: ["deepseek-flash"],
+          visionModels: ["deepseek-flash"],
+          sessionModel: "deepseek-flash",
+          sessionWebEnabled: false,
+          reports: [
+            {
+              report_id: "res_macro_1",
+              kind: "strategic_research",
+              title: "全维战略：宏观紧缩与真空带",
+              symbol: "BTCUSDT",
+              status: "completed",
+              updated_at: "2026-12-10T01:00:00Z",
+            },
+          ],
+          referencedReports: {},
+          referencePickerOpen: false,
+        }}
+        status={{ disabled: false, isStreaming: false, isStopping: false }}
       />,
     );
 

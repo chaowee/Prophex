@@ -13,23 +13,23 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import datetime
 
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
 from prophex_gateway.models.market_store import CoverageRecord, ShortfallReport, WindowGap
-from prophex_gateway.services.infra.log_service import LogService
-from prophex_gateway.services.market_store.coverage import (
-    TIMEFRAME_MS,
+from prophex_gateway.services.infra.coverage import (
     auto_fill_horizon,
     build_shortfall,
     closed_boundary,
     last_closed_epoch,
     window_gaps,
 )
+from prophex_gateway.services.infra.log_service import LogService
+from prophex_gateway.services.infra.time_utils import datetime_to_epoch_ms
 from prophex_gateway.services.market_store.observed_coverage import (
     observed_window_gaps,
     shortfall_from_gaps,
     upstream_empty_bar_count,
 )
 from prophex_gateway.services.market_store.store_support import window_bounds
-from prophex_gateway.services.market_store.time_utils import datetime_to_epoch_ms
 
 
 class WindowCoverageReader:

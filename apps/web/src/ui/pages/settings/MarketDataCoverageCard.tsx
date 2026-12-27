@@ -4,7 +4,10 @@ import { currentUiLanguage, joinList, tWarn, useT } from "@/ui/lib/i18n/ui-langu
 import { formatTimeframeLabel } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button/Button";
 
-import type { MarketDataCoverageEntryResponse, MarketDataCoverageResponse } from "./market-data-client";
+import type {
+  MarketDataCoverageEntryResponse,
+  MarketDataCoverageResponse,
+} from "@/ui/domains/settings/market-data-client";
 import { formatBytes } from "./market-data-format";
 import { formatCount } from "./settings-page-utils";
 import type { EarliestProbeBatch } from "./use-market-data-earliest-probe";
@@ -24,8 +27,7 @@ import type { EarliestProbeBatch } from "./use-market-data-earliest-probe";
  * 「够不上分析窗口」自成一段：它说的是"这次分析够不够用"，与"这一段下全了没有"
  * 是两个问题——1w 这种周期可以"账上不缺"却永远够不上 600 根的窗口，它必须现形。
  *
- * 从 `MarketDataModal` 拆出来是行数预算（500 行的 100.4%）：卡片与它的文案助手自成一块，
- * 弹窗那一层只剩"读覆盖 / 选深度 / 看进度"三件事。
+ * 卡片与文案助手独立成块；弹窗那一层只负责"读覆盖 / 选深度 / 看进度"三件事。
  */
 
 const DAILY_TIMEFRAMES = new Set(["1d", "3d", "1w"]);

@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timezone
-from typing import Literal
+from datetime import datetime
 
 from prophex_gateway.config import AppSettings
+from prophex_gateway.contracts.generated import (
+    ModelConnectionStatus,
+)
 from prophex_gateway.error_codes import MARKET_LIVE_UNAVAILABLE
-from prophex_gateway.localization import normalize_output_language, resolve_error_message
+from prophex_gateway.localization import localize, normalize_output_language, resolve_error_message
 from prophex_gateway.models.settings import DeepSeekModelSettings, ModelProbeRequest
 from prophex_gateway.models.system import DiagnosticCheck
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.provider_catalog import (
     fallback_models,
@@ -22,7 +25,7 @@ from prophex_gateway.services.infra.provider_registry_service import (
 )
 from prophex_gateway.services.market.binance_client import BinanceClientError
 from prophex_gateway.services.market.market_service import MarketService
-from prophex_gateway.services.settings.helpers import model_invocation_signature
+from prophex_gateway.services.settings.settings_payload import model_invocation_signature
 from prophex_gateway.services.settings.settings_service import SettingsService
 
 
@@ -36,12 +39,14 @@ class ReadinessService:
         provider_registry_service: DeepSeekProviderClient,
         market_service: MarketService,
         log_service: LogService | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         del app_settings
         self._settings_service = settings_service
         self._provider_registry_service = provider_registry_service
         self._market_service = market_service
         self._log_service = log_service
+        self._clock = clock
         # None = 尚未完成任何探测。在 __init__ 就写入当前时间会让
         # diagnostics 的「尚未探测」分支永远不可达、"updated_at" 冒充已被检查过。
         self._updated_at: datetime | None = None
@@ -74,7 +79,7 @@ class ReadinessService:
                         "gateway.readiness", f"Binance full probe failed: {exc}"
                     )
         self.probe_model_connectivity()
-        self._updated_at = datetime.now(timezone.utc)
+        self._updated_at = self._clock.now()
 
     def start_probe_beat(self) -> None:
         """启动模型连通性的服务端节拍（幂等；由 `GatewayRuntime.startup` 调用）。
@@ -117,7 +122,7 @@ class ReadinessService:
 
     def mark_model_unconfigured(self) -> None:
         """清除或重置密钥后立即同步内存就绪态为待配置，不触发外部网络探测。"""
-        now = datetime.now(timezone.utc)
+        now = self._clock.now()
         with self._model_probe_lock:
             self._inference_failure = None
             self._model_probe = ProviderCheckResult(
@@ -156,7 +161,7 @@ class ReadinessService:
                 result = ProviderCheckResult("failed", models_on_error, exc.code)
             except (OSError, ValueError):
                 result = ProviderCheckResult("failed", fallback, "probe_failed")
-        probed_at = datetime.now(timezone.utc)
+        probed_at = self._clock.now()
         with self._model_probe_lock:
             if (
                 result.runtime_status == "connected"
@@ -181,7 +186,7 @@ class ReadinessService:
         probed_at: datetime,
     ) -> None:
         """把探测结果按签名 CAS 写回持久化模型元数据；状态与清单均未变时不落盘。"""
-        runtime_status: Literal["connected", "pending", "failed"] = (
+        runtime_status: ModelConnectionStatus = (
             "pending" if result.error_message == "api_key_missing" else result.runtime_status
         )
         error_message = None if runtime_status == "connected" else result.error_message
@@ -203,7 +208,7 @@ class ReadinessService:
         model, matches_saved = self._settings_service.resolve_probe_candidate(candidate)
         signature = model_invocation_signature(model)
         result = self._provider_registry_service.test_connection(model)
-        probed_at = datetime.now(timezone.utc)
+        probed_at = self._clock.now()
         if result.error_message == "no_supported_models":
             available_models: list[str] = []
         elif result.available_models:
@@ -243,7 +248,7 @@ class ReadinessService:
     ) -> DeepSeekModelSettings:
         model, matches_saved = self._settings_service.resolve_probe_candidate(candidate)
         signature = model_invocation_signature(model)
-        status_override: Literal["connected", "pending", "failed"] | None = None
+        status_override: ModelConnectionStatus | None = None
         probed_at: datetime | None = None
         try:
             if model.api_key:
@@ -270,7 +275,7 @@ class ReadinessService:
                 normalized_models = []
                 error_message = "no_supported_models"
                 status_override = "failed"
-                probed_at = datetime.now(timezone.utc)
+                probed_at = self._clock.now()
             else:
                 normalized_models = normalize_available_models(
                     model.available_models or self._settings_service.available_models()
@@ -279,7 +284,7 @@ class ReadinessService:
         if matches_saved and (
             model_invocation_signature(self._settings_service.get_model()) == signature
         ):
-            now = probed_at or datetime.now(timezone.utc)
+            now = probed_at or self._clock.now()
             with self._model_probe_lock:
                 self._updated_at = now
                 if status_override == "failed":
@@ -345,7 +350,7 @@ class ReadinessService:
                 resolve_error_message(
                     "deepseek_model_unavailable",
                     lang,
-                    reason=probe.error_message or ("unknown" if lang == "en-US" else "未知原因"),
+                    reason=probe.error_message or localize("system.reason_unknown", lang),
                 ),
             )
         if not self._market_service.analysis_ready():
@@ -387,7 +392,7 @@ class ReadinessService:
                 checked_at=self._model_probed_at,
                 reason="api_key_missing",
             )
-        fallback_reason = "unknown" if language == "en-US" else "未知原因"
+        fallback_reason = localize("system.reason_unknown", language)
         return DiagnosticCheck(
             check_id="deepseek_model",
             status="fail",

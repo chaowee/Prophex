@@ -36,11 +36,14 @@ from collections.abc import Mapping, Sequence
 from decimal import InvalidOperation, Overflow
 from typing import Any, Final, get_args
 
-from prophex_gateway.models.chart_objects import ChartAssetKind
+from prophex_gateway.contracts.generated import (
+    ChartAssetKind,
+    PriceScale,
+)
 from prophex_gateway.models.technical import MarketAnalysisSnapshot
 
 from . import box_family, fan_family, line_family, pattern_family
-from .primitives import PriceScale, Reader, ReaderFlags, bars_from_snapshot, parse_anchors
+from .primitives import Reader, ReaderFlags, bars_from_snapshot, parse_anchors
 
 BASIS_SOURCE: Final = "analysis_main"
 

@@ -3,9 +3,17 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
+use crate::desktop_copy::{self, Language};
+use crate::desktop_error::ErrorPayload;
+
 const MAX_TEXT_EXPORT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_TEXT_EXPORT_MB: usize = MAX_TEXT_EXPORT_BYTES / (1024 * 1024);
 #[cfg(any(target_os = "windows", test))]
 const MAX_FILENAME_STEM_CHARS: usize = 140;
+
+fn app_name() -> &'static str {
+    desktop_copy::text(Language::ZhCn, "app.name")
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -23,10 +31,16 @@ impl TextExportFormat {
     }
 
     #[cfg(target_os = "windows")]
-    fn filter_spec(self) -> &'static str {
+    fn filter_spec(self, language: Language) -> String {
         match self {
-            Self::Html => "HTML (*.html)\0*.html\0\0",
-            Self::Markdown => "Markdown (*.md)\0*.md\0\0",
+            Self::Html => format!(
+                "{}\0*.html\0\0",
+                desktop_copy::text(language, "save.filter_html")
+            ),
+            Self::Markdown => format!(
+                "{}\0*.md\0\0",
+                desktop_copy::text(language, "save.filter_markdown")
+            ),
         }
     }
 }
@@ -83,7 +97,7 @@ pub fn sanitize_export_file_name(raw: &str, expected_ext: &str) -> String {
         .trim_start_matches('.')
         .trim_end_matches(['.', ' ']);
     if trimmed.is_empty() {
-        return format!("Prophex.{expected_ext}");
+        return format!("{}.{expected_ext}", app_name());
     }
 
     let suffix = format!(".{expected_ext}");
@@ -97,14 +111,14 @@ pub fn sanitize_export_file_name(raw: &str, expected_ext: &str) -> String {
     };
     let stem_clean = stem_raw.trim().trim_end_matches(['.', ' ']);
     if stem_clean.is_empty() {
-        return format!("Prophex.{expected_ext}");
+        return format!("{}.{expected_ext}", app_name());
     }
     let truncated: String = stem_clean.chars().take(MAX_FILENAME_STEM_CHARS).collect();
     let safe_stem = truncated.trim_end_matches(['.', ' ']);
     let safe_stem = if safe_stem.is_empty() {
-        "Prophex".to_string()
+        app_name().to_string()
     } else if is_windows_reserved_device_name(safe_stem) {
-        format!("Prophex_{safe_stem}")
+        format!("{}_{safe_stem}", app_name())
     } else {
         safe_stem.to_string()
     };
@@ -180,6 +194,7 @@ mod platform {
     };
 
     use super::{ensure_path_extension, normalize_win32_dialog_dir, sanitize_export_file_name};
+    use crate::desktop_error::ErrorPayload;
 
     static SAVE_DIALOG_OPEN: AtomicBool = AtomicBool::new(false);
 
@@ -219,8 +234,8 @@ mod platform {
         default_dir: &Path,
         suggested_file_name: &str,
         expected_ext: &'static str,
-        filter_spec: &'static str,
-    ) -> Result<Option<PathBuf>, String> {
+        filter_spec: &str,
+    ) -> Result<Option<PathBuf>, ErrorPayload> {
         let _com = ComStaGuard::enter();
         let _ = fs::create_dir_all(default_dir);
 
@@ -246,9 +261,8 @@ mod platform {
             }
         }
 
-        let initial_dir_utf16: Option<Vec<u16>> = normalized_dir.map(|dir| {
-            dir.encode_utf16().chain(std::iter::once(0)).collect()
-        });
+        let initial_dir_utf16: Option<Vec<u16>> =
+            normalized_dir.map(|dir| dir.encode_utf16().chain(std::iter::once(0)).collect());
         let filter: Vec<u16> = filter_spec.encode_utf16().collect();
         let def_ext: Vec<u16> = format!("{expected_ext}\0").encode_utf16().collect();
 
@@ -276,7 +290,8 @@ mod platform {
             if err_code == 0 {
                 return Ok(None);
             }
-            return Err(format!("打开系统保存对话框失败（错误码：0x{err_code:04X}）。"));
+            return Err(ErrorPayload::new("error.save_dialog_open_failed")
+                .with_text("code", format!("{err_code:04X}")));
         }
 
         let nul_pos = file_buf
@@ -299,12 +314,13 @@ mod platform {
         default_dir: PathBuf,
         suggested_file_name: String,
         expected_ext: &'static str,
-        filter_spec: &'static str,
-    ) -> Result<Option<PathBuf>, String> {
+        filter_spec: &str,
+    ) -> Result<Option<PathBuf>, ErrorPayload> {
         if SAVE_DIALOG_OPEN.swap(true, Ordering::SeqCst) {
-            return Err("已有保存对话框正在打开，请先完成当前导出操作。".to_string());
+            return Err(ErrorPayload::new("error.save_dialog_busy"));
         }
-        let (tx, rx) = tokio::sync::oneshot::channel::<Result<Option<PathBuf>, String>>();
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<Option<PathBuf>, ErrorPayload>>();
+        let filter_spec = filter_spec.to_string();
         let spawn_res = std::thread::Builder::new()
             .name("prophex-save-dialog".to_string())
             .spawn(move || {
@@ -314,16 +330,17 @@ mod platform {
                     &default_dir,
                     &suggested_file_name,
                     expected_ext,
-                    filter_spec,
+                    &filter_spec,
                 );
                 let _ = tx.send(outcome);
             });
-        if let Err(err) = spawn_res {
+        if let Err(error) = spawn_res {
             SAVE_DIALOG_OPEN.store(false, Ordering::SeqCst);
-            return Err(format!("无法启动保存对话框线程：{err}"));
+            return Err(ErrorPayload::new("error.save_dialog_thread_spawn")
+                .with_text("error", error.to_string()));
         }
         rx.await
-            .map_err(|_| "保存对话框线程异常中断。".to_string())?
+            .map_err(|_| ErrorPayload::new("error.save_dialog_thread_interrupted"))?
     }
 }
 
@@ -331,14 +348,16 @@ mod platform {
 mod platform {
     use std::path::PathBuf;
 
+    use crate::desktop_error::ErrorPayload;
+
     pub async fn pick_save_file_path(
         _owner_hwnd_raw: isize,
         _default_dir: PathBuf,
         _suggested_file_name: String,
         _expected_ext: &'static str,
-        _filter_spec: &'static str,
-    ) -> Result<Option<PathBuf>, String> {
-        Err("仅 Windows 桌面端支持原生保存对话框。".to_string())
+        _filter_spec: &str,
+    ) -> Result<Option<PathBuf>, ErrorPayload> {
+        Err(ErrorPayload::new("error.save_dialog_unsupported"))
     }
 }
 
@@ -347,8 +366,8 @@ pub async fn pick_save_file_path(
     default_dir: PathBuf,
     suggested_file_name: String,
     expected_ext: &'static str,
-    filter_spec: &'static str,
-) -> Result<Option<PathBuf>, String> {
+    filter_spec: &str,
+) -> Result<Option<PathBuf>, ErrorPayload> {
     platform::pick_save_file_path(
         owner_hwnd_raw,
         default_dir,
@@ -365,9 +384,11 @@ pub async fn save_text_export(
     suggested_file_name: String,
     contents: String,
     format: TextExportFormat,
-) -> Result<SaveExportResult, String> {
+    language: Language,
+) -> Result<SaveExportResult, ErrorPayload> {
     if contents.len() > MAX_TEXT_EXPORT_BYTES {
-        return Err("导出内容体积超过桌面保存上限（32 MB）。".to_string());
+        return Err(ErrorPayload::new("error.export_too_large")
+            .with_text("max_mb", MAX_TEXT_EXPORT_MB.to_string()));
     }
 
     #[cfg(target_os = "windows")]
@@ -375,14 +396,15 @@ pub async fn save_text_export(
         use tauri::Manager;
         let window = app
             .get_webview_window("main")
-            .ok_or_else(|| "主窗口不存在。".to_string())?;
+            .ok_or_else(|| ErrorPayload::new("error.main_window_missing"))?;
         let hwnd = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
-        (hwnd, format.filter_spec())
+        (hwnd, format.filter_spec(language))
     };
     #[cfg(not(target_os = "windows"))]
     let (owner_hwnd_raw, filter_spec) = {
         let _ = app;
-        (0isize, "")
+        let _ = language;
+        (0isize, String::new())
     };
 
     let selected = pick_save_file_path(
@@ -390,7 +412,7 @@ pub async fn save_text_export(
         default_dir,
         suggested_file_name,
         format.extension(),
-        filter_spec,
+        &filter_spec,
     )
     .await?;
 
@@ -405,7 +427,9 @@ pub async fn save_text_export(
     let write_path = output_path.clone();
     tokio::task::spawn_blocking(move || write_utf8_file(&write_path, &contents))
         .await
-        .map_err(|e| format!("写入导出文件任务异常：{e}"))??;
+        .map_err(|error| {
+            ErrorPayload::new("error.export_task_failed").with_text("error", error.to_string())
+        })??;
 
     Ok(SaveExportResult {
         saved: true,
@@ -414,15 +438,21 @@ pub async fn save_text_export(
     })
 }
 
-fn write_utf8_file(path: &Path, contents: &str) -> Result<(), String> {
+fn write_utf8_file(path: &Path, contents: &str) -> Result<(), ErrorPayload> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("无法创建目标目录（{}）：{e}", parent.display()))?;
+            std::fs::create_dir_all(parent).map_err(|error| {
+                ErrorPayload::new("error.export_create_parent")
+                    .with_text("path", parent.display().to_string())
+                    .with_text("error", error.to_string())
+            })?;
         }
     }
-    std::fs::write(path, contents.as_bytes())
-        .map_err(|e| format!("无法写入所选位置（{}）：{e}", path.display()))
+    std::fs::write(path, contents.as_bytes()).map_err(|error| {
+        ErrorPayload::new("error.export_write")
+            .with_text("path", path.display().to_string())
+            .with_text("error", error.to_string())
+    })
 }
 
 #[cfg(test)]
@@ -442,8 +472,14 @@ mod tests {
         );
         assert_eq!(sanitize_export_file_name("   ...   ", "md"), "Prophex.md");
         assert_eq!(sanitize_export_file_name("CON", "html"), "Prophex_CON.html");
-        assert_eq!(sanitize_export_file_name("CON .txt", "html"), "Prophex_CON .txt.html");
-        assert_eq!(sanitize_export_file_name("nul.txt", "md"), "Prophex_nul.txt.md");
+        assert_eq!(
+            sanitize_export_file_name("CON .txt", "html"),
+            "Prophex_CON .txt.html"
+        );
+        assert_eq!(
+            sanitize_export_file_name("nul.txt", "md"),
+            "Prophex_nul.txt.md"
+        );
         assert_eq!(sanitize_export_file_name("COM1", "pdf"), "Prophex_COM1.pdf");
     }
 
@@ -490,7 +526,10 @@ mod tests {
         write_utf8_file(&target, "# 策略备忘录\n").expect("write utf8 export");
         let bytes = std::fs::read(&target).expect("read written export");
         assert!(!bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
-        assert_eq!(String::from_utf8(bytes).expect("valid utf8"), "# 策略备忘录\n");
+        assert_eq!(
+            String::from_utf8(bytes).expect("valid utf8"),
+            "# 策略备忘录\n"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

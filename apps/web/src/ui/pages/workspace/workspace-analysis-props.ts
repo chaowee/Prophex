@@ -3,7 +3,7 @@ import type { SymbolReadiness } from "./symbol-readiness";
 import type { useWorkspaceController } from "./useWorkspaceController";
 
 /**
- * 把分析操作台要的 props 从控制器那几组状态里挑出来。
+ * 把分析操作台要的三组 props 从控制器那几组状态里挑出来。
  */
 export function analysisPanelProps(input: {
   groups: Pick<ReturnType<typeof useWorkspaceController>, "analysis" | "reports" | "task" | "ui">;
@@ -15,33 +15,39 @@ export function analysisPanelProps(input: {
   const { groups, selectedSymbolId, readiness, marketBlockHint = null } = input;
   const { analysis, reports, task, ui } = groups;
   return {
-    symbol: selectedSymbolId,
-    task: task.task,
-    readiness,
-    marketBlockHint,
-    taskEvents: task.taskEvents,
-    taskEventsUnavailable: task.taskEventsUnavailable,
-    taskPollNotice: task.taskPollNotice,
-    analysisTimeframe: analysis.analysisTimeframe,
-    reference: reports.selectedReference,
-    isStarting: task.isStarting,
-    isCancelling: task.isCancelling,
-    onAnalysisTimeframeChange: analysis.setAnalysisTimeframe,
-    indicatorMode: analysis.indicatorMode,
-    onIndicatorModeChange: analysis.setIndicatorMode,
-    indicatorPreset: analysis.indicatorPreset,
-    onIndicatorPresetChange: analysis.setIndicatorPreset,
-    customIndicators: analysis.customIndicators,
-    onCustomIndicatorsChange: analysis.setCustomIndicators,
-    indicatorInstances: analysis.indicatorInstances,
-    onOpenTechnicalInputs: () => ui.setIsTechnicalInputsOpen(true),
-    position: analysis.position,
-    onOpenHistory: () => ui.setIsHistoryModalOpen(true),
-    onClearHistory: analysis.clearReferenceReport,
-    onRetryTaskEvents: task.retryTaskEvents,
-    referenceError: reports.referenceLevelsError,
-    onRetryReference: reports.retryReferenceLevels,
-    onStart: () => void analysis.startAnalysis(),
-    onCancel: () => void analysis.cancelAnalysis(),
+    task: {
+      symbol: selectedSymbolId,
+      task: task.task,
+      readiness,
+      marketBlockHint,
+      taskEvents: task.taskEvents,
+      taskEventsUnavailable: task.taskEventsUnavailable,
+      taskPollNotice: task.taskPollNotice,
+      isStarting: task.isStarting,
+      isCancelling: task.isCancelling,
+      onRetryTaskEvents: task.retryTaskEvents,
+      onStart: () => void analysis.startAnalysis(),
+      onCancel: () => void analysis.cancelAnalysis(),
+    },
+    analysis: {
+      analysisTimeframe: analysis.analysisTimeframe,
+      reference: reports.selectedReference,
+      referenceError: reports.referenceLevelsError,
+      onRetryReference: reports.retryReferenceLevels,
+      onAnalysisTimeframeChange: analysis.setAnalysisTimeframe,
+      position: analysis.position,
+      onOpenHistory: () => ui.setIsHistoryModalOpen(true),
+      onClearHistory: analysis.clearReferenceReport,
+    },
+    indicators: {
+      indicatorMode: analysis.indicatorMode,
+      onIndicatorModeChange: analysis.setIndicatorMode,
+      indicatorPreset: analysis.indicatorPreset,
+      onIndicatorPresetChange: analysis.setIndicatorPreset,
+      customIndicators: analysis.customIndicators,
+      onCustomIndicatorsChange: analysis.setCustomIndicators,
+      indicatorInstances: analysis.indicatorInstances,
+      onOpenTechnicalInputs: () => ui.setIsTechnicalInputsOpen(true),
+    },
   };
 }

@@ -19,7 +19,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from prophex_gateway.models.reports import PlanTriggerState, TradeSide
+from prophex_gateway.contracts.generated import (
+    PlanTriggerState,
+    TradeDirection,
+)
 from prophex_gateway.models.technical import MarketSnapshotCandle
 from prophex_gateway.services.deterministic.constants import (
     BREAKOUT_CONFIRMATION_ATR,
@@ -44,7 +47,7 @@ class TriggerEvaluation:
 def evaluate_breakout_retest(
     candles: Sequence[MarketSnapshotCandle],
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     edge: float,
     atr: float,
     max_bars: int = RETEST_MAX_BARS,
@@ -124,7 +127,7 @@ def evaluate_breakout_retest(
 def evaluate_failure_reversal(
     candles: Sequence[MarketSnapshotCandle],
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     edge: float,
     atr: float,
     max_bars: int = FAILURE_MAX_BARS,

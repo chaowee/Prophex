@@ -1,9 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import type { MarketLevelKind } from "@/generated/gateway-contracts";
-import type { MarketLevel } from "@/ui/patterns/chart-panel/chart-types";
-import type { LaneFacts, LaneFactsCollection, ObjectiveFactsSignal } from "./facts-client";
+import type { LevelKind } from "@/generated/gateway-contracts";
+import type { MarketLevel } from "@/ui/domains/workspace/chart-panel/chart-types";
+import type { LaneFacts, LaneFactsCollection, ObjectiveFactsSignal } from "@/ui/domains/workspace/facts-client";
 import { ObjectiveFactsPanel } from "./ObjectiveFactsPanel";
 
 const TIMEFRAMES = [
@@ -11,7 +11,7 @@ const TIMEFRAMES = [
   { timeframe: "4h", role: "reference" },
 ] as const;
 
-function level(kind: MarketLevelKind, price: string, state: string | null = null): MarketLevel {
+function level(kind: LevelKind, price: string, state: string | null = null): MarketLevel {
   return {
     kind,
     price,

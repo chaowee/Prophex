@@ -8,7 +8,7 @@ import {
   STRATEGIC_BIAS_LABELS,
   strategicBiasTone,
 } from "@/ui/pages/research/research-labels";
-import type { ResearchDocumentSummaryItem, StrategicAnchorCard } from "@/ui/pages/research/research-types";
+import type { ResearchDocumentSummaryItem, StrategicAnchorCard } from "@/generated/gateway-response-contracts";
 
 export interface ResearchSidebarProps {
   documents: ResearchDocumentSummaryItem[];

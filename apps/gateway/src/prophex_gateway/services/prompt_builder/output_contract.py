@@ -11,8 +11,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from prophex_gateway.contracts.generated import (
+    DIGEST_UNCOVERED_SENTINEL,
+)
 from prophex_gateway.localization import normalize_output_language
-from prophex_gateway.models.reports import DIGEST_UNCOVERED_SENTINEL
 from prophex_gateway.services.prompt_builder.persona_layers import (
     citable_sources,
     citable_sources_in,

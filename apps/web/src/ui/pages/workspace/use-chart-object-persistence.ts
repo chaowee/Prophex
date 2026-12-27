@@ -1,11 +1,16 @@
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 
-import type { ChartAsset } from "@/ui/patterns/chart-panel";
-import { toChartAssetDraft } from "@/ui/patterns/chart-panel/chart-panel-runtime";
+import type { ChartAsset } from "@/ui/domains/workspace/chart-panel";
+import { toChartAssetDraft } from "@/ui/domains/workspace/chart-panel/chart-panel-runtime";
 import { loadPriceAlerts } from "@/ui/lib/alerts-client";
 import { GatewayRequestError, type ErrorFact } from "@/ui/lib/gateway-client";
 import { logger } from "@/ui/lib/logger";
-import { createChartAsset, loadChartAssets, restoreChartAsset, updateChartAsset } from "./chart-objects-client";
+import {
+  createChartAsset,
+  loadChartAssets,
+  restoreChartAsset,
+  updateChartAsset,
+} from "@/ui/domains/workspace/chart-objects-client";
 import { ChartSaveConflictError, type ChartAssetCommand, type ChartAssetSession } from "./chart-object-state";
 
 interface UseChartAssetPersistenceOptions {

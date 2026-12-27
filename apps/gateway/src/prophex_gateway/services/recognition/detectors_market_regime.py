@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
-from prophex_gateway.models.recognition import RecognitionDirection
+from prophex_gateway.contracts.generated import (
+    DirectionalBias,
+)
 from prophex_gateway.models.technical import IndicatorSpec
 from prophex_gateway.services.recognition.context import (
     CandidateItem,
@@ -25,6 +27,10 @@ from prophex_gateway.services.technical.indicator_names import (
 )
 from prophex_gateway.services.technical.indicators import _ema, _format_number
 
+_HiddenDivergenceRow = tuple[str, str, str, str, str, str, int]
+_HiddenDivergenceGroups = dict[tuple[int, int, str], list[_HiddenDivergenceRow]]
+_HiddenDivergenceMeta = dict[tuple[int, int, str], tuple[float, float]]
+
 
 def detect_market_regime_structures(
     ctx: RecognitionContext,
@@ -43,18 +49,10 @@ def detect_market_regime_structures(
     return items, zones
 
 
-def _detect_bollinger_keltner_squeeze(
-    ctx: RecognitionContext,
-) -> tuple[CandidateItem | None, list[KeyLevelZone]]:
-    closes = list(ctx.closes)
-    highs = list(ctx.highs)
-    lows = list(ctx.lows)
+def _squeeze_flags(
+    closes: list[float], highs: list[float], lows: list[float], period: int
+) -> list[bool]:
     n = len(closes)
-    atr = ctx.latest_atr
-    if n < 28 or atr <= 0:
-        return None, []
-
-    period = 20
     kc_mid = _ema(closes, period)
     tr: list[float] = [
         highs[i] - lows[i]
@@ -81,77 +79,88 @@ def _detect_bollinger_keltner_squeeze(
         b_up, b_dn = b_mid + 2.0 * b_std, b_mid - 2.0 * b_std
         k_up, k_dn = mid_k + 1.5 * atr_k, mid_k - 1.5 * atr_k
         squeeze_flags[i] = b_up < k_up and b_dn > k_dn
+    return squeeze_flags
 
-    last_idx = ctx.last_idx
-    # 情形 A：当前仍处在连续挤压蓄势中（≥ 4 根）
-    active_run = 0
-    cursor = last_idx
-    while cursor >= 0 and squeeze_flags[cursor]:
-        active_run += 1
-        cursor -= 1
 
-    if active_run >= 4:
-        sq_start = last_idx - active_run + 1
-        upper = max(highs[sq_start : last_idx + 1])
-        lower = min(lows[sq_start : last_idx + 1])
-        if upper <= lower:
-            return None, []
-        up_str, lo_str = ctx.fmt_price(upper), ctx.fmt_price(lower)
-        fresh_zh, fresh_en = freshness_labels("testing", 0)
-        title_zh = "波动率挤压蓄势带（BOLL 缩入 KC）"
-        title_en = "Volatility Squeeze Zone (BB Inside KC)"
-        evidence_zh = f"布林带连续 {active_run} 根收敛于肯特纳通道内 · 蓄势箱体 {lo_str}–{up_str}"
-        evidence_en = f"Bollinger inside Keltner for {active_run} bars · range {lo_str}–{up_str}"
-        anchors = [ctx.anchor(sq_start, upper), ctx.anchor(last_idx, lower)]
-        # 展示右端随最新收盘推进，稳定身份锚定在挤压起点时刻与上下沿。
-        id_anchors = [ctx.anchor(sq_start, upper), ctx.anchor(sq_start, lower)]
-        draft = ctx.draft(
-            "rectangle",
-            anchors,
-            f"[{ctx.timeframe} 识别] {title_zh} {lo_str}–{up_str}",
-            f"[{ctx.timeframe}] {title_en} {lo_str}–{up_str}",
-        )
-        mid = (upper + lower) / 2.0
-        cand = CandidateItem(
-            item_id=stable_item_id("volatility_squeeze", "neutral", id_anchors),
+def _build_active_squeeze(
+    ctx: RecognitionContext,
+    *,
+    highs: list[float],
+    lows: list[float],
+    last_idx: int,
+    active_run: int,
+) -> tuple[CandidateItem | None, list[KeyLevelZone]]:
+    sq_start = last_idx - active_run + 1
+    upper = max(highs[sq_start : last_idx + 1])
+    lower = min(lows[sq_start : last_idx + 1])
+    if upper <= lower:
+        return None, []
+    up_str, lo_str = ctx.fmt_price(upper), ctx.fmt_price(lower)
+    fresh_zh, fresh_en = freshness_labels("testing", 0)
+    title_zh = "波动率挤压蓄势带（BOLL 缩入 KC）"
+    title_en = "Volatility Squeeze Zone (BB Inside KC)"
+    evidence_zh = f"布林带连续 {active_run} 根收敛于肯特纳通道内 · 蓄势箱体 {lo_str}–{up_str}"
+    evidence_en = f"Bollinger inside Keltner for {active_run} bars · range {lo_str}–{up_str}"
+    anchors = [ctx.anchor(sq_start, upper), ctx.anchor(last_idx, lower)]
+    # 展示右端随最新收盘推进，稳定身份锚定在挤压起点时刻与上下沿。
+    id_anchors = [ctx.anchor(sq_start, upper), ctx.anchor(sq_start, lower)]
+    draft = ctx.draft(
+        "rectangle",
+        anchors,
+        f"[{ctx.timeframe} 识别] {title_zh} {lo_str}–{up_str}",
+        f"[{ctx.timeframe}] {title_en} {lo_str}–{up_str}",
+    )
+    mid = (upper + lower) / 2.0
+    cand = CandidateItem(
+        item_id=stable_item_id("volatility_squeeze", "neutral", id_anchors),
+        category="classic_pattern",
+        family="volatility_squeeze",
+        direction="neutral",
+        state="testing",
+        title_zh=title_zh,
+        title_en=title_en,
+        freshness_zh=fresh_zh,
+        freshness_en=fresh_en,
+        evidence_zh=evidence_zh,
+        evidence_en=evidence_en,
+        bars_ago=0,
+        score=62.0 + min(active_run, 12) * 1.2,
+        start_idx=sq_start,
+        end_idx=last_idx,
+        reference_price=mid,
+        preview_draft=draft,
+        adopt_draft=draft,
+    )
+    zones = [
+        KeyLevelZone(
+            price=upper,
+            label_zh=f"挤压蓄势上沿 {up_str}",
+            label_en=f"Squeeze upper {up_str}",
             category="classic_pattern",
             family="volatility_squeeze",
-            direction="neutral",
-            state="testing",
-            title_zh=title_zh,
-            title_en=title_en,
-            freshness_zh=fresh_zh,
-            freshness_en=fresh_en,
-            evidence_zh=evidence_zh,
-            evidence_en=evidence_en,
-            bars_ago=0,
-            score=62.0 + min(active_run, 12) * 1.2,
-            start_idx=sq_start,
-            end_idx=last_idx,
-            reference_price=mid,
-            preview_draft=draft,
-            adopt_draft=draft,
-        )
-        zones = [
-            KeyLevelZone(
-                price=upper,
-                label_zh=f"挤压蓄势上沿 {up_str}",
-                label_en=f"Squeeze upper {up_str}",
-                category="classic_pattern",
-                family="volatility_squeeze",
-                direction="bearish",
-            ),
-            KeyLevelZone(
-                price=lower,
-                label_zh=f"挤压蓄势下沿 {lo_str}",
-                label_en=f"Squeeze lower {lo_str}",
-                category="classic_pattern",
-                family="volatility_squeeze",
-                direction="bullish",
-            ),
-        ]
-        return cand, zones
+            direction="bearish",
+        ),
+        KeyLevelZone(
+            price=lower,
+            label_zh=f"挤压蓄势下沿 {lo_str}",
+            label_en=f"Squeeze lower {lo_str}",
+            category="classic_pattern",
+            family="volatility_squeeze",
+            direction="bullish",
+        ),
+    ]
+    return cand, zones
 
+
+def _detect_squeeze_release(
+    ctx: RecognitionContext,
+    *,
+    squeeze_flags: list[bool],
+    highs: list[float],
+    lows: list[float],
+    last_idx: int,
+    atr: float,
+) -> CandidateItem | None:
     # 情形 B：刚在末 1～2 根结束连续挤压并向一侧有效放量释放
     for release_offset in (0, 1):
         rel_idx = last_idx - release_offset
@@ -170,7 +179,7 @@ def _detect_bollinger_keltner_squeeze(
         if upper <= lower:
             continue
         if ctx.last_close > upper + 0.18 * atr:
-            direction: RecognitionDirection = "bullish"
+            direction: DirectionalBias = "bullish"
             title_zh = "波动率挤压向上突破释放"
             title_en = "Volatility Squeeze Upside Release"
             ref_p = upper
@@ -202,7 +211,7 @@ def _detect_bollinger_keltner_squeeze(
             f"[{ctx.timeframe}] {title_en} {lo_str}–{up_str}",
         )
         base_score = 72.0 if vol_confirmed else 62.0
-        cand = CandidateItem(
+        return CandidateItem(
             item_id=stable_item_id("volatility_squeeze_release", direction, id_anchors),
             category="classic_pattern",
             family="volatility_squeeze",
@@ -222,9 +231,44 @@ def _detect_bollinger_keltner_squeeze(
             preview_draft=draft,
             adopt_draft=draft,
         )
-        return cand, []
+    return None
 
-    return None, []
+
+def _detect_bollinger_keltner_squeeze(
+    ctx: RecognitionContext,
+) -> tuple[CandidateItem | None, list[KeyLevelZone]]:
+    closes = list(ctx.closes)
+    highs = list(ctx.highs)
+    lows = list(ctx.lows)
+    n = len(closes)
+    atr = ctx.latest_atr
+    if n < 28 or atr <= 0:
+        return None, []
+
+    squeeze_flags = _squeeze_flags(closes, highs, lows, 20)
+    last_idx = ctx.last_idx
+    # 情形 A：当前仍处在连续挤压蓄势中（≥ 4 根）
+    active_run = 0
+    cursor = last_idx
+    while cursor >= 0 and squeeze_flags[cursor]:
+        active_run += 1
+        cursor -= 1
+
+    if active_run >= 4:
+        return _build_active_squeeze(
+            ctx, highs=highs, lows=lows, last_idx=last_idx, active_run=active_run
+        )
+    cand = _detect_squeeze_release(
+        ctx,
+        squeeze_flags=squeeze_flags,
+        highs=highs,
+        lows=lows,
+        last_idx=last_idx,
+        atr=atr,
+    )
+    if cand is None:
+        return None, []
+    return cand, []
 
 
 def _trend_regime_flags(ctx: RecognitionContext) -> tuple[bool, bool]:
@@ -250,82 +294,90 @@ def _trend_regime_flags(ctx: RecognitionContext) -> tuple[bool, bool]:
     return up, down
 
 
-def _detect_hidden_divergences(
-    ctx: RecognitionContext,
-    *,
-    extra_indicators: Sequence[IndicatorSpec],
-) -> list[CandidateItem]:
-    uptrend, downtrend = _trend_regime_flags(ctx)
-    if not uptrend and not downtrend:
-        return []
-
+def _divergence_specs(extra_indicators: Sequence[IndicatorSpec]) -> list[IndicatorSpec]:
     seen_types: set[str] = set()
     specs: list[IndicatorSpec] = []
     for spec in (*DEFAULT_DIVERGENCE_SPECS, *extra_indicators):
         if spec.type not in seen_types:
             seen_types.add(spec.type)
             specs.append(spec)
+    return specs
 
-    div_series = ctx.divergence_series(specs)
 
+def _scan_hidden_bullish(
+    ctx: RecognitionContext,
+    div_series: Mapping[str, Sequence[float | None]],
+    low_idxs: list[int],
+    grouped: _HiddenDivergenceGroups,
+    first_meta: _HiddenDivergenceMeta,
+) -> None:
     atr = ctx.latest_atr
     last_idx = ctx.last_idx
-    low_idxs = [p.index for p in ctx.chain if p.direction == "low"]
-    high_idxs = [p.index for p in ctx.chain if p.direction == "high"]
+    for left, right in zip(low_idxs, low_idxs[1:], strict=False):
+        pivot_age = last_idx - right
+        if pivot_age > 16 or right - left > 85 or right - left < 5:
+            continue
+        bars_ago = max(0, pivot_age - ctx.swing_window)
+        l_p, r_p = ctx.lows[left], ctx.lows[right]
+        if r_p <= l_p + 0.08 * atr:
+            continue
+        if any(ctx.lows[k] < r_p - 0.45 * atr for k in range(right + 1, last_idx + 1)):
+            continue
+        for raw_key, values in div_series.items():
+            if len(values) != len(ctx.candles):
+                continue
+            lv, rv = values[left], values[right]
+            if lv is None or rv is None or not (rv < lv):
+                continue
+            zh_t, zh_d, en_t, en_d = format_divergence_indicator_names(raw_key)
+            bucket = grouped.setdefault((left, right, "bullish_hidden"), [])
+            if all(entry[0] != zh_t for entry in bucket):
+                bucket.append(
+                    (zh_t, zh_d, en_t, en_d, _format_number(lv), _format_number(rv), bars_ago)
+                )
+                first_meta[(left, right, "bullish_hidden")] = (l_p, r_p)
 
-    grouped: dict[tuple[int, int, str], list[tuple[str, str, str, str, str, str, int]]] = {}
-    first_meta: dict[tuple[int, int, str], tuple[float, float]] = {}
 
-    if uptrend and len(low_idxs) >= 2:
-        for left, right in zip(low_idxs, low_idxs[1:], strict=False):
-            pivot_age = last_idx - right
-            if pivot_age > 16 or right - left > 85 or right - left < 5:
+def _scan_hidden_bearish(
+    ctx: RecognitionContext,
+    div_series: Mapping[str, Sequence[float | None]],
+    high_idxs: list[int],
+    grouped: _HiddenDivergenceGroups,
+    first_meta: _HiddenDivergenceMeta,
+) -> None:
+    atr = ctx.latest_atr
+    last_idx = ctx.last_idx
+    for left, right in zip(high_idxs, high_idxs[1:], strict=False):
+        pivot_age = last_idx - right
+        if pivot_age > 16 or right - left > 85 or right - left < 5:
+            continue
+        bars_ago = max(0, pivot_age - ctx.swing_window)
+        l_p, r_p = ctx.highs[left], ctx.highs[right]
+        if r_p >= l_p - 0.08 * atr:
+            continue
+        if any(ctx.highs[k] > r_p + 0.45 * atr for k in range(right + 1, last_idx + 1)):
+            continue
+        for raw_key, values in div_series.items():
+            if len(values) != len(ctx.candles):
                 continue
-            bars_ago = max(0, pivot_age - ctx.swing_window)
-            l_p, r_p = ctx.lows[left], ctx.lows[right]
-            if r_p <= l_p + 0.08 * atr:
+            lv, rv = values[left], values[right]
+            if lv is None or rv is None or not (rv > lv):
                 continue
-            if any(ctx.lows[k] < r_p - 0.45 * atr for k in range(right + 1, last_idx + 1)):
-                continue
-            for raw_key, values in div_series.items():
-                if len(values) != len(ctx.candles):
-                    continue
-                lv, rv = values[left], values[right]
-                if lv is None or rv is None or not (rv < lv):
-                    continue
-                zh_t, zh_d, en_t, en_d = format_divergence_indicator_names(raw_key)
-                bucket = grouped.setdefault((left, right, "bullish_hidden"), [])
-                if all(entry[0] != zh_t for entry in bucket):
-                    bucket.append(
-                        (zh_t, zh_d, en_t, en_d, _format_number(lv), _format_number(rv), bars_ago)
-                    )
-                    first_meta[(left, right, "bullish_hidden")] = (l_p, r_p)
+            zh_t, zh_d, en_t, en_d = format_divergence_indicator_names(raw_key)
+            bucket = grouped.setdefault((left, right, "bearish_hidden"), [])
+            if all(entry[0] != zh_t for entry in bucket):
+                bucket.append(
+                    (zh_t, zh_d, en_t, en_d, _format_number(lv), _format_number(rv), bars_ago)
+                )
+                first_meta[(left, right, "bearish_hidden")] = (l_p, r_p)
 
-    if downtrend and len(high_idxs) >= 2:
-        for left, right in zip(high_idxs, high_idxs[1:], strict=False):
-            pivot_age = last_idx - right
-            if pivot_age > 16 or right - left > 85 or right - left < 5:
-                continue
-            bars_ago = max(0, pivot_age - ctx.swing_window)
-            l_p, r_p = ctx.highs[left], ctx.highs[right]
-            if r_p >= l_p - 0.08 * atr:
-                continue
-            if any(ctx.highs[k] > r_p + 0.45 * atr for k in range(right + 1, last_idx + 1)):
-                continue
-            for raw_key, values in div_series.items():
-                if len(values) != len(ctx.candles):
-                    continue
-                lv, rv = values[left], values[right]
-                if lv is None or rv is None or not (rv > lv):
-                    continue
-                zh_t, zh_d, en_t, en_d = format_divergence_indicator_names(raw_key)
-                bucket = grouped.setdefault((left, right, "bearish_hidden"), [])
-                if all(entry[0] != zh_t for entry in bucket):
-                    bucket.append(
-                        (zh_t, zh_d, en_t, en_d, _format_number(lv), _format_number(rv), bars_ago)
-                    )
-                    first_meta[(left, right, "bearish_hidden")] = (l_p, r_p)
 
+def _build_hidden_divergence_items(
+    ctx: RecognitionContext,
+    grouped: _HiddenDivergenceGroups,
+    first_meta: _HiddenDivergenceMeta,
+    last_idx: int,
+) -> list[CandidateItem]:
     items: list[CandidateItem] = []
     ordered_keys = sorted(grouped.keys(), key=lambda k: (last_idx - k[1], -len(grouped[k])))
     for key in ordered_keys[:2]:
@@ -333,7 +385,7 @@ def _detect_hidden_divergences(
         ind_list = grouped[key]
         l_price, r_price = first_meta[key]
         is_bull = kind == "bullish_hidden"
-        direction: RecognitionDirection = "bullish" if is_bull else "bearish"
+        direction: DirectionalBias = "bullish" if is_bull else "bearish"
         bars_ago = ind_list[0][6]
         names_zh = " / ".join(entry[0] for entry in ind_list[:3])
         names_en = " / ".join(entry[2] for entry in ind_list[:3])
@@ -380,3 +432,27 @@ def _detect_hidden_divergences(
         )
 
     return items
+
+
+def _detect_hidden_divergences(
+    ctx: RecognitionContext,
+    *,
+    extra_indicators: Sequence[IndicatorSpec],
+) -> list[CandidateItem]:
+    uptrend, downtrend = _trend_regime_flags(ctx)
+    if not uptrend and not downtrend:
+        return []
+
+    specs = _divergence_specs(extra_indicators)
+    div_series = ctx.divergence_series(specs)
+    last_idx = ctx.last_idx
+    low_idxs = [p.index for p in ctx.chain if p.direction == "low"]
+    high_idxs = [p.index for p in ctx.chain if p.direction == "high"]
+
+    grouped: _HiddenDivergenceGroups = {}
+    first_meta: _HiddenDivergenceMeta = {}
+    if uptrend and len(low_idxs) >= 2:
+        _scan_hidden_bullish(ctx, div_series, low_idxs, grouped, first_meta)
+    if downtrend and len(high_idxs) >= 2:
+        _scan_hidden_bearish(ctx, div_series, high_idxs, grouped, first_meta)
+    return _build_hidden_divergence_items(ctx, grouped, first_meta, last_idx)

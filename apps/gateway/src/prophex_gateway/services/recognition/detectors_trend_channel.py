@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-from prophex_gateway.models.chart_objects import ChartAssetKind
-from prophex_gateway.models.recognition import RecognitionDirection, RecognitionState
+from prophex_gateway.contracts.generated import (
+    ChartAssetKind,
+    DirectionalBias,
+    RecognitionState,
+)
 from prophex_gateway.services.recognition.context import (
     CandidateItem,
     KeyLevelZone,
@@ -170,7 +173,7 @@ def _evaluate_line_integrity(
     slope: float,
     is_rising: bool,
     same_pivots: list[int],
-) -> tuple[RecognitionState, int, int, RecognitionDirection] | None:
+) -> tuple[RecognitionState, int, int, DirectionalBias] | None:
     last_idx = ctx.last_idx
     first_close_break: int | None = None
 
@@ -222,7 +225,7 @@ def _evaluate_line_integrity(
         if not is_rising and ctx.last_close > proj_now:
             return None
         state: RecognitionState = "testing" if dist_atr <= 0.75 else "active"
-        direction: RecognitionDirection = "bullish" if is_rising else "bearish"
+        direction: DirectionalBias = "bullish" if is_rising else "bearish"
         return state, 0, touches, direction
 
     # 第二锚点要等右侧摆动窗口走完才可见；突破若发生在它可见之前，这条线当时并不存在。
@@ -267,7 +270,7 @@ def _build_trendline_candidate(
     total_span: int,
     state: RecognitionState,
     bars_ago: int,
-    direction: RecognitionDirection,
+    direction: DirectionalBias,
     dist_atr: float,
 ) -> CandidateItem:
     fresh_zh, fresh_en = freshness_labels(state, bars_ago)
@@ -413,7 +416,7 @@ def _try_build_channel(
     dist_edge = min(abs(ctx.last_close - upper_now), abs(ctx.last_close - lower_now)) / atr
     state: RecognitionState = "testing" if dist_edge <= 0.7 else "active"
     fresh_zh, fresh_en = freshness_labels(state, 0)
-    direction: RecognitionDirection = "bullish" if is_rising else "bearish"
+    direction: DirectionalBias = "bullish" if is_rising else "bearish"
 
     title_zh = "上升平行通道" if is_rising else "下降平行通道"
     title_en = "Ascending Parallel Channel" if is_rising else "Descending Parallel Channel"

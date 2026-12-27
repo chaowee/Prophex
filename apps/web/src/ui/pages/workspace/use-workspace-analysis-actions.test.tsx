@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   cancelTask: vi.fn(),
 }));
 
-vi.mock("./task-client", () => ({
+vi.mock("@/ui/domains/workspace/task-client", () => ({
   createTask: mocks.createTask,
   loadTask: mocks.loadTask,
   cancelTask: mocks.cancelTask,

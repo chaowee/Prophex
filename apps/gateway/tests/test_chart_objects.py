@@ -8,10 +8,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from prophex_gateway.contracts.generated import (
+    ChartAssetKind,
+)
 from prophex_gateway.models.chart_objects import (
     ChartAnchor,
     ChartAssetCreateRequest,
-    ChartAssetKind,
     ChartAssetResponse,
     ChartAssetUpdateRequest,
     ChartToolPreferenceRequest,

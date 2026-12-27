@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { IndicatorId, IndicatorMode, IndicatorPresetId } from "@/generated/gateway-contracts";
 import { tWarn } from "@/ui/lib/i18n/ui-language";
 import { createLogger } from "@/ui/lib/logger";
-import { loadDebugIndicators, type DebugIndicatorsResponse } from "./debug-client";
+import { loadDebugIndicators } from "@/ui/domains/workspace/debug-client";
+import type { DebugIndicatorsResponse } from "@/generated/gateway-response-contracts";
 
 const logger = createLogger("indicator-check");
 

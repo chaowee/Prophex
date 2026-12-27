@@ -13,7 +13,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
-from prophex_gateway.localization import OutputLanguage
+from prophex_gateway.contracts.generated import (
+    OutputLanguage,
+)
 from prophex_gateway.models.settings import DeepSeekModelSettings, SettingsData, SystemSettings
 from prophex_gateway.models.system import DiagnosticCheck, MigrationState, StreamDelivery
 from prophex_gateway.services.infra.protocols import StreamDeliveryProvider

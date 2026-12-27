@@ -2,25 +2,30 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
-from datetime import datetime
-from typing import Any, Literal, cast
+from typing import Any, cast
 
+from prophex_gateway.contracts.generated import (
+    TRADE_DIRECTION_VALUES,
+    AnalogPresetId,
+    PositionActionKind,
+    TradeDirection,
+)
 from prophex_gateway.models.chart_objects import normalize_chart_symbol
 from prophex_gateway.models.chat import ChatToolOutcome
-from prophex_gateway.models.research import AnalogPresetId, PositionActionKind, ResearchDocument
+from prophex_gateway.models.research import ResearchDocument
 from prophex_gateway.services.chat.contracts import (
     ChatResearchDocumentReader,
     ChatResearchFactsReader,
     ToolRunBudget,
 )
 from prophex_gateway.services.chat.tool_kline import require_str
+from prophex_gateway.services.chat.tool_outcome import error_outcome, ok_outcome
 
 JsonDict = dict[str, Any]
 
 _VALID_ACTIONS: frozenset[str] = frozenset({"move_stop", "partial_take_profit", "scale_in"})
-_VALID_DIRECTIONS: frozenset[str] = frozenset({"long", "short"})
+_VALID_DIRECTIONS: frozenset[str] = frozenset(TRADE_DIRECTION_VALUES)
 _VALID_ANALOG_PRESETS: frozenset[str] = frozenset(
     {
         "extreme_oversold_volume",
@@ -33,26 +38,6 @@ _VALID_ANALOG_PRESETS: frozenset[str] = frozenset(
 _VALID_STAT_KINDS: frozenset[str] = frozenset(
     {"volume_profile", "session_flow", "historical_analogs"}
 )
-
-
-def _json_default(value: object) -> object:
-    if isinstance(value, datetime):
-        return value.isoformat()
-    return str(value)
-
-
-def _ok(payload: dict[str, Any], meta: dict[str, object]) -> ChatToolOutcome:
-    return ChatToolOutcome(
-        content=json.dumps(payload, ensure_ascii=False, default=_json_default),
-        meta=meta,
-    )
-
-
-def _err(code: str, message: str) -> ChatToolOutcome:
-    return ChatToolOutcome(
-        content=json.dumps({"code": code, "message": message}, ensure_ascii=False),
-        is_error=True,
-    )
 
 
 def _clamp_int(raw: object, *, default: int, lo: int, hi: int, name: str) -> int:
@@ -70,13 +55,17 @@ def diff_report_to_now_tool(
     language: str,
 ) -> ChatToolOutcome:
     if facts is None:
-        return _err("research_facts_unavailable", "研究与复盘差分服务未就绪")
+        return error_outcome(
+            "research_facts_unavailable",
+            params={},
+            message_key="chat.tool.outcome.research_facts_unavailable.diff",
+        )
     report_id = require_str(args, "report_id")
     try:
         diff = facts.diff_report_to_now(report_id, language=language)
     except KeyError:
-        return _err("report_not_found", f"没有报告 {report_id}")
-    return _ok(
+        return error_outcome("report_not_found", params={"report_id": report_id})
+    return ok_outcome(
         diff.model_dump(mode="json"),
         {"source": "report_to_now_diff", "outcome_status": diff.outcome_status},
     )
@@ -89,7 +78,11 @@ def simulate_position_action_tool(
     language: str,
 ) -> ChatToolOutcome:
     if facts is None:
-        return _err("research_facts_unavailable", "持仓推演服务未就绪")
+        return error_outcome(
+            "research_facts_unavailable",
+            params={},
+            message_key="chat.tool.outcome.research_facts_unavailable.position",
+        )
     symbol = normalize_chart_symbol(require_str(args, "symbol"))
     direction_raw = require_str(args, "direction").lower()
     if direction_raw not in _VALID_DIRECTIONS:
@@ -99,7 +92,7 @@ def simulate_position_action_tool(
         raise ValueError("action 必须是 move_stop、partial_take_profit 或 scale_in")
     sim = facts.simulate_position_action(
         symbol=symbol,
-        direction=cast(Literal["long", "short"], direction_raw),
+        direction=cast(TradeDirection, direction_raw),
         action=cast(PositionActionKind, action_raw),
         entry_price=args.get("entry_price"),
         position_size=args.get("position_size"),
@@ -115,7 +108,7 @@ def simulate_position_action_tool(
         max_risk_pct=args.get("max_risk_pct"),
         language=language,
     )
-    return _ok(
+    return ok_outcome(
         sim.model_dump(mode="json"),
         {
             "source": "position_simulator",
@@ -132,7 +125,11 @@ def get_symbol_research_stats_tool(
     language: str,
 ) -> ChatToolOutcome:
     if facts is None:
-        return _err("research_facts_unavailable", "本地研究统计算子未就绪")
+        return error_outcome(
+            "research_facts_unavailable",
+            params={},
+            message_key="chat.tool.outcome.research_facts_unavailable.stats",
+        )
     symbol = normalize_chart_symbol(require_str(args, "symbol"))
     raw_analyses = args.get("analyses")
     if raw_analyses is None:
@@ -179,7 +176,7 @@ def get_symbol_research_stats_tool(
             threshold=threshold,
             language=language,
         ).model_dump(mode="json")
-    return _ok(payload, {"source": "research_facts", "analyses": analyses})
+    return ok_outcome(payload, {"source": "research_facts", "analyses": analyses})
 
 
 def scan_market_breadth_tool(
@@ -189,10 +186,14 @@ def scan_market_breadth_tool(
     language: str,
 ) -> ChatToolOutcome:
     if facts is None:
-        return _err("research_facts_unavailable", "全市场广度与选美扫描服务未就绪")
+        return error_outcome(
+            "research_facts_unavailable",
+            params={},
+            message_key="chat.tool.outcome.research_facts_unavailable.breadth",
+        )
     top_n = _clamp_int(args.get("top_n"), default=50, lo=15, hi=100, name="top_n")
     summary = facts.market_breadth(top_n=top_n, force=False, language=language)
-    return _ok(
+    return ok_outcome(
         summary.model_dump(mode="json"),
         {"source": "market_breadth", "status": summary.status, "universe": summary.universe_size},
     )
@@ -205,7 +206,11 @@ def get_macro_and_review_summary_tool(
     language: str,
 ) -> ChatToolOutcome:
     if facts is None:
-        return _err("research_facts_unavailable", "宏观与复盘聚合服务未就绪")
+        return error_outcome(
+            "research_facts_unavailable",
+            params={},
+            message_key="chat.tool.outcome.research_facts_unavailable.macro",
+        )
     include_macro = bool(args.get("include_macro", True))
     include_option_wall = bool(args.get("include_option_wall", True))
     include_review = bool(args.get("include_report_review", True))
@@ -228,7 +233,7 @@ def get_macro_and_review_summary_tool(
         payload["report_review"] = facts.report_review_aggregate(
             symbol=symbol, limit=limit
         ).model_dump(mode="json")
-    return _ok(payload, {"source": "macro_and_review"})
+    return ok_outcome(payload, {"source": "macro_and_review"})
 
 
 def build_strategic_research_reference_payload(doc: ResearchDocument) -> dict[str, object]:
@@ -292,9 +297,9 @@ def get_strategic_research_report_tool(
     try:
         doc = reader.get_document(research_id)
     except KeyError:
-        return _err("report_not_found", f"没有报告 {research_id}")
+        return error_outcome("report_not_found", params={"report_id": research_id})
     payload = build_strategic_research_reference_payload(doc)
-    return _ok(
+    return ok_outcome(
         {"report_id": doc.research_id, "report": payload["report"], "inputs": payload["inputs"]},
         {
             "symbol": doc.symbol or "BTCUSDT",

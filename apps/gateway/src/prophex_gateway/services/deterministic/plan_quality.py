@@ -26,18 +26,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final, cast
 
-from prophex_gateway.localization import normalize_output_language
-from prophex_gateway.models.reports import TRADE_SIDES, ExecutionPlanGrade, TradeSide
+from prophex_gateway.contracts.generated import (
+    TIMEFRAME_MS,
+    ExecutionPlanGrade,
+    TradeDirection,
+)
+from prophex_gateway.localization import localize
+from prophex_gateway.models.reports import TRADE_SIDES
 from prophex_gateway.models.technical import DivergenceReading
 from prophex_gateway.services.deterministic.constants import (
     DIVERGENCE_OPPOSITION_MAX_AGE_BARS,
     GRADE_RANK,
 )
 from prophex_gateway.services.deterministic.values import fmt_price
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
 
 #: `|entry − stop| / ATR` 的合理带。两个端点都是**判断**，不是事实：0.3 ATR 以下落在
-#: 噪声里，3 ATR 以上那段距离已经不再是"刚破就要认错"的结构距离。要调就调这里一处。
+#: 噪声里，3 ATR 以上那段距离不属于"刚破就要认错"的结构距离。要调就调这里一处。
 STOP_DISTANCE_ATR_BAND: Final[tuple[float, float]] = (0.3, 3.0)
 #: 突出主筹码峰（POC）横亘在入场与 TP1 之间的结构阻挡门槛（×ATR）。
 POC_BLOCK_ENTRY_ATR: Final[float] = 0.3
@@ -66,21 +70,20 @@ def _wall_clock_note(bars: int, timeframe: str | None, *, output_language: str =
     period_ms = TIMEFRAME_MS.get(timeframe)
     if period_ms is None:
         return ""
-    english = normalize_output_language(output_language) == "en-US"
     total_minutes = bars * period_ms / 60000
     if total_minutes < 60:
         mins = round(total_minutes)
-        return f" (approx. {mins}m)" if english else f"（约 {mins} 分钟）"
+        return localize("deterministic.wall_clock.minutes", output_language, n=mins)
     hours = total_minutes / 60
     if hours < 48:
         hrs = round(hours)
-        return f" (approx. {hrs}h)" if english else f"（约 {hrs} 小时）"
+        return localize("deterministic.wall_clock.hours", output_language, n=hrs)
     days = hours / 24
     if days < 60:
         d = round(days)
-        return f" (approx. {d}d)" if english else f"（约 {d} 天）"
+        return localize("deterministic.wall_clock.days", output_language, n=d)
     months = round(days / 30)
-    return f" (approx. {months}mo)" if english else f"（约 {months} 个月）"
+    return localize("deterministic.wall_clock.months", output_language, n=months)
 
 
 def divergence_opposition(
@@ -145,7 +148,7 @@ def stop_distance_reason(
 
 def target_inside_band_reason(
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     target: float | None,
     band_lower: float | None,
     band_upper: float | None,
@@ -164,7 +167,7 @@ def target_inside_band_reason(
 
 def target_blocked_by_poc_reason(
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     entry: float | None,
     target: float | None,
     poc: float | None,
@@ -208,7 +211,7 @@ class PlanStructurePenalty:
 
 def plan_structure_penalty(
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     entry: float | None,
     stop: float | None,
     atr: float | None,

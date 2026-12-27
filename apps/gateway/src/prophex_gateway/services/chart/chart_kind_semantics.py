@@ -13,7 +13,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Final, get_args
 
-from prophex_gateway.models.chart_objects import REQUIRED_ASSET_ANCHOR_COUNTS, ChartAssetKind
+from prophex_gateway.contracts.generated import (
+    ChartAssetKind,
+)
+from prophex_gateway.models.chart_objects import REQUIRED_ASSET_ANCHOR_COUNTS
 
 #: 每种工具一句英文、一句中文。句子只写几何语义，不写 UI 绘制指引。
 CHART_KIND_SEMANTICS: Final[dict[str, dict[str, str]]] = {

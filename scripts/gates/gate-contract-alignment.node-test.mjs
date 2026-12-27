@@ -4,19 +4,19 @@ import test from "node:test";
 
 import { quotedNames, read } from "./gate-contract-support.mjs";
 
-const GATEWAY = "apps/gateway/src/prophex_gateway/models/reports.py";
+const SHARED_CONSTANTS = "apps/gateway/src/prophex_gateway/contracts/shared_constants.json";
 const GENERATED = "apps/web/src/generated/gateway-contracts.ts";
 const LABELS = "apps/web/src/ui/pages/workspace/report-quality-labels.ts";
 
 const MIRRORS = ["ReferenceAlignment", "AlignmentSide", "EmaTopology", "AlignmentVsMain"];
 
-test("every multi-timeframe reading closed set still matches across ends", () => {
-  const gateway = read(GATEWAY);
+test("every multi-timeframe reading closed set matches the shared vocabulary", () => {
+  const shared = JSON.parse(read(SHARED_CONSTANTS));
   const generated = read(GENERATED);
   for (const name of MIRRORS) {
-    const back = quotedNames(gateway, new RegExp(`${name} = Literal\\[([^\\]]*)\\]`), `网关 ${name} 的 Literal`);
+    const back = shared.vocabularies[name];
     const face = quotedNames(generated, new RegExp(`export type ${name} =([^;]*);`), `前端 ${name} 的联合`);
-    assert.ok(back.length >= 2);
+    assert.ok(Array.isArray(back) && back.length >= 2, `shared_constants.json 缺少 ${name}`);
     assert.ok(face.length >= 2);
     assert.deepEqual([...face].sort(), [...back].sort());
   }

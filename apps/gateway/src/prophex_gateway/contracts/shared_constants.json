@@ -1,21 +1,68 @@
 {
   "fibonacci": {
-    "retracement_levels": ["0", "0.236", "0.382", "0.5", "0.618", "0.786", "1"],
-    "extension_levels": ["0", "0.618", "1", "1.618"]
+    "retracement_levels": [
+      "0",
+      "0.236",
+      "0.382",
+      "0.5",
+      "0.618",
+      "0.786",
+      "1"
+    ],
+    "extension_levels": [
+      "0",
+      "0.618",
+      "1",
+      "1.618"
+    ]
   },
   "fans": {
     "gann_slope_multipliers": [
-      { "label": "1×8", "multiplier": "0.125" },
-      { "label": "1×4", "multiplier": "0.25" },
-      { "label": "1×3", "multiplier": "0.3333333333333333" },
-      { "label": "1×2", "multiplier": "0.5" },
-      { "label": "1×1", "multiplier": "1" },
-      { "label": "2×1", "multiplier": "2" },
-      { "label": "3×1", "multiplier": "3" },
-      { "label": "4×1", "multiplier": "4" },
-      { "label": "8×1", "multiplier": "8" }
+      {
+        "label": "1×8",
+        "multiplier": "0.125"
+      },
+      {
+        "label": "1×4",
+        "multiplier": "0.25"
+      },
+      {
+        "label": "1×3",
+        "multiplier": "0.3333333333333333"
+      },
+      {
+        "label": "1×2",
+        "multiplier": "0.5"
+      },
+      {
+        "label": "1×1",
+        "multiplier": "1"
+      },
+      {
+        "label": "2×1",
+        "multiplier": "2"
+      },
+      {
+        "label": "3×1",
+        "multiplier": "3"
+      },
+      {
+        "label": "4×1",
+        "multiplier": "4"
+      },
+      {
+        "label": "8×1",
+        "multiplier": "8"
+      }
     ],
-    "fib_fan_levels": ["0.236", "0.382", "0.5", "0.618", "0.786", "1"]
+    "fib_fan_levels": [
+      "0.236",
+      "0.382",
+      "0.5",
+      "0.618",
+      "0.786",
+      "1"
+    ]
   },
   "chart_assets": {
     "required_anchor_counts": {
@@ -42,19 +89,71 @@
     }
   },
   "timeframes": {
-    "order": ["15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w"],
+    "order": [
+      "15m",
+      "30m",
+      "1h",
+      "2h",
+      "4h",
+      "6h",
+      "8h",
+      "12h",
+      "1d",
+      "3d",
+      "1w"
+    ],
     "reference_map": {
-      "1w": ["1d", "4h"],
-      "3d": ["1w", "1d", "4h"],
-      "1d": ["1w", "4h", "1h"],
-      "12h": ["1d", "4h", "1h"],
-      "8h": ["1d", "4h", "1h"],
-      "6h": ["1d", "1h"],
-      "4h": ["1d", "1h", "15m"],
-      "2h": ["4h", "1h", "15m"],
-      "1h": ["4h", "15m"],
-      "30m": ["4h", "1h", "15m"],
-      "15m": ["1h", "4h"]
+      "1w": [
+        "1d",
+        "4h"
+      ],
+      "3d": [
+        "1w",
+        "1d",
+        "4h"
+      ],
+      "1d": [
+        "1w",
+        "4h",
+        "1h"
+      ],
+      "12h": [
+        "1d",
+        "4h",
+        "1h"
+      ],
+      "8h": [
+        "1d",
+        "4h",
+        "1h"
+      ],
+      "6h": [
+        "1d",
+        "1h"
+      ],
+      "4h": [
+        "1d",
+        "1h",
+        "15m"
+      ],
+      "2h": [
+        "4h",
+        "1h",
+        "15m"
+      ],
+      "1h": [
+        "4h",
+        "15m"
+      ],
+      "30m": [
+        "4h",
+        "1h",
+        "15m"
+      ],
+      "15m": [
+        "1h",
+        "4h"
+      ]
     },
     "objective_map": {
       "15m": "1h",
@@ -68,7 +167,40 @@
       "1d": "1w",
       "3d": "1w",
       "1w": null
+    },
+    "milliseconds": {
+      "15m": 900000,
+      "30m": 1800000,
+      "1h": 3600000,
+      "2h": 7200000,
+      "4h": 14400000,
+      "6h": 21600000,
+      "8h": 28800000,
+      "12h": 43200000,
+      "1d": 86400000,
+      "3d": 259200000,
+      "1w": 604800000
+    },
+    "grid_origin_ms": {
+      "15m": 0,
+      "30m": 0,
+      "1h": 0,
+      "2h": 0,
+      "4h": 0,
+      "6h": 0,
+      "8h": 0,
+      "12h": 0,
+      "1d": 0,
+      "3d": 86400000,
+      "1w": 345600000
     }
+  },
+  "price_scales": [
+    "linear",
+    "log"
+  ],
+  "trading": {
+    "min_plan_rr": 1.2
   },
   "indicators": {
     "max_param": 2000,
@@ -82,7 +214,11 @@
         "max_params": 8,
         "float_slots": [],
         "max_float": null,
-        "default_params": [20, 60, 120],
+        "default_params": [
+          20,
+          60,
+          120
+        ],
         "supports_divergence": false
       },
       {
@@ -94,7 +230,13 @@
         "max_params": 8,
         "float_slots": [],
         "max_float": null,
-        "default_params": [20, 50, 144, 169, 200],
+        "default_params": [
+          20,
+          50,
+          144,
+          169,
+          200
+        ],
         "supports_divergence": false
       },
       {
@@ -106,7 +248,10 @@
         "max_params": 2,
         "float_slots": [],
         "max_float": null,
-        "default_params": [12, 2],
+        "default_params": [
+          12,
+          2
+        ],
         "supports_divergence": false
       },
       {
@@ -116,9 +261,14 @@
         "pane": "main",
         "min_params": 2,
         "max_params": 2,
-        "float_slots": [1],
+        "float_slots": [
+          1
+        ],
         "max_float": 50,
-        "default_params": [20, 2],
+        "default_params": [
+          20,
+          2
+        ],
         "supports_divergence": false
       },
       {
@@ -128,9 +278,14 @@
         "pane": "main",
         "min_params": 2,
         "max_params": 2,
-        "float_slots": [1],
+        "float_slots": [
+          1
+        ],
         "max_float": 50,
-        "default_params": [20, 2],
+        "default_params": [
+          20,
+          2
+        ],
         "supports_divergence": false
       },
       {
@@ -140,9 +295,14 @@
         "pane": "main",
         "min_params": 2,
         "max_params": 2,
-        "float_slots": [1],
+        "float_slots": [
+          1
+        ],
         "max_float": 50,
-        "default_params": [20, 1.5],
+        "default_params": [
+          20,
+          1.5
+        ],
         "supports_divergence": false
       },
       {
@@ -154,7 +314,9 @@
         "max_params": 1,
         "float_slots": [],
         "max_float": null,
-        "default_params": [20],
+        "default_params": [
+          20
+        ],
         "supports_divergence": false
       },
       {
@@ -166,7 +328,11 @@
         "max_params": 3,
         "float_slots": [],
         "max_float": null,
-        "default_params": [9, 26, 52],
+        "default_params": [
+          9,
+          26,
+          52
+        ],
         "supports_divergence": false
       },
       {
@@ -176,9 +342,17 @@
         "pane": "main",
         "min_params": 3,
         "max_params": 3,
-        "float_slots": [0, 1, 2],
+        "float_slots": [
+          0,
+          1,
+          2
+        ],
         "max_float": 100,
-        "default_params": [2, 2, 20],
+        "default_params": [
+          2,
+          2,
+          20
+        ],
         "supports_divergence": false
       },
       {
@@ -190,7 +364,12 @@
         "max_params": 4,
         "float_slots": [],
         "max_float": null,
-        "default_params": [3, 6, 12, 24],
+        "default_params": [
+          3,
+          6,
+          12,
+          24
+        ],
         "supports_divergence": false
       },
       {
@@ -200,9 +379,14 @@
         "pane": "main",
         "min_params": 2,
         "max_params": 2,
-        "float_slots": [1],
+        "float_slots": [
+          1
+        ],
         "max_float": 50,
-        "default_params": [10, 3],
+        "default_params": [
+          10,
+          3
+        ],
         "supports_divergence": false
       },
       {
@@ -214,7 +398,9 @@
         "max_params": 1,
         "float_slots": [],
         "max_float": null,
-        "default_params": [14],
+        "default_params": [
+          14
+        ],
         "supports_divergence": false
       },
       {
@@ -226,7 +412,10 @@
         "max_params": 2,
         "float_slots": [],
         "max_float": null,
-        "default_params": [14, 6],
+        "default_params": [
+          14,
+          6
+        ],
         "supports_divergence": false
       },
       {
@@ -238,7 +427,10 @@
         "max_params": 2,
         "float_slots": [],
         "max_float": null,
-        "default_params": [12, 9],
+        "default_params": [
+          12,
+          9
+        ],
         "supports_divergence": false
       },
       {
@@ -250,7 +442,11 @@
         "max_params": 3,
         "float_slots": [],
         "max_float": null,
-        "default_params": [10, 50, 10],
+        "default_params": [
+          10,
+          50,
+          10
+        ],
         "supports_divergence": false
       },
       {
@@ -262,7 +458,11 @@
         "max_params": 3,
         "float_slots": [],
         "max_float": null,
-        "default_params": [12, 26, 9],
+        "default_params": [
+          12,
+          26,
+          9
+        ],
         "supports_divergence": true
       },
       {
@@ -274,7 +474,9 @@
         "max_params": 3,
         "float_slots": [],
         "max_float": null,
-        "default_params": [14],
+        "default_params": [
+          14
+        ],
         "supports_divergence": true
       },
       {
@@ -286,7 +488,12 @@
         "max_params": 4,
         "float_slots": [],
         "max_float": null,
-        "default_params": [14, 14, 3, 3],
+        "default_params": [
+          14,
+          14,
+          3,
+          3
+        ],
         "supports_divergence": true
       },
       {
@@ -298,7 +505,9 @@
         "max_params": 1,
         "float_slots": [],
         "max_float": null,
-        "default_params": [14],
+        "default_params": [
+          14
+        ],
         "supports_divergence": true
       },
       {
@@ -310,7 +519,11 @@
         "max_params": 3,
         "float_slots": [],
         "max_float": null,
-        "default_params": [9, 3, 3],
+        "default_params": [
+          9,
+          3,
+          3
+        ],
         "supports_divergence": true
       },
       {
@@ -322,7 +535,9 @@
         "max_params": 1,
         "float_slots": [],
         "max_float": null,
-        "default_params": [20],
+        "default_params": [
+          20
+        ],
         "supports_divergence": true
       },
       {
@@ -334,7 +549,11 @@
         "max_params": 6,
         "float_slots": [],
         "max_float": null,
-        "default_params": [6, 10, 14],
+        "default_params": [
+          6,
+          10,
+          14
+        ],
         "supports_divergence": false
       },
       {
@@ -346,7 +565,11 @@
         "max_params": 6,
         "float_slots": [],
         "max_float": null,
-        "default_params": [6, 12, 24],
+        "default_params": [
+          6,
+          12,
+          24
+        ],
         "supports_divergence": false
       },
       {
@@ -358,7 +581,10 @@
         "max_params": 2,
         "float_slots": [],
         "max_float": null,
-        "default_params": [12, 6],
+        "default_params": [
+          12,
+          6
+        ],
         "supports_divergence": false
       },
       {
@@ -370,7 +596,10 @@
         "max_params": 2,
         "float_slots": [],
         "max_float": null,
-        "default_params": [12, 6],
+        "default_params": [
+          12,
+          6
+        ],
         "supports_divergence": false
       },
       {
@@ -382,7 +611,10 @@
         "max_params": 2,
         "float_slots": [],
         "max_float": null,
-        "default_params": [12, 6],
+        "default_params": [
+          12,
+          6
+        ],
         "supports_divergence": false
       },
       {
@@ -394,7 +626,13 @@
         "max_params": 5,
         "float_slots": [],
         "max_float": null,
-        "default_params": [26, 10, 20, 40, 60],
+        "default_params": [
+          26,
+          10,
+          20,
+          40,
+          60
+        ],
         "supports_divergence": false
       },
       {
@@ -406,7 +644,9 @@
         "max_params": 1,
         "float_slots": [],
         "max_float": null,
-        "default_params": [26],
+        "default_params": [
+          26
+        ],
         "supports_divergence": false
       },
       {
@@ -418,7 +658,10 @@
         "max_params": 2,
         "float_slots": [],
         "max_float": null,
-        "default_params": [14, 9],
+        "default_params": [
+          14,
+          9
+        ],
         "supports_divergence": false
       },
       {
@@ -430,7 +673,10 @@
         "max_params": 2,
         "float_slots": [],
         "max_float": null,
-        "default_params": [5, 34],
+        "default_params": [
+          5,
+          34
+        ],
         "supports_divergence": false
       },
       {
@@ -442,7 +688,11 @@
         "max_params": 6,
         "float_slots": [],
         "max_float": null,
-        "default_params": [5, 10, 20],
+        "default_params": [
+          5,
+          10,
+          20
+        ],
         "supports_divergence": false
       },
       {
@@ -454,7 +704,9 @@
         "max_params": 1,
         "float_slots": [],
         "max_float": null,
-        "default_params": [20],
+        "default_params": [
+          20
+        ],
         "supports_divergence": true
       },
       {
@@ -466,7 +718,9 @@
         "max_params": 1,
         "float_slots": [],
         "max_float": null,
-        "default_params": [30],
+        "default_params": [
+          30
+        ],
         "supports_divergence": true
       },
       {
@@ -478,7 +732,10 @@
         "max_params": 2,
         "float_slots": [],
         "max_float": null,
-        "default_params": [26, 6],
+        "default_params": [
+          26,
+          6
+        ],
         "supports_divergence": true
       },
       {
@@ -494,112 +751,770 @@
         "supports_divergence": true
       }
     ],
-    "preset": [
-      { "type": "ema", "params": [20, 50, 144, 169, 200] },
-      { "type": "vwap", "params": [20, 2] },
-      { "type": "boll", "params": [20, 2] },
-      { "type": "kc", "params": [20, 1.5] },
-      { "type": "macd", "params": [12, 26, 9] },
-      { "type": "rsi", "params": [14] },
-      { "type": "dmi", "params": [14, 6] },
-      { "type": "cvd", "params": [20] }
-    ],
     "presets": {
       "balanced": [
-        { "type": "ema", "params": [20, 50, 144, 169, 200] },
-        { "type": "vwap", "params": [20, 2] },
-        { "type": "boll", "params": [20, 2] },
-        { "type": "kc", "params": [20, 1.5] },
-        { "type": "macd", "params": [12, 26, 9] },
-        { "type": "rsi", "params": [14] },
-        { "type": "dmi", "params": [14, 6] },
-        { "type": "cvd", "params": [20] }
+        {
+          "type": "ema",
+          "params": [
+            20,
+            50,
+            144,
+            169,
+            200
+          ]
+        },
+        {
+          "type": "vwap",
+          "params": [
+            20,
+            2
+          ]
+        },
+        {
+          "type": "boll",
+          "params": [
+            20,
+            2
+          ]
+        },
+        {
+          "type": "kc",
+          "params": [
+            20,
+            1.5
+          ]
+        },
+        {
+          "type": "macd",
+          "params": [
+            12,
+            26,
+            9
+          ]
+        },
+        {
+          "type": "rsi",
+          "params": [
+            14
+          ]
+        },
+        {
+          "type": "dmi",
+          "params": [
+            14,
+            6
+          ]
+        },
+        {
+          "type": "cvd",
+          "params": [
+            20
+          ]
+        }
       ],
       "trend_breakout": [
-        { "type": "ema", "params": [20, 50, 144, 169, 200] },
-        { "type": "superTrend", "params": [10, 3] },
-        { "type": "dc", "params": [20] },
-        { "type": "atr", "params": [14] },
-        { "type": "dmi", "params": [14, 6] },
-        { "type": "macd", "params": [12, 26, 9] },
-        { "type": "obv", "params": [30] }
+        {
+          "type": "ema",
+          "params": [
+            20,
+            50,
+            144,
+            169,
+            200
+          ]
+        },
+        {
+          "type": "superTrend",
+          "params": [
+            10,
+            3
+          ]
+        },
+        {
+          "type": "dc",
+          "params": [
+            20
+          ]
+        },
+        {
+          "type": "atr",
+          "params": [
+            14
+          ]
+        },
+        {
+          "type": "dmi",
+          "params": [
+            14,
+            6
+          ]
+        },
+        {
+          "type": "macd",
+          "params": [
+            12,
+            26,
+            9
+          ]
+        },
+        {
+          "type": "obv",
+          "params": [
+            30
+          ]
+        }
       ],
       "range_reversion": [
-        { "type": "vwap", "params": [20, 2] },
-        { "type": "boll", "params": [20, 2] },
-        { "type": "rsi", "params": [14] },
-        { "type": "stochRsi", "params": [14, 14, 3, 3] },
-        { "type": "mfi", "params": [14] },
-        { "type": "cci", "params": [20] },
-        { "type": "cvd", "params": [20] }
+        {
+          "type": "vwap",
+          "params": [
+            20,
+            2
+          ]
+        },
+        {
+          "type": "boll",
+          "params": [
+            20,
+            2
+          ]
+        },
+        {
+          "type": "rsi",
+          "params": [
+            14
+          ]
+        },
+        {
+          "type": "stochRsi",
+          "params": [
+            14,
+            14,
+            3,
+            3
+          ]
+        },
+        {
+          "type": "mfi",
+          "params": [
+            14
+          ]
+        },
+        {
+          "type": "cci",
+          "params": [
+            20
+          ]
+        },
+        {
+          "type": "cvd",
+          "params": [
+            20
+          ]
+        }
       ],
       "orderflow_pa": [
-        { "type": "ema", "params": [20, 200] },
-        { "type": "vwap", "params": [20, 2] },
-        { "type": "cvd", "params": [20] },
-        { "type": "obv", "params": [30] }
+        {
+          "type": "ema",
+          "params": [
+            20,
+            200
+          ]
+        },
+        {
+          "type": "vwap",
+          "params": [
+            20,
+            2
+          ]
+        },
+        {
+          "type": "cvd",
+          "params": [
+            20
+          ]
+        },
+        {
+          "type": "obv",
+          "params": [
+            30
+          ]
+        }
       ]
     }
   },
   "technical_inputs": [
-    { "key": "price_structure", "section": "technical_appendix" },
-    { "key": "multi_window_structure", "section": "technical_appendix" },
-    { "key": "indicator_readings", "section": "technical_appendix" },
-    { "key": "divergence_readings", "section": "technical_appendix" },
-    { "key": "candle_signals", "section": "market_facts" }
+    {
+      "key": "price_structure",
+      "section": "technical_appendix",
+      "family": "structure",
+      "label": "价格与波动底座",
+      "members": "收盘基准价、止损标尺 ATR(14) 与 ATR%、结构状态、抗插针支撑区/阻力区"
+    },
+    {
+      "key": "multi_window_structure",
+      "section": "technical_appendix",
+      "family": "structure",
+      "label": "多窗口结构",
+      "members": "20/50/100/200 窗口区间、位置、突破状态与交替摆动链 HH/HL/LH/LL"
+    },
+    {
+      "key": "indicator_readings",
+      "section": "technical_appendix",
+      "family": "trend",
+      "label": "激活技术指标",
+      "members": "随「流派预设」四套组合或「自定义方案」自选指标与参数动态注入（支持 0 指标裸 K）"
+    },
+    {
+      "key": "divergence_readings",
+      "section": "technical_appendix",
+      "family": "momentum",
+      "label": "同源常规背离",
+      "members": "对本次激活且支持背离的振荡/量流序列按同源参数检测紧邻与就近匹配常规背离"
+    },
+    {
+      "key": "candle_signals",
+      "section": "market_facts",
+      "family": "pattern",
+      "label": "K 线形态",
+      "members": "内包/外包、长影、吞没、收近高低、十字星"
+    }
   ],
   "harmonics": {
     "band_tolerance": 0.02,
     "bands": {
       "gartley": {
-        "ab_xa": [0.618, 0.618],
-        "bc_ab": [0.382, 0.886],
-        "cd_bc": [1.13, 2.618],
-        "ad_xa": [0.786, 0.786]
+        "ab_xa": [
+          0.618,
+          0.618
+        ],
+        "bc_ab": [
+          0.382,
+          0.886
+        ],
+        "cd_bc": [
+          1.13,
+          2.618
+        ],
+        "ad_xa": [
+          0.786,
+          0.786
+        ]
       },
       "bat": {
-        "ab_xa": [0.382, 0.886],
-        "bc_ab": [0.382, 0.886],
-        "cd_bc": [1.618, 3.618],
-        "ad_xa": [0.886, 0.886]
+        "ab_xa": [
+          0.382,
+          0.886
+        ],
+        "bc_ab": [
+          0.382,
+          0.886
+        ],
+        "cd_bc": [
+          1.618,
+          3.618
+        ],
+        "ad_xa": [
+          0.886,
+          0.886
+        ]
       },
       "butterfly": {
-        "ab_xa": [0.786, 0.786],
-        "bc_ab": [0.382, 0.886],
-        "cd_bc": [1.618, 2.618],
-        "ad_xa": [1.27, 1.27]
+        "ab_xa": [
+          0.786,
+          0.786
+        ],
+        "bc_ab": [
+          0.382,
+          0.886
+        ],
+        "cd_bc": [
+          1.618,
+          2.618
+        ],
+        "ad_xa": [
+          1.27,
+          1.27
+        ]
       },
       "crab": {
-        "ab_xa": [0.382, 0.618],
-        "bc_ab": [0.382, 0.886],
-        "cd_bc": [2.618, 3.618],
-        "ad_xa": [1.618, 1.618]
+        "ab_xa": [
+          0.382,
+          0.618
+        ],
+        "bc_ab": [
+          0.382,
+          0.886
+        ],
+        "cd_bc": [
+          2.618,
+          3.618
+        ],
+        "ad_xa": [
+          1.618,
+          1.618
+        ]
       },
       "deep_crab": {
-        "ab_xa": [0.886, 0.886],
-        "bc_ab": [0.382, 0.886],
-        "cd_bc": [2.618, 3.618],
-        "ad_xa": [1.618, 1.618]
+        "ab_xa": [
+          0.886,
+          0.886
+        ],
+        "bc_ab": [
+          0.382,
+          0.886
+        ],
+        "cd_bc": [
+          2.618,
+          3.618
+        ],
+        "ad_xa": [
+          1.618,
+          1.618
+        ]
       },
       "shark": {
-        "bc_ab": [1.13, 1.618],
-        "cd_bc": [1.618, 2.24],
-        "ad_xa": [0.886, 1.13]
+        "bc_ab": [
+          1.13,
+          1.618
+        ],
+        "cd_bc": [
+          1.618,
+          2.24
+        ],
+        "ad_xa": [
+          0.886,
+          1.13
+        ]
       },
       "five_o": {
-        "ab_xa": [1.13, 1.618],
-        "bc_ab": [1.618, 2.24],
-        "ad_xa": [0.5, 0.5]
+        "ab_xa": [
+          1.13,
+          1.618
+        ],
+        "bc_ab": [
+          1.618,
+          2.24
+        ],
+        "ad_xa": [
+          0.5,
+          0.5
+        ]
       },
       "cypher": {
-        "ab_xa": [0.382, 0.786],
-        "bc_ab": [1.272, 1.414],
-        "cd_xc": [0.786, 0.786]
+        "ab_xa": [
+          0.382,
+          0.786
+        ],
+        "bc_ab": [
+          1.272,
+          1.414
+        ],
+        "cd_xc": [
+          0.786,
+          0.786
+        ]
       }
     }
   },
-  "research": {
-    "lenses": [
+  "technical_input_audience": {
+    "technical_appendix": "technical",
+    "market_facts": "all"
+  },
+  "watchlist": {
+    "max_symbols": 50
+  },
+  "provider": {
+    "deepseek_base_url": "https://api.deepseek.com"
+  },
+  "sentinels": {
+    "digest_uncovered": "uncovered",
+    "observation_zone_plan_basis": "execution_plan.entry_zone",
+    "invalidation_level_plan_basis": "execution_plan.invalidation_level"
+  },
+  "market_stream_connection_reasons": [
+    "invalid_subscription",
+    "auth_failed",
+    "server_busy"
+  ],
+  "vocabularies": {
+    "AnalysisStatus": [
+      "idle",
+      "running",
+      "ready"
+    ],
+    "MarketDataSource": [
+      "live",
+      "cached",
+      "unavailable"
+    ],
+    "OutputLanguage": [
+      "zh-CN",
+      "en-US"
+    ],
+    "StatusCode": [
+      "market_live",
+      "market_cached",
+      "market_unavailable",
+      "runtime_ok",
+      "runtime_attention",
+      "runtime_fail"
+    ],
+    "ChartAssetKind": [
+      "horizontal_line",
+      "vertical_line",
+      "trend_line",
+      "ray",
+      "parallel_channel",
+      "anchored_vwap",
+      "rectangle",
+      "fibonacci_retracement",
+      "fibonacci_extension",
+      "text",
+      "arrow",
+      "marker",
+      "measure",
+      "risk_reward",
+      "harmonic",
+      "pattern_outline",
+      "gann_fan",
+      "fibonacci_fan",
+      "elliott_impulse",
+      "elliott_correction"
+    ],
+    "VisibilityMode": [
+      "all",
+      "timeframe_restricted"
+    ],
+    "CoreWorkflowStep": [
+      "technical",
+      "sentiment",
+      "debate",
+      "judge",
+      "position"
+    ],
+    "RoleProfileId": [
+      "long_short_split"
+    ],
+    "PromptTemplateGroupId": [
+      "core_analysis",
+      "debate_and_judge",
+      "final_convergence",
+      "trading_style",
+      "chat_assistant"
+    ],
+    "ThinkingLevel": [
+      "off",
+      "low",
+      "high",
+      "max"
+    ],
+    "IndicatorId": [
+      "ma",
+      "ema",
+      "sma",
+      "vwap",
+      "boll",
+      "kc",
+      "dc",
+      "ichimoku",
+      "sar",
+      "bbi",
+      "superTrend",
+      "atr",
+      "dmi",
+      "trix",
+      "dma",
+      "macd",
+      "rsi",
+      "stochRsi",
+      "mfi",
+      "kdj",
+      "cci",
+      "wr",
+      "bias",
+      "roc",
+      "mtm",
+      "psy",
+      "cr",
+      "brar",
+      "emv",
+      "ao",
+      "volume",
+      "cvd",
+      "obv",
+      "vr",
+      "pvt"
+    ],
+    "IndicatorGroup": [
+      "trend",
+      "oscillator",
+      "volume"
+    ],
+    "IndicatorPane": [
+      "main",
+      "sub"
+    ],
+    "IndicatorMode": [
+      "preset",
+      "custom"
+    ],
+    "IndicatorPresetId": [
+      "balanced",
+      "trend_breakout",
+      "range_reversion",
+      "orderflow_pa"
+    ],
+    "IndicatorDirection": [
+      "rising",
+      "falling",
+      "flat"
+    ],
+    "LeverageRegime": [
+      "long_buildup",
+      "short_buildup",
+      "short_covering",
+      "long_liquidation",
+      "mixed",
+      "unknown"
+    ],
+    "CrowdingState": [
+      "crowded_longs",
+      "crowded_shorts",
+      "balanced",
+      "unknown"
+    ],
+    "CrowdingVolatilityRegime": [
+      "low",
+      "normal",
+      "high"
+    ],
+    "PercentileBasis": [
+      "rolling_percentile",
+      "fixed_threshold_fallback"
+    ],
+    "PositioningState": [
+      "public_long",
+      "public_short",
+      "top_trader_long",
+      "top_trader_short",
+      "divergent",
+      "balanced",
+      "unknown"
+    ],
+    "FlowState": [
+      "aggressive_buying",
+      "aggressive_selling",
+      "balanced",
+      "unknown"
+    ],
+    "SpotPerpFlowState": [
+      "spot_leading_buy",
+      "spot_leading_sell",
+      "perp_leverage_buy",
+      "perp_leverage_sell",
+      "aligned_buy",
+      "aligned_sell",
+      "balanced",
+      "unavailable"
+    ],
+    "MacdZeroAxis": [
+      "above_zero",
+      "below_zero",
+      "at_zero",
+      "unknown"
+    ],
+    "MacdCrossSignal": [
+      "bullish_cross",
+      "bearish_cross",
+      "none",
+      "unknown"
+    ],
+    "MacdHistogramState": [
+      "expanding",
+      "contracting",
+      "flat",
+      "unknown"
+    ],
+    "RsiZone": [
+      "overbought",
+      "oversold",
+      "upper_neutral",
+      "mid_neutral",
+      "lower_neutral",
+      "unknown"
+    ],
+    "RsiRegime": [
+      "bull_range",
+      "bear_range",
+      "neutral_range",
+      "unknown"
+    ],
+    "AdxStrength": [
+      "range_like",
+      "building",
+      "strong",
+      "very_strong",
+      "unknown"
+    ],
+    "IndicatorBias": [
+      "bullish",
+      "bearish",
+      "neutral",
+      "unknown"
+    ],
+    "BollingerBandwidthState": [
+      "squeeze",
+      "contracting",
+      "normal",
+      "expanding",
+      "unknown"
+    ],
+    "DivergenceKind": [
+      "bullish_regular",
+      "bearish_regular"
+    ],
+    "DivergencePairingMode": [
+      "adjacent",
+      "nearest_match"
+    ],
+    "StructureState": [
+      "breakout_attempt",
+      "breakdown_attempt",
+      "compression",
+      "rising_structure",
+      "falling_structure",
+      "transition",
+      "range",
+      "unknown"
+    ],
+    "StructureRole": [
+      "near",
+      "mid",
+      "major",
+      "macro"
+    ],
+    "FormingBarStructureBreach": [
+      "above_resistance",
+      "below_support",
+      "none"
+    ],
+    "FormingBarShockDirection": [
+      "bullish",
+      "bearish",
+      "none"
+    ],
+    "PriceVsAverage": [
+      "above",
+      "below",
+      "at",
+      "unknown"
+    ],
+    "MaFanOrder": [
+      "stacked_up",
+      "stacked_down",
+      "mixed",
+      "unknown"
+    ],
+    "SwingLabel": [
+      "HH",
+      "HL",
+      "LH",
+      "LL"
+    ],
+    "CandleSignalName": [
+      "inside_bar",
+      "outside_bar",
+      "long_upper_wick",
+      "long_lower_wick",
+      "close_near_high",
+      "close_near_low",
+      "bullish_engulfing",
+      "bearish_engulfing",
+      "doji"
+    ],
+    "CandleSignalDirection": [
+      "up",
+      "down",
+      "none"
+    ],
+    "LevelKind": [
+      "poc",
+      "vah",
+      "val"
+    ],
+    "WindowGapReason": [
+      "pending_fill",
+      "beyond_upstream",
+      "outside_auto_fill",
+      "upstream_empty"
+    ],
+    "PriceAlertSourceKind": [
+      "canvas_asset",
+      "report_plan",
+      "manual"
+    ],
+    "PriceAlertTriggerMode": [
+      "touch",
+      "close"
+    ],
+    "PriceAlertCondition": [
+      "cross_any",
+      "cross_up",
+      "cross_down",
+      "enter_zone"
+    ],
+    "PriceAlertStatus": [
+      "armed",
+      "paused",
+      "triggered",
+      "triggered_offline"
+    ],
+    "RecognitionCategory": [
+      "trend_channel",
+      "sr_fib",
+      "classic_pattern",
+      "signal_divergence"
+    ],
+    "RecognitionScale": [
+      "standard",
+      "macro"
+    ],
+    "RecognitionState": [
+      "testing",
+      "active",
+      "breakout",
+      "retest",
+      "forming_prz"
+    ],
+    "RecognitionScanStatus": [
+      "ok",
+      "insufficient_bars",
+      "no_data"
+    ],
+    "RecognitionIntrabarStatus": [
+      "intact",
+      "breached",
+      "unknown"
+    ],
+    "HarmonicRatioKey": [
+      "ab_xa",
+      "bc_ab",
+      "cd_bc",
+      "ad_xa",
+      "cd_xc"
+    ],
+    "HarmonicFamily": [
+      "gartley",
+      "bat",
+      "butterfly",
+      "crab",
+      "deep_crab",
+      "shark",
+      "five_o",
+      "cypher"
+    ],
+    "ResearchLensId": [
       "panoramic_macro",
       "macro_regime",
       "structure_base_rate",
@@ -607,21 +1522,403 @@
       "report_review",
       "custom_deep_dive"
     ],
-    "guardrail_statuses": [
+    "ResearchDocumentStatus": [
+      "draft",
+      "finalized"
+    ],
+    "ResearchPulsePillar": [
+      "macro",
+      "structure",
+      "analogs",
+      "breadth"
+    ],
+    "StrategicGuardrailStatus": [
       "active",
       "inactive",
       "price_invalidated",
       "macro_invalidated",
       "expired"
     ],
-    "decision_statuses": ["adopted", "adjusted", "skipped"],
-    "analog_presets": [
+    "ReportUserDecisionStatus": [
+      "adopted",
+      "adjusted",
+      "skipped"
+    ],
+    "MacroRegimeLabel": [
+      "crypto_independent",
+      "equity_risk_sync",
+      "gold_hedge_sync",
+      "cross_asset_drain",
+      "insufficient"
+    ],
+    "MacroPressureLabel": [
+      "tailwind",
+      "tightening",
+      "credit_stress",
+      "unknown"
+    ],
+    "ResearchUpstreamSource": [
+      "binance",
+      "deribit",
+      "fred",
+      "yahoo"
+    ],
+    "ResearchSourceHealth": [
+      "ok",
+      "cached",
+      "region_restricted",
+      "rate_limited",
+      "error",
+      "never_synced"
+    ],
+    "AnalogPresetId": [
       "extreme_oversold_volume",
       "extreme_overbought_volume",
       "deep_drawdown",
       "volatility_squeeze",
       "ma200_breakdown"
     ],
-    "upstream_sources": ["binance", "deribit", "fred", "yahoo"]
+    "PositionActionKind": [
+      "move_stop",
+      "partial_take_profit",
+      "scale_in"
+    ],
+    "NarrativeVerificationStatus": [
+      "confirmed",
+      "divergent",
+      "unverified"
+    ],
+    "EvidenceAlertSeverity": [
+      "info",
+      "warning",
+      "alert"
+    ],
+    "ResearchSyncJobKind": [
+      "macro",
+      "breadth",
+      "daily_history"
+    ],
+    "ResearchSyncJobStatus": [
+      "queued",
+      "running",
+      "completed",
+      "failed",
+      "cancelled"
+    ],
+    "TaskStatus": [
+      "queued",
+      "running",
+      "completed",
+      "failed",
+      "cancelled"
+    ],
+    "ResearchSyncJobStage": [
+      "queued",
+      "catalog",
+      "daily",
+      "macro_source",
+      "daily_history",
+      "done"
+    ],
+    "ResearchSyncJobSourceStatus": [
+      "pending",
+      "running",
+      "ok",
+      "skipped",
+      "error",
+      "cancelled"
+    ],
+    "ReportStatus": [
+      "completed",
+      "partial",
+      "cancelled"
+    ],
+    "PartialReason": [
+      "stage_failed",
+      "evaluator_not_passed",
+      "cancelled"
+    ],
+    "ReportContentScope": [
+      "current_only"
+    ],
+    "MarketDirection": [
+      "long",
+      "short",
+      "watch"
+    ],
+    "TradeDirection": [
+      "long",
+      "short"
+    ],
+    "DirectionalBias": [
+      "bullish",
+      "bearish",
+      "neutral"
+    ],
+    "TradeBias": [
+      "long",
+      "short",
+      "neutral"
+    ],
+    "ExecutionPlanStatus": [
+      "actionable",
+      "watch_only"
+    ],
+    "ExecutionPlanGrade": [
+      "A",
+      "B",
+      "C",
+      "watch"
+    ],
+    "PlanSetup": [
+      "range_reversion",
+      "trend_continuation",
+      "breakout_retest",
+      "failure_reversal",
+      "canvas_level"
+    ],
+    "PlanTriggerState": [
+      "waiting",
+      "triggered",
+      "failed",
+      "missed",
+      "awaiting_retest"
+    ],
+    "PlanCurrentPricingState": [
+      "ok",
+      "outside_risk_band",
+      "target_reached",
+      "stop_breached",
+      "intrabar_stop_breached",
+      "stop_too_close"
+    ],
+    "PlanTargetSource": [
+      "wide_structure",
+      "reference_timeframe",
+      "measured_move",
+      "recognized_structure",
+      "round_number",
+      "range_structure",
+      "canvas_asset"
+    ],
+    "PlanTargetRole": [
+      "tp1",
+      "tp2",
+      "runner"
+    ],
+    "PlanMapAlignment": [
+      "aligned",
+      "conflicted",
+      "unknown"
+    ],
+    "PlanRulingState": [
+      "actionable_selected",
+      "resting_watch",
+      "standby"
+    ],
+    "PriceLadderRole": [
+      "live_price",
+      "plan_entry",
+      "plan_stop",
+      "plan_tp1",
+      "plan_tp2",
+      "plan_runner",
+      "observation_zone",
+      "invalidation",
+      "poc_wall",
+      "hvn_band",
+      "box_upper",
+      "box_lower",
+      "recognized_sr",
+      "canvas_level"
+    ],
+    "ReferenceAlignment": [
+      "aligned_bullish",
+      "aligned_bearish",
+      "mixed",
+      "insufficient"
+    ],
+    "AlignmentSide": [
+      "higher",
+      "lower"
+    ],
+    "EmaTopology": [
+      "bullish",
+      "bearish",
+      "mixed"
+    ],
+    "AlignmentVsMain": [
+      "aligned",
+      "divergent",
+      "neutral"
+    ],
+    "SegmentLocation": [
+      "inside",
+      "at_upper_edge",
+      "at_lower_edge",
+      "above",
+      "below",
+      "unknown"
+    ],
+    "DepartureRetest": [
+      "none",
+      "held",
+      "failed",
+      "unknown"
+    ],
+    "SignalCategory": [
+      "trend",
+      "momentum",
+      "structure",
+      "volume",
+      "sentiment"
+    ],
+    "SignalStrength": [
+      "strong",
+      "moderate",
+      "weak"
+    ],
+    "ReportOutcomeStatus": [
+      "not_applicable",
+      "no_post_data",
+      "data_gap",
+      "awaiting_entry",
+      "entered_open",
+      "tp1_hit",
+      "tp2_hit",
+      "target_hit",
+      "invalidated",
+      "missed",
+      "ambiguous_intrabar"
+    ],
+    "ModelConnectionStatus": [
+      "connected",
+      "pending",
+      "failed"
+    ],
+    "InvalidationDirection": [
+      "below",
+      "above"
+    ],
+    "DegradationKind": [
+      "input",
+      "content"
+    ],
+    "ResearchRunStatus": [
+      "running",
+      "completed",
+      "failed",
+      "cancelled"
+    ],
+    "CompletenessStatus": [
+      "complete",
+      "partial",
+      "unavailable"
+    ],
+    "PricePositionSide": [
+      "above",
+      "at",
+      "below"
+    ],
+    "RuntimeMode": [
+      "live",
+      "unknown"
+    ],
+    "VolumeProfileStatus": [
+      "ok",
+      "no_data",
+      "insufficient_bars"
+    ],
+    "VolumeProfileZoneKind": [
+      "poc",
+      "hvn",
+      "lvn",
+      "normal"
+    ],
+    "VolumeBandKind": [
+      "hvn",
+      "lvn"
+    ],
+    "SessionFlowStatus": [
+      "ok",
+      "no_data",
+      "missing_taker_volume"
+    ],
+    "SessionName": [
+      "asia",
+      "europe",
+      "us",
+      "transition"
+    ],
+    "DominantFlowSide": [
+      "buy",
+      "sell",
+      "balanced"
+    ],
+    "HistoricalAnalogStatus": [
+      "ok",
+      "no_data",
+      "insufficient_history",
+      "insufficient_samples"
+    ],
+    "MarketBreadthStatus": [
+      "ok",
+      "not_scanned",
+      "upstream_unavailable",
+      "region_restricted",
+      "rate_limited"
+    ],
+    "MarketBreadthTag": [
+      "leader",
+      "resilient_divergence",
+      "funding_squeeze",
+      "watchlist_peer",
+      "weak"
+    ],
+    "StrategicZoneRole": [
+      "support",
+      "resistance",
+      "accumulate",
+      "no_chase_mid"
+    ],
+    "ResearchEvidenceKind": [
+      "macro_regime",
+      "volume_profile",
+      "session_flow",
+      "historical_analogs",
+      "option_wall",
+      "market_breadth",
+      "report_review",
+      "report_diff",
+      "web_evidence",
+      "user_note"
+    ],
+    "ResearchEvidenceChartType": [
+      "none",
+      "volume_profile",
+      "session_flow",
+      "correlation_shift",
+      "option_wall",
+      "breadth_rank",
+      "review_comparison"
+    ],
+    "ResearchProvenanceSourceKind": [
+      "local_operator",
+      "macro_cache",
+      "deribit",
+      "web",
+      "external_sota"
+    ],
+    "DailyHistoryFillStatus": [
+      "ok",
+      "upstream_unavailable",
+      "already_sufficient"
+    ],
+    "LocalizedBias": [
+      "long",
+      "short",
+      "neutral",
+      "watch"
+    ]
   }
 }

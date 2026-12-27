@@ -52,8 +52,8 @@ from prophex_gateway.services.analysis.deterministic_analysis_service import (
     DeterministicAnalysisService,
 )
 from prophex_gateway.services.deterministic import data_profile
-from prophex_gateway.services.prompt_builder import payloads
-from prophex_gateway.services.prompt_builder.payloads import build_shared_inputs
+from prophex_gateway.services.evidence import payloads
+from prophex_gateway.services.evidence.payloads import build_shared_inputs
 from prophex_gateway.services.prompt_builder.persona_layers import (
     ALL_PERSONAS,
     BY_KEY,
@@ -436,10 +436,10 @@ def test_shared_inputs_keep_each_persona_prompt_byte_identical(
 
     class _FrozenClock:
         @staticmethod
-        def now(tz: timezone | None = None) -> datetime:
-            return _TS if tz is not None else _TS.replace(tzinfo=None)
+        def now() -> datetime:
+            return _TS
 
-    monkeypatch.setattr(data_profile, "datetime", _FrozenClock)
+    monkeypatch.setattr(data_profile, "SYSTEM_CLOCK", _FrozenClock())
     base = _request("Technical")
     shared = build_shared_inputs(
         snapshot=base.snapshot,

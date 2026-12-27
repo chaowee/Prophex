@@ -1,15 +1,15 @@
 /**
  * Chat 引用报告候选列表的读取与分页。
  *
- * 从 `ChatPanel` 拆出以保持面板壳层行数充裕，并如实维护已载入条数、服务端总数与「加载更早的」分页状态。
+ * 如实维护已载入条数、服务端总数与「加载更早的」分页状态，保持面板壳层只负责编排。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { useT } from "@/ui/lib/i18n/ui-language";
-import { listChatReferenceCandidates } from "./chat-client";
-import type { ChatReferenceCandidate } from "./chat-types";
+import { listChatReferenceCandidates } from "@/ui/domains/chat/chat-client";
+import type { ChatReferenceCandidate } from "@/ui/domains/chat/chat-types";
 
 export function useChatReferenceCandidates({ isVisible, pickerOpen }: { isVisible: boolean; pickerOpen: boolean }) {
   const t = useT();

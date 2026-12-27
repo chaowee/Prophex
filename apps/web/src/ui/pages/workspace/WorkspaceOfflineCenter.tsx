@@ -5,7 +5,7 @@ import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { formatTimeframeLabel, formatTimestampOrDash } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button/Button";
 
-import type { ReportRecordResponse } from "./report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 import { reportRowConclusionLabel } from "./report-row-meta";
 import { WorkspaceEmptyBody } from "./WorkspaceEmptyBody";
 

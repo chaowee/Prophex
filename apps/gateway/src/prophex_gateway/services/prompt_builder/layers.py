@@ -1,7 +1,7 @@
 """提示词的**层装配**：把请求与结果按固定层号与受众表写进 `layers`。
 
 这里只回答"哪一层、写什么"：不拥有判据、不取数、不读库。引用层与输出契约由服务类装配，
-载荷构造住 `payloads.py`。同一组结构化数据只以单一 JSON 形态出现一次，不重复印文字副本，
+载荷构造住在 `evidence/payloads.py`。同一组结构化数据只以单一 JSON 形态出现一次，不重复印文字副本，
 不向提示词倾倒内部 `debug` 诊断字典。
 """
 
@@ -12,8 +12,8 @@ from typing import Any
 
 from prophex_gateway.localization import format_role_label
 from prophex_gateway.models.prompting import PromptBuildRequest, PromptBuildResult
+from prophex_gateway.services.infra.evidence_text import sentiment_evidence_lines
 from prophex_gateway.services.prompt_builder.canvas_context import chart_context_section
-from prophex_gateway.services.prompt_builder.payloads import sentiment_evidence_lines
 from prophex_gateway.services.prompt_builder.persona_layers import receives
 from prophex_gateway.services.prompt_builder.sections import (
     build_decision_chain_guide,
@@ -178,7 +178,7 @@ def _shape_derivatives_payload(
     }
 
 
-def populate_data_layers(
+def _populate_trading_style_layer(
     layers: dict[float, str],
     result: PromptBuildResult,
     request: PromptBuildRequest,
@@ -196,80 +196,104 @@ def populate_data_layers(
             section_heading("trading_style", normalized_language) + "\n" + trading_style.strip()
         )
 
-    shared_inputs = getattr(request, "shared_inputs", None)
 
-    if receives(result.persona, "market_facts"):
-        if result.persona == "Sentiment":
-            mf_json = (
-                shared_inputs.cached_json(
-                    "market_facts_sentiment",
-                    normalized_language,
-                    lambda: {
-                        key: val
-                        for key, val in result.market_facts.model_dump(mode="json").items()
-                        if key in ("symbol", "timeframe", "quote_volume_24h", "trade_count_24h")
-                    },
-                )
-                if shared_inputs is not None
-                else None
-            )
-            add_json_layer(
-                layers,
-                4,
-                "market_facts",
-                None
-                if mf_json is not None
-                else {
+def _populate_market_facts_layer(
+    layers: dict[float, str],
+    result: PromptBuildResult,
+    request: PromptBuildRequest,
+    normalized_language: str,
+    present: set[str],
+    shared_inputs: Any,
+) -> None:
+    if not receives(result.persona, "market_facts"):
+        return
+    if result.persona == "Sentiment":
+        mf_json = (
+            shared_inputs.cached_json(
+                "market_facts_sentiment",
+                normalized_language,
+                lambda: {
                     key: val
                     for key, val in result.market_facts.model_dump(mode="json").items()
                     if key in ("symbol", "timeframe", "quote_volume_24h", "trade_count_24h")
                 },
-                normalized_language,
-                note=None,
-                present=present,
-                raw_json=mf_json,
             )
-        else:
-            mf_json = (
-                shared_inputs.cached_json(
-                    "market_facts",
-                    normalized_language,
-                    lambda: result.market_facts.model_dump(mode="json"),
-                )
-                if shared_inputs is not None
-                else None
-            )
-            add_json_layer(
-                layers,
-                4,
-                "market_facts",
-                None if mf_json is not None else result.market_facts.model_dump(mode="json"),
-                normalized_language,
-                note=market_facts_note(request, normalized_language),
-                present=present,
-                raw_json=mf_json,
-            )
-
-    if receives(result.persona, "canvas_context"):
-        canvas_kinds = tuple(
-            str(item["kind"])
-            for item in request.chart_content
-            if isinstance(item, dict) and item.get("kind")
+            if shared_inputs is not None
+            else None
         )
         add_json_layer(
             layers,
-            5,
-            "canvas_context",
-            chart_context_section(
-                request.chart_content,
-                request.fibonacci_readouts,
-                request.geometry_readouts,
-            ),
+            4,
+            "market_facts",
+            None
+            if mf_json is not None
+            else {
+                key: val
+                for key, val in result.market_facts.model_dump(mode="json").items()
+                if key in ("symbol", "timeframe", "quote_volume_24h", "trade_count_24h")
+            },
             normalized_language,
-            note=format_canvas_context_note(normalized_language, canvas_kinds),
+            note=None,
             present=present,
+            raw_json=mf_json,
         )
+        return
+    mf_json = (
+        shared_inputs.cached_json(
+            "market_facts",
+            normalized_language,
+            lambda: result.market_facts.model_dump(mode="json"),
+        )
+        if shared_inputs is not None
+        else None
+    )
+    add_json_layer(
+        layers,
+        4,
+        "market_facts",
+        None if mf_json is not None else result.market_facts.model_dump(mode="json"),
+        normalized_language,
+        note=market_facts_note(request, normalized_language),
+        present=present,
+        raw_json=mf_json,
+    )
 
+
+def _populate_canvas_context_layer(
+    layers: dict[float, str],
+    result: PromptBuildResult,
+    request: PromptBuildRequest,
+    normalized_language: str,
+    present: set[str],
+) -> None:
+    if not receives(result.persona, "canvas_context"):
+        return
+    canvas_kinds = tuple(
+        str(item["kind"])
+        for item in request.chart_content
+        if isinstance(item, dict) and item.get("kind")
+    )
+    add_json_layer(
+        layers,
+        5,
+        "canvas_context",
+        chart_context_section(
+            request.chart_content,
+            request.fibonacci_readouts,
+            request.geometry_readouts,
+        ),
+        normalized_language,
+        note=format_canvas_context_note(normalized_language, canvas_kinds),
+        present=present,
+    )
+
+
+def _populate_derivatives_layer(
+    layers: dict[float, str],
+    result: PromptBuildResult,
+    normalized_language: str,
+    present: set[str],
+) -> None:
     derivatives_payload = _shape_derivatives_payload(result, normalized_language)
     if derivatives_payload is not None:
         add_json_layer(
@@ -281,83 +305,111 @@ def populate_data_layers(
             present=present,
         )
 
-    append_technical_assessment_layer(
-        layers, result, normalized_language, present, shared_inputs=shared_inputs
-    )
-    append_sentiment_assessment_layer(
-        layers, result, normalized_language, present, shared_inputs=shared_inputs
-    )
 
-    if receives(result.persona, "structured_levels"):
-        sl_json = (
-            shared_inputs.cached_json(
-                "structured_levels",
-                normalized_language,
-                lambda: result.deterministic_analysis.structured_levels.model_dump(mode="json"),
-            )
-            if shared_inputs is not None
-            else None
-        )
-        add_json_layer(
-            layers,
-            9,
+def _populate_structured_levels_layer(
+    layers: dict[float, str],
+    result: PromptBuildResult,
+    normalized_language: str,
+    present: set[str],
+    shared_inputs: Any,
+) -> None:
+    if not receives(result.persona, "structured_levels"):
+        return
+    sl_json = (
+        shared_inputs.cached_json(
             "structured_levels",
-            None
-            if sl_json is not None
-            else result.deterministic_analysis.structured_levels.model_dump(mode="json"),
             normalized_language,
-            present=present,
-            raw_json=sl_json,
+            lambda: result.deterministic_analysis.structured_levels.model_dump(mode="json"),
         )
-    segment_context = result.deterministic_analysis.segment_context
-    if segment_context is not None and receives(result.persona, "segment_context"):
-        sc_json = (
-            shared_inputs.cached_json(
-                "segment_context",
-                normalized_language,
-                lambda: segment_context.model_dump(mode="json"),
-            )
-            if shared_inputs is not None
-            else None
-        )
-        add_json_layer(
-            layers,
-            10,
-            "segment_context",
-            None if sc_json is not None else segment_context.model_dump(mode="json"),
-            normalized_language,
-            note=(
-                "Machine read of the current box, the latest departure from it, and where "
-                "the reference timeframes sit. Do not replace it with a different box."
-                if normalized_language == "en-US"
-                else "当前箱体、最近一次离开箱体的突破、以及参考周期所在的一侧。"
-                "它是机器读数，不要用另一个箱体替换它。"
-            ),
-            present=present,
-            raw_json=sc_json,
-        )
-    if receives(result.persona, "execution_plans"):
-        ep_json = (
-            shared_inputs.cached_json(
-                "execution_plans",
-                normalized_language,
-                lambda: result.deterministic_analysis.execution_plans.model_dump(mode="json"),
-            )
-            if shared_inputs is not None
-            else None
-        )
-        add_json_layer(
-            layers,
-            12,
-            "execution_plans",
-            None
-            if ep_json is not None
-            else result.deterministic_analysis.execution_plans.model_dump(mode="json"),
-            normalized_language,
-            present=present,
-            raw_json=ep_json,
-        )
+        if shared_inputs is not None
+        else None
+    )
+    add_json_layer(
+        layers,
+        9,
+        "structured_levels",
+        None
+        if sl_json is not None
+        else result.deterministic_analysis.structured_levels.model_dump(mode="json"),
+        normalized_language,
+        present=present,
+        raw_json=sl_json,
+    )
 
+
+def _populate_segment_context_layer(
+    layers: dict[float, str],
+    result: PromptBuildResult,
+    normalized_language: str,
+    present: set[str],
+    shared_inputs: Any,
+) -> None:
+    segment_context = result.deterministic_analysis.segment_context
+    if segment_context is None or not receives(result.persona, "segment_context"):
+        return
+    sc_json = (
+        shared_inputs.cached_json(
+            "segment_context",
+            normalized_language,
+            lambda: segment_context.model_dump(mode="json"),
+        )
+        if shared_inputs is not None
+        else None
+    )
+    add_json_layer(
+        layers,
+        10,
+        "segment_context",
+        None if sc_json is not None else segment_context.model_dump(mode="json"),
+        normalized_language,
+        note=(
+            "Machine read of the current box, the latest departure from it, and where "
+            "the reference timeframes sit. Do not replace it with a different box."
+            if normalized_language == "en-US"
+            else "当前箱体、最近一次离开箱体的突破、以及参考周期所在的一侧。"
+            "它是机器读数，不要用另一个箱体替换它。"
+        ),
+        present=present,
+        raw_json=sc_json,
+    )
+
+
+def _populate_execution_plans_layer(
+    layers: dict[float, str],
+    result: PromptBuildResult,
+    normalized_language: str,
+    present: set[str],
+    shared_inputs: Any,
+) -> None:
+    if not receives(result.persona, "execution_plans"):
+        return
+    ep_json = (
+        shared_inputs.cached_json(
+            "execution_plans",
+            normalized_language,
+            lambda: result.deterministic_analysis.execution_plans.model_dump(mode="json"),
+        )
+        if shared_inputs is not None
+        else None
+    )
+    add_json_layer(
+        layers,
+        12,
+        "execution_plans",
+        None
+        if ep_json is not None
+        else result.deterministic_analysis.execution_plans.model_dump(mode="json"),
+        normalized_language,
+        present=present,
+        raw_json=ep_json,
+    )
+
+
+def _append_cross_persona_alerts(
+    layers: dict[float, str],
+    result: PromptBuildResult,
+    normalized_language: str,
+) -> None:
     cross_persona_alerts = result.cross_persona_alerts
     if cross_persona_alerts:
         alert_lines = [section_heading("cross_persona_alerts", normalized_language)]
@@ -365,6 +417,13 @@ def populate_data_layers(
             alert_lines.append(f"- {alert}")
         layers[22] = layers[22] + "\n\n" + "\n".join(alert_lines)
 
+
+def _populate_prior_summaries_layer(
+    layers: dict[float, str],
+    result: PromptBuildResult,
+    normalized_language: str,
+    present: set[str],
+) -> None:
     prior_summaries = (
         prior_summaries_payload(result) if receives(result.persona, "prior_summaries") else []
     )
@@ -376,6 +435,33 @@ def populate_data_layers(
                 f"[{idx}] " + json.dumps(summary, ensure_ascii=False, separators=(",", ":"))
             )
         layers[26] = "\n".join(lines)
+
+
+def populate_data_layers(
+    layers: dict[float, str],
+    result: PromptBuildResult,
+    request: PromptBuildRequest,
+    normalized_language: str,
+    present: set[str],
+) -> None:
+    _populate_trading_style_layer(layers, result, request, normalized_language, present)
+    shared_inputs = getattr(request, "shared_inputs", None)
+    _populate_market_facts_layer(
+        layers, result, request, normalized_language, present, shared_inputs
+    )
+    _populate_canvas_context_layer(layers, result, request, normalized_language, present)
+    _populate_derivatives_layer(layers, result, normalized_language, present)
+    append_technical_assessment_layer(
+        layers, result, normalized_language, present, shared_inputs=shared_inputs
+    )
+    append_sentiment_assessment_layer(
+        layers, result, normalized_language, present, shared_inputs=shared_inputs
+    )
+    _populate_structured_levels_layer(layers, result, normalized_language, present, shared_inputs)
+    _populate_segment_context_layer(layers, result, normalized_language, present, shared_inputs)
+    _populate_execution_plans_layer(layers, result, normalized_language, present, shared_inputs)
+    _append_cross_persona_alerts(layers, result, normalized_language)
+    _populate_prior_summaries_layer(layers, result, normalized_language, present)
 
 
 def append_technical_assessment_layer(

@@ -14,7 +14,9 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Sequence
 
-from prophex_gateway.models.market import MarketDataSource
+from prophex_gateway.contracts.generated import (
+    MarketDataSource,
+)
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.market.request_budget import background_budget_pacing
 

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from prophex_gateway.models.reports import (
-    SignalDirection,
-    SignalEvent,
+from prophex_gateway.contracts.generated import (
+    DirectionalBias,
 )
+from prophex_gateway.models.reports import SignalEvent
 from prophex_gateway.models.technical import DerivativeMarketContext
+from prophex_gateway.services.infra.value_parsing import parse_float
 from prophex_gateway.services.market.market_sentiment import (
     CROWDING_HIGH_PCT,
     CROWDING_LOW_PCT,
@@ -15,15 +16,6 @@ from prophex_gateway.services.market.market_sentiment import (
     PRICE_DEAD_BAND_PCT,
 )
 from prophex_gateway.services.technical import signal_copy
-
-
-def _to_float(value: str | None) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def build_sentiment_signals(
@@ -42,10 +34,10 @@ def build_sentiment_signals(
 def _funding_signal(
     context: DerivativeMarketContext, timeframe: str, language: str
 ) -> list[SignalEvent]:
-    funding = _to_float(context.funding_rate)
+    funding = parse_float(context.funding_rate)
     if funding is None or -0.00005 <= funding <= 0.00015:
         return []
-    direction: SignalDirection = "bullish" if funding > 0 else "bearish"
+    direction: DirectionalBias = "bullish" if funding > 0 else "bearish"
     return [
         SignalEvent(
             indicator="funding_rate",
@@ -62,10 +54,10 @@ def _funding_signal(
 def _flow_signal(
     context: DerivativeMarketContext, timeframe: str, language: str
 ) -> list[SignalEvent]:
-    flow_pct = _to_float(context.taker_buy_sell_ratio_1h_window_percentile)
+    flow_pct = parse_float(context.taker_buy_sell_ratio_1h_window_percentile)
     if flow_pct is None or (flow_pct < FLOW_HIGH_PCT and flow_pct > FLOW_LOW_PCT):
         return []
-    direction: SignalDirection = "bullish" if flow_pct >= FLOW_HIGH_PCT else "bearish"
+    direction: DirectionalBias = "bullish" if flow_pct >= FLOW_HIGH_PCT else "bearish"
     return [
         SignalEvent(
             indicator="taker_buy_sell_ratio_1h",
@@ -82,9 +74,9 @@ def _flow_signal(
 def _crowding_signal(
     context: DerivativeMarketContext, timeframe: str, language: str
 ) -> list[SignalEvent]:
-    crowding_pct = _to_float(context.global_long_short_ratio_window_percentile)
-    high = _to_float(context.crowding_high_pct) or CROWDING_HIGH_PCT
-    low = _to_float(context.crowding_low_pct) or CROWDING_LOW_PCT
+    crowding_pct = parse_float(context.global_long_short_ratio_window_percentile)
+    high = parse_float(context.crowding_high_pct) or CROWDING_HIGH_PCT
+    low = parse_float(context.crowding_low_pct) or CROWDING_LOW_PCT
     crowding_state = context.crowding_state
     if crowding_state is None and crowding_pct is not None:
         if crowding_pct >= high:
@@ -120,7 +112,7 @@ def _crowding_signal(
 def _parse_pct(raw: str | None) -> float | None:
     if raw is None:
         return None
-    return _to_float(raw.strip().removesuffix("%"))
+    return parse_float(raw.strip().removesuffix("%"))
 
 
 def _coin_oi_regime_signal(
@@ -177,7 +169,7 @@ def _spot_perp_flow_signal(
     if spot_ctx is None or not spot_ctx.spot_available:
         return []
     state = spot_ctx.flow_divergence_state
-    mapping: dict[str, tuple[SignalDirection, str]] = {
+    mapping: dict[str, tuple[DirectionalBias, str]] = {
         "spot_leading_buy": ("bullish", "strong"),
         "aligned_buy": ("bullish", "strong"),
         "spot_leading_sell": ("bearish", "strong"),

@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 
-import type { SettingsDataResponse } from "./settings-client";
+import type { SettingsDataResponse } from "@/ui/domains/settings/settings-client";
 
 /**
  * SettingsPage 测试的共享 mock 脚手架（同族：主测试文件顶到 500 行预算后，
@@ -81,7 +81,7 @@ export function stubDiagnosticsActions() {
     },
   ]);
   clientActions.loadMigrations.mockResolvedValue({
-    app_version: "0.4.1",
+    app_version: "0.4.2",
     schema_version: 1,
     status: "up_to_date",
     last_migrated_at: "2026-07-17T00:00:00Z",

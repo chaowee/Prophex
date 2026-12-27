@@ -15,13 +15,16 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from prophex_gateway.contracts.generated import (
+    DivergenceKind,
+    TradeDirection,
+)
 from prophex_gateway.models.prompting import (
     SentimentAssessmentBlock,
     TechnicalAssessmentBlock,
 )
-from prophex_gateway.models.reports import ExecutionPlan, TradeSide
+from prophex_gateway.models.reports import ExecutionPlan
 from prophex_gateway.models.technical import (
-    DivergenceKind,
     DivergenceReading,
     MultiWindowStructure,
     NumericIndicator,
@@ -112,7 +115,9 @@ def _sentiment_quiet() -> SentimentAssessmentBlock:
     )
 
 
-def _plan(direction: TradeSide = "long", *, facts: TechnicalFacts | None = None) -> ExecutionPlan:
+def _plan(
+    direction: TradeDirection = "long", *, facts: TechnicalFacts | None = None
+) -> ExecutionPlan:
     return build_direction_plan(
         direction=direction,
         technical_facts=facts or _facts(),

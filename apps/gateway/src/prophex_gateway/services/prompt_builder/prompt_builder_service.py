@@ -13,7 +13,8 @@ from prophex_gateway.models.prompting import (
     SentimentFactsPlaceholder,
     TechnicalFactsPromptBlock,
 )
-from prophex_gateway.services.prompt_builder import layers, payloads
+from prophex_gateway.services.evidence import payloads
+from prophex_gateway.services.prompt_builder import layers
 from prophex_gateway.services.prompt_builder.output_contract import (
     build_output_contract,
     default_data_sources_for_persona,
@@ -127,15 +128,14 @@ class PromptBuilderService:
         )
 
         # 这一层不按角色筛内容：谁收到 `prior_persona_summaries` 由
-        # `models.prompting._VISIBLE_PRIOR_PERSONAS` 决定（`orchestrator.helpers.filter_prior_summaries`
+        # `models.prompting._VISIBLE_PRIOR_PERSONAS` 决定（`workflow_stages.filter_prior_summaries`
         # 按它过滤，Sentiment / Technical 那一格是空集），而"这一层收不收"由 `persona_layers`
         # 从同一张表派生——用例在 `tests/test_prior_summary_visibility.py` 与 `test_persona_layers.py`。
         result.full_prompt = self._render_full_prompt(result, request)
         return result
 
-    # 载荷构造的实现在 `prompt_builder/payloads.py`（纯函数）；这里保留同名薄委托，
-    # 调用点与既有用例面不变。拆出去的原因是本文件撞了 750 行预算——**预算是降的方向，
-    # 不是抬的方向**。
+    # 载荷构造集中在 `services/evidence/payloads.py`（纯函数）；这里保留同名委托，
+    # 调用点保持统一。
     def _build_sentiment_appendix(
         self,
         request: PromptBuildRequest,
@@ -154,9 +154,8 @@ class PromptBuilderService:
     def _render_full_prompt(self, result: PromptBuildResult, request: PromptBuildRequest) -> str:
         """Render the layered prompt text from the structured PromptBuildResult.
 
-        Single source of truth for prompt rendering, absorbing the former
-        build_layered_prompt track. Consumes strong-typed fields on result/request
-        and serializes to JSON where layers require JSON payloads.
+        Single source of truth for prompt rendering. Consumes strong-typed fields
+        on result/request and serializes to JSON where layers require JSON payloads.
         """
         normalized_language = normalize_output_language(result.output_language)
         # 键型是 float 不是 int：人工画布那一层要紧跟 market_facts（5）之后，而 6..19 已经排满，

@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef } from "react";
 
 import type { MarketDataSource } from "@/generated/gateway-contracts";
 
-import type { MarketSymbolsResponseItem } from "./market-client";
+import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
 import { buildSymbolReadiness, type SymbolReadiness, type SymbolReadinessSeed } from "./symbol-readiness";
-import type { TaskResponse } from "./task-client";
+import type { TaskResponse } from "@/ui/domains/workspace/task-client";
 import { isActiveTask } from "./workspace-controller-utils";
 
 /**

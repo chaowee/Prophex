@@ -6,15 +6,15 @@
 
 from __future__ import annotations
 
-from typing import Literal
-
 from pydantic import BaseModel, Field
 
-from prophex_gateway.models.tasks import AnalysisTimeframe
-from prophex_gateway.models.technical import CandleSignalDirection, CandleSignalName
-
-LevelKind = Literal["poc", "vah", "val"]
-"""量分布位的读数名：POC/VAH/VAL。"""
+from prophex_gateway.contracts.generated import (
+    AnalysisTimeframe,
+    CandleSignalDirection,
+    CandleSignalName,
+    LevelKind,
+    MarketDataSource,
+)
 
 
 class MarketLevelReadout(BaseModel):
@@ -48,7 +48,7 @@ class ObjectiveFactsLaneResponse(BaseModel):
 
     timeframe: AnalysisTimeframe
     as_of: str | None
-    data_source: Literal["live", "cached"]
+    data_source: MarketDataSource
     levels: list[MarketLevelReadout]
     unavailable_levels: list[LevelKind] = Field(default_factory=list)
     candle_signals: list[ObjectiveCandleSignal]

@@ -1,6 +1,7 @@
 import {
   ANALYSIS_TIMEFRAMES,
   TECHNICAL_INPUT_AUDIENCE,
+  TECHNICAL_INPUT_SPECS,
   type AnalysisTimeframe,
   type TechnicalInputAudience,
   type TechnicalInputSection,
@@ -51,49 +52,15 @@ export type MarketTimeframe = AnalysisTimeframe;
 
 type TechnicalInputFamily = "trend" | "momentum" | "volatility" | "structure" | "volume" | "pattern";
 
-export const TECHNICAL_INPUT_ITEMS: ReadonlyArray<{
+interface TechnicalInputItem {
   key: string;
   section: TechnicalInputSection;
   family: TechnicalInputFamily;
   label: string;
   members: string;
-}> = [
-  {
-    key: "price_structure",
-    section: "technical_appendix",
-    family: "structure",
-    label: "价格与波动底座",
-    members: "收盘基准价、止损标尺 ATR(14) 与 ATR%、结构状态、抗插针支撑区/阻力区",
-  },
-  {
-    key: "multi_window_structure",
-    section: "technical_appendix",
-    family: "structure",
-    label: "多窗口结构",
-    members: "20/50/100/200 窗口区间、位置、突破状态与交替摆动链 HH/HL/LH/LL",
-  },
-  {
-    key: "indicator_readings",
-    section: "technical_appendix",
-    family: "trend",
-    label: "激活技术指标",
-    members: "随「流派预设」四套组合或「自定义方案」自选指标与参数动态注入（支持 0 指标裸 K）",
-  },
-  {
-    key: "divergence_readings",
-    section: "technical_appendix",
-    family: "momentum",
-    label: "同源常规背离",
-    members: "对本次激活且支持背离的振荡/量流序列按同源参数检测紧邻与就近匹配常规背离",
-  },
-  {
-    key: "candle_signals",
-    section: "market_facts",
-    family: "pattern",
-    label: "K 线形态",
-    members: "内包/外包、长影、吞没、收近高低、十字星",
-  },
-];
+}
+
+export const TECHNICAL_INPUT_ITEMS: ReadonlyArray<TechnicalInputItem> = TECHNICAL_INPUT_SPECS;
 
 const TECHNICAL_INPUT_FAMILY_LABELS: Record<TechnicalInputFamily, string> = {
   trend: "趋势与位置",
@@ -108,8 +75,6 @@ export const TECHNICAL_INPUT_AUDIENCE_LABELS: Record<TechnicalInputAudience, str
   technical: "仅技术面",
   all: "全部角色",
 };
-
-type TechnicalInputItem = (typeof TECHNICAL_INPUT_ITEMS)[number];
 
 export function technicalInputAudienceCounts(
   items: readonly TechnicalInputItem[] = TECHNICAL_INPUT_ITEMS,

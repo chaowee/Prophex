@@ -13,19 +13,19 @@ import pytest
 from _market_store_helpers import _kline, _window_ts, _write
 
 from prophex_gateway.models.market_store import CoverageRecord
-from prophex_gateway.models.tasks import SYMBOL_PATTERN
-from prophex_gateway.services.market_store.coverage import (
+from prophex_gateway.models.symbols import SYMBOL_PATTERN
+from prophex_gateway.services.infra.coverage import (
     grid_floor,
     missing_ranges,
+)
+from prophex_gateway.services.infra.time_utils import (
+    datetime_to_epoch_ms,
+    iso_to_epoch_ms,
 )
 from prophex_gateway.services.market_store.store import (
     MARKET_STORE_SCHEMA_VERSION,
     TIMEFRAME_MS,
     MarketDataStore,
-)
-from prophex_gateway.services.market_store.time_utils import (
-    datetime_to_epoch_ms,
-    iso_to_epoch_ms,
 )
 
 HOUR_MS = TIMEFRAME_MS["1h"]

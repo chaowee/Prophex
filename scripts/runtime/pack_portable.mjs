@@ -8,11 +8,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parseWheelFileName, verifyRuntime, verifyWheelhouse } from "./managed_wheelhouse.mjs";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
 const gatewayRoot = path.join(repoRoot, "apps", "gateway");
 const webDistDir = path.join(repoRoot, "apps", "web", "dist");
 const vendorPythonTools = path.join(repoRoot, "vendor", "python", "windows-x64", "tools");
+const runtimeManifestPath = path.join(repoRoot, "vendor", "python", "windows-x64", "manifest.json");
 const wheelhouseDir = path.join(repoRoot, "vendor", "wheels", "windows-x64");
 const wheelhouseManifestPath = path.join(wheelhouseDir, "manifest.json");
 const managedPython = path.join(repoRoot, ".runtime", "python", "windows-x64", "venv", "Scripts", "python.exe");
@@ -60,6 +63,27 @@ function readJson(filePath) {
   }
 }
 
+function ensureFile(filePath, message) {
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) fail(message);
+}
+
+function runtimeDependencyRequirements(wheelhouseManifest) {
+  const hashes = new Map();
+  for (const entry of wheelhouseManifest.files) {
+    const parsed = parseWheelFileName(entry.file);
+    if (parsed) hashes.set(`${parsed.name}==${parsed.version}`, entry.sha256);
+  }
+  return (
+    wheelhouseManifest.runtimeDependencies
+      .map((dep) => {
+        const hash = hashes.get(dep);
+        if (!hash) fail(`Wheelhouse manifest 缺少运行期依赖 ${dep} 的 wheel 哈希。`);
+        return `${dep} --hash=sha256:${hash}`;
+      })
+      .join("\n") + "\n"
+  );
+}
+
 function parseArgs(argv) {
   const opts = { exe: defaultExePath, runtimeOnlySmoke: false };
   for (let i = 0; i < argv.length; i += 1) {
@@ -105,19 +129,10 @@ function copyTreeFiltered(source, destination, shouldSkip) {
   }
 }
 
-function removePycacheAndBin(rootDir, isTopLevel = true) {
-  if (!fs.existsSync(rootDir)) return;
-  for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
-    const full = path.join(rootDir, entry.name);
-    if (entry.isDirectory()) {
-      if (entry.name === "__pycache__" || (isTopLevel && entry.name === "bin")) {
-        fs.rmSync(full, { recursive: true, force: true });
-      } else {
-        removePycacheAndBin(full, false);
-      }
-    } else if (entry.name.endsWith(".pyc") || entry.name.endsWith(".pyo")) {
-      fs.rmSync(full, { force: true });
-    }
+function removeTargetBin(rootDir) {
+  const binDir = path.join(rootDir, "bin");
+  if (fs.existsSync(binDir)) {
+    fs.rmSync(binDir, { recursive: true, force: true });
   }
 }
 
@@ -176,6 +191,22 @@ async function smokeTestPortableRuntime(bundleRoot) {
   );
 
   console.log(`[portable-pack] 正在隔离冒烟启动网关（${baseUrl}）…`);
+  const gatewayBytecode = path.join(
+    bundleRoot,
+    "app",
+    "python",
+    "Lib",
+    "site-packages",
+    "prophex_gateway",
+    "__pycache__",
+  );
+  if (!fs.existsSync(gatewayBytecode) || !fs.readdirSync(gatewayBytecode).some((name) => name.endsWith(".pyc"))) {
+    throw new Error("便携运行时缺少预编译的 prophex_gateway 字节码。");
+  }
+  const stdlibBytecode = path.join(bundleRoot, "app", "python", "Lib", "json", "__pycache__");
+  if (!fs.existsSync(stdlibBytecode) || !fs.readdirSync(stdlibBytecode).some((name) => name.endsWith(".pyc"))) {
+    throw new Error("运行时 bundle 缺少预编译的标准库字节码。");
+  }
   const child = spawn(pythonExe, ["-m", "prophex_gateway.serve", "--host", "127.0.0.1", "--port", String(port)], {
     cwd: smokeStateDir,
     env: cleanEnv,
@@ -215,8 +246,8 @@ async function smokeTestPortableRuntime(bundleRoot) {
     if (!indexRes.ok) throw new Error(`首页响应异常：HTTP ${indexRes.status}`);
     const csp = indexRes.headers.get("content-security-policy") ?? "";
     const html = await indexRes.text();
-    if (!html.includes("data-prophex-runtime-config") || !html.includes('"desktopHost":true')) {
-      throw new Error("首页缺少桌面宿主运行时注入标记。");
+    if (!html.includes("data-prophex-runtime-config") || html.includes('"desktopHost"')) {
+      throw new Error("首页缺少运行时配置或包含禁止注入的 desktopHost 字段。");
     }
     if (!csp.includes("http://ipc.localhost")) {
       throw new Error(`桌面模式 CSP 缺少 IPC 放行：${csp}`);
@@ -270,7 +301,15 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const pkg = readJson(path.join(repoRoot, "package.json"));
   const version = pkg.version;
+  const runtimeManifest = readJson(runtimeManifestPath);
   const wheelhouseManifest = readJson(wheelhouseManifestPath);
+  verifyRuntime(runtimeManifest, {
+    repoRoot,
+    vendorPython: path.join(vendorPythonTools, "python.exe"),
+    ensureFile,
+    fail,
+  });
+  verifyWheelhouse(wheelhouseManifest, { wheelhouseDir, gatewayRoot, ensureFile, fail });
 
   if (!fs.existsSync(path.join(webDistDir, "index.html")) || !fs.existsSync(path.join(webDistDir, "assets"))) {
     fail("缺少 apps/web/dist 构建产物，请先执行 pnpm --filter web build。");
@@ -302,9 +341,6 @@ async function main() {
   try {
     console.log("[portable-pack] 正在复制独立 CPython 运行时…");
     copyTreeFiltered(vendorPythonTools, appPythonDir, (entry, _rel, fullPath) => {
-      if (entry.name === "__pycache__" || entry.name.endsWith(".pyc") || entry.name.endsWith(".pyo")) {
-        return true;
-      }
       const relFromTools = path.relative(vendorPythonTools, fullPath).replaceAll("\\", "/");
       const segments = relFromTools.split("/");
       if (segments.length === 1 && entry.isDirectory() && SKIP_PYTHON_TOP_DIRS.has(entry.name)) {
@@ -324,19 +360,27 @@ async function main() {
 
     console.log("[portable-pack] 正在安装纯运行期 Python 依赖与 prophex-gateway…");
     fs.mkdirSync(sitePackagesDir, { recursive: true });
-    runSync(managedPython, [
-      "-m",
-      "pip",
-      "install",
-      "--no-index",
-      "--find-links",
-      wheelhouseDir,
-      "--only-binary=:all:",
-      "--no-compile",
-      "--target",
-      sitePackagesDir,
-      ...wheelhouseManifest.runtimeDependencies,
-    ]);
+    const requirementsPath = path.join(os.tmpdir(), `prophex-runtime-requirements-${process.pid}.txt`);
+    fs.writeFileSync(requirementsPath, runtimeDependencyRequirements(wheelhouseManifest), "utf8");
+    try {
+      runSync(managedPython, [
+        "-m",
+        "pip",
+        "install",
+        "--no-index",
+        "--find-links",
+        wheelhouseDir,
+        "--only-binary=:all:",
+        "--no-compile",
+        "--require-hashes",
+        "--target",
+        sitePackagesDir,
+        "-r",
+        requirementsPath,
+      ]);
+    } finally {
+      fs.rmSync(requirementsPath, { force: true });
+    }
     runSync(managedPython, [
       "-m",
       "pip",
@@ -351,7 +395,13 @@ async function main() {
       sitePackagesDir,
       gatewayRoot,
     ]);
-    removePycacheAndBin(sitePackagesDir);
+    removeTargetBin(sitePackagesDir);
+    console.log("[portable-pack] 正在预编译运行期依赖与网关字节码…");
+    runSync(
+      path.join(appPythonDir, "python.exe"),
+      ["-m", "compileall", "-q", "--invalidation-mode", "unchecked-hash", sitePackagesDir],
+      { cwd: bundleRoot, env: { ...process.env, PYTHONNOUSERSITE: "1" } },
+    );
 
     console.log("[portable-pack] 正在复制预构建前端产物与许可文件…");
     copyTreeFiltered(webDistDir, appWebDir, (entry) => entry.name === ".prophex-build.json");

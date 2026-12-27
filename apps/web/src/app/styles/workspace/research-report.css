@@ -227,8 +227,7 @@
   color: var(--text-3);
 }
 
-/* 两个"这一格读失败了"的块共用一份样式：详情那一格以前整条分支够不着，
-   所以从来没人给它写过规则。 */
+/* 两个"这一格读失败了"的块共用一份失败态样式。 */
 .report-rail__delete-error,
 .report-rail__detail-error {
   @apply type-body-xs;
@@ -311,11 +310,16 @@
   min-width: 0;
 }
 
+.analysis-toolbar__section-head > button:not(.button-solid) {
+  margin-right: calc(var(--analysis-action-edge-inset) * -1);
+}
+
 .analysis-support-row__actions {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
   gap: var(--space-2);
+  margin-right: calc(var(--analysis-action-edge-inset) * -1);
 }
 
 .analysis-support-row {

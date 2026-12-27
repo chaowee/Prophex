@@ -3,7 +3,7 @@ import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import "@/ui/testing/preload-en-copy";
-import { collapseDetailsForPrint } from "@/ui/pages/workspace/report-export";
+import { collapseDetailsForPrint } from "@/ui/domains/report/report-export";
 
 import { ResearchMemoView } from "./ResearchMemoView";
 import {
@@ -12,7 +12,7 @@ import {
   printResearchMemo,
   researchExportFileName,
 } from "./research-export";
-import type { ResearchDocument } from "./research-types";
+import type { ResearchDocument } from "@/generated/gateway-response-contracts";
 
 const SAMPLE_DOC: ResearchDocument = {
   research_id: "res_exp_1",
@@ -46,6 +46,8 @@ const SAMPLE_DOC: ResearchDocument = {
       facts: ["Fed Net Liquidity: 5.774T USD"],
       chart_type: "none",
       chart_data: {},
+      alert_badge: null,
+      as_of: null,
     },
   ],
   drill_rounds: [],
@@ -56,6 +58,10 @@ const SAMPLE_DOC: ResearchDocument = {
       label: "External SOTA",
       retrieved_at: "2026-12-09T16:25:00Z",
       stale_warning: false,
+      url: null,
+      published_at: null,
+      narrative_verification: null,
+      verification_note: null,
     },
   ],
   audit_warnings: [],
@@ -83,9 +89,12 @@ const SAMPLE_DOC: ResearchDocument = {
     is_active: false,
     guardrail_status: "inactive",
     updated_at: "2026-12-09T16:25:00Z",
+    expires_at: null,
+    guardrail_reason: null,
   },
   created_at: "2026-12-09T16:25:00Z",
   updated_at: "2026-12-09T16:25:00Z",
+  reference_report_id: null,
 };
 
 describe("research-export", () => {

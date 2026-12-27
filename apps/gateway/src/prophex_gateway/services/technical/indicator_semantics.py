@@ -9,8 +9,10 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
-from prophex_gateway.models.technical import (
+from prophex_gateway.contracts.generated import (
     IndicatorBias,
+)
+from prophex_gateway.models.technical import (
     IndicatorLineReading,
     IndicatorReading,
     IndicatorSpec,
@@ -26,6 +28,10 @@ from prophex_gateway.services.technical.indicator_semantics_overlays import (
     build_overlay_reading,
     line_reading,
     price_vs_level,
+)
+from prophex_gateway.services.technical.indicator_spec_series import (
+    _cvd,
+    compute_spec_series,
 )
 from prophex_gateway.services.technical.indicator_summary_copy import (
     flow_ratio_summary,
@@ -43,10 +49,6 @@ from prophex_gateway.services.technical.indicators import (
     _macd_zero_axis,
     _rsi_regime,
     _rsi_zone,
-)
-from prophex_gateway.services.technical.indicators_extended import (
-    _cvd,
-    compute_spec_series,
 )
 
 _FLOW_RATIO_WINDOW = 20

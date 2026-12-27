@@ -1,11 +1,12 @@
 import type { OutputLanguage, PlanRulingState } from "@/generated/gateway-contracts";
 import { currentUiLanguage, translate } from "@/ui/lib/i18n/ui-language";
-import type { ReportChartSuggestion } from "@/ui/patterns/chart-panel";
+import type { ReportChartSuggestion } from "@/ui/domains/workspace/chart-panel";
 
-import { formatReportNumber, formatReportRange, parseReportPriceRange } from "./report-numbers";
+import { formatReportNumber, formatReportRange, parseReportPriceRange } from "@/ui/domains/report/report-numbers";
 import { planStopLevel } from "./report-plan-levels";
 import { CONDITIONAL_NOT_TRIGGERED_NOTE } from "./report-quality-labels";
-import type { ReportExecutionPlan, ReportExecutionPlans, ReportPlanMap, ReportRecordResponse } from "./report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
+import type { ExecutionPlan, ExecutionPlans, PlanMap } from "@/generated/gateway-response-contracts";
 
 /** 报告结论/方案只认这两个方向；`neutral`、观察都归到这里之外。 */
 type PreviewSide = "long" | "short";
@@ -19,10 +20,7 @@ function sideOf(value: string | null | undefined): PreviewSide | null {
   return null;
 }
 
-export function isPlanAwaitingTrigger(
-  plan: ReportExecutionPlan | null | undefined,
-  planMap?: ReportPlanMap | null,
-): boolean {
+export function isPlanAwaitingTrigger(plan: ExecutionPlan | null | undefined, planMap?: PlanMap | null): boolean {
   if (planMap?.notes?.includes(CONDITIONAL_NOT_TRIGGERED_NOTE)) return true;
   if (plan?.setup && CONDITIONAL_PLAN_SETUPS.has(plan.setup) && plan.trigger_state !== "triggered") {
     return true;
@@ -31,7 +29,7 @@ export function isPlanAwaitingTrigger(
 }
 
 /** 统一解析方案三态裁决，对缺失 `ruling_state` 的载荷按选定状态诚实推导。 */
-export function resolveExecutionRulingState(plans: ReportExecutionPlans | null | undefined): PlanRulingState {
+export function resolveExecutionRulingState(plans: ExecutionPlans | null | undefined): PlanRulingState {
   if (!plans) return "standby";
   if (
     plans.ruling_state === "actionable_selected" ||
@@ -43,7 +41,7 @@ export function resolveExecutionRulingState(plans: ReportExecutionPlans | null |
   if (plans.selected_direction === "neutral" && !plans.selected_plan && !plans.plan_map) {
     return plans.resting_plan_id ? "resting_watch" : "standby";
   }
-  const slots = [plans.long_plan, plans.short_plan].filter(Boolean) as ReportExecutionPlan[];
+  const slots = [plans.long_plan, plans.short_plan].filter(Boolean) as ExecutionPlan[];
   const all = [...slots, ...(plans.candidates ?? [])];
   const selectedId = plans.plan_map?.plan_id ?? plans.selected_plan ?? null;
   const matched =
@@ -60,12 +58,12 @@ export function resolveExecutionRulingState(plans: ReportExecutionPlans | null |
 }
 
 /** 解析终审置空立即执行时保留的右侧条件观察预案（优先读取经 TP1 重算后的独立 `resting_plan`）。 */
-export function resolveRestingWatchPlan(plans: ReportExecutionPlans | null | undefined): {
-  plan: ReportExecutionPlan;
-  planMap: ReportPlanMap | null;
+export function resolveRestingWatchPlan(plans: ExecutionPlans | null | undefined): {
+  plan: ExecutionPlan;
+  planMap: PlanMap | null;
 } | null {
   if (!plans) return null;
-  const slots = [plans.long_plan, plans.short_plan].filter(Boolean) as ReportExecutionPlan[];
+  const slots = [plans.long_plan, plans.short_plan].filter(Boolean) as ExecutionPlan[];
   const all = [...(plans.candidates ?? []), ...slots];
   const targetId = plans.resting_plan_id ?? plans.resting_plan_map?.plan_id ?? null;
   const plan = plans.resting_plan ?? (targetId ? all.find((item) => item.plan_id === targetId) : undefined);
@@ -83,13 +81,13 @@ export function resolveRestingWatchPlan(plans: ReportExecutionPlans | null | und
  * 绝不回退抓 `long_plan` / `short_plan` 冒充激活方案。
  */
 export function resolveSelectedExecutionPlan(
-  plans: ReportExecutionPlans | null | undefined,
+  plans: ExecutionPlans | null | undefined,
   options?: { fallbackToFirstSlot?: boolean },
 ): {
-  plans: ReportExecutionPlans;
-  planMap: ReportPlanMap | null;
+  plans: ExecutionPlans;
+  planMap: PlanMap | null;
   planId: string;
-  plan: ReportExecutionPlan | undefined;
+  plan: ExecutionPlan | undefined;
 } | null {
   if (!plans) return null;
   if (
@@ -102,12 +100,12 @@ export function resolveSelectedExecutionPlan(
     return null;
   }
 
-  const slots = [plans.long_plan, plans.short_plan].filter(Boolean) as ReportExecutionPlan[];
+  const slots = [plans.long_plan, plans.short_plan].filter(Boolean) as ExecutionPlan[];
   const candidates = plans.candidates ?? [];
   const all = [...slots, ...candidates];
   const rawPlanMap = plans.plan_map ?? null;
 
-  let plan: ReportExecutionPlan | undefined;
+  let plan: ExecutionPlan | undefined;
   if (rawPlanMap?.plan_id) {
     plan = all.find((item) => item.plan_id === rawPlanMap.plan_id);
   }

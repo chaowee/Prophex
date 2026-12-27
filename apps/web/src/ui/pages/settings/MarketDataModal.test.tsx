@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // 只替换请求函数：模块里的常量（根数上下界）与 `isMarketDownloadFinished` 保持真身，
 // 否则测试断言的就不再是被测实现。
-vi.mock("./market-data-client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./market-data-client")>()),
+vi.mock("@/ui/domains/settings/market-data-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/ui/domains/settings/market-data-client")>()),
   ...(await import("./market-data-modal-test-harness")).marketDataModalActions,
 }));
 

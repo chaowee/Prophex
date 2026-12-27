@@ -5,7 +5,7 @@
 
 .analysis-run-section__header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: var(--space-8);
   min-width: 0;
@@ -27,6 +27,34 @@
   justify-content: space-between;
   gap: var(--space-8);
   min-width: 0;
+  min-height: var(--control-height-dense);
+}
+
+.analysis-run-section__header > button:not(.button-solid),
+.analysis-run-section__group-row > button:not(.button-solid) {
+  margin-right: calc(var(--analysis-action-edge-inset) * -1);
+}
+
+/* 两种指标方案叠在同一格内：隐藏层保留布局只负责撑高，容器高度取两者最大值，
+   切换时下方区域不跳动。 */
+.analysis-indicator-schemes {
+  display: grid;
+  min-width: 0;
+}
+
+.analysis-indicator-scheme {
+  grid-area: 1 / 1;
+  display: grid;
+  align-content: start;
+  gap: var(--space-12);
+  min-width: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.analysis-indicator-scheme.is-active {
+  visibility: visible;
+  pointer-events: auto;
 }
 
 .analysis-preset-grid {
@@ -132,8 +160,9 @@
   background: var(--surface-border-faint);
 }
 
-.analysis-run-section__reference {
+.analysis-support-row.analysis-run-section__reference {
   margin-top: var(--space-2);
+  align-items: baseline;
 }
 
 .analysis-run-fields-grid {

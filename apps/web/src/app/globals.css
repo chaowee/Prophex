@@ -1,3 +1,4 @@
+@import "tailwindcss/theme.css";
 @import "../styles/tokens.css";
 @import "./styles/tailwind-base.css";
 @import "./styles/typography.css";
@@ -19,5 +20,6 @@
 @import "./styles/notifications.css";
 @import "./styles/print.css";
 
+@config "../../tailwind.config.ts";
 @tailwind components;
 @tailwind utilities;

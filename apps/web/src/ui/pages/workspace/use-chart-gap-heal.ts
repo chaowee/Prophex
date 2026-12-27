@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { logger } from "@/ui/lib/logger";
-import { loadMarketChart, type MarketChartResponse } from "./market-client";
+import { loadMarketChart, type MarketChartResponse } from "@/ui/domains/workspace/market-client";
 import { healRequest, type WindowCoverage } from "./chart-window-coverage";
 
 /** 自愈重试之间的最短间隔：同一交易对/周期的同一段缺口若未缩减，按此间隔退避重试。 */

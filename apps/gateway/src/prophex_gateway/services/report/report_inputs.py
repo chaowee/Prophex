@@ -1,7 +1,7 @@
 """把一次分析的共享输入定形成 `ReportInputSnapshot`。
 
 只组合 `request` / `AnalysisExecutionContext` / `AnalysisReport`，不读库、不生成 prompt；
-提示词和快照共用 `prompt_builder.payloads` 的块构造，避免第三份拼装。
+提示词和快照共用 `evidence.payloads` 的块构造，避免第三份拼装。
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from prophex_gateway.models.prompting import AnalysisExecutionContext
 from prophex_gateway.models.report_inputs import ReportInputSnapshot
 from prophex_gateway.models.reports import AnalysisReport
 from prophex_gateway.models.tasks import TaskCreateRequest
-from prophex_gateway.services.prompt_builder import payloads
+from prophex_gateway.services.evidence import payloads
 
 
 def build_report_input_snapshot(

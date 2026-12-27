@@ -7,7 +7,7 @@ import {
   printWithCollapsedDetails,
   registerPrintLifecycle,
   reportExportBaseName,
-} from "./report-export";
+} from "@/ui/domains/report/report-export";
 
 describe("报告纸面打印生命周期与样式契约", () => {
   afterEach(() => {

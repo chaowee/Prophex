@@ -9,12 +9,12 @@
 import { useCallback, useRef, useState, type RefObject } from "react";
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
-import { listChatSessions } from "./chat-client";
-import type { ChatSession } from "./chat-types";
+import { listChatSessions } from "@/ui/domains/chat/chat-client";
+import type { ChatSessionModel } from "@/generated/gateway-response-contracts";
 
 const SESSION_PAGE_SIZE = 50;
 
-function mergeSessions(current: ChatSession[], page: ChatSession[]): ChatSession[] {
+function mergeSessions(current: ChatSessionModel[], page: ChatSessionModel[]): ChatSessionModel[] {
   const byId = new Map(current.map((session) => [session.session_id, session]));
   for (const session of page) byId.set(session.session_id, session);
   return [...byId.values()].sort(
@@ -23,10 +23,10 @@ function mergeSessions(current: ChatSession[], page: ChatSession[]): ChatSession
 }
 
 function mergeFirstPage(
-  current: ChatSession[],
-  page: { items: ChatSession[]; total: number },
+  current: ChatSessionModel[],
+  page: { items: ChatSessionModel[]; total: number },
   serverKnownIds: ReadonlySet<string>,
-): ChatSession[] {
+): ChatSessionModel[] {
   // 尚未在服务端分页响应里出现过的本地新建会话（并发 refresh 尚在途中）保留，不误判为已被外部删除。
   const unconfirmedLocal = current.filter((item) => !serverKnownIds.has(item.session_id));
   if (page.items.length === 0 || page.items.length >= page.total) {
@@ -45,19 +45,19 @@ function mergeFirstPage(
 }
 
 interface ChatSessionList {
-  sessions: ChatSession[];
-  sessionsRef: RefObject<ChatSession[]>;
+  sessions: ChatSessionModel[];
+  sessionsRef: RefObject<ChatSessionModel[]>;
   sessionsTotal: number;
   /** 与 `sessionsTotal` 同步更新的 ref：初始化 effect 在同一拍里要拿总数判完整性。 */
   sessionsTotalRef: RefObject<number>;
   sessionsLoaded: boolean;
-  setSessions: (next: ChatSession[]) => void;
+  setSessions: (next: ChatSessionModel[]) => void;
   hasMoreSessions: boolean;
   isLoadingSessions: boolean;
   isLoadingMoreSessions: boolean;
   listError: ErrorFact | null;
   loadMoreError: ErrorFact | null;
-  refreshSessions: () => Promise<ChatSession[] | null>;
+  refreshSessions: () => Promise<ChatSessionModel[] | null>;
   loadMoreSessions: () => Promise<void>;
   clearListError: () => void;
   clearLoadMoreError: () => void;
@@ -65,7 +65,7 @@ interface ChatSessionList {
 }
 
 export function useChatSessionList(): ChatSessionList {
-  const [sessions, setSessionsState] = useState<ChatSession[]>([]);
+  const [sessions, setSessionsState] = useState<ChatSessionModel[]>([]);
   const [sessionsTotal, setSessionsTotal] = useState(0);
   const sessionsTotalRef = useRef(0);
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
@@ -73,10 +73,10 @@ export function useChatSessionList(): ChatSessionList {
   const [isLoadingMoreSessions, setIsLoadingMoreSessions] = useState(false);
   const [listError, setListError] = useState<ErrorFact | null>(null);
   const [loadMoreError, setLoadMoreError] = useState<ErrorFact | null>(null);
-  const sessionsRef = useRef<ChatSession[]>([]);
+  const sessionsRef = useRef<ChatSessionModel[]>([]);
   const serverKnownIdsRef = useRef<Set<string>>(new Set());
 
-  const setSessions = useCallback((next: ChatSession[]) => {
+  const setSessions = useCallback((next: ChatSessionModel[]) => {
     sessionsRef.current = next;
     setSessionsState(next);
   }, []);
@@ -84,7 +84,7 @@ export function useChatSessionList(): ChatSessionList {
   const clearListError = useCallback(() => setListError(null), []);
   const clearLoadMoreError = useCallback(() => setLoadMoreError(null), []);
 
-  const refreshSessions = useCallback(async (): Promise<ChatSession[] | null> => {
+  const refreshSessions = useCallback(async (): Promise<ChatSessionModel[] | null> => {
     setIsLoadingSessions(true);
     setListError(null);
     try {

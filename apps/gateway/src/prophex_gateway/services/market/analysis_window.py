@@ -45,13 +45,14 @@ from dataclasses import dataclass
 
 import httpx
 
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
 from prophex_gateway.localization import resolve_error_message
 from prophex_gateway.models.technical import REQUIRED_ANALYSIS_BARS
+from prophex_gateway.services.infra.coverage import is_pending_fill
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import MarketDataStoreBackend
 from prophex_gateway.services.market.binance_client import BinanceClientError
 from prophex_gateway.services.market.request_budget import background_budget_pacing
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS, is_pending_fill
 from prophex_gateway.services.market_store.observed_coverage import shortfall_from_gaps
 
 #: 分析窗口的根数：`build_snapshot` 要的就是这么多根（也决定"缺了多少"的分母）。

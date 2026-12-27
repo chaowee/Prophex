@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import queue
-from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -26,7 +24,8 @@ from prophex_gateway.services.chat.session_store import ChatEventRecord
 from prophex_gateway.services.chat.turn_bus import (
     ChatEventBroker,
     ChatSseItem,
-    ChatSubscriberItem,
+    ChatSubscriberQueue,
+    ChatTurnRegistry,
 )
 
 pytestmark = pytest.mark.usefixtures("isolated_rate_limit_buckets")
@@ -89,9 +88,7 @@ def test_live_stream_reports_overflow_then_closes() -> None:
     subscriber = broker.subscribe("chat_slow")
     broker.publish("chat_slow", ChatSseItem(seq=1, event=ChatTextDeltaSse(text="一")))
     broker.publish("chat_slow", ChatSseItem(seq=2, event=ChatTextDeltaSse(text="二")))
-    runtime = type("RuntimeStub", (), {"chat_event_broker": broker, "settings_service": None})()
-
-    chunks = _collect_async(live_stream(cast(Any, runtime), "chat_slow", subscriber))
+    chunks = _collect_async(live_stream(broker, "zh-CN", "chat_slow", subscriber))
     assert len(chunks) == 1
     assert "stream_overflow" in chunks[0]
     assert "text_delta" not in chunks[0]
@@ -123,7 +120,7 @@ def test_replay_items_map_persisted_events_to_sse(client: TestClient, runtime: A
     )
     store.append_event(session_id, "turn/end", {"turn_id": "t1", "status": "completed"})
 
-    items = replay_items(runtime, session_id, 0)
+    items = replay_items(runtime.chat_store, "zh-CN", session_id, 0)
     types = [item.event.type for item in items]
     assert types == ["turn_start", "tool_start", "tool_result", "turn_end"], (
         "user/message 不进重放；其余按 seq 顺序"
@@ -133,7 +130,7 @@ def test_replay_items_map_persisted_events_to_sse(client: TestClient, runtime: A
     assert tool_result.model_dump()["name"] == "get_kline_range", (
         "重放的 tool_result 名字从配对的 call 里取"
     )
-    tail = replay_items(runtime, session_id, 3)
+    tail = replay_items(runtime.chat_store, "zh-CN", session_id, 3)
     assert [item.event.type for item in tail] == ["turn_end"]
 
 
@@ -143,7 +140,7 @@ def test_replay_items_map_compaction_and_error_events(client: TestClient, runtim
     store.append_event(session_id, "compaction/summary", {"summary": "s", "shadowed_seqs": [1, 2]})
     store.append_event(session_id, "session/error", {"code": "boom", "message": "坏了"})
 
-    items = replay_items(runtime, session_id, 0)
+    items = replay_items(runtime.chat_store, "zh-CN", session_id, 0)
     assert [item.event.type for item in items] == ["compaction", "error"]
     assert items[0].event.model_dump() == {
         "type": "compaction",
@@ -190,13 +187,17 @@ def test_replay_then_live_stream_dedupes_and_unsubscribes() -> None:
             self.unsubscribed = True
 
     broker = FakeBroker()
-    fake_runtime = SimpleNamespace(chat_store=FakeStore(), chat_event_broker=broker)
-    subscriber: queue.Queue[ChatSubscriberItem] = queue.Queue()
+    store = FakeStore()
+    subscriber = ChatSubscriberQueue()
     subscriber.put(ChatSseItem(seq=2, event=ChatTurnStartSse(turn_id="dup", model="m")))
     subscriber.put(ChatSseItem(seq=3, event=ChatTurnEndSse(turn_id="t-live", status="completed")))
     subscriber.put(None)
 
-    chunks = _collect_async(replay_then_live_stream(cast(Any, fake_runtime), "chat", subscriber, 0))
+    chunks = _collect_async(
+        replay_then_live_stream(
+            cast(Any, store), ChatTurnRegistry(), cast(Any, broker), "zh-CN", "chat", subscriber, 0
+        )
+    )
 
     assert len(chunks) == 2, "重放已覆盖的 seq 跳过；更新的实时事件继续发"
     assert "t-replay" in chunks[0]
@@ -212,8 +213,7 @@ def test_live_stream_ends_on_the_close_sentinel(client: TestClient) -> None:
     subscriber.put(ChatSseItem(seq=None, event=ChatTextDeltaSse(text="片段")))
     subscriber.put(None)
 
-    fake_runtime = cast(Any, SimpleNamespace(chat_event_broker=broker))
-    chunks = _collect_async(live_stream(fake_runtime, session_id, subscriber))
+    chunks = _collect_async(live_stream(broker, "zh-CN", session_id, subscriber))
 
     assert len(chunks) == 1
     assert '"text"' in chunks[0] and "片段" in chunks[0]

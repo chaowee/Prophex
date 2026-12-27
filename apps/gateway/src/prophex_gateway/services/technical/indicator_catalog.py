@@ -9,14 +9,17 @@ from typing import Any, Final, cast
 from pydantic import ValidationError
 
 from prophex_gateway.contracts import SHARED_CONSTANTS
-from prophex_gateway.models.technical import (
-    MAX_ANALYSIS_CUSTOM_INDICATORS,
-    PRESET_INDICATOR_SPECS,
+from prophex_gateway.contracts.generated import (
+    INDICATOR_PRESET_IDS,
     IndicatorGroup,
     IndicatorId,
     IndicatorMode,
     IndicatorPane,
     IndicatorPresetId,
+)
+from prophex_gateway.models.technical import (
+    MAX_ANALYSIS_CUSTOM_INDICATORS,
+    PRESET_INDICATOR_SPECS,
     IndicatorSpec,
     format_indicator_spec,
     resolve_preset_indicator_specs,
@@ -76,11 +79,6 @@ def validate_indicator_spec(type_id: str, params: Sequence[int | float]) -> Indi
     return IndicatorSpec.model_validate({"type": type_id, "params": list(params)})
 
 
-_VALID_PRESET_IDS: Final = frozenset(
-    {"balanced", "trend_breakout", "range_reversion", "orderflow_pa"}
-)
-
-
 def resolve_indicator_preferences(
     raw_mode: object,
     raw_preset: object,
@@ -89,7 +87,7 @@ def resolve_indicator_preferences(
     """将界面偏好快照归一化为 `(mode, specs, warning_message)`。"""
     if raw_mode != "custom":
         preset_id: IndicatorPresetId = (
-            cast(IndicatorPresetId, raw_preset) if raw_preset in _VALID_PRESET_IDS else "balanced"
+            raw_preset if raw_preset in INDICATOR_PRESET_IDS else "balanced"
         )
         return "preset", list(resolve_preset_indicator_specs(preset_id)), None
     if raw_custom is None or not isinstance(raw_custom, list):

@@ -13,7 +13,7 @@ import json
 import queue
 from collections.abc import AsyncGenerator
 
-from prophex_gateway.api.deps import output_language_of_runtime
+from prophex_gateway.contracts.generated import OutputLanguage
 from prophex_gateway.localization import resolve_error_message
 from prophex_gateway.models.chat import (
     ChatCompactionSse,
@@ -25,15 +25,16 @@ from prophex_gateway.models.chat import (
     ChatTurnStartSse,
     parse_turn_status,
 )
-from prophex_gateway.runtime import GatewayRuntime
 from prophex_gateway.services.chat.live_stream import ChatLiveSnapshot
 from prophex_gateway.services.chat.projection import session_error_message
-from prophex_gateway.services.chat.session_store import summarize_arguments
+from prophex_gateway.services.chat.session_store import ChatSessionStore, summarize_arguments
 from prophex_gateway.services.chat.turn_bus import (
+    ChatEventBroker,
     ChatSseItem,
     ChatStreamOverflow,
     ChatSubscriberItem,
     ChatSubscriberQueue,
+    ChatTurnRegistry,
 )
 
 KEEP_ALIVE_SECONDS = 15
@@ -46,17 +47,16 @@ def format_sse(item: ChatSseItem) -> str:
 
 
 async def _next_subscriber_item(
-    subscriber: queue.Queue[ChatSubscriberItem], timeout: float
+    subscriber: ChatSubscriberQueue, timeout: float
 ) -> ChatSubscriberItem:
-    if isinstance(subscriber, ChatSubscriberQueue):
-        return await subscriber.async_get(timeout=timeout)
-    return await asyncio.to_thread(subscriber.get, True, timeout)
+    return await subscriber.async_get(timeout=timeout)
 
 
 async def live_stream(
-    runtime: GatewayRuntime,
+    event_broker: ChatEventBroker,
+    language: OutputLanguage,
     session_id: str,
-    subscriber: queue.Queue[ChatSubscriberItem],
+    subscriber: ChatSubscriberQueue,
     *,
     stop_on_turn_id: str | None = None,
 ) -> AsyncGenerator[str, None]:
@@ -75,9 +75,7 @@ async def live_stream(
                         seq=None,
                         event=ChatErrorSse(
                             code="stream_overflow",
-                            message=resolve_error_message(
-                                "chat_stream_overflow", output_language_of_runtime(runtime)
-                            ),
+                            message=resolve_error_message("chat_stream_overflow", language),
                             recoverable=True,
                         ),
                     )
@@ -91,13 +89,16 @@ async def live_stream(
             ):
                 return
     finally:
-        runtime.chat_event_broker.unsubscribe(session_id, subscriber)
+        event_broker.unsubscribe(session_id, subscriber)
 
 
 async def replay_then_live_stream(
-    runtime: GatewayRuntime,
+    store: ChatSessionStore,
+    turn_registry: ChatTurnRegistry,
+    event_broker: ChatEventBroker,
+    language: OutputLanguage,
     session_id: str,
-    subscriber: queue.Queue[ChatSubscriberItem],
+    subscriber: ChatSubscriberQueue,
     after_seq: int,
     *,
     initial_snapshot: ChatLiveSnapshot | None = None,
@@ -105,11 +106,10 @@ async def replay_then_live_stream(
     try:
         snapshot = initial_snapshot
         if snapshot is None:
-            turn_registry = getattr(runtime, "chat_turn_registry", None)
-            running = turn_registry.get(session_id) if turn_registry is not None else None
+            running = turn_registry.get(session_id)
             if running is not None:
                 snapshot = running.live.snapshot()
-        replayed = await asyncio.to_thread(replay_items, runtime, session_id, after_seq)
+        replayed = await asyncio.to_thread(replay_items, store, language, session_id, after_seq)
         last_seq = after_seq
         ended_turn_ids: set[str] = set()
         for replay_item in replayed:
@@ -145,9 +145,7 @@ async def replay_then_live_stream(
                         seq=None,
                         event=ChatErrorSse(
                             code="stream_overflow",
-                            message=resolve_error_message(
-                                "chat_stream_overflow", output_language_of_runtime(runtime)
-                            ),
+                            message=resolve_error_message("chat_stream_overflow", language),
                             recoverable=True,
                         ),
                     )
@@ -157,10 +155,15 @@ async def replay_then_live_stream(
                 continue  # 重放已覆盖：实时流里跳过，不重复发。
             yield format_sse(item)
     finally:
-        runtime.chat_event_broker.unsubscribe(session_id, subscriber)
+        event_broker.unsubscribe(session_id, subscriber)
 
 
-def replay_items(runtime: GatewayRuntime, session_id: str, after_seq: int) -> list[ChatSseItem]:
+def replay_items(
+    store: ChatSessionStore,
+    language: OutputLanguage,
+    session_id: str,
+    after_seq: int,
+) -> list[ChatSseItem]:
     """落库事件 → SSE 形状的重放列表（六种：turn/start、tool/call、tool/result、
     compaction/summary、turn/end、session/error）。
 
@@ -182,12 +185,12 @@ def replay_items(runtime: GatewayRuntime, session_id: str, after_seq: int) -> li
         if prior_call_names is None:
             prior_call_names = {
                 str(ev.payload.get("call_id") or ""): str(ev.payload.get("name") or "")
-                for ev in runtime.chat_store.list_events(session_id)
+                for ev in store.list_events(session_id)
                 if ev.seq <= after_seq and ev.type == "tool/call" and ev.payload_ok
             }
         return prior_call_names.get(call_id, "")
 
-    for event in runtime.chat_store.list_events(session_id, after_seq=after_seq):
+    for event in store.list_events(session_id, after_seq=after_seq):
         payload = event.payload
         event_type = event.type
         if event_type == "turn/start":
@@ -258,7 +261,7 @@ def replay_items(runtime: GatewayRuntime, session_id: str, after_seq: int) -> li
                     seq=event.seq,
                     event=ChatErrorSse(
                         code=str(payload.get("code") or "session_error"),
-                        message=session_error_message(payload, output_language_of_runtime(runtime)),
+                        message=session_error_message(payload, language),
                         recoverable=bool(payload.get("recoverable")),
                     ),
                 )

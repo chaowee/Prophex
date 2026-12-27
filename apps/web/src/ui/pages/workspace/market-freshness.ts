@@ -20,7 +20,7 @@ export function resolveChartStatusLabel(streamStatus: StreamStatus): string {
   return tWarn(STREAM_STATUS_LABELS[streamStatus]);
 }
 
-export interface MarketFreshnessSourceContext {
+interface MarketFreshnessSourceContext {
   marketUnavailable?: boolean | null;
   marketUnavailableDetail?: string | null;
   marketEgress?: MarketEgressSnapshot | null;
@@ -34,7 +34,7 @@ export interface MarketFreshnessPopoverContent {
   updatedClockTime: string | null;
 }
 
-export interface MarketFreshnessDisplay {
+interface MarketFreshnessDisplay {
   label: string;
   tooltip: string;
   attention: boolean;

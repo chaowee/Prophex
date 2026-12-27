@@ -9,10 +9,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from prophex_gateway.models.technical import MarketSnapshotCandle
-from prophex_gateway.services.market.market_levels import (
+from prophex_gateway.services.market.market_levels import volume_profile_levels
+from prophex_gateway.services.market.volume_profile_core import (
     BUCKET_WIDTH_DIVISOR,
     VALUE_AREA_SHARE,
-    volume_profile_levels,
 )
 
 BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)

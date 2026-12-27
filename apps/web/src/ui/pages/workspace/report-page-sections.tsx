@@ -4,7 +4,7 @@ import { DIGEST_UNCOVERED_SENTINEL, type OutputLanguage } from "@/generated/gate
 import { useT } from "@/ui/lib/i18n/ui-language";
 
 import type { ReportDigestSections } from "@/generated/gateway-response-contracts";
-import { EmphasisText } from "./report-emphasis";
+import { EmphasisText } from "@/ui/domains/report/report-emphasis";
 
 /**
  * 买方四章因果备忘录：按"盘面结构 → 资金与仓位 → 多空交锋与终审取舍 → 执行剧本与失效风控"

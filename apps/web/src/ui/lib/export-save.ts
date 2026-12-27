@@ -1,13 +1,53 @@
 import { canSaveDesktopExport, isDesktopHost, saveDesktopExport, type DesktopTextExportFormat } from "./desktop-bridge";
 
-export type TextExportFormat = DesktopTextExportFormat;
+type TextExportFormat = DesktopTextExportFormat;
+
+export type ExportSaveErrorKind = "write_failed" | "unsupported" | "too_large" | "busy" | "navigated";
 
 export interface ExportSaveOutcome {
   saved: boolean;
   cancelled?: boolean;
   path?: string | null;
   via?: "desktop" | "browser";
-  errorKind?: "write_failed" | "unsupported";
+  errorKind?: ExportSaveErrorKind;
+  maxMb?: string;
+}
+
+type ExportErrorOutcome = Pick<ExportSaveOutcome, "errorKind" | "maxMb">;
+
+function parseDesktopExportError(error: unknown): { code: string | null; maxMb: string | null; text: string } {
+  if (error && typeof error === "object") {
+    const record = error as { code?: unknown; params?: unknown; message?: unknown };
+    const params =
+      record.params && typeof record.params === "object" ? (record.params as Record<string, unknown>) : null;
+    const rawMaxMb = params?.max_mb;
+    const maxMb = typeof rawMaxMb === "string" || typeof rawMaxMb === "number" ? String(rawMaxMb) : null;
+    if (typeof record.code === "string") {
+      return { code: record.code, maxMb, text: record.code };
+    }
+    if (typeof record.message === "string") {
+      return { code: null, maxMb, text: record.message };
+    }
+  }
+  return { code: null, maxMb: null, text: error instanceof Error ? error.message : String(error) };
+}
+
+/** 把桌面壳的结构化 ErrorPayload（或旧文本错误）归一成前端可播报的错误类别。 */
+export function exportOutcomeFromDesktopError(error: unknown): ExportErrorOutcome {
+  const { code, maxMb, text } = parseDesktopExportError(error);
+  if (
+    code === "error.save_dialog_unsupported" ||
+    code === "error.pdf_unsupported" ||
+    text.includes("desktop_save_unsupported") ||
+    text.includes("not allowed") ||
+    text.includes("unknown command")
+  ) {
+    return { errorKind: "unsupported" };
+  }
+  if (code === "error.save_dialog_busy") return { errorKind: "busy" };
+  if (code === "error.export_too_large") return maxMb ? { errorKind: "too_large", maxMb } : { errorKind: "too_large" };
+  if (code === "error.pdf_page_navigated") return { errorKind: "navigated" };
+  return { errorKind: "write_failed" };
 }
 
 /** 浏览器回退下载的对象 URL 保留窗口（60 秒），覆盖开启「每次下载询问保存位置」的场景。 */
@@ -56,14 +96,11 @@ async function saveDesktopTextExport(options: {
     }
     return { saved: Boolean(result.saved), path: result.path, via: "desktop" };
   } catch (error) {
-    const text = error instanceof Error ? error.message : String(error);
-    const unsupported =
-      text.includes("desktop_save_unsupported") || text.includes("not allowed") || text.includes("unknown command");
     return {
       saved: false,
       path: null,
       via: "desktop",
-      errorKind: unsupported ? "unsupported" : "write_failed",
+      ...exportOutcomeFromDesktopError(error),
     };
   }
 }
@@ -91,8 +128,8 @@ export function saveTextExport(options: {
   return { saved: true, path: null, via: "browser" };
 }
 
-export type ExportTranslator = (zh: string, params?: Record<string, string | number>) => string;
-export type ExportSaveNotifier = {
+type ExportTranslator = (zh: string, params?: Record<string, string | number>) => string;
+type ExportSaveNotifier = {
   success: (message: string, options?: { key?: string; title?: string; dismissAfterMs?: number }) => void;
   error: (message: string, options?: { key?: string; title?: string; dismissAfterMs?: number }) => void;
 };
@@ -129,6 +166,16 @@ export function notifyExportSaveOutcome(
     }
     if (result.errorKind === "unsupported") {
       notify?.error(t("导出失败：桌面宿主不支持保存对话框"), { key: "document-export" });
+    } else if (result.errorKind === "too_large") {
+      notify?.error(t("导出失败：导出内容超过桌面保存上限（{maxMb} MB）", { maxMb: result.maxMb ?? "?" }), {
+        key: "document-export",
+      });
+    } else if (result.errorKind === "busy") {
+      notify?.error(t("导出失败：已有保存对话框正在打开，请先完成当前导出操作"), {
+        key: "document-export",
+      });
+    } else if (result.errorKind === "navigated") {
+      notify?.error(t("PDF 导出已取消：保存对话框打开期间页面已跳转"), { key: "document-export" });
     } else if (result.errorKind === "write_failed") {
       notify?.error(t("导出失败：无法写入所选位置"), { key: "document-export" });
     } else {
@@ -153,6 +200,16 @@ export function notifyDesktopPdfExportSettled(
 ): void {
   const errorMessage = t("PDF 导出失败，请稍后重试。");
   if ("error" in settled) {
+    const errorOutcome = exportOutcomeFromDesktopError(settled.error);
+    if (errorOutcome.errorKind && errorOutcome.errorKind !== "write_failed") {
+      notifyExportSaveOutcome(
+        notify,
+        t,
+        { saved: false, path: null, via: "desktop", ...errorOutcome },
+        { successMessage: t("已导出 PDF 文档"), errorMessage },
+      );
+      return;
+    }
     notify?.error(errorMessage, { key: "document-export" });
     return;
   }

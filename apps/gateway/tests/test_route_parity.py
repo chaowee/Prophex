@@ -13,11 +13,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
 from pathlib import Path
 
-from fastapi.routing import APIRoute, APIWebSocketRoute
-from starlette.routing import BaseRoute, Mount
+from _route_helpers import iter_effective_routes
 
 from prophex_gateway.app import create_app
 
@@ -49,22 +47,13 @@ def _registered_static_prefixes() -> set[str]:
     所以路由表就是"界面可能调到的一切"。
     """
     prefixes: set[str] = set()
-
-    def collect(routes: Iterable[BaseRoute]) -> None:
-        for route in routes:
-            if isinstance(route, Mount):
-                collect(route.routes)
-                continue
-            if not isinstance(route, (APIRoute, APIWebSocketRoute)):
-                continue
-            built = ""
-            for segment in route.path.split("/")[1:]:
-                if segment.startswith("{"):
-                    break
-                built += "/" + segment
-                prefixes.add(built)
-
-    collect(create_app().routes)
+    for _route, path in iter_effective_routes(create_app()):
+        built = ""
+        for segment in path.split("/")[1:]:
+            if segment.startswith("{"):
+                break
+            built += "/" + segment
+            prefixes.add(built)
     return prefixes
 
 

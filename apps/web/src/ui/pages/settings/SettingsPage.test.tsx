@@ -14,28 +14,28 @@ import {
   stubModelActions,
 } from "./settings-page-test-harness";
 
-vi.mock("./settings-client", async () => {
+vi.mock("@/ui/domains/settings/settings-client", async () => {
   const { clientActions } = await import("./settings-page-test-harness");
   return { ...clientActions };
 });
 
 // 只替换覆盖检查与下载控制：打开浮层会真的去查一次，不 mock 的话 jsdom 里会发真实请求。
-vi.mock("./market-data-client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./market-data-client")>()),
+vi.mock("@/ui/domains/settings/market-data-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/ui/domains/settings/market-data-client")>()),
   ...(await import("./settings-page-test-harness")).marketDataActions,
   startMarketDataDownload: vi.fn(),
   loadMarketDataDownload: vi.fn(),
   cancelMarketDataDownload: vi.fn(),
 }));
 
-import * as marketDataClient from "./market-data-client";
+import * as marketDataClient from "@/ui/domains/settings/market-data-client";
 import { SettingsPage } from "./SettingsPage";
 import { formatTimestampOrDash as formatTimestamp } from "@/ui/lib/presentation";
-import { makeSettings } from "./settings-response-test-helper";
+import { makeSettings } from "@/ui/domains/settings/settings-response-test-helper";
 import { useMarketDataDownload } from "./use-market-data-download";
 import { useSettingsPageController } from "./use-settings-page-controller";
 import { useSettingsPageData } from "./use-settings-page-data";
-import type { DiagnosticsSummaryResponse, SettingsDataResponse } from "./settings-client";
+import type { DiagnosticsSummaryResponse, SettingsDataResponse } from "@/ui/domains/settings/settings-client";
 
 type SettingsData = SettingsDataResponse;
 
@@ -554,9 +554,10 @@ describe("SettingsPage · 关于", () => {
 
     await waitFor(() => expect(actions.loadMigrations).toHaveBeenCalled());
     const versionRow = screen.getByText("当前版本").closest(".settings-action-row");
-    expect(within(versionRow as HTMLElement).getByText("0.4.1")).toBeTruthy();
+    expect(within(versionRow as HTMLElement).getByText("0.4.2")).toBeTruthy();
 
     expect(screen.getByText("版本迭代说明")).toBeTruthy();
+    expect(screen.getByText("v0.4.2")).toBeTruthy();
     expect(screen.getByText("v0.4.1")).toBeTruthy();
     expect(screen.getByText("v0.4.0")).toBeTruthy();
     expect(screen.getByText("v0.3.0")).toBeTruthy();
@@ -569,9 +570,10 @@ describe("SettingsPage · 关于", () => {
 
     const history = container.querySelector<HTMLDetailsElement>(".settings-release-notes__history");
     expect(history?.open).toBe(false);
+    expect(within(history as HTMLElement).getByText("v0.4.1")).toBeTruthy();
     expect(within(history as HTMLElement).getByText("v0.4.0")).toBeTruthy();
     expect(within(history as HTMLElement).getByText("v0.3.0")).toBeTruthy();
-    fireEvent.click(within(history as HTMLElement).getByText("历史版本（4）"));
+    fireEvent.click(within(history as HTMLElement).getByText("历史版本（5）"));
     expect(history?.open).toBe(true);
 
     expect(screen.queryByRole("button", { name: "保存更改" })).toBeNull();

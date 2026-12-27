@@ -2,8 +2,8 @@ import { useEffect, useRef } from "react";
 
 import { GatewayRequestError } from "@/ui/lib/gateway-client";
 
-import { getChatSession } from "./chat-client";
-import type { ChatSession } from "./chat-types";
+import { getChatSession } from "@/ui/domains/chat/chat-client";
+import type { ChatSessionModel } from "@/generated/gateway-response-contracts";
 
 /**
  * 校验恢复页签里不在当前分页中的会话。
@@ -20,9 +20,9 @@ export function useChatTabRestore({
   onMissing,
 }: {
   restoredSessionIds: readonly string[];
-  loadedSessions: readonly ChatSession[];
+  loadedSessions: readonly ChatSessionModel[];
   enabled: boolean;
-  onFound: (session: ChatSession) => void;
+  onFound: (session: ChatSessionModel) => void;
   onMissing: (sessionId: string) => void;
 }): void {
   const attemptedRef = useRef(new Set<string>());

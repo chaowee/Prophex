@@ -26,7 +26,7 @@ class ChatModelUnavailableError(ChatProviderError):
     """会话/默认模型不在 `/models` 成功返回的清单里。
 
     `message_key`/`message_params` 是**语义面**：路由按它们从语言表取面向用户的句子；
-    `detail` 保留一句中文原话（日志与既有判空逻辑），不再是 HTTP 信封的来源。
+    `detail` 保留一句中文原话（日志与既有判空逻辑）；HTTP 信封文案由 localization 按错误码生成。
     """
 
     def __init__(

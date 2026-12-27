@@ -17,12 +17,13 @@ import pytest
 from _market_store_helpers import _kline
 from market_download_helpers import HOUR_MS, NOW_MS, _FakeKlinesProvider
 
+from prophex_gateway.services.infra.store_errors import InvalidSymbolError
 from prophex_gateway.services.market_store.derivative_store import DerivativeDataStore
 from prophex_gateway.services.market_store.storage_tables import (
     MARKET_STORE_SCHEMA_VERSION,
     MarketStoreDatabase,
 )
-from prophex_gateway.services.market_store.store import InvalidSymbolError, MarketDataStore
+from prophex_gateway.services.market_store.store import MarketDataStore
 
 
 def test_read_paths_never_create_database_file_for_missing_symbol(tmp_path: Path) -> None:

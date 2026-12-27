@@ -16,7 +16,15 @@ function hasDecisionId(line) {
   return DECISION_ID.test(line.replace(REPORT_SERIAL_NO, ""));
 }
 
-const SOURCE_ROOTS = ["apps/gateway/src", "apps/gateway/tests", "apps/web/src", "apps/web/scripts", "scripts"];
+const SOURCE_ROOTS = [
+  "apps/gateway/src",
+  "apps/gateway/tests",
+  "apps/web/src",
+  "apps/web/scripts",
+  "apps/desktop/src-tauri/src",
+  "apps/desktop/splash",
+  "scripts",
+];
 
 const DOC_FILES = [
   "README.md",
@@ -27,9 +35,12 @@ const DOC_FILES = [
   "apps/gateway/tests/samples/README.md",
   "THIRD_PARTY_NOTICES.md",
   "notices/README.md",
+  "CONTRIBUTING.md",
+  "CODE_OF_CONDUCT.md",
+  "SECURITY.md",
 ];
 
-const TEXT_EXTENSIONS = new Set([".py", ".ts", ".tsx", ".css", ".mjs", ".md", ".json", ".txt"]);
+const TEXT_EXTENSIONS = new Set([".py", ".ts", ".tsx", ".css", ".mjs", ".md", ".json", ".txt", ".rs", ".html"]);
 
 function walk(directory, files = []) {
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {

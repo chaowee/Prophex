@@ -7,6 +7,54 @@ from dataclasses import dataclass
 
 import httpx
 
+from prophex_gateway.services.infra.proxy import ProxyRuntime
+
+
+def build_pooled_client(
+    *,
+    client_factory: Callable[[], httpx.Client] | None,
+    proxy_runtime: ProxyRuntime,
+    transport: httpx.BaseTransport | None = None,
+    timeout: httpx.Timeout | None = None,
+    target_url: str | None = None,
+) -> httpx.Client:
+    """按客户端配置构造一枚可供代际池持有的 client：显式工厂优先，其次 transport，最后按代理计划直连/走代理。"""
+    if client_factory is not None:
+        return client_factory()
+    if transport is not None:
+        return httpx.Client(transport=transport)
+    return proxy_runtime.build_client(timeout=timeout, target_url=target_url)
+
+
+@contextmanager
+def lease_client_for_url(
+    pool: HttpClientPool,
+    proxy_runtime: ProxyRuntime,
+    target_url: str,
+    *,
+    force_pool: bool = False,
+    timeout: httpx.Timeout | None = None,
+) -> Iterator[tuple[httpx.Client, bool]]:
+    """为一次请求按目标 URL 选出口；目标 URL 与默认出口不同时临时建专用 client。
+
+    `force_pool=True` 用于测试替身或自定义 transport：强制借代际池并标直连。
+    """
+    if force_pool:
+        with pool.lease() as pooled:
+            yield pooled, True
+        return
+    default_plan = proxy_runtime.current()
+    target_plan = proxy_runtime.current_for(target_url)
+    if target_plan.egress_fingerprint != default_plan.egress_fingerprint:
+        dedicated = proxy_runtime.build_client(timeout=timeout, target_url=target_url)
+        try:
+            yield dedicated, target_plan.is_direct
+        finally:
+            dedicated.close()
+        return
+    with pool.lease() as pooled:
+        yield pooled, target_plan.is_direct
+
 
 @dataclass(eq=False)
 class _Generation:

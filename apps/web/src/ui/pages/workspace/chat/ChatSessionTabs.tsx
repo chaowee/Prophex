@@ -17,7 +17,7 @@ import { Button } from "@/ui/primitives/button";
 import { IconButton } from "@/ui/primitives/icon-button";
 import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
 
-import type { ChatTab } from "./use-chat-tabs";
+import type { ChatTab } from "./chat-tab-types";
 
 const NEW_FOCUS = "new";
 

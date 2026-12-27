@@ -11,9 +11,15 @@
 
 from __future__ import annotations
 
-from prophex_gateway.models.technical import SwingLabel, SwingPoint
-from prophex_gateway.services.deterministic.constants import SWING_POINT_LIMIT
-from prophex_gateway.services.deterministic.pivots import local_extremes, swing_direction
+from prophex_gateway.contracts.generated import (
+    SwingLabel,
+)
+from prophex_gateway.models.technical import SwingPoint
+from prophex_gateway.services.infra.pivots import (
+    SWING_POINT_LIMIT,
+    local_extremes,
+    swing_direction,
+)
 from prophex_gateway.services.technical.indicators import _format_number
 
 

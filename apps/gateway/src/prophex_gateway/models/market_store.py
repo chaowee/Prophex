@@ -7,11 +7,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+
+from prophex_gateway.contracts.generated import WindowGapReason
 
 #: 一段缺口为什么缺：再问能补回来 / 上游最早一根之前 / 比自动补数追溯上限更早 /
 #: 上游已核实该区间没有 K 线。
-WindowGapReason = Literal["pending_fill", "beyond_upstream", "outside_auto_fill", "upstream_empty"]
 
 
 @dataclass(frozen=True)

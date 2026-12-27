@@ -23,6 +23,9 @@ function progress(overrides: Partial<StageProgressResponse> = {}): StageProgress
     current_elapsed_ms: 0,
     completed_labels: [],
     degraded_labels: [],
+    active_labels: [],
+    current_started_at: null,
+    last_completed_label: null,
     ...overrides,
   };
 }

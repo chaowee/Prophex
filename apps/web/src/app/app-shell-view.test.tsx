@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
+import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
 
 vi.mock("@/ui/pages/settings", () => ({ SettingsPage: () => <div data-testid="settings-page" /> }));
 vi.mock("@/ui/pages/research", () => ({ ResearchPage: () => <div data-testid="research-page" /> }));
@@ -64,6 +64,7 @@ function makeSymbol(name: string, overrides: Partial<MarketSymbolsResponseItem> 
     data_source: "live",
     market_available: true,
     status_message: null,
+    status_code: null,
     ...overrides,
   };
 }
@@ -553,6 +554,7 @@ describe("AppShellView", () => {
             anchor_active: true,
             guardrail_status: "active",
             updated_at: "2026-12-09T16:25:00Z",
+            document_no: null,
           },
         ]}
         activeDocId="res_a"

@@ -1,9 +1,8 @@
 """行情流与上游之间的控制面：集合差分与错误帧解析。
 
 **为什么单独成模块**：这两件事是纯逻辑（不碰连接、不碰锁、不看时钟），而
-`market_stream_service` 那一半是"拿着连接做 I/O"。照 `market_store/coverage.py` 的分法，
-把纯的那半搬出来才能被单测直接盯住；留在服务里就得先造一条假连接与一个线程才能问一句
-"这两个集合差在哪"。
+`market_stream_service` 那一半是"拿着连接做 I/O"。把纯的那半独立成模块，单测就能直接
+盯住；留在服务里就得先造一条假连接与一个线程才能问一句"这两个集合差在哪"。
 
 **上游口径**（Binance USDT-M 期货的 WebSocket 行情流，见
 `https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/`）：
@@ -62,6 +61,12 @@ def subscribed_families(streams: list[str] | tuple[str, ...] | frozenset[str]) -
         _, _, suffix = stream.partition("@")
         families.add(suffix.split("_", 1)[0] if suffix else stream)
     return frozenset(families)
+
+
+def stream_symbol(stream: str) -> str | None:
+    """从 `btcusdt@kline_1h` 这类流名取交易对；没有 `@` 或前缀为空时返回 `None`。"""
+    head, sep, _ = stream.partition("@")
+    return head.upper() if sep and head else None
 
 
 def parse_control_error(payload: Mapping[str, object]) -> UpstreamControlError | None:

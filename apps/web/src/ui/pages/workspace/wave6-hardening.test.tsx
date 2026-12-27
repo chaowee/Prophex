@@ -17,17 +17,17 @@ const streamMock = vi.hoisted(() => ({
   useMarketStream: vi.fn(),
 }));
 
-vi.mock("./market-client", () => ({
+vi.mock("@/ui/domains/workspace/market-client", () => ({
   loadMarketChart: marketMocks.loadMarketChart,
   loadMarketDetail: marketMocks.loadMarketDetail,
 }));
 
-vi.mock("../settings/settings-client", () => ({
+vi.mock("@/ui/domains/settings/settings-client", () => ({
   loadSettings: marketMocks.loadSettings,
 }));
 
-vi.mock("./task-client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./task-client")>()),
+vi.mock("@/ui/domains/workspace/task-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/ui/domains/workspace/task-client")>()),
   loadActiveTask: taskMocks.loadActiveTask,
   loadTask: taskMocks.loadTask,
   loadTaskEvents: taskMocks.loadTaskEvents,
@@ -38,7 +38,7 @@ vi.mock("@/ui/streams/market-stream-context", async (importOriginal) => ({
   useMarketStream: streamMock.useMarketStream,
 }));
 
-import { useChartPanelSeries } from "@/ui/patterns/chart-panel/use-chart-panel-series";
+import { useChartPanelSeries } from "@/ui/domains/workspace/chart-panel/use-chart-panel-series";
 import { TaskStatusContext } from "@/ui/streams/task-status-context";
 import { useWorkspaceMarketData } from "./use-workspace-market-data";
 import { useWorkspaceTask } from "./use-workspace-task";

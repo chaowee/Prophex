@@ -6,10 +6,10 @@ from collections.abc import Sequence
 from typing import Final
 
 from prophex_gateway._utils import safe_float
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
 from prophex_gateway.models.recognition import RecognitionItem
 from prophex_gateway.models.tasks import TaskCreateRequest
 from prophex_gateway.models.technical import MarketAnalysisSnapshot
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
 from prophex_gateway.services.recognition.recognition_service import RecognitionService
 
 MAX_RECOGNIZED_STRUCTURES: Final[int] = 6

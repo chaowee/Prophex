@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { logger } from "@/ui/lib/logger";
 import type { OutputLanguage } from "@/generated/gateway-contracts";
 import { normalizeOutputLanguage } from "@/ui/lib/output-language";
-import { loadSettings, type SettingsDataResponse } from "../settings/settings-client";
+import { loadSettings, type SettingsDataResponse } from "@/ui/domains/settings/settings-client";
 import type { WorkspaceGatewayFailure } from "./workspace-controller-types";
 
 interface UseGatewaySettingsOptions {

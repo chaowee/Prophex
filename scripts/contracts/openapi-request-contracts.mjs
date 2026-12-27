@@ -28,6 +28,13 @@ export function resolveSchemaToTs(schema, context) {
   if (!schema || typeof schema !== "object") {
     throw new Error(`Unsupported empty OpenAPI schema fragment: ${JSON.stringify(schema)}`);
   }
+  if (
+    !["$ref", "allOf", "anyOf", "oneOf", "enum", "const", "type", "properties", "additionalProperties"].some(
+      (key) => key in schema,
+    )
+  ) {
+    return "unknown";
+  }
   if (typeof schema.$ref === "string") {
     const refName = schema.$ref.replace(/^#\/components\/schemas\//, "");
     if (refName in context.schemaExportByName) {
@@ -39,17 +46,21 @@ export function resolveSchemaToTs(schema, context) {
     }
     throw new Error(`Unmapped OpenAPI schema $ref: ${schema.$ref}`);
   }
-  if (Array.isArray(schema.allOf) && schema.allOf.length === 1) {
-    return resolveSchemaToTs(schema.allOf[0], context);
+  if (Array.isArray(schema.allOf)) {
+    const members = schema.allOf.map((branch) => resolveSchemaToTs(branch, context));
+    if (members.length === 1) return members[0];
+    return `(${members.join(" & ")})`;
   }
-  if (Array.isArray(schema.anyOf)) {
+  if (Array.isArray(schema.anyOf) || Array.isArray(schema.oneOf)) {
+    const branches = schema.anyOf ?? schema.oneOf;
     const members = [];
-    for (const branch of schema.anyOf) {
+    for (const branch of branches) {
       const resolved = resolveSchemaToTs(branch, context);
       if (!members.includes(resolved)) members.push(resolved);
     }
     const ordered = [...members.filter((item) => item !== "null"), ...(members.includes("null") ? ["null"] : [])];
-    return ordered.join(" | ");
+    const joined = ordered.join(" | ");
+    return schema.nullable && !ordered.includes("null") ? `${joined} | null` : joined;
   }
   if (Array.isArray(schema.enum)) {
     const matched = context.unionByValues.get(JSON.stringify(schema.enum));
@@ -67,6 +78,10 @@ export function resolveSchemaToTs(schema, context) {
     }
     return JSON.stringify(schema.const);
   }
+  if (Array.isArray(schema.type)) {
+    const members = schema.type.map((type) => resolveSchemaToTs({ ...schema, type }, context));
+    return [...new Set(members)].join(" | ");
+  }
   if (schema.type === "array") {
     if (!schema.items) {
       throw new Error(`OpenAPI array schema missing items: ${JSON.stringify(schema)}`);
@@ -78,7 +93,21 @@ export function resolveSchemaToTs(schema, context) {
   if (schema.type === "integer" || schema.type === "number") return "number";
   if (schema.type === "boolean") return "boolean";
   if (schema.type === "null") return "null";
-  if (schema.type === "object") return "Record<string, unknown>";
+  if (schema.type === "object" || schema.properties) {
+    const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+    const properties = Object.entries(schema.properties ?? {});
+    if (properties.length === 0) {
+      const additional = schema.additionalProperties;
+      if (additional && typeof additional === "object") {
+        return `Record<string, ${resolveSchemaToTs(additional, context)}>`;
+      }
+      return "Record<string, unknown>";
+    }
+    const props = properties.map(
+      ([key, value]) => `${JSON.stringify(key)}${required.has(key) ? "" : "?"}: ${resolveSchemaToTs(value, context)};`,
+    );
+    return `{ ${props.join(" ")} }`;
+  }
   throw new Error(`Unsupported OpenAPI property schema: ${JSON.stringify(schema)}`);
 }
 

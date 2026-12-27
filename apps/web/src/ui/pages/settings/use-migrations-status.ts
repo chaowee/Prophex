@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
-import { loadMigrations, type MigrationsStatusResponse } from "./settings-client";
+import { loadMigrations, type MigrationsStatusResponse } from "@/ui/domains/settings/settings-client";
 
 /**
  * `/api/v1/system/migrations` 的一次读取：当前版本、数据架构与最近迁移都从这里来。

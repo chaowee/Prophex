@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
+from _route_helpers import iter_effective_routes
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
@@ -446,7 +447,9 @@ def test_the_active_download_path_is_not_read_as_a_job_id(
     （200，且不是那个 404 信封），也钉结构（声明顺序）——后者才是下一次不踩同一脚的那一条。
     """
     paths = [
-        route.path for route in cast(FastAPI, client.app).routes if isinstance(route, APIRoute)
+        path
+        for route, path in iter_effective_routes(cast(FastAPI, client.app))
+        if isinstance(route, APIRoute)
     ]
     assert paths.index("/api/v1/market-data/downloads/active") < paths.index(
         "/api/v1/market-data/downloads/{job_id}"

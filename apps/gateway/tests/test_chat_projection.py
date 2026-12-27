@@ -288,6 +288,62 @@ def test_ui_projection_localizes_session_error_and_tool_error_previews(
     }
 
 
+def test_ui_projection_rerenders_structured_tool_error_params_without_losing_detail(
+    store: ChatSessionStore,
+) -> None:
+    session = _session(store)
+    store.append_event(
+        session, "tool/call", {"call_id": "c1", "name": "get_report", "arguments": "{}"}
+    )
+    store.append_event(
+        session,
+        "tool/result",
+        {
+            "call_id": "c1",
+            "content": json.dumps(
+                {"code": "report_not_found", "message": "没有报告 rpt_missing"},
+                ensure_ascii=False,
+            ),
+            "is_error": True,
+            "meta": {"code": "report_not_found", "params": {"report_id": "rpt_missing"}},
+            "error_code": "report_not_found",
+            "error_params": {"report_id": "rpt_missing"},
+        },
+    )
+    store.append_event(session, "tool/call", {"call_id": "c2", "name": "fetch", "arguments": "{}"})
+    store.append_event(
+        session,
+        "tool/result",
+        {
+            "call_id": "c2",
+            "content": json.dumps(
+                {"code": "http_error", "message": "upstream 502"}, ensure_ascii=False
+            ),
+            "is_error": True,
+            "meta": {"code": "http_error", "message_key": "chat.tool.outcome.http_error"},
+            "error_code": "http_error",
+            "error_params": {"detail": "upstream 502"},
+        },
+    )
+    store.append_event(session, "assistant/message", {"message_id": "m1", "text": "工具失败"})
+
+    zh = store.project_ui_messages(session, language="zh-CN")
+    zh_answer = zh.items[0]
+    assert isinstance(zh_answer, ChatUiAssistantMessage)
+    assert [json.loads(item.result_preview or "{}") for item in zh_answer.tool_trace] == [
+        {"code": "report_not_found", "message": "没有报告 rpt_missing"},
+        {"code": "http_error", "message": "upstream 502"},
+    ]
+
+    en = store.project_ui_messages(session, language="en-US")
+    en_answer = en.items[0]
+    assert isinstance(en_answer, ChatUiAssistantMessage)
+    assert [json.loads(item.result_preview or "{}") for item in en_answer.tool_trace] == [
+        {"code": "report_not_found", "message": "Report rpt_missing not found."},
+        {"code": "http_error", "message": "Upstream request failed: upstream 502"},
+    ]
+
+
 def test_ui_projection_shows_the_machine_code_when_a_tool_code_has_no_translation(
     store: ChatSessionStore,
 ) -> None:

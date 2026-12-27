@@ -22,7 +22,6 @@ from prophex_gateway.api.routers.system import diagnostics_export, system_logs, 
 from prophex_gateway.app import MaxBodySizeMiddleware, _sanitize_validation_input
 from prophex_gateway.config import AppSettings
 from prophex_gateway.models.settings import DeepSeekModelSettings, SettingsUpdateRequest
-from prophex_gateway.runtime import GatewayRuntime
 from prophex_gateway.services.infra.log_service import LogService, LogServiceHandler
 from prophex_gateway.services.infra.storage import SQLiteStorage
 from prophex_gateway.services.settings.settings_service import SettingsService
@@ -68,9 +67,18 @@ def test_system_tools_and_diagnostics_export_are_single_model_safe(
         )
     )
 
-    logs = system_logs(limit=50, runtime=cast(GatewayRuntime, runtime))
-    migrations = system_migrations(runtime=cast(GatewayRuntime, runtime))
-    exported = diagnostics_export(runtime=cast(GatewayRuntime, runtime))
+    logs = system_logs(limit=50, log_service=runtime.log_service)
+    migrations = system_migrations(
+        diagnostics_service=runtime.diagnostics_service,
+        settings_service=runtime.settings_service,
+        language="zh-CN",
+    )
+    exported = diagnostics_export(
+        diagnostics_service=runtime.diagnostics_service,
+        diagnostics_export_service=runtime.diagnostics_export_service,
+        started_at=runtime.started_at,
+        language="zh-CN",
+    )
 
     assert logs.total >= 1
     assert migrations.data.status == "up_to_date"
@@ -159,6 +167,66 @@ def test_log_handler_drops_known_asyncio_teardown_noise(tmp_path: Path) -> None:
     assert log_service.list_recent(limit=10) == []
 
 
+def test_log_service_persists_its_own_malformed_line_warning(tmp_path: Path) -> None:
+    log_path = tmp_path / "gateway.log"
+    log_service = LogService(log_path)
+    log_service.initialize()
+    log_service.close()
+    with log_path.open("a", encoding="utf-8") as handle:
+        handle.write("{not-valid-json}\n")
+
+    assert log_service.list_recent(limit=10) == []
+    entries = log_service.list_recent(limit=10)
+
+    assert any(
+        entry.source == "prophex_gateway.services.infra.log_service"
+        and entry.message == "Skipping malformed log entry"
+        for entry in entries
+    )
+
+
+def test_log_service_persists_rotation_failure_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log_service = LogService(tmp_path / "gateway.log", max_bytes=1, max_backup_count=1)
+    log_service.initialize()
+    log_service.info("gateway.tests", "first line")
+
+    def fail_replace(self: Path, target: Path) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    log_service.info("gateway.tests", "second line")
+
+    entries = log_service.list_recent(limit=10)
+    assert any(
+        entry.source == "prophex_gateway.services.infra.log_service"
+        and entry.message == "Log rotation failed"
+        and entry.context.get("error") == "disk full"
+        for entry in entries
+    )
+
+
+def test_log_handler_keeps_records_from_the_log_service_module(tmp_path: Path) -> None:
+    log_service = LogService(tmp_path / "gateway.log")
+    log_service.initialize()
+    handler = LogServiceHandler(log_service)
+    record = logging.LogRecord(
+        "prophex_gateway.services.infra.log_service",
+        logging.WARNING,
+        __file__,
+        1,
+        "external warning",
+        None,
+        None,
+    )
+
+    handler.emit(record)
+
+    entries = log_service.list_recent(limit=10)
+    assert any(entry.message == "external warning" for entry in entries)
+
+
 def test_settings_update_applies_all_runtime_timeouts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -180,12 +248,26 @@ def test_settings_update_applies_all_runtime_timeouts(
     payload.workflow_defaults.analysis_global_timeout_seconds = 180
     payload.workflow_defaults.queue_timeout_seconds = 90
 
-    response = update_settings(payload=payload, runtime=cast(GatewayRuntime, runtime))
+    response = update_settings(
+        payload=payload,
+        settings_service=runtime.settings_service,
+        readiness_service=None,
+        provider_registry_service=cast(Any, runtime.provider_registry_service),
+        analysis_orchestrator_service=cast(Any, runtime.analysis_orchestrator_service),
+        task_service=cast(Any, runtime.task_service),
+        language="zh-CN",
+    )
 
     assert response.data.workflow_defaults.provider_request_timeout_seconds == 45
     assert timeout_updates == {"provider": 45.0, "analysis": 180, "queue": 90}
 
-    reset_response = reset_settings(runtime=cast(GatewayRuntime, runtime))
+    reset_response = reset_settings(
+        settings_service=runtime.settings_service,
+        readiness_service=None,
+        provider_registry_service=cast(Any, runtime.provider_registry_service),
+        analysis_orchestrator_service=cast(Any, runtime.analysis_orchestrator_service),
+        task_service=cast(Any, runtime.task_service),
+    )
 
     assert reset_response.data.workflow_defaults.provider_request_timeout_seconds == 1800
     assert timeout_updates == {"provider": 1800.0, "analysis": 7200, "queue": 60}
@@ -347,10 +429,9 @@ def test_max_body_size_does_not_cancel_a_streaming_response() -> None:
 
 def test_market_route_rejects_an_invalid_symbol_before_requesting_live_data() -> None:
     market_service = Mock()
-    runtime = SimpleNamespace(market_service=market_service)
 
     with pytest.raises(HTTPException) as exc_info:
-        get_symbol_chart("btc/usdt", runtime=cast(GatewayRuntime, runtime))
+        get_symbol_chart("btc/usdt", market_service=market_service)
 
     error = exc_info.value
     assert getattr(error, "status_code", None) == 422

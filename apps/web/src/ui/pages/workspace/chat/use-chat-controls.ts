@@ -1,9 +1,9 @@
-/** 会话停止/重连两个用户动作。从 `use-chat-session` 抽出，避免状态机文件超预算。 */
+/** 会话停止/重连两个用户动作。 */
 
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
-import { stopChatTurn } from "./chat-client";
+import { stopChatTurn } from "@/ui/domains/chat/chat-client";
 import type { ChatStreamStatus } from "./chat-stream";
 
 const STOP_PROJECTION_FALLBACK_MS = 3_000;

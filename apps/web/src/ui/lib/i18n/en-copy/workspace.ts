@@ -392,8 +392,6 @@ export const EN_COPY_WORKSPACE: Record<string, string> = {
   "20/50/100/200 窗口区间、位置、突破状态与交替摆动链 HH/HL/LH/LL":
     "20/50/100/200 window ranges, positions, breakout states and alternating swing chain HH/HL/LH/LL",
   激活技术指标: "Active technical indicators",
-  "随「默认方案」8 项正交预设或「跟随图表」可见实例与自定义参数动态注入（支持 0 指标裸 K）":
-    "Dynamically injected from the 8-item preset or visible chart instances and custom parameters (supports 0-indicator naked K)",
   同源常规背离: "Same-source regular divergence",
   "对本次激活且支持背离的振荡/量流序列按同源参数检测紧邻与就近匹配常规背离":
     "Detects adjacent and nearest-match regular divergence on active divergence-capable oscillator and flow series",

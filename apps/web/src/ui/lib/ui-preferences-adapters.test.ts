@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { applyUiPreferencesSnapshot } from "@/ui/lib/ui-preferences-store";
-import { readIndicatorPreference } from "@/ui/patterns/chart-panel/chart-panel-runtime";
-import { readLayersHidden } from "@/ui/patterns/chart-panel/chart-layers-hidden";
-import { readRightMarginPercent } from "@/ui/patterns/chart-panel/chart-right-margin";
+import { readIndicatorPreference } from "@/ui/domains/workspace/chart-panel/chart-panel-runtime";
+import { readLayersHidden } from "@/ui/domains/workspace/chart-panel/chart-layers-hidden";
+import { readRightMarginPercent } from "@/ui/domains/workspace/chart-panel/chart-right-margin";
 import { loadChatTabs } from "@/ui/pages/workspace/chat/chat-tab-storage";
 
 describe("ui preference adapters", () => {

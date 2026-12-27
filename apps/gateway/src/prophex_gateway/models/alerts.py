@@ -2,17 +2,17 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from prophex_gateway.contracts.generated import (
+    AnalysisTimeframe,
+    PriceAlertCondition,
+    PriceAlertSourceKind,
+    PriceAlertStatus,
+    PriceAlertTriggerMode,
+)
 from prophex_gateway.models.chart_objects import normalize_chart_symbol
-from prophex_gateway.models.tasks import AnalysisTimeframe
-
-PriceAlertSourceKind = Literal["canvas_asset", "report_plan", "manual"]
-PriceAlertTriggerMode = Literal["touch", "close"]
-PriceAlertCondition = Literal["cross_any", "cross_up", "cross_down", "enter_zone"]
-PriceAlertStatus = Literal["armed", "paused", "triggered", "triggered_offline"]
 
 MAX_ALERTS_TOTAL = 200
 

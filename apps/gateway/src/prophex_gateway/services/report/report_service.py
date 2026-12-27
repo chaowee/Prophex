@@ -11,8 +11,7 @@ from pydantic import ValidationError
 from prophex_gateway.models.report_inputs import ReportInputSnapshot, ReportInputsResponse
 from prophex_gateway.models.reports import AnalysisReport, ReportListItem
 from prophex_gateway.services.infra.document_serial import allocate_document_no
-from prophex_gateway.services.infra.protocols import ReportDecisionReader
-from prophex_gateway.services.infra.storage import SQLiteStorage
+from prophex_gateway.services.infra.protocols import ReportDecisionReader, ReportStorage
 from prophex_gateway.services.infra.storage_reports import (
     build_report_list_item,
     decode_report_payload,
@@ -32,7 +31,7 @@ class ReportService:
 
     def __init__(
         self,
-        storage: SQLiteStorage,
+        storage: ReportStorage,
         *,
         on_deleted: Callable[[str], None] | None = None,
         decision_reader: ReportDecisionReader | None = None,

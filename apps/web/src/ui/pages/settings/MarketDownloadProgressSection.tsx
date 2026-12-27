@@ -5,7 +5,7 @@ import { Button } from "@/ui/primitives/button/Button";
 import { formatTimestampOrDash as formatTimestamp, formatTimeframeLabel } from "@/ui/lib/presentation";
 
 import { InspectorRow } from "./InspectorRow";
-import type { MarketDownloadEntryResponse, MarketDownloadJobResponse } from "./market-data-client";
+import type { MarketDownloadEntryResponse, MarketDownloadJobResponse } from "@/ui/domains/settings/market-data-client";
 import { formatCount } from "./settings-page-utils";
 
 interface MarketDownloadProgressSectionProps {

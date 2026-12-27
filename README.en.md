@@ -222,7 +222,7 @@ Default data directory: sibling `data/` next to `Prophex.exe` (`.runtime/local-s
 - **HTTP 451 / rate limits / proxy setup**: the gateway supports HTTP/HTTPS system proxies or `HTTPS_PROXY` / `ALL_PROXY`; ensure your proxy exposes an HTTP or Mixed Port. For HTTP 451 (US/CA/UK/NL/SG/HK/JP nodes commonly blocked) or node rate-limit cooldowns, switch to Taiwan or an unrestricted European node and click **Retry connection**.
 - **Model not configured / test failed**: check API key, endpoint URL, network reachability, and DeepSeek model compatibility.
 - **Startup fails or window will not open**: confirm extraction to a writable folder (not `Program Files` or a zip preview), inspect `data/gateway-stdout.log` and `data/gateway.log`, and ensure Microsoft Edge WebView2 Runtime is installed on Windows 10.
-- **Port in use**: the portable app automatically probes loopback ports 18432–18447; source dev mode defaults to 18432 (gateway) and 5174 (Vite).
+- **Port in use**: the portable app automatically probes loopback ports 18432–18441; source dev mode defaults to 18432 (gateway) and 5174 (Vite).
 
 </details>
 
@@ -241,15 +241,15 @@ Default data directory: sibling `data/` next to `Prophex.exe` (`.runtime/local-s
 <details>
 <summary><strong>Source development commands, portable builds &amp; repository layout</strong></summary>
 
-Source development requires Windows x64, Node.js 20+, and pnpm 10 (`corepack enable`). No local Python installation is needed — the first gateway command downloads and verifies the managed runtime bundle (~48 MB).
+Source development requires Windows x64, Node.js 22.12+, pnpm 10 (`corepack enable`), and a stable Rust toolchain (`cargo`, used by dependency consistency checks and the desktop shell build). No local Python installation is needed — the first gateway command downloads and verifies the managed runtime bundle (~57 MB).
 
 ```powershell
 pnpm install          # one-time frontend dependency setup
 pnpm runtime:fetch    # optional: pre-fetch managed Python runtime
 pnpm gateway:dev      # terminal 1: start local Gateway API (18432)
 pnpm dev              # terminal 2: start Vite dev server (5174)
+pnpm check            # full 15-stage quality gate (also builds the web UI and prepares the managed runtime)
 pnpm desktop:smoke    # verify portable runtime + built UI in isolation
-pnpm check            # full 15-stage quality gate
 ```
 
 Portable releases are built on GitHub Actions (`windows-latest`) by `.github/workflows/release-portable.yml`, outputting `Prophex-*-windows-x64-portable.zip` and `SHA256SUMS.txt` (Draft Release on `v*` tags, or workflow artifact on manual dispatch).
@@ -271,7 +271,7 @@ notices         third-party license texts
 
 ## Status, security & license
 
-- **Project status**: `0.4.1` Beta. Interfaces and database schemas may still change before 1.0; back up `data/` (`.runtime/local-state/` in dev mode) before upgrading.
+- **Project status**: `0.4.2` Beta. Interfaces and database schemas may still change before 1.0; back up `data/` (`.runtime/local-state/` in dev mode) before upgrading.
 - **Security**: report vulnerabilities privately via **Security → Advisories → Report a vulnerability** rather than public issues. See [`SECURITY.md`](SECURITY.md) for scope (latest release only).
 - **Sponsor**: if Prophex helps your workflow, you can find the sponsor entry under **Settings → About**; sponsorship never gates features.
 - **Disclaimer**: Prophex is a research and analysis tool, not investment advice, and carries no return guarantees. Software is provided "as is" under Apache-2.0 without warranty.

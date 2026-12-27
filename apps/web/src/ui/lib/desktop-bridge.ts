@@ -2,20 +2,20 @@ import { createLogger } from "@/ui/lib/logger";
 
 const log = createLogger("desktop-bridge");
 
-export interface DesktopFocusAlertPayload {
+interface DesktopFocusAlertPayload {
   symbol: string | null;
   alert_id: string | null;
   open_popover: boolean;
 }
 
-export interface DesktopPdfExportResult {
+interface DesktopPdfExportResult {
   saved: boolean;
   cancelled: boolean;
   path: string | null;
 }
 
 export type DesktopTextExportFormat = "html" | "markdown";
-export type DesktopSaveExportResult = DesktopPdfExportResult;
+type DesktopSaveExportResult = DesktopPdfExportResult;
 
 let activeDesktopPdfExports = 0;
 
@@ -45,14 +45,10 @@ function getTauriGlobal(): TauriGlobal | undefined {
   return window.__TAURI__;
 }
 
-/** 当前是否运行在 Prophex Tauri 桌面宿主中。 */
+/** 当前是否运行在 Prophex Tauri 桌面宿主中；只有 Rust 注入的标记是身份来源。 */
 export function isDesktopHost(): boolean {
   if (typeof window === "undefined") return false;
-  return Boolean(
-    window.__PROPHEX_DESKTOP__ ||
-    window.__PROPHEX_CONFIG__?.desktopHost ||
-    typeof getTauriGlobal()?.core?.invoke === "function",
-  );
+  return window.__PROPHEX_DESKTOP__ === true;
 }
 
 /** 是否刚由桌面端纯纸白启动过渡动画交棒进入工作台。 */

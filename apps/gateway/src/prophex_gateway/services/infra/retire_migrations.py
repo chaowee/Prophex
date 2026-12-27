@@ -12,7 +12,7 @@ import sqlite3
 from collections.abc import Callable
 from typing import Any
 
-from prophex_gateway._utils import utc_now_iso
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK
 
 
 def _retire_settings_keys(connection: sqlite3.Connection, section: str, retired: set[str]) -> None:
@@ -51,7 +51,7 @@ def _mutate_settings_payload(
         return
     connection.execute(
         "UPDATE settings SET payload_json = ?, updated_at = ? WHERE settings_key = 'global'",
-        (json.dumps(payload, ensure_ascii=False), utc_now_iso()),
+        (json.dumps(payload, ensure_ascii=False), SYSTEM_CLOCK.now_iso()),
     )
 
 

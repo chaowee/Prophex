@@ -18,6 +18,7 @@ from typing import Any
 from _golden_candles import golden_candles
 
 from prophex_gateway.json_types import JSONObject
+from prophex_gateway.localization import current_output_language, output_language_context
 from prophex_gateway.models.chart_objects import ChartAssetResponse
 from prophex_gateway.models.chat import ChatToolCallPlan, ChatToolOutcome
 from prophex_gateway.models.report_inputs import ReportInputSnapshot, ReportInputsResponse
@@ -30,12 +31,12 @@ from prophex_gateway.models.reports import (
 from prophex_gateway.models.technical import DerivativeMarketContext, MarketAnalysisSnapshot
 from prophex_gateway.services.chat.contracts import ToolRunBudget
 from prophex_gateway.services.chat.tools import ChatToolRegistry
+from prophex_gateway.services.infra.time_utils import epoch_ms_to_iso, iso_to_epoch_ms
 from prophex_gateway.services.market.fact_window import FactSnapshot
 from prophex_gateway.services.market.market_sentiment_collector import (
     DerivativesSnapshot,
     DerivativesSnapshotSource,
 )
-from prophex_gateway.services.market_store.time_utils import epoch_ms_to_iso, iso_to_epoch_ms
 from prophex_gateway.services.technical.objective_facts_service import ObjectiveFacts
 from prophex_gateway.services.technical.technical_analysis_service import TechnicalAnalysisService
 
@@ -261,6 +262,40 @@ def test_unknown_tool_and_bad_arguments_are_error_outcomes() -> None:
     bad_args = _call(registry, "get_market_snapshot", {"symbol": 123}, web_enabled=False)
     assert bad_args.is_error
     assert _payload(bad_args)["code"] == "invalid_arguments"
+
+
+def test_tool_error_outcome_keeps_code_params_and_renders_in_bound_worker_language() -> None:
+    registry = _registry()
+    call = ChatToolCallPlan(call_id="c1", name="delete_everything", arguments="{}")
+    with output_language_context("en-US"):
+        outcomes = registry.execute_batch(
+            [call],
+            web_enabled=False,
+            budget=ToolRunBudget(turn_question="q"),
+            should_stop=lambda: False,
+        )
+        assert current_output_language() == "en-US"
+    outcome = outcomes[0]
+    assert outcome.is_error is True
+    assert outcome.meta == {
+        "code": "unknown_tool",
+        "params": {"tool": "delete_everything"},
+    }
+    assert _payload(outcome) == {
+        "code": "unknown_tool",
+        "message": "No tool named delete_everything exists.",
+    }
+    assert current_output_language() == "zh-CN"
+
+    zh = _call(registry, "delete_everything", {})
+    assert zh.meta == {
+        "code": "unknown_tool",
+        "params": {"tool": "delete_everything"},
+    }
+    assert _payload(zh) == {
+        "code": "unknown_tool",
+        "message": "没有名为 delete_everything 的工具",
+    }
 
 
 # --- 行情与画布 ---

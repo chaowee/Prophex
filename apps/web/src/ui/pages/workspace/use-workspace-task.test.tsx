@@ -1,5 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { GATEWAY_STATUS_EVENT } from "@/ui/lib/use-polling";
 
 const mocks = vi.hoisted(() => ({
   loadActiveTask: vi.fn(),
@@ -7,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   loadTaskEvents: vi.fn(),
 }));
 
-vi.mock("./task-client", () => ({
+vi.mock("@/ui/domains/workspace/task-client", () => ({
   loadActiveTask: mocks.loadActiveTask,
   loadTask: mocks.loadTask,
   loadTaskEvents: mocks.loadTaskEvents,
@@ -17,7 +19,7 @@ vi.mock("@/ui/streams/task-status-context", () => ({
   useTaskStatusUpdater: () => vi.fn(),
 }));
 
-import type { TaskResponse } from "./task-client";
+import type { TaskResponse } from "@/ui/domains/workspace/task-client";
 import { useWorkspaceTask } from "./use-workspace-task";
 
 function makeTerminalTask(overrides: Partial<TaskResponse> = {}): TaskResponse {
@@ -43,6 +45,8 @@ function makeTerminalTask(overrides: Partial<TaskResponse> = {}): TaskResponse {
       last_completed_label: "evaluator",
       completed_labels: ["data_gathering", "technical_facts", "technical", "evaluator"],
       degraded_labels: [],
+      active_labels: [],
+      current_started_at: null,
     },
     report_id: "rpt_fast_1",
     error: null,
@@ -56,6 +60,7 @@ function makeTerminalTask(overrides: Partial<TaskResponse> = {}): TaskResponse {
     queue_position: null,
     queue_capacity: 1,
     estimated_wait_seconds: null,
+    risk_per_trade: null,
     ...overrides,
   };
 }
@@ -67,6 +72,11 @@ describe("useWorkspaceTask", () => {
     mocks.loadTaskEvents.mockReset();
     mocks.loadActiveTask.mockResolvedValue(null);
     mocks.loadTaskEvents.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    window.dispatchEvent(new CustomEvent(GATEWAY_STATUS_EVENT, { detail: true }));
+    vi.useRealTimers();
   });
 
   it("notifies onTaskSettled once when startAnalysis sets an already-terminal task", async () => {
@@ -113,5 +123,76 @@ describe("useWorkspaceTask", () => {
     await waitFor(() => expect(mocks.loadTaskEvents).toHaveBeenCalledWith("task_fail_1", 0));
     await waitFor(() => expect(result.current.group.taskEvents).toHaveLength(1));
     expect(onTaskSettled).toHaveBeenCalledWith("rpt_partial_1", "failed");
+  });
+
+  it("polls a running task every 2s and pauses it while the gateway is offline", async () => {
+    vi.useFakeTimers();
+    const runningTask = makeTerminalTask({
+      task_id: "task_running_1",
+      status: "running",
+      report_id: null,
+      finished_at: null,
+    });
+    mocks.loadActiveTask.mockResolvedValue(runningTask);
+    mocks.loadTask.mockResolvedValue(runningTask);
+    const onTaskSettled = vi.fn();
+    const { unmount } = renderHook(() => useWorkspaceTask({ selectedSymbolId: "BTCUSDT", onTaskSettled }));
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.loadTask).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_999);
+    });
+    expect(mocks.loadTask).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(mocks.loadTask).toHaveBeenCalledTimes(2);
+
+    window.dispatchEvent(new CustomEvent(GATEWAY_STATUS_EVENT, { detail: false }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    expect(mocks.loadTask).toHaveBeenCalledTimes(2);
+
+    window.dispatchEvent(new CustomEvent(GATEWAY_STATUS_EVENT, { detail: true }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.loadTask).toHaveBeenCalledTimes(3);
+    unmount();
+  });
+
+  it("retries a failed active-task probe after 5s", async () => {
+    vi.useFakeTimers();
+    mocks.loadActiveTask.mockRejectedValueOnce(new Error("gateway unreachable")).mockResolvedValueOnce(null);
+    const onTaskSettled = vi.fn();
+    const { result, unmount } = renderHook(() => useWorkspaceTask({ selectedSymbolId: "BTCUSDT", onTaskSettled }));
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.loadActiveTask).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_999);
+    });
+    expect(mocks.loadActiveTask).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(mocks.loadActiveTask).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.group.taskConfirmed).toBe(true);
+    unmount();
   });
 });

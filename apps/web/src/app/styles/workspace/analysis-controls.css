@@ -315,6 +315,9 @@
 }
 
 .analysis-workbench {
+  /* quiet/ghost dense Button 的可见文字比外盒右缘内缩 padding(12px)+border(1px)；
+     动作贴齐内容右边界时用这个值做负外边距补偿，保留点击热区。 */
+  --analysis-action-edge-inset: calc(var(--space-12) + 1px);
   margin-top: var(--space-4);
   padding: var(--space-12) 0 0;
   display: grid;

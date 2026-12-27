@@ -45,15 +45,15 @@ from prophex_gateway.models.market_data import (
     MarketDataDepth,
     MarketDataWindowDepth,
 )
+from prophex_gateway.services.infra.coverage import grid_floor
+from prophex_gateway.services.infra.time_utils import epoch_ms_to_iso
 from prophex_gateway.services.market.analysis_window import ANALYSIS_WINDOW_BARS
 from prophex_gateway.services.market.market_download_service import (
     DownloadAlreadyRunningError,
     MarketDownloadService,
     UnknownDownloadJobError,
 )
-from prophex_gateway.services.market_store.coverage import grid_floor
 from prophex_gateway.services.market_store.store import TIMEFRAME_MS, MarketDataStore
-from prophex_gateway.services.market_store.time_utils import epoch_ms_to_iso
 
 
 @pytest.fixture

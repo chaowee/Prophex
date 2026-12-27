@@ -2,7 +2,7 @@ import type { AnalysisTimeframe } from "@/generated/gateway-contracts";
 import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
 import { createPriceAlert } from "@/ui/lib/alerts-client";
 
-export type PlanAlertRole = "entry" | "invalidation";
+type PlanAlertRole = "entry" | "invalidation";
 
 /** 报告方案已设防的角色；只认仍处于 armed 的提醒。 */
 export function armedPlanAlertRoles(

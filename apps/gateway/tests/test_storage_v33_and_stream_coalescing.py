@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+from prophex_gateway.contracts.generated import TaskStatus
 from prophex_gateway.models.chat import (
     ChatAttachmentModel,
     ChatToolCallPlan,
@@ -20,7 +21,6 @@ from prophex_gateway.models.tasks import (
     Session,
     Task,
     TaskCreateRequest,
-    TaskStatus,
     WorkflowConfig,
 )
 from prophex_gateway.services.chat.compaction import ChatModelSummarizer

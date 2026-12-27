@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -10,10 +11,11 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::desktop_copy::{save_language_file, Language};
 use crate::gateway::{GatewayConnection, GatewayManager};
 use crate::notify::show_alert_toast;
 use crate::sound::play_alert_chime;
-use crate::tray::{refresh_tray, TraySnapshot, UnreadAlertBrief};
+use crate::tray::{refresh_tray, TraySnapshot, TraySummaryCopy, UnreadAlertBrief};
 
 static ACTION_HTTP_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
 
@@ -53,6 +55,7 @@ struct TraySummaryPayload {
     #[serde(default)]
     offline_unread_ids: Vec<String>,
     latest_unread: Option<TrayUnreadAlertPayload>,
+    tray_copy: TraySummaryCopy,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +79,7 @@ pub fn spawn_alert_watcher(
     gateway: Arc<GatewayManager>,
     tray_state: Arc<Mutex<TraySnapshot>>,
     refresh_notify: Arc<Notify>,
+    data_dir: PathBuf,
 ) {
     let sync_app = app.clone();
     let sync_gateway = Arc::clone(&gateway);
@@ -86,52 +90,55 @@ pub fn spawn_alert_watcher(
 
     // 1) 状态与设防快照同步任务（启动首刷 + 离线越界汇总通知 + 按需即时刷新 + 15s 兜底对账）
     tauri::async_runtime::spawn(async move {
-        let client = match reqwest::Client::builder()
-            .timeout(Duration::from_secs(4))
-            .no_proxy()
-            .build()
-        {
-            Ok(c) => c,
-            Err(_) => return,
-        };
+        let mut client: Option<reqwest::Client> = None;
+        let mut persisted_language: Option<String> = None;
         loop {
+            if client.is_none() {
+                client = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(4))
+                    .no_proxy()
+                    .build()
+                    .ok();
+                if client.is_none() {
+                    mark_tray_not_ready(&sync_app, &sync_tray);
+                    tokio::select! {
+                        _ = sync_notify.notified() => {}
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                    }
+                    continue;
+                }
+            }
             if let Some(sync_conn) = sync_gateway.connection() {
-                let offline_ids =
-                    sync_snapshot(&sync_app, &client, &sync_conn, &sync_tray).await;
-                let unreported_count = if let Ok(mut seen) = sync_reported.lock() {
-                    let mut count = 0usize;
-                    for id in offline_ids {
-                        if seen.insert(id) {
-                            count += 1;
+                if let Some(sync_client) = client.as_ref() {
+                    let (offline_ids, language) =
+                        sync_snapshot(&sync_app, sync_client, &sync_conn, &sync_tray).await;
+                    if let Some(code) = language {
+                        let normalized = Language::from_code(&code).code().to_string();
+                        if persisted_language.as_deref() != Some(normalized.as_str())
+                            && save_language_file(&data_dir, Language::from_code(&normalized))
+                                .is_ok()
+                        {
+                            persisted_language = Some(normalized);
                         }
                     }
-                    count
-                } else {
-                    offline_ids.len()
-                };
-                if unreported_count > 0 {
-                    let (en, muted) = sync_tray
-                        .lock()
-                        .map(|g| (g.is_english(), g.sound_muted))
-                        .unwrap_or((false, false));
-                    let title = if en {
-                        "Prophex · Offline alerts crossed"
-                    } else {
-                        "Prophex · 离线期间提醒已越界"
+                    let unreported_count = match offline_ids {
+                        Some(ids) => sync_reported
+                            .lock()
+                            .map(|mut seen| update_reported_offline_ids(&mut seen, &ids))
+                            .unwrap_or(ids.len()),
+                        None => 0,
                     };
-                    let body = if en {
-                        format!(
-                            "{unreported_count} armed price alert(s) crossed while Prophex was closed."
-                        )
-                    } else {
-                        format!(
-                            "离线期间已有 {unreported_count} 条已设防触价提醒越界，点击查看详情。"
-                        )
-                    };
-                    if !muted {
-                        play_alert_chime();
+                    if unreported_count > 0 {
+                        let snapshot = sync_tray
+                            .lock()
+                            .map(|guard| guard.clone())
+                            .unwrap_or_default();
+                        if !snapshot.sound_muted {
+                            play_alert_chime();
+                        }
+                        let (title, body) = snapshot.offline_summary_notification(unreported_count);
+                        show_alert_toast(&sync_app, &title, &body, None, None, true);
                     }
-                    show_alert_toast(&sync_app, title, &body, None, None, true);
                 }
             } else {
                 mark_tray_not_ready(&sync_app, &sync_tray);
@@ -144,7 +151,7 @@ pub fn spawn_alert_watcher(
         }
     });
 
-    // 2) 本机行情流 WebSocket 旁路监听任务（隐藏到托盘后依然 100% 实时接收 alert_triggered）
+    // 2) 本机提醒事件 WebSocket 旁路监听任务（隐藏到托盘后依然 100% 实时接收 alert_triggered）
     tauri::async_runtime::spawn(async move {
         loop {
             let Some(conn) = gateway.connection() else {
@@ -152,15 +159,13 @@ pub fn spawn_alert_watcher(
                 tokio::time::sleep(Duration::from_secs(2)).await;
                 continue;
             };
-            let ws_url = format!("ws://127.0.0.1:{}/api/v1/market/stream", conn.port);
-            let origin = format!("http://127.0.0.1:{}", conn.port);
+            let ws_url = format!("ws://127.0.0.1:{}/api/v1/alerts/stream", conn.port);
             let proto = format!("prophex-v1, {}", conn.token);
             let Ok(mut req) = ws_url.as_str().into_client_request() else {
                 tokio::time::sleep(Duration::from_secs(3)).await;
                 continue;
             };
-            if let (Ok(origin_val), Ok(proto_val)) = (origin.parse(), proto.parse()) {
-                req.headers_mut().insert("Origin", origin_val);
+            if let Ok(proto_val) = proto.parse() {
                 req.headers_mut()
                     .insert("Sec-WebSocket-Protocol", proto_val);
             }
@@ -184,16 +189,23 @@ pub fn spawn_alert_watcher(
                                     }
                                     Some("alert_triggered") => {
                                         if let Some(alert) = envelope.alert {
-                                            let already_reported = if alert.status == "triggered_offline" {
-                                                reported_offline_ids
-                                                    .lock()
-                                                    .map(|mut seen| !seen.insert(alert.alert_id.clone()))
-                                                    .unwrap_or(false)
-                                            } else {
-                                                false
-                                            };
+                                            let already_reported =
+                                                if alert.status == "triggered_offline" {
+                                                    reported_offline_ids
+                                                        .lock()
+                                                        .map(|mut seen| {
+                                                            !seen.insert(alert.alert_id.clone())
+                                                        })
+                                                        .unwrap_or(false)
+                                                } else {
+                                                    false
+                                                };
                                             if !already_reported {
-                                                handle_live_alert_triggered(&app, &tray_state, alert);
+                                                handle_live_alert_triggered(
+                                                    &app,
+                                                    &tray_state,
+                                                    alert,
+                                                );
                                             }
                                             refresh_notify.notify_one();
                                         }
@@ -222,6 +234,18 @@ pub fn spawn_alert_watcher(
     });
 }
 
+fn update_reported_offline_ids(seen: &mut HashSet<String>, current_ids: &[String]) -> usize {
+    let current: HashSet<&String> = current_ids.iter().collect();
+    seen.retain(|id| current.contains(id));
+    let mut count = 0usize;
+    for id in current_ids {
+        if seen.insert(id.clone()) {
+            count += 1;
+        }
+    }
+    count
+}
+
 fn apply_tray_summary_to_snapshot(guard: &mut TraySnapshot, summary: &TraySummaryPayload) {
     guard.language = summary.language.clone();
     guard.sound_muted = summary.sound_muted;
@@ -233,6 +257,7 @@ fn apply_tray_summary_to_snapshot(guard: &mut TraySnapshot, summary: &TraySummar
         label: item.label.clone(),
         price: item.price.clone(),
     });
+    guard.copy = Some(summary.tray_copy.clone());
 }
 
 async fn sync_snapshot(
@@ -240,31 +265,32 @@ async fn sync_snapshot(
     client: &reqwest::Client,
     conn: &GatewayConnection,
     tray_state: &Arc<Mutex<TraySnapshot>>,
-) -> Vec<String> {
-    let summary = fetch_tray_summary(client, conn).await;
+) -> (Option<Vec<String>>, Option<String>) {
+    let Some(payload) = fetch_tray_summary(client, conn).await else {
+        mark_tray_not_ready(app, tray_state);
+        return (None, None);
+    };
 
-    let mut offline_ids = Vec::new();
-    let updated_snapshot = {
+    let language = Some(payload.language.clone());
+    let (updated_snapshot, offline_ids) = {
         let Ok(mut guard) = tray_state.lock() else {
-            return offline_ids;
+            return (None, None);
         };
         let prev = guard.clone();
-        if let Some(payload) = summary {
-            guard.ready = true;
-            apply_tray_summary_to_snapshot(&mut guard, &payload);
-            offline_ids = payload.offline_unread_ids;
-        }
-        if *guard != prev {
+        guard.ready = true;
+        apply_tray_summary_to_snapshot(&mut guard, &payload);
+        let updated = if *guard != prev {
             Some(guard.clone())
         } else {
             None
-        }
+        };
+        (updated, payload.offline_unread_ids)
     };
 
     if let Some(snap) = updated_snapshot {
         refresh_tray(app, &snap);
     }
-    offline_ids
+    (Some(offline_ids), language)
 }
 
 fn mark_tray_not_ready(app: &AppHandle, tray_state: &Arc<Mutex<TraySnapshot>>) {
@@ -272,11 +298,15 @@ fn mark_tray_not_ready(app: &AppHandle, tray_state: &Arc<Mutex<TraySnapshot>>) {
         let Ok(mut guard) = tray_state.lock() else {
             return;
         };
-        if !guard.ready && !guard.stream_connected {
+        if !guard.ready
+            && !guard.stream_connected
+            && guard.copy.is_none()
+            && guard.latest_unread.is_none()
+            && guard.unread_count == 0
+        {
             return;
         }
-        guard.ready = false;
-        guard.stream_connected = false;
+        guard.mark_not_ready();
         guard.clone()
     };
     refresh_tray(app, &next);
@@ -300,31 +330,6 @@ fn update_stream_connected(
     refresh_tray(app, &next);
 }
 
-fn format_alert_toast(alert: &AlertRecord, en: bool) -> (String, String) {
-    let price = alert
-        .triggered_price
-        .as_deref()
-        .unwrap_or(alert.price_low.as_str());
-    let is_offline = alert.status == "triggered_offline";
-    let title = if en {
-        if is_offline {
-            format!("Prophex · {} Crossed offline", alert.symbol)
-        } else {
-            format!("Prophex · {} Price alert", alert.symbol)
-        }
-    } else if is_offline {
-        format!("Prophex · {} 离线已越界", alert.symbol)
-    } else {
-        format!("Prophex · {} 触价提醒", alert.symbol)
-    };
-    let body = if en {
-        format!("{} ({})", alert.label, price)
-    } else {
-        format!("{}（{}）", alert.label, price)
-    };
-    (title, body)
-}
-
 fn handle_live_alert_triggered(
     app: &AppHandle,
     tray_state: &Arc<Mutex<TraySnapshot>>,
@@ -335,7 +340,7 @@ fn handle_live_alert_triggered(
         .clone()
         .unwrap_or_else(|| alert.price_low.clone());
 
-    let (en, muted, next_snap) = {
+    let next_snap = {
         let Ok(mut guard) = tray_state.lock() else {
             return;
         };
@@ -347,15 +352,16 @@ fn handle_live_alert_triggered(
             label: alert.label.clone(),
             price: price.clone(),
         });
-        (guard.is_english(), guard.sound_muted, guard.clone())
+        guard.clone()
     };
     refresh_tray(app, &next_snap);
 
-    if !muted {
+    if !next_snap.sound_muted {
         play_alert_chime();
     }
 
-    let (title, body) = format_alert_toast(&alert, en);
+    let offline = alert.status == "triggered_offline";
+    let (title, body) = next_snap.alert_notification(&alert.symbol, &alert.label, &price, offline);
 
     show_alert_toast(
         app,
@@ -447,12 +453,51 @@ async fn fetch_tray_summary(
     if !resp.status().is_success() {
         return None;
     }
-    resp.json::<TraySummaryEnvelope>().await.ok().map(|r| r.data)
+    resp.json::<TraySummaryEnvelope>()
+        .await
+        .ok()
+        .map(|r| r.data)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop_copy::{format_template, text};
+    use crate::tray::{TraySummaryMenuCopy, TraySummaryNotificationCopy};
+
+    fn summary_copy(language: Language) -> TraySummaryCopy {
+        TraySummaryCopy {
+            tooltip_starting: text(language, "tray.tooltip.starting").to_string(),
+            tooltip_idle: text(language, "tray.tooltip.idle").to_string(),
+            tooltip_unread: text(language, "tray.tooltip.unread").to_string(),
+            tooltip_armed: text(language, "tray.tooltip.armed").to_string(),
+            status_starting: text(language, "tray.status.starting").to_string(),
+            status_unread: text(language, "tray.status.unread").to_string(),
+            status_no_armed: text(language, "tray.status.no_armed").to_string(),
+            status_monitoring: text(language, "tray.status.monitoring").to_string(),
+            status_waiting: text(language, "tray.status.waiting").to_string(),
+            menu: TraySummaryMenuCopy {
+                open: text(language, "tray.menu.open").to_string(),
+                sound_on: text(language, "tray.menu.sound_on").to_string(),
+                sound_off: text(language, "tray.menu.sound_off").to_string(),
+                open_data: text(language, "tray.menu.open_data").to_string(),
+                quit: text(language, "tray.menu.quit").to_string(),
+                latest: text(language, "tray.menu.latest").to_string(),
+                ack_all: text(language, "tray.menu.ack_all").to_string(),
+            },
+            notifications: TraySummaryNotificationCopy {
+                alert_title: text(language, "notification.alert.title").to_string(),
+                alert_offline_title: text(language, "notification.alert_offline.title").to_string(),
+                alert_body: text(language, "notification.alert.body").to_string(),
+                offline_title: text(language, "notification.offline.title").to_string(),
+                offline_body: text(language, "notification.offline.body").to_string(),
+                tray_title: text(language, "notification.tray.title").to_string(),
+                tray_body: text(language, "notification.tray.body").to_string(),
+                watchdog_title: text(language, "notification.watchdog.title").to_string(),
+                watchdog_body: text(language, "notification.watchdog.body").to_string(),
+            },
+        }
+    }
 
     fn sample_alert(id: &str, status: &str) -> AlertRecord {
         AlertRecord {
@@ -466,21 +511,62 @@ mod tests {
     }
 
     #[test]
-    fn format_alert_toast_uses_ascii_parens_in_english_and_cjk_in_chinese() {
-        let live = sample_alert("a1", "triggered");
-        let (en_title, en_body) = format_alert_toast(&live, true);
-        assert_eq!(en_title, "Prophex · BTCUSDT Price alert");
-        assert_eq!(en_body, "Resistance (90123.5)");
+    fn alert_notifications_format_generated_templates_per_language() {
+        for language in [Language::ZhCn, Language::EnUs] {
+            let snap = TraySnapshot {
+                language: language.code().to_string(),
+                ready: true,
+                ..TraySnapshot::default()
+            };
+            let live = sample_alert("a1", "triggered");
+            let (title, body) =
+                snap.alert_notification(&live.symbol, &live.label, "90123.5", false);
+            assert_eq!(
+                title,
+                format_template(
+                    text(language, "notification.alert.title"),
+                    &[("symbol", live.symbol.clone())]
+                )
+            );
+            assert_eq!(
+                body,
+                format_template(
+                    text(language, "notification.alert.body"),
+                    &[
+                        ("label", live.label.clone()),
+                        ("price", "90123.5".to_string())
+                    ]
+                )
+            );
+            let offline_title = snap
+                .alert_notification(&live.symbol, &live.label, "90000", true)
+                .0;
+            assert_eq!(
+                offline_title,
+                format_template(
+                    text(language, "notification.alert_offline.title"),
+                    &[("symbol", live.symbol.clone())]
+                )
+            );
+        }
+    }
 
-        let (zh_title, zh_body) = format_alert_toast(&live, false);
-        assert_eq!(zh_title, "Prophex · BTCUSDT 触价提醒");
-        assert_eq!(zh_body, "Resistance（90123.5）");
-
-        let mut offline = sample_alert("a2", "triggered_offline");
-        offline.triggered_price = None;
-        let (off_title, off_body) = format_alert_toast(&offline, true);
-        assert_eq!(off_title, "Prophex · BTCUSDT Crossed offline");
-        assert_eq!(off_body, "Resistance (90000)");
+    #[test]
+    fn offline_dedupe_prunes_ids_after_ack_or_rearm() {
+        let mut seen = HashSet::new();
+        assert_eq!(
+            update_reported_offline_ids(&mut seen, &["a1".to_string()]),
+            1
+        );
+        assert_eq!(
+            update_reported_offline_ids(&mut seen, &["a1".to_string()]),
+            0
+        );
+        assert_eq!(update_reported_offline_ids(&mut seen, &[]), 0);
+        assert_eq!(
+            update_reported_offline_ids(&mut seen, &["a1".to_string()]),
+            1
+        );
     }
 
     #[test]
@@ -498,13 +584,17 @@ mod tests {
                 label: "Resistance".to_string(),
                 price: "90123.5".to_string(),
             }),
+            tray_copy: summary_copy(Language::EnUs),
         };
         apply_tray_summary_to_snapshot(&mut snap, &payload);
-        assert!(snap.is_english());
+        assert_eq!(snap.language(), Language::EnUs);
         assert!(snap.sound_muted);
         assert_eq!(snap.armed_count, 2);
         assert_eq!(snap.unread_count, 3);
-        let latest = snap.latest_unread.expect("latest unread should be populated");
+        assert_eq!(snap.copy, Some(payload.tray_copy));
+        let latest = snap
+            .latest_unread
+            .expect("latest unread should be populated");
         assert_eq!(latest.alert_id, "new_off");
         assert_eq!(latest.price, "90123.5");
     }

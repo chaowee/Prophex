@@ -3,7 +3,7 @@ import { buildAnalysisSteps, type AnalysisProgressStep } from "@/ui/domains/anal
 import { currentUiLanguage, translate } from "@/ui/lib/i18n/ui-language";
 
 import { PRIMARY_TIMEFRAME_OPTIONS } from "./constants";
-import type { RuntimeEventResponse, TaskResponse } from "./task-client";
+import type { RuntimeEventResponse, TaskResponse } from "@/ui/domains/workspace/task-client";
 import { formatTaskElapsed, resolveTaskTotalElapsed, resolveVisibleTaskElapsed } from "./utils";
 import { isActiveTask } from "./workspace-controller-utils";
 

@@ -18,10 +18,12 @@ from datetime import datetime, timedelta, timezone
 from _canvas_prompt_sample import _derivatives, _deterministic, _snapshot, _technical_facts
 from _golden_candles import golden_candles
 
+from prophex_gateway.contracts.generated import (
+    DivergenceKind,
+)
 from prophex_gateway.models.prompting import PromptBuildRequest
 from prophex_gateway.models.tasks import TaskCreateRequest, WorkflowConfig
 from prophex_gateway.models.technical import (
-    DivergenceKind,
     DivergenceReading,
     MarketSnapshotCandle,
 )
@@ -388,11 +390,8 @@ def test_the_appendix_note_names_only_keys_that_exist() -> None:
     """
     from typing import get_args
 
-    from prophex_gateway.models.technical import (
-        DivergencePairingMode,
-        DivergenceReading,
-        MaFanOrder,
-    )
+    from prophex_gateway.contracts.generated import DivergencePairingMode, MaFanOrder
+    from prophex_gateway.models.technical import DivergenceReading
     from prophex_gateway.services.prompt_builder.persona_layers import all_citable_sources
     from prophex_gateway.services.prompt_builder.sections import format_technical_appendix_note
 

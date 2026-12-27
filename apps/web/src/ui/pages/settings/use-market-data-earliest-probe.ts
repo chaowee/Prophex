@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { GatewayRequestError } from "@/ui/lib/gateway-client";
 import { logger } from "@/ui/lib/logger";
-import { probeMarketDataEarliestKnown } from "./market-data-client";
+import { probeMarketDataEarliestKnown } from "@/ui/domains/settings/market-data-client";
 
 /** 一次批量重探的进度与结果计数：`missed` 是**没问到**的键数（不是"上游没有更旧的"）。 */
 export interface EarliestProbeBatch {

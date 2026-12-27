@@ -3,8 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import {
+  DESKTOP_COPY_OUTPUT_PATHS,
+  loadDesktopCopySource,
+  renderPythonDesktopCopyModule,
+  renderRustDesktopCopyModule,
+  renderSplashDesktopCopyModule,
+} from "./desktop-copy-contracts.mjs";
 import { renderRequestContractsModule, REQUEST_SCHEMA_SPECS } from "./openapi-request-contracts.mjs";
-import { renderResponseContractsModule, RESPONSE_SCHEMA_SPECS } from "./openapi-response-contracts.mjs";
+import { renderPythonConstantsModule } from "./python-constants-contracts.mjs";
+import { renderResponseContractsModule } from "./openapi-response-contracts.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,6 +21,27 @@ const outputPath = path.join(repoRoot, "apps", "web", "src", "generated", "gatew
 const indicatorOutputPath = path.join(repoRoot, "apps", "web", "src", "generated", "gateway-indicator-contracts.ts");
 const requestOutputPath = path.join(repoRoot, "apps", "web", "src", "generated", "gateway-request-contracts.ts");
 const responseOutputPath = path.join(repoRoot, "apps", "web", "src", "generated", "gateway-response-contracts.ts");
+const pythonConstantsOutputPath = path.join(
+  repoRoot,
+  "apps",
+  "gateway",
+  "src",
+  "prophex_gateway",
+  "contracts",
+  "generated.py",
+);
+const desktopCopyRustOutputPath = path.join(repoRoot, DESKTOP_COPY_OUTPUT_PATHS.rust);
+const desktopCopySplashOutputPath = path.join(repoRoot, DESKTOP_COPY_OUTPUT_PATHS.splash);
+const desktopCopyPythonOutputPath = path.join(repoRoot, DESKTOP_COPY_OUTPUT_PATHS.python);
+const sharedConstantsPath = path.join(
+  repoRoot,
+  "apps",
+  "gateway",
+  "src",
+  "prophex_gateway",
+  "contracts",
+  "shared_constants.json",
+);
 const prettierConfigPath = path.join(repoRoot, ".prettierrc.json");
 const prettierModulePath = path.join(repoRoot, "apps", "web", "node_modules", "prettier", "index.mjs");
 
@@ -26,61 +55,50 @@ function resolvePythonExecutable() {
 
 const PYTHON_EXTRACTOR = `
 import json
-from typing import get_args
 from fastapi.openapi.utils import get_openapi
 
 from prophex_gateway.api.routers import (
     alerts,
     chart_objects,
+    chart_workspace,
     chat,
     debug,
+    health,
     market,
     market_data,
     market_stream,
+    network,
     recognition,
     reports,
     research,
     settings,
     system,
     tasks,
+    ui_preferences,
     watchlist,
 )
 from prophex_gateway import __version__
 from prophex_gateway.contracts import SHARED_CONSTANTS
-from prophex_gateway.localization import OutputLanguage
-from prophex_gateway.models import (
-    alerts as alert_models,
-    chart_objects as chart_models,
-    common as common_models,
-    levels as level_models,
-    market as market_models,
-    market_store as market_store_models,
-    recognition as recognition_models,
-    report_outcome as outcome_models,
-    reports as report_models,
-    research as research_models,
-    research_sync as research_sync_models,
-    settings as settings_models,
-    tasks as task_models,
-    technical as technical_models,
-)
-from prophex_gateway.services.deterministic import helpers as deterministic_helpers
-from prophex_gateway.services.prompt_builder import persona_layers
 
 routes = [
+    *health.router.routes,
+    *debug.router.routes,
+    *system.router.routes,
     *market.router.routes,
-    *settings.router.routes,
-    *tasks.router.routes,
+    *market_data.router.routes,
+    *market_stream.router.routes,
+    *network.router.routes,
+    *chart_objects.router.routes,
+    *chart_workspace.router.routes,
+    *alerts.router.routes,
+    *recognition.router.routes,
+    *watchlist.router.routes,
     *reports.router.routes,
     *research.router.routes,
     *chat.router.routes,
-    *chart_objects.router.routes,
-    *alerts.router.routes,
-    *recognition.router.routes,
-    *market_data.router.routes,
-    *watchlist.router.routes,
-    *debug.router.routes,
-    *system.router.routes,
+    *settings.router.routes,
+    *ui_preferences.router.routes,
+    *tasks.router.routes,
 ]
 openapi = get_openapi(title="Prophex Gateway", version=__version__, routes=routes)
 schemas = openapi["components"]["schemas"]
@@ -94,84 +112,17 @@ def field_bounds(schema_name: str, prop_name: str) -> dict[str, int]:
     return {"min": int(prop["minimum"]), "max": int(prop["maximum"])}
 
 
-layer_by_name = {layer.key: layer.audience for layer in persona_layers._LAYERS}
-technical_audience = {
-    "technical_appendix": "technical" if layer_by_name["technical_appendix"] == frozenset({"Technical"}) else "all",
-    "market_facts": "technical" if layer_by_name["market_facts"] == frozenset({"Technical"}) else "all",
-}
-
-stream_reasons = [
-    market_stream._invalid_subscription_event()["reason"],
-    market_stream._auth_failed_event()["reason"],
-    market_stream._server_busy_event()["reason"],
-]
+vocabularies = SHARED_CONSTANTS["vocabularies"]
+stream_reasons = list(SHARED_CONSTANTS["market_stream_connection_reasons"])
 
 payload = {
     "unions": {
-        "MarketDataSource": list(get_args(market_models.MarketDataSource)),
-        "OutputLanguage": list(get_args(OutputLanguage)),
-        "StatusCode": [item.value for item in common_models.StatusCode],
-        "ChartAssetKind": list(get_args(chart_models.ChartAssetKind)),
-        "MarketLevelKind": list(get_args(level_models.LevelKind)),
-        "ReportStatus": list(get_args(report_models.ReportStatus)),
-        "ReportOutcomeStatus": list(get_args(outcome_models.ReportOutcomeStatus)),
-        "SignalCategory": list(get_args(report_models.SignalCategory)),
-        "SignalDirection": list(get_args(report_models.SignalDirection)),
-        "SignalStrength": list(get_args(report_models.SignalStrength)),
-        "PromptTemplateGroupId": list(get_args(settings_models.PromptTemplateGroupId)),
-        "CoreWorkflowStep": list(get_args(task_models.CoreWorkflowStep)),
-        "RoleProfileId": list(get_args(task_models.RoleProfileId)),
-        "PlanSetup": list(get_args(report_models.PlanSetup)),
-        "PlanRulingState": list(get_args(report_models.PlanRulingState)),
-        "PlanTriggerState": list(get_args(report_models.PlanTriggerState)),
-        "PlanCurrentPricingState": list(get_args(report_models.PlanCurrentPricingState)),
-        "PlanTargetSource": list(get_args(report_models.PlanTargetSource)),
-        "PlanTargetRole": list(get_args(report_models.PlanTargetRole)),
-        "PlanMapAlignment": list(get_args(report_models.PlanMapAlignment)),
-        "PriceLadderRole": list(get_args(report_models.PriceLadderRole)),
-        "ReferenceAlignment": list(get_args(report_models.ReferenceAlignment)),
-        "AlignmentSide": list(get_args(report_models.AlignmentSide)),
-        "EmaTopology": list(get_args(report_models.EmaTopology)),
-        "AlignmentVsMain": list(get_args(report_models.AlignmentVsMain)),
-        "IndicatorId": list(get_args(technical_models.IndicatorId)),
-        "IndicatorGroup": list(get_args(technical_models.IndicatorGroup)),
-        "IndicatorPane": list(get_args(technical_models.IndicatorPane)),
-        "IndicatorMode": list(get_args(technical_models.IndicatorMode)),
-        "IndicatorPresetId": list(get_args(technical_models.IndicatorPresetId)),
-        "WindowGapReason": list(get_args(market_store_models.WindowGapReason)),
-        "PriceAlertSourceKind": list(get_args(alert_models.PriceAlertSourceKind)),
-        "PriceAlertTriggerMode": list(get_args(alert_models.PriceAlertTriggerMode)),
-        "PriceAlertCondition": list(get_args(alert_models.PriceAlertCondition)),
-        "PriceAlertStatus": list(get_args(alert_models.PriceAlertStatus)),
-        "RecognitionCategory": list(get_args(recognition_models.RecognitionCategory)),
-        "RecognitionScale": list(get_args(recognition_models.RecognitionScale)),
-        "RecognitionDirection": list(get_args(recognition_models.RecognitionDirection)),
-        "RecognitionState": list(get_args(recognition_models.RecognitionState)),
-        "RecognitionScanStatus": list(get_args(recognition_models.RecognitionScanStatus)),
-        "RecognitionIntrabarStatus": list(get_args(recognition_models.RecognitionIntrabarStatus)),
-        "HarmonicRatioKey": list(get_args(recognition_models.HarmonicRatioKey)),
-        "HarmonicFamily": list(get_args(recognition_models.HarmonicFamily)),
-        "ResearchLensId": list(get_args(research_models.ResearchLensId)),
-        "ResearchDocumentStatus": list(get_args(research_models.ResearchDocumentStatus)),
-        "ResearchPulsePillar": list(get_args(research_models.ResearchPulsePillar)),
-        "StrategicGuardrailStatus": list(get_args(research_models.StrategicGuardrailStatus)),
-        "ReportUserDecisionStatus": list(get_args(research_models.ReportUserDecisionStatus)),
-        "MacroRegimeLabel": list(get_args(research_models.MacroRegimeLabel)),
-        "MacroPressureLabel": list(get_args(research_models.MacroPressureLabel)),
-        "ResearchUpstreamSource": list(get_args(research_models.ResearchUpstreamSource)),
-        "ResearchSourceHealth": list(get_args(research_models.ResearchSourceHealth)),
-        "ResearchSyncJobKind": list(get_args(research_sync_models.ResearchSyncJobKind)),
-        "ResearchSyncJobStatus": list(get_args(research_sync_models.ResearchSyncJobStatus)),
-        "ResearchSyncJobStage": list(get_args(research_sync_models.ResearchSyncJobStage)),
-        "ResearchSyncJobSourceStatus": list(get_args(research_sync_models.ResearchSyncJobSourceStatus)),
-        "AnalogPresetId": list(get_args(research_models.AnalogPresetId)),
-        "PositionActionKind": list(get_args(research_models.PositionActionKind)),
-        "NarrativeVerificationStatus": list(get_args(research_models.NarrativeVerificationStatus)),
-        "EvidenceAlertSeverity": list(get_args(research_models.EvidenceAlertSeverity)),
+        **vocabularies,
+        "PriceScale": list(SHARED_CONSTANTS["price_scales"]),
     },
     "tuples": {
-        "ANALYSIS_TIMEFRAMES": list(get_args(task_models.AnalysisTimeframe)),
-        "CANDLE_SIGNAL_NAMES": list(get_args(technical_models.CandleSignalName)),
+        "ANALYSIS_TIMEFRAMES": list(SHARED_CONSTANTS["timeframes"]["order"]),
+        "CANDLE_SIGNAL_NAMES": list(vocabularies["CandleSignalName"]),
         "MARKET_STREAM_CONNECTION_REASONS": stream_reasons,
     },
     "bounds": {
@@ -185,29 +136,16 @@ payload = {
             "analysis_global_timeout_seconds": field_bounds("WorkflowDefaults", "analysis_global_timeout_seconds"),
             "gateway_sync_interval_seconds": field_bounds("SystemSettings", "gateway_sync_interval_seconds"),
         },
-        "watchlist_max_symbols": int(schemas["MarketDownloadRequest"]["properties"]["symbols"]["maxItems"]),
+        "watchlist_max_symbols": int(SHARED_CONSTANTS["watchlist"]["max_symbols"]),
     },
     "shared": SHARED_CONSTANTS,
-    "technical_audience": technical_audience,
-    "sentinels": {
-        "digest_uncovered": report_models.DIGEST_UNCOVERED_SENTINEL,
-        "observation_zone_plan_basis": deterministic_helpers.OBSERVATION_ZONE_PLAN_BASIS,
-        "invalidation_level_plan_basis": deterministic_helpers.INVALIDATION_LEVEL_PLAN_BASIS,
-    },
+    "technical_audience": SHARED_CONSTANTS["technical_input_audience"],
+    "sentinels": SHARED_CONSTANTS["sentinels"],
     "request_schemas": {
         name: schemas[name]
         for name in ${JSON.stringify(REQUEST_SCHEMA_SPECS.map((entry) => entry.schemaName))}
     },
-    "response_schemas": {
-        name: schemas[name]
-        for name in (
-            "AnalysisReport",
-            "ReportListItem",
-            "RecognitionItem",
-            "RecognitionScanResponse",
-            *${JSON.stringify(RESPONSE_SCHEMA_SPECS.map((entry) => entry.schemaName))},
-        )
-    },
+    "response_schemas": schemas,
 }
 print(json.dumps(payload, ensure_ascii=False))
 `;
@@ -242,6 +180,7 @@ function renderTypeScriptModule(data) {
   ];
 
   for (const [name, values] of Object.entries(data.unions)) {
+    if (name === "CandleSignalName") continue;
     lines.push(renderUnion(name, values));
   }
   lines.push("");
@@ -258,6 +197,8 @@ function renderTypeScriptModule(data) {
     `export const MARKET_STREAM_CONNECTION_REASONS = ${JSON.stringify(data.tuples.MARKET_STREAM_CONNECTION_REASONS)} as const;`,
   );
   lines.push("export type MarketStreamConnectionReason = (typeof MARKET_STREAM_CONNECTION_REASONS)[number];");
+  lines.push("");
+  lines.push(`export const TASK_STATUSES = ${JSON.stringify(data.unions.TaskStatus)} as const;`);
   lines.push("");
 
   lines.push(`export const CHART_REQUEST_MIN_LIMIT = ${data.bounds.chart_limit.min};`);
@@ -372,7 +313,7 @@ function renderIndicatorContractsModule(data) {
   lines.push(
     "export const INDICATOR_CATALOG: readonly IndicatorCatalogSpec[] = INDICATOR_CATALOG_ROWS.map(([id, label, group, pane, min_params, max_params, float_slots, max_float, default_params, supports_divergence]) => ({ id, label, group, pane, min_params, max_params, float_slots, max_float, default_params, supports_divergence }));",
   );
-  const presetRows = data.shared.indicators.preset.map((item) => `  ${JSON.stringify(item)},`).join("\n");
+  const presetRows = data.shared.indicators.presets.balanced.map((item) => `  ${JSON.stringify(item)},`).join("\n");
   lines.push(
     `export const PRESET_INDICATORS: ReadonlyArray<{ readonly type: IndicatorId; readonly params: readonly number[] }> = [\n${presetRows}\n];`,
   );
@@ -408,6 +349,10 @@ export async function buildGatewayRequestContractsSource(data = extractGatewayCo
   return formatGeneratedSource(renderRequestContractsModule(data.request_schemas, unionSources), requestOutputPath);
 }
 
+export function buildPythonConstantsSource(data = extractGatewayContracts()) {
+  return renderPythonConstantsModule(data);
+}
+
 export async function buildGatewayResponseContractsSource(data = extractGatewayContracts()) {
   const unionSources = {
     ...data.unions,
@@ -438,6 +383,17 @@ async function syncTargetFile(filePath, expected, checkOnly) {
 
 async function main() {
   const checkOnly = process.argv.includes("--check");
+  const shared = JSON.parse(fs.readFileSync(sharedConstantsPath, "utf8"));
+  const expectedPythonConstants = buildPythonConstantsSource({ shared });
+  const desktopCopy = loadDesktopCopySource(repoRoot);
+  const expectedDesktopCopyRust = renderRustDesktopCopyModule(desktopCopy);
+  const expectedDesktopCopySplash = renderSplashDesktopCopyModule(desktopCopy);
+  const expectedDesktopCopyPython = renderPythonDesktopCopyModule(desktopCopy);
+  // Python 生成文件先落盘，后端模块才能在 import 时加载 contracts.generated 与桌面文案表。
+  if (!checkOnly) {
+    await syncTargetFile(pythonConstantsOutputPath, expectedPythonConstants, false);
+    await syncTargetFile(desktopCopyPythonOutputPath, expectedDesktopCopyPython, false);
+  }
   const data = extractGatewayContracts();
   const [expectedContracts, expectedIndicators, expectedRequests, expectedResponses] = await Promise.all([
     buildGatewayContractsSource(data),
@@ -449,6 +405,10 @@ async function main() {
   await syncTargetFile(indicatorOutputPath, expectedIndicators, checkOnly);
   await syncTargetFile(requestOutputPath, expectedRequests, checkOnly);
   await syncTargetFile(responseOutputPath, expectedResponses, checkOnly);
+  await syncTargetFile(pythonConstantsOutputPath, expectedPythonConstants, checkOnly);
+  await syncTargetFile(desktopCopyRustOutputPath, expectedDesktopCopyRust, checkOnly);
+  await syncTargetFile(desktopCopySplashOutputPath, expectedDesktopCopySplash, checkOnly);
+  await syncTargetFile(desktopCopyPythonOutputPath, expectedDesktopCopyPython, checkOnly);
 }
 
 const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);

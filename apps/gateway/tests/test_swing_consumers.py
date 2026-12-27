@@ -20,11 +20,11 @@ from typing import Any
 from _golden_candles import golden_candles
 
 from prophex_gateway.models.technical import MarketAnalysisSnapshot, SwingPoint
-from prophex_gateway.services.deterministic.constants import SWING_POINT_LIMIT
 from prophex_gateway.services.deterministic.price_volume import (
     build_price_action,
     find_swing_points,
 )
+from prophex_gateway.services.infra.pivots import SWING_POINT_LIMIT
 from prophex_gateway.services.technical.indicators import _format_number
 from prophex_gateway.services.technical.swing_view import swing_labels, window_swings
 from prophex_gateway.services.technical.technical_analysis_service import TechnicalAnalysisService

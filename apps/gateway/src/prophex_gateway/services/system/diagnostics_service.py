@@ -5,7 +5,6 @@ import os
 import sqlite3
 import tempfile
 import threading
-import time
 from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime
@@ -21,7 +20,8 @@ from prophex_gateway.models.system import (
     MarketEgressSnapshot,
     MigrationState,
 )
-from prophex_gateway.services.infra.protocols import StorageBackend, StreamDeliveryProvider
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.protocols import StreamDeliveryProvider
 from prophex_gateway.services.infra.proxy import ProxyRuntime
 from prophex_gateway.services.settings.settings_service import SettingsService
 from prophex_gateway.services.system.readiness_service import ReadinessService
@@ -40,18 +40,18 @@ class DiagnosticsService:
         log_file: str,
         stream_delivery: StreamDeliveryProvider,
         proxy_runtime: ProxyRuntime,
-        storage: StorageBackend | None = None,
         market_error_source: Callable[[], str | None] | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._settings_service = settings_service
         self._readiness_service = readiness_service
+        self._clock = clock
         self._state_dir = state_dir
         self._migration_state = migration_state
         self._database_file = database_file
         self._log_file = log_file
         self._stream_delivery = stream_delivery
         self._proxy_runtime = proxy_runtime
-        self._storage = storage
         self._market_error_source = market_error_source
         self._local_check_lock = threading.Lock()
         self._db_check_cache: tuple[float, tuple[int, int], str] | None = None
@@ -141,7 +141,7 @@ class DiagnosticsService:
     ) -> DiagnosticCheck:
         """实际测试 state_dir 是否可写；高频心跳下 60s 内复用最近一次成功探测，避免反复写删探针文件。"""
         state_path = Path(self._state_dir)
-        now_mono = time.monotonic()
+        now_mono = self._clock.monotonic()
         if not force and state_path.is_dir():
             with self._local_check_lock:
                 ok_at = self._state_dir_ok_at
@@ -198,7 +198,7 @@ class DiagnosticsService:
             file_sig = (stat.st_mtime_ns, stat.st_size)
         except OSError:
             file_sig = (-1, -1)
-        now_mono = time.monotonic()
+        now_mono = self._clock.monotonic()
         verdict: str | None = None
         if not force and file_sig != (-1, -1):
             with self._local_check_lock:

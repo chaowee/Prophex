@@ -1,6 +1,6 @@
 /** 活动会话的消息与流。
  *
- * 从 `use-chat-session` 抽出：这里只认 `activeSessionId`，不拥有会话列表或页签。
+ * 这里只认 `activeSessionId`，不拥有会话列表或页签。
  * 切页签时 abort 当前流、推进 epoch、重载目标会话投影；旧会话的流/回调不能套到新会话。
  * 面板隐藏不改变 activeSessionId，所以流会继续；服务端 turn 本来就不依赖连接。
  * 投影落盘在 `use-chat-projection`、SSE 流消费在 `use-chat-turn-stream`、出站发送在 `use-chat-turn-send`。
@@ -9,9 +9,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ErrorFact } from "@/ui/lib/gateway-client";
-import type { ChatContextUsage } from "./chat-context-types";
+import type { ChatContextUsage } from "@/ui/domains/chat/chat-context-types";
 import type { ChatStreamStatus, ChatStreamingDraft } from "./chat-stream";
-import type { ChatSend, ChatSendToSession, ChatTurnContext, ChatUiItem } from "./chat-types";
+import type { ChatSend, ChatSendToSession, ChatTurnContext, ChatUiItem } from "@/ui/domains/chat/chat-types";
 import { useChatControls } from "./use-chat-controls";
 import { useChatProjection } from "./use-chat-projection";
 import { useChatTurnSend } from "./use-chat-turn-send";

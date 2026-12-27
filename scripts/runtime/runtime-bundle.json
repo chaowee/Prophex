@@ -1,9 +1,18 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "platform": "windows-x64",
   "pythonVersion": "3.12.13",
-  "wheelhouseFingerprint": "4ec2b1c11e7cf987e8e369018acf255a7bc5f44fa397600283726439eadecab1",
-  "url": "https://github.com/chaowee/Prophex/releases/download/v0.1.0/prophex-runtime-win-x64-3.12.13-4ec2b1c1.zip",
-  "sha256": "de2dea8e9f1f66d3f948d70343ee03f8991b0ccb37ee63c4c401da45b07ae127",
-  "sizeBytes": 50826656
+  "wheelhouseFingerprint": "60ae3df4725e32c69e71971e6cb8275e13f0861cbff8c074f48785e536abc5cb",
+  "sources": [
+    {
+      "url": "https://github.com/chaowee/Prophex/releases/download/runtime-bundle/prophex-runtime-win-x64-3.12.13-60ae3df4.zip",
+      "sha256": "240a240aefbdce89de34d30276fe362df3ef679126603015e9854a419a3d53d4",
+      "sizeBytes": 57403353
+    },
+    {
+      "url": "https://github.com/chaowee/Prophex/releases/download/runtime-bundle-archive/prophex-runtime-win-x64-3.12.13-60ae3df4.zip",
+      "sha256": "240a240aefbdce89de34d30276fe362df3ef679126603015e9854a419a3d53d4",
+      "sizeBytes": 57403353
+    }
+  ]
 }

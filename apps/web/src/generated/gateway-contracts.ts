@@ -1,5 +1,6 @@
 // 由 `pnpm run contracts:generate` 从 FastAPI OpenAPI 与 `shared_constants.json` 自动生成，请勿手改。
 
+export type AnalysisStatus = "idle" | "running" | "ready";
 export type MarketDataSource = "live" | "cached" | "unavailable";
 export type OutputLanguage = "zh-CN" | "en-US";
 export type StatusCode =
@@ -30,75 +31,16 @@ export type ChartAssetKind =
   | "fibonacci_fan"
   | "elliott_impulse"
   | "elliott_correction";
-export type MarketLevelKind = "poc" | "vah" | "val";
-export type ReportStatus = "completed" | "partial" | "cancelled";
-export type ReportOutcomeStatus =
-  | "not_applicable"
-  | "no_post_data"
-  | "data_gap"
-  | "awaiting_entry"
-  | "entered_open"
-  | "tp1_hit"
-  | "tp2_hit"
-  | "target_hit"
-  | "invalidated"
-  | "missed"
-  | "ambiguous_intrabar";
-export type SignalCategory = "trend" | "momentum" | "structure" | "volume" | "sentiment";
-export type SignalDirection = "bullish" | "bearish" | "neutral";
-export type SignalStrength = "strong" | "moderate" | "weak";
+export type VisibilityMode = "all" | "timeframe_restricted";
+export type CoreWorkflowStep = "technical" | "sentiment" | "debate" | "judge" | "position";
+export type RoleProfileId = "long_short_split";
 export type PromptTemplateGroupId =
   | "core_analysis"
   | "debate_and_judge"
   | "final_convergence"
   | "trading_style"
   | "chat_assistant";
-export type CoreWorkflowStep = "technical" | "sentiment" | "debate" | "judge" | "position";
-export type RoleProfileId = "long_short_split";
-export type PlanSetup =
-  | "range_reversion"
-  | "trend_continuation"
-  | "breakout_retest"
-  | "failure_reversal"
-  | "canvas_level";
-export type PlanRulingState = "actionable_selected" | "resting_watch" | "standby";
-export type PlanTriggerState = "waiting" | "triggered" | "failed" | "missed" | "awaiting_retest";
-export type PlanCurrentPricingState =
-  | "ok"
-  | "outside_risk_band"
-  | "target_reached"
-  | "stop_breached"
-  | "intrabar_stop_breached"
-  | "stop_too_close";
-export type PlanTargetSource =
-  | "wide_structure"
-  | "reference_timeframe"
-  | "measured_move"
-  | "recognized_structure"
-  | "round_number"
-  | "range_structure"
-  | "canvas_asset";
-export type PlanTargetRole = "tp1" | "tp2" | "runner";
-export type PlanMapAlignment = "aligned" | "conflicted" | "unknown";
-export type PriceLadderRole =
-  | "live_price"
-  | "plan_entry"
-  | "plan_stop"
-  | "plan_tp1"
-  | "plan_tp2"
-  | "plan_runner"
-  | "observation_zone"
-  | "invalidation"
-  | "poc_wall"
-  | "hvn_band"
-  | "box_upper"
-  | "box_lower"
-  | "recognized_sr"
-  | "canvas_level";
-export type ReferenceAlignment = "aligned_bullish" | "aligned_bearish" | "mixed" | "insufficient";
-export type AlignmentSide = "higher" | "lower";
-export type EmaTopology = "bullish" | "bearish" | "mixed";
-export type AlignmentVsMain = "aligned" | "divergent" | "neutral";
+export type ThinkingLevel = "off" | "low" | "high" | "max";
 export type IndicatorId =
   | "ma"
   | "ema"
@@ -139,6 +81,62 @@ export type IndicatorGroup = "trend" | "oscillator" | "volume";
 export type IndicatorPane = "main" | "sub";
 export type IndicatorMode = "preset" | "custom";
 export type IndicatorPresetId = "balanced" | "trend_breakout" | "range_reversion" | "orderflow_pa";
+export type IndicatorDirection = "rising" | "falling" | "flat";
+export type LeverageRegime =
+  | "long_buildup"
+  | "short_buildup"
+  | "short_covering"
+  | "long_liquidation"
+  | "mixed"
+  | "unknown";
+export type CrowdingState = "crowded_longs" | "crowded_shorts" | "balanced" | "unknown";
+export type CrowdingVolatilityRegime = "low" | "normal" | "high";
+export type PercentileBasis = "rolling_percentile" | "fixed_threshold_fallback";
+export type PositioningState =
+  | "public_long"
+  | "public_short"
+  | "top_trader_long"
+  | "top_trader_short"
+  | "divergent"
+  | "balanced"
+  | "unknown";
+export type FlowState = "aggressive_buying" | "aggressive_selling" | "balanced" | "unknown";
+export type SpotPerpFlowState =
+  | "spot_leading_buy"
+  | "spot_leading_sell"
+  | "perp_leverage_buy"
+  | "perp_leverage_sell"
+  | "aligned_buy"
+  | "aligned_sell"
+  | "balanced"
+  | "unavailable";
+export type MacdZeroAxis = "above_zero" | "below_zero" | "at_zero" | "unknown";
+export type MacdCrossSignal = "bullish_cross" | "bearish_cross" | "none" | "unknown";
+export type MacdHistogramState = "expanding" | "contracting" | "flat" | "unknown";
+export type RsiZone = "overbought" | "oversold" | "upper_neutral" | "mid_neutral" | "lower_neutral" | "unknown";
+export type RsiRegime = "bull_range" | "bear_range" | "neutral_range" | "unknown";
+export type AdxStrength = "range_like" | "building" | "strong" | "very_strong" | "unknown";
+export type IndicatorBias = "bullish" | "bearish" | "neutral" | "unknown";
+export type BollingerBandwidthState = "squeeze" | "contracting" | "normal" | "expanding" | "unknown";
+export type DivergenceKind = "bullish_regular" | "bearish_regular";
+export type DivergencePairingMode = "adjacent" | "nearest_match";
+export type StructureState =
+  | "breakout_attempt"
+  | "breakdown_attempt"
+  | "compression"
+  | "rising_structure"
+  | "falling_structure"
+  | "transition"
+  | "range"
+  | "unknown";
+export type StructureRole = "near" | "mid" | "major" | "macro";
+export type FormingBarStructureBreach = "above_resistance" | "below_support" | "none";
+export type FormingBarShockDirection = "bullish" | "bearish" | "none";
+export type PriceVsAverage = "above" | "below" | "at" | "unknown";
+export type MaFanOrder = "stacked_up" | "stacked_down" | "mixed" | "unknown";
+export type SwingLabel = "HH" | "HL" | "LH" | "LL";
+export type CandleSignalDirection = "up" | "down" | "none";
+export type LevelKind = "poc" | "vah" | "val";
 export type WindowGapReason = "pending_fill" | "beyond_upstream" | "outside_auto_fill" | "upstream_empty";
 export type PriceAlertSourceKind = "canvas_asset" | "report_plan" | "manual";
 export type PriceAlertTriggerMode = "touch" | "close";
@@ -146,7 +144,6 @@ export type PriceAlertCondition = "cross_any" | "cross_up" | "cross_down" | "ent
 export type PriceAlertStatus = "armed" | "paused" | "triggered" | "triggered_offline";
 export type RecognitionCategory = "trend_channel" | "sr_fib" | "classic_pattern" | "signal_divergence";
 export type RecognitionScale = "standard" | "macro";
-export type RecognitionDirection = "bullish" | "bearish" | "neutral";
 export type RecognitionState = "testing" | "active" | "breakout" | "retest" | "forming_prz";
 export type RecognitionScanStatus = "ok" | "insufficient_bars" | "no_data";
 export type RecognitionIntrabarStatus = "intact" | "breached" | "unknown";
@@ -172,10 +169,6 @@ export type MacroRegimeLabel =
 export type MacroPressureLabel = "tailwind" | "tightening" | "credit_stress" | "unknown";
 export type ResearchUpstreamSource = "binance" | "deribit" | "fred" | "yahoo";
 export type ResearchSourceHealth = "ok" | "cached" | "region_restricted" | "rate_limited" | "error" | "never_synced";
-export type ResearchSyncJobKind = "macro" | "breadth" | "daily_history";
-export type ResearchSyncJobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
-export type ResearchSyncJobStage = "queued" | "catalog" | "daily" | "macro_source" | "daily_history" | "done";
-export type ResearchSyncJobSourceStatus = "pending" | "running" | "ok" | "skipped" | "error" | "cancelled";
 export type AnalogPresetId =
   | "extreme_oversold_volume"
   | "extreme_overbought_volume"
@@ -185,6 +178,120 @@ export type AnalogPresetId =
 export type PositionActionKind = "move_stop" | "partial_take_profit" | "scale_in";
 export type NarrativeVerificationStatus = "confirmed" | "divergent" | "unverified";
 export type EvidenceAlertSeverity = "info" | "warning" | "alert";
+export type ResearchSyncJobKind = "macro" | "breadth" | "daily_history";
+export type ResearchSyncJobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+export type TaskStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+export type ResearchSyncJobStage = "queued" | "catalog" | "daily" | "macro_source" | "daily_history" | "done";
+export type ResearchSyncJobSourceStatus = "pending" | "running" | "ok" | "skipped" | "error" | "cancelled";
+export type ReportStatus = "completed" | "partial" | "cancelled";
+export type PartialReason = "stage_failed" | "evaluator_not_passed" | "cancelled";
+export type ReportContentScope = "current_only";
+export type MarketDirection = "long" | "short" | "watch";
+export type TradeDirection = "long" | "short";
+export type DirectionalBias = "bullish" | "bearish" | "neutral";
+export type TradeBias = "long" | "short" | "neutral";
+export type ExecutionPlanStatus = "actionable" | "watch_only";
+export type ExecutionPlanGrade = "A" | "B" | "C" | "watch";
+export type PlanSetup =
+  | "range_reversion"
+  | "trend_continuation"
+  | "breakout_retest"
+  | "failure_reversal"
+  | "canvas_level";
+export type PlanTriggerState = "waiting" | "triggered" | "failed" | "missed" | "awaiting_retest";
+export type PlanCurrentPricingState =
+  | "ok"
+  | "outside_risk_band"
+  | "target_reached"
+  | "stop_breached"
+  | "intrabar_stop_breached"
+  | "stop_too_close";
+export type PlanTargetSource =
+  | "wide_structure"
+  | "reference_timeframe"
+  | "measured_move"
+  | "recognized_structure"
+  | "round_number"
+  | "range_structure"
+  | "canvas_asset";
+export type PlanTargetRole = "tp1" | "tp2" | "runner";
+export type PlanMapAlignment = "aligned" | "conflicted" | "unknown";
+export type PlanRulingState = "actionable_selected" | "resting_watch" | "standby";
+export type PriceLadderRole =
+  | "live_price"
+  | "plan_entry"
+  | "plan_stop"
+  | "plan_tp1"
+  | "plan_tp2"
+  | "plan_runner"
+  | "observation_zone"
+  | "invalidation"
+  | "poc_wall"
+  | "hvn_band"
+  | "box_upper"
+  | "box_lower"
+  | "recognized_sr"
+  | "canvas_level";
+export type ReferenceAlignment = "aligned_bullish" | "aligned_bearish" | "mixed" | "insufficient";
+export type AlignmentSide = "higher" | "lower";
+export type EmaTopology = "bullish" | "bearish" | "mixed";
+export type AlignmentVsMain = "aligned" | "divergent" | "neutral";
+export type SegmentLocation = "inside" | "at_upper_edge" | "at_lower_edge" | "above" | "below" | "unknown";
+export type DepartureRetest = "none" | "held" | "failed" | "unknown";
+export type SignalCategory = "trend" | "momentum" | "structure" | "volume" | "sentiment";
+export type SignalStrength = "strong" | "moderate" | "weak";
+export type ReportOutcomeStatus =
+  | "not_applicable"
+  | "no_post_data"
+  | "data_gap"
+  | "awaiting_entry"
+  | "entered_open"
+  | "tp1_hit"
+  | "tp2_hit"
+  | "target_hit"
+  | "invalidated"
+  | "missed"
+  | "ambiguous_intrabar";
+export type ModelConnectionStatus = "connected" | "pending" | "failed";
+export type InvalidationDirection = "below" | "above";
+export type DegradationKind = "input" | "content";
+export type ResearchRunStatus = "running" | "completed" | "failed" | "cancelled";
+export type CompletenessStatus = "complete" | "partial" | "unavailable";
+export type PricePositionSide = "above" | "at" | "below";
+export type RuntimeMode = "live" | "unknown";
+export type VolumeProfileStatus = "ok" | "no_data" | "insufficient_bars";
+export type VolumeProfileZoneKind = "poc" | "hvn" | "lvn" | "normal";
+export type VolumeBandKind = "hvn" | "lvn";
+export type SessionFlowStatus = "ok" | "no_data" | "missing_taker_volume";
+export type SessionName = "asia" | "europe" | "us" | "transition";
+export type DominantFlowSide = "buy" | "sell" | "balanced";
+export type HistoricalAnalogStatus = "ok" | "no_data" | "insufficient_history" | "insufficient_samples";
+export type MarketBreadthStatus = "ok" | "not_scanned" | "upstream_unavailable" | "region_restricted" | "rate_limited";
+export type MarketBreadthTag = "leader" | "resilient_divergence" | "funding_squeeze" | "watchlist_peer" | "weak";
+export type StrategicZoneRole = "support" | "resistance" | "accumulate" | "no_chase_mid";
+export type ResearchEvidenceKind =
+  | "macro_regime"
+  | "volume_profile"
+  | "session_flow"
+  | "historical_analogs"
+  | "option_wall"
+  | "market_breadth"
+  | "report_review"
+  | "report_diff"
+  | "web_evidence"
+  | "user_note";
+export type ResearchEvidenceChartType =
+  | "none"
+  | "volume_profile"
+  | "session_flow"
+  | "correlation_shift"
+  | "option_wall"
+  | "breadth_rank"
+  | "review_comparison";
+export type ResearchProvenanceSourceKind = "local_operator" | "macro_cache" | "deribit" | "web" | "external_sota";
+export type DailyHistoryFillStatus = "ok" | "upstream_unavailable" | "already_sufficient";
+export type LocalizedBias = "long" | "short" | "neutral" | "watch";
+export type PriceScale = "linear" | "log";
 
 export const ANALYSIS_TIMEFRAMES = ["15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w"] as const;
 export type AnalysisTimeframe = (typeof ANALYSIS_TIMEFRAMES)[number];
@@ -204,6 +311,8 @@ export type CandleSignalName = (typeof CANDLE_SIGNAL_NAMES)[number];
 
 export const MARKET_STREAM_CONNECTION_REASONS = ["invalid_subscription", "auth_failed", "server_busy"] as const;
 export type MarketStreamConnectionReason = (typeof MARKET_STREAM_CONNECTION_REASONS)[number];
+
+export const TASK_STATUSES = ["queued", "running", "completed", "failed", "cancelled"] as const;
 
 export const CHART_REQUEST_MIN_LIMIT = 100;
 export const CHART_REQUEST_MAX_LIMIT = 1000;
@@ -344,11 +453,41 @@ export const ANALYSIS_OBJECTIVE_TIMEFRAME_MAP: Record<AnalysisTimeframe, Analysi
 export type TechnicalInputSection = "technical_appendix" | "market_facts";
 export type TechnicalInputAudience = "technical" | "all";
 export const TECHNICAL_INPUT_SPECS = [
-  { key: "price_structure", section: "technical_appendix" },
-  { key: "multi_window_structure", section: "technical_appendix" },
-  { key: "indicator_readings", section: "technical_appendix" },
-  { key: "divergence_readings", section: "technical_appendix" },
-  { key: "candle_signals", section: "market_facts" },
+  {
+    key: "price_structure",
+    section: "technical_appendix",
+    family: "structure",
+    label: "价格与波动底座",
+    members: "收盘基准价、止损标尺 ATR(14) 与 ATR%、结构状态、抗插针支撑区/阻力区",
+  },
+  {
+    key: "multi_window_structure",
+    section: "technical_appendix",
+    family: "structure",
+    label: "多窗口结构",
+    members: "20/50/100/200 窗口区间、位置、突破状态与交替摆动链 HH/HL/LH/LL",
+  },
+  {
+    key: "indicator_readings",
+    section: "technical_appendix",
+    family: "trend",
+    label: "激活技术指标",
+    members: "随「流派预设」四套组合或「自定义方案」自选指标与参数动态注入（支持 0 指标裸 K）",
+  },
+  {
+    key: "divergence_readings",
+    section: "technical_appendix",
+    family: "momentum",
+    label: "同源常规背离",
+    members: "对本次激活且支持背离的振荡/量流序列按同源参数检测紧邻与就近匹配常规背离",
+  },
+  {
+    key: "candle_signals",
+    section: "market_facts",
+    family: "pattern",
+    label: "K 线形态",
+    members: "内包/外包、长影、吞没、收近高低、十字星",
+  },
 ] as const;
 export const TECHNICAL_INPUT_AUDIENCE: Record<TechnicalInputSection, TechnicalInputAudience> = {
   technical_appendix: "technical",

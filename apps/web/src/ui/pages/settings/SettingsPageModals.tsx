@@ -7,7 +7,7 @@ import { Button } from "@/ui/primitives/button/Button";
 import { ConfirmDialog } from "@/ui/primitives/confirm";
 import { Modal } from "@/ui/primitives/modal/Modal";
 import { InspectorRow } from "./InspectorRow";
-import type { SystemLogEntryResponse } from "./settings-client";
+import type { SystemLogEntryResponse } from "@/ui/domains/settings/settings-client";
 import { formatTimestampOrDash as formatTimestamp } from "@/ui/lib/presentation";
 import { type InspectorContent, type InspectorDetail, type languageCopy } from "./settings-page-utils";
 

@@ -7,9 +7,9 @@ import type { MarketEgressSnapshot } from "@/ui/lib/market-diagnostics";
 import { resolveMarketSourceState, type MarketLiveStatus } from "@/ui/lib/market-source-state";
 import { useOptionalNotify } from "@/ui/notifications/notification-contract";
 import { WorkspaceNoSymbol, WorkspacePage } from "@/ui/pages/workspace";
-import type { ResearchDocumentSummaryItem, StrategicAnchorCard } from "@/ui/pages/research/research-types";
-import type { ResearchSidebarSyncPayload } from "@/ui/pages/research/use-research-controller";
-import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
+import type { ResearchDocumentSummaryItem, StrategicAnchorCard } from "@/generated/gateway-response-contracts";
+import type { ResearchSidebarSyncPayload } from "@/ui/pages/research/research-controller-types";
+import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
 import type { SymbolReadinessSeed } from "@/ui/pages/workspace/symbol-readiness";
 import { AppSidebar } from "./app-sidebar";
 import { DesktopWindowBar } from "./desktop-window-bar";
@@ -323,41 +323,49 @@ export function AppShellView(props: AppShellViewProps) {
           {t("跳到主内容")}
         </a>
         <AppSidebar
-          mode={mode}
-          activeSettingsSection={activeSettingsSection}
-          filteredSymbols={filteredSymbols}
-          gatewayConnected={gatewayConnected}
-          gatewayFailureReason={gatewayFailureReason}
-          isAdding={isAdding}
-          isReordering={isReordering}
-          showQuotes={showQuotes}
-          onAddSymbol={handleAddSymbol}
-          onReorderSymbols={onReorderSymbols}
-          onAddCandidate={onAddCandidate}
-          symbolCandidates={symbolCandidates}
-          symbolCandidatesUnavailable={symbolCandidatesUnavailable}
-          searchingSymbols={searchingSymbols}
-          onRemoveSymbol={handleRemoveSymbol}
-          onSearchQueryChange={onSearchQueryChange}
-          onSelectSymbol={handleSelectSymbol}
-          providerRuntimeLabel={providerRuntimeLabel}
-          removingSymbols={removingSymbols}
-          runtimeAlert={runtimeAlert}
-          runtimeAlertKind={runtimeAlertKind}
-          searchInputRef={symbolSearchRef}
-          searchQuery={searchQuery}
-          selectedSymbolId={selectedSymbolId}
-          setActiveSettingsSection={setActiveSettingsSection}
-          setMode={setMode}
-          watchlistFeedback={watchlistFeedback}
-          watchlistPending={watchlistPending}
-          researchSidebar={researchSidebar}
-          marketDataStatus={globalMarketData.sidebarStatus}
-          showWarmupCard={globalMarketData.showOnboardingStrip}
-          startingQuickWarmup={globalMarketData.startingQuickWarmup}
-          onQuickWarmup={handleQuickWarmupSidebar}
-          onDismissWarmup={globalMarketData.dismissOnboarding}
-          onOpenMarketData={handleOpenGlobalMarketData}
+          navigation={{
+            mode,
+            activeSettingsSection,
+            onModeChange: setMode,
+            onSettingsSectionChange: setActiveSettingsSection,
+          }}
+          watchlist={{
+            filteredSymbols,
+            isAdding,
+            isReordering,
+            showQuotes,
+            onAddSymbol: handleAddSymbol,
+            onReorderSymbols,
+            onAddCandidate,
+            symbolCandidates,
+            symbolCandidatesUnavailable,
+            searchingSymbols,
+            onRemoveSymbol: handleRemoveSymbol,
+            onSearchQueryChange,
+            onSelectSymbol: handleSelectSymbol,
+            removingSymbols,
+            searchInputRef: symbolSearchRef,
+            searchQuery,
+            selectedSymbolId,
+            watchlistFeedback,
+            watchlistPending,
+          }}
+          runtime={{
+            gatewayConnected,
+            gatewayFailureReason,
+            providerRuntimeLabel,
+            runtimeAlert,
+            runtimeAlertKind,
+            marketDataStatus: globalMarketData.sidebarStatus,
+            onOpenMarketData: handleOpenGlobalMarketData,
+          }}
+          research={{
+            researchSidebar,
+            showWarmupCard: globalMarketData.showOnboardingStrip,
+            startingQuickWarmup: globalMarketData.startingQuickWarmup,
+            onQuickWarmup: handleQuickWarmupSidebar,
+            onDismissWarmup: globalMarketData.dismissOnboarding,
+          }}
         />
 
         <main id="main-content" className="workspace">

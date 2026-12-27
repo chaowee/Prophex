@@ -2,31 +2,36 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import timezone
 from typing import Any, Final
 
-from prophex_gateway.localization import normalize_output_language
-from prophex_gateway.models.technical import (
+from prophex_gateway.contracts.generated import (
+    TIMEFRAME_MS,
     IndicatorDirection,
+)
+from prophex_gateway.localization import localize
+from prophex_gateway.models.technical import (
     MarketAnalysisSnapshot,
     MarketSnapshotCandle,
     NumericIndicator,
 )
 from prophex_gateway.services.deterministic.constants import (
-    SWING_POINT_LIMIT,
     TAKER_FLOW_BARS,
     TAKER_FLOW_MIN_COVERAGE_BARS,
 )
-from prophex_gateway.services.deterministic.pivots import local_extremes, swing_direction
 from prophex_gateway.services.infra.number_format import round_adaptive_price
+from prophex_gateway.services.infra.pivots import (
+    SWING_POINT_LIMIT,
+    local_extremes,
+    swing_direction,
+)
 from prophex_gateway.services.infra.price_metrics import (
     finite_price,
     reference_range,
 )
-from prophex_gateway.services.market.helpers import price_is_usable
+from prophex_gateway.services.market.market_formatting import price_is_usable
 from prophex_gateway.services.market.market_levels import volume_profile_zones
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
 
 _SESSION_ELIGIBLE_TIMEFRAMES: Final[frozenset[str]] = frozenset({"15m", "30m", "1h", "2h", "4h"})
 
@@ -65,6 +70,109 @@ def numeric_values_by_index(values: Sequence[float | None]) -> dict[int, float]:
     return {index: value for index, value in enumerate(values) if value is not None}
 
 
+def _valid_price_action_indices(
+    count: int,
+    opens: Mapping[int, float],
+    highs: Mapping[int, float],
+    lows: Mapping[int, float],
+    closes: Mapping[int, float],
+    volumes: Mapping[int, float],
+) -> list[int]:
+    """价格还要"能用"：缺 OHLC 的行存的是字符串 `"0"`，那是可读性占位、不是价格——留在序列里
+    `period_low` 就成了 0，下面 `(high - low) / period_low` 当场 `ZeroDivisionError`，
+    一次行情读取变 500。成交量可以为 0（清淡时段真没成交），所以只要求解析得出来。"""
+    return [
+        i
+        for i in range(count)
+        if i in opens
+        and i in highs
+        and i in lows
+        and i in closes
+        and i in volumes
+        and price_is_usable(opens[i])
+        and price_is_usable(highs[i])
+        and price_is_usable(lows[i])
+        and price_is_usable(closes[i])
+    ]
+
+
+def _recent_price_changes(closes: Mapping[int, float], valid: Sequence[int]) -> list[float]:
+    changes: list[float] = []
+    for i in range(len(valid) - 1, max(len(valid) - 11, -1), -1):
+        if i == 0:
+            break
+        current_close = closes[valid[i]]
+        previous_close = closes[valid[i - 1]]
+        changes.append(round((current_close - previous_close) / abs(previous_close) * 100, 2))
+    return changes
+
+
+def _recent_price_streak(changes: Sequence[float]) -> tuple[str | None, int | None]:
+    """streak：末根涨跌四舍五入到 0.00 时**不给方向**——`else "down"` 把
+    一根平盘 K 线念成"收阴"，连续根数也是编的。"""
+    if not changes or changes[0] == 0:
+        return None, None
+    direction = "up" if changes[0] > 0 else "down"
+    streak = 1
+    for change in changes[1:]:
+        if (direction == "up" and change > 0) or (direction == "down" and change < 0):
+            streak += 1
+        else:
+            break
+    return direction, streak
+
+
+def _price_action_narrative(
+    *,
+    language: str,
+    candle_count: int,
+    period_open: float,
+    period_high: float,
+    period_low: float,
+    period_close: float,
+    position_pct: float | None,
+    net_change: float,
+    up_count: int,
+    down_count: int,
+    recent_change_count: int,
+    streak: int | None,
+    streak_dir: str | None,
+) -> str:
+    """缺格的句子**整句省略**：不把 `None` 或编出来的方向念成一句话。"""
+    direction_key = "rose" if net_change > 0 else "fell" if net_change < 0 else "flat"
+    direction = localize(f"deterministic.price_action.direction.{direction_key}", language)
+    position_clause = (
+        localize("deterministic.price_action.position", language, position_pct=position_pct)
+        if position_pct is not None
+        else ""
+    )
+    streak_clause = ""
+    if streak_dir is not None and streak is not None:
+        unit_key = "singular" if streak == 1 else "plural"
+        direction_word = "bullish" if streak_dir == "up" else "bearish"
+        mark = localize(f"deterministic.price_action.mark.{direction_word}_{unit_key}", language)
+        streak_clause = localize(
+            "deterministic.price_action.streak", language, streak=streak, mark=mark
+        )
+    return localize(
+        "deterministic.price_action.narrative",
+        language,
+        candle_count=candle_count,
+        period_open=period_open,
+        direction=direction,
+        period_close=period_close,
+        sign="+" if net_change > 0 else "",
+        change=net_change,
+        period_high=period_high,
+        period_low=period_low,
+        position_clause=position_clause,
+        recent_count=min(10, recent_change_count),
+        up_count=up_count,
+        down_count=down_count,
+        streak_clause=streak_clause,
+    )
+
+
 def build_price_action(
     snapshot: MarketAnalysisSnapshot,
     *,
@@ -93,23 +201,9 @@ def build_price_action(
     numeric_closes = numeric_values_by_index(closes)
     numeric_volumes = numeric_values_by_index(volumes)
 
-    # drop Nones but keep aligned
-    # 价格还要"能用"：缺 OHLC 的行存的是字符串 `"0"`，那是可读性占位、不是价格——留在序列里
-    # `period_low` 就成了 0，下面 `(high - low) / period_low` 当场 `ZeroDivisionError`，
-    # 一次行情读取变 500。成交量可以为 0（清淡时段真没成交），所以只要求解析得出来。
-    valid = [
-        i
-        for i in range(len(candles))
-        if i in numeric_opens
-        and i in numeric_highs
-        and i in numeric_lows
-        and i in numeric_closes
-        and i in numeric_volumes
-        and price_is_usable(numeric_opens[i])
-        and price_is_usable(numeric_highs[i])
-        and price_is_usable(numeric_lows[i])
-        and price_is_usable(numeric_closes[i])
-    ]
+    valid = _valid_price_action_indices(
+        len(candles), numeric_opens, numeric_highs, numeric_lows, numeric_closes, numeric_volumes
+    )
     if len(valid) < 2:
         return {"available": False}
 
@@ -120,17 +214,16 @@ def build_price_action(
 
     # ── Layer 0: recent candles ──
     recent_n = min(5, len(valid))
-    recent_candles = []
-    for idx in valid[-recent_n:]:
-        recent_candles.append(
-            {
-                "open": round_adaptive_price(numeric_opens[idx]),
-                "high": round_adaptive_price(numeric_highs[idx]),
-                "low": round_adaptive_price(numeric_lows[idx]),
-                "close": round_adaptive_price(numeric_closes[idx]),
-                "volume": round(numeric_volumes[idx], 1),
-            }
-        )
+    recent_candles = [
+        {
+            "open": round_adaptive_price(numeric_opens[idx]),
+            "high": round_adaptive_price(numeric_highs[idx]),
+            "low": round_adaptive_price(numeric_lows[idx]),
+            "close": round_adaptive_price(numeric_closes[idx]),
+            "volume": round(numeric_volumes[idx], 1),
+        }
+        for idx in valid[-recent_n:]
+    ]
 
     # ── Layer 1: relative position ──
     # 算不出来的格子**给 None**：整窗横平时"区间位置"没有意义，用
@@ -146,30 +239,10 @@ def build_price_action(
         net_change = 0.0
 
     # recent per-candle changes
-    recent_changes = []
-    for i in range(len(valid) - 1, max(len(valid) - 11, -1), -1):
-        if i == 0:
-            break
-        current_close = numeric_closes[valid[i]]
-        previous_close = numeric_closes[valid[i - 1]]
-        chg = round((current_close - previous_close) / abs(previous_close) * 100, 2)
-        recent_changes.append(chg)
-
+    recent_changes = _recent_price_changes(numeric_closes, valid)
     up_count = sum(1 for c in recent_changes if c > 0)
     down_count = sum(1 for c in recent_changes if c < 0)
-
-    # streak：末根涨跌四舍五入到 0.00 时**不给方向**——`else "down"` 把
-    # 一根平盘 K 线念成"收阴"，连续根数也是编的。
-    streak: int | None = None
-    streak_dir: str | None = None
-    if recent_changes and recent_changes[0] != 0:
-        streak_dir = "up" if recent_changes[0] > 0 else "down"
-        streak = 1
-        for c in recent_changes[1:]:
-            if (streak_dir == "up" and c > 0) or (streak_dir == "down" and c < 0):
-                streak += 1
-            else:
-                break
+    streak_dir, streak = _recent_price_streak(recent_changes)
 
     # ── Layer 2: swing high / low ──
     _window = max(3, min(len(valid) // 4, 8))
@@ -177,46 +250,21 @@ def build_price_action(
     swing_lows = find_swing_points(lows, valid, _window, mode="low")
 
     # ── Layer 3: narrative ──
-    # 缺格的句子**整句省略**：不把 `None` 或编出来的方向念成一句话。
-    english = normalize_output_language(output_language) == "en-US"
-    if english:
-        dir_en = "rose" if net_change > 0 else "fell" if net_change < 0 else "held flat"
-        pos_en = (
-            f"Currently at {position_pct}% of the period range. "
-            if position_pct is not None
-            else ""
-        )
-        streak_unit = "candle" if streak == 1 else "candles"
-        streak_en = (
-            f" {streak} consecutive {'bullish' if streak_dir == 'up' else 'bearish'} {streak_unit}."
-            if streak_dir is not None and streak is not None
-            else ""
-        )
-        recent_n_en = min(10, len(recent_changes))
-        narrative = (
-            f"Over the past {len(valid)} candles, price {dir_en} from {period_open} to "
-            f"{period_close} ({'+' if net_change > 0 else ''}{net_change}%), "
-            f"high {period_high}, low {period_low}. {pos_en}"
-            f"In the last {recent_n_en} candles: {up_count} up, {down_count} down.{streak_en}"
-        )
-    else:
-        direction_word = "上涨" if net_change > 0 else "下跌" if net_change < 0 else "收平"
-        position_clause = (
-            f"当前位于周期区间的 {position_pct}% 分位，" if position_pct is not None else ""
-        )
-        streak_clause = (
-            f"连续{streak}根K线收{'阳' if streak_dir == 'up' else '阴'}。"
-            if streak_dir is not None and streak is not None
-            else ""
-        )
-        narrative = (
-            f"过去{len(valid)}根K线，价格从 {period_open} {direction_word}"
-            f"至 {period_close}（{'+' if net_change > 0 else ''}{net_change}%），"
-            f"期间最高 {period_high}，最低 {period_low}。"
-            f"{position_clause}"
-            f"最近{min(10, len(recent_changes))}根K线中"
-            f"{up_count}涨{down_count}跌。{streak_clause}"
-        )
+    narrative = _price_action_narrative(
+        language=output_language,
+        candle_count=len(valid),
+        period_open=period_open,
+        period_high=period_high,
+        period_low=period_low,
+        period_close=period_close,
+        position_pct=position_pct,
+        net_change=net_change,
+        up_count=up_count,
+        down_count=down_count,
+        recent_change_count=len(recent_changes),
+        streak=streak,
+        streak_dir=streak_dir,
+    )
 
     return {
         "available": True,

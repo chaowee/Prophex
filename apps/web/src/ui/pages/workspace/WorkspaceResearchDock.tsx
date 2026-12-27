@@ -14,7 +14,7 @@ import { ResearchEmptyState } from "./research-empty-state";
 import { WorkspaceRecognitionPanel } from "./recognition/WorkspaceRecognitionPanel";
 import type { WorkspaceRecognitionGroup } from "./recognition/use-workspace-recognition";
 import { WorkspaceAnalysisWorkbench, type WorkspaceAnalysisWorkbenchProps } from "./WorkspaceAnalysisWorkbench";
-import type { ReportRecordResponse } from "./report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 import { DEFAULT_RESEARCH_TAB, type ResearchTab } from "./workspace-controller-types";
 
 const LazyChatPanel = lazy(async () => {
@@ -22,15 +22,11 @@ const LazyChatPanel = lazy(async () => {
   return { default: mod.ChatPanel };
 });
 
-interface WorkspaceResearchDockProps {
-  analysisProps: WorkspaceAnalysisWorkbenchProps;
-  recognition?: WorkspaceRecognitionGroup | null;
+interface WorkspaceResearchDockReportsProps {
   report: ReportRecordResponse | null;
   reports: ReportRecordResponse[];
   selectedReportId: string;
   onSelectReport: (reportId: string) => void;
-  activeTab?: ResearchTab;
-  onActiveTabChange?: (tab: ResearchTab) => void;
   isReportPreviewEnabled?: boolean;
   onToggleReportPreview?: () => void;
   onOpenReport?: (reportId: string) => void;
@@ -46,55 +42,80 @@ interface WorkspaceResearchDockProps {
   isLoadingMoreReports?: boolean;
   onLoadMoreReports?: () => void;
   loadMoreReportsError?: ErrorFact | null;
-  chartTimeframe?: string;
-  chatAvailableModels?: string[];
-  chatVisionModels?: string[];
-  chatDefaultModel?: string;
-  chatSettingsLoadFailed?: boolean;
-  onRetryChatSettings?: () => void;
-  chatPendingReference?: string | null;
-  onChatPendingReferenceConsumed?: () => void;
+}
+
+interface WorkspaceResearchDockChatProps {
+  availableModels?: string[];
+  visionModels?: string[];
+  defaultModel?: string;
+  settingsLoadFailed?: boolean;
+  onRetrySettings?: () => void;
+  pendingReference?: string | null;
+  onPendingReferenceConsumed?: () => void;
+}
+
+interface WorkspaceResearchDockShellProps {
+  activeTab?: ResearchTab;
+  onActiveTabChange?: (tab: ResearchTab) => void;
   isActive?: boolean;
   onWidthTransitionEnd?: () => void;
+  chartTimeframe?: string;
   onOpenMarketData?: (options?: OpenMarketDataOptions) => void;
 }
 
+export interface WorkspaceResearchDockProps {
+  analysis: WorkspaceAnalysisWorkbenchProps;
+  recognition?: WorkspaceRecognitionGroup | null;
+  reports: WorkspaceResearchDockReportsProps;
+  chat: WorkspaceResearchDockChatProps;
+  shell: WorkspaceResearchDockShellProps;
+}
+
 function WorkspaceResearchDockComponent({
-  analysisProps,
+  analysis: analysisProps,
   recognition = null,
-  report,
-  reports,
-  selectedReportId,
-  onSelectReport,
-  activeTab: controlledTab,
-  onActiveTabChange,
-  isReportPreviewEnabled = true,
-  onToggleReportPreview,
-  onOpenReport,
-  onDeleteReport,
-  reportDetailError,
-  isLoadingReportDetail,
-  onRetryReportDetail,
-  reportsError,
-  onRetryReports,
-  isLoadingReports,
-  reportsTotal,
-  hasMoreReports,
-  isLoadingMoreReports,
-  onLoadMoreReports,
-  loadMoreReportsError,
-  chartTimeframe,
-  chatAvailableModels = [],
-  chatVisionModels = [],
-  chatDefaultModel = "",
-  chatSettingsLoadFailed = false,
-  onRetryChatSettings,
-  chatPendingReference = null,
-  onChatPendingReferenceConsumed,
-  isActive = true,
-  onWidthTransitionEnd,
-  onOpenMarketData,
+  reports: reportsGroup,
+  chat: chatGroup,
+  shell,
 }: WorkspaceResearchDockProps) {
+  const {
+    report,
+    reports,
+    selectedReportId,
+    onSelectReport,
+    isReportPreviewEnabled = true,
+    onToggleReportPreview,
+    onOpenReport,
+    onDeleteReport,
+    reportDetailError,
+    isLoadingReportDetail,
+    onRetryReportDetail,
+    reportsError,
+    onRetryReports,
+    isLoadingReports,
+    reportsTotal,
+    hasMoreReports,
+    isLoadingMoreReports,
+    onLoadMoreReports,
+    loadMoreReportsError,
+  } = reportsGroup;
+  const {
+    availableModels: chatAvailableModels = [],
+    visionModels: chatVisionModels = [],
+    defaultModel: chatDefaultModel = "",
+    settingsLoadFailed: chatSettingsLoadFailed = false,
+    onRetrySettings: onRetryChatSettings,
+    pendingReference: chatPendingReference = null,
+    onPendingReferenceConsumed: onChatPendingReferenceConsumed,
+  } = chatGroup;
+  const {
+    activeTab: controlledTab,
+    onActiveTabChange,
+    isActive = true,
+    onWidthTransitionEnd,
+    chartTimeframe,
+    onOpenMarketData,
+  } = shell;
   const t = useT();
   const [uncontrolledTab, setUncontrolledTab] = useState<ResearchTab>(DEFAULT_RESEARCH_TAB);
   const [chatMounted, setChatMounted] = useState(false);
@@ -174,7 +195,7 @@ function WorkspaceResearchDockComponent({
               isVisible={activeTab === "chat" && isActive}
               pendingReferenceFromReport={chatPendingReference}
               pendingPromptFromWorkspace={pendingWorkspacePrompt}
-              workspaceSymbol={analysisProps.symbol}
+              workspaceSymbol={analysisProps.task.symbol}
               workspaceTimeframe={chartTimeframe}
               onClose={closeChat}
               onPendingReferenceConsumed={onChatPendingReferenceConsumed ?? (() => undefined)}
@@ -195,8 +216,8 @@ function WorkspaceResearchDockComponent({
       >
         {!shouldRenderRecognition ? null : recognition ? (
           <WorkspaceRecognitionPanel
-            symbol={analysisProps.symbol}
-            timeframe={chartTimeframe ?? analysisProps.analysisTimeframe}
+            symbol={analysisProps.task.symbol}
+            timeframe={chartTimeframe ?? analysisProps.analysis.analysisTimeframe}
             recognition={recognition}
             onAskInChat={handleAskInChat}
             onOpenMarketData={onOpenMarketData}
@@ -211,9 +232,9 @@ function WorkspaceResearchDockComponent({
                 <Button
                   size="dense"
                   variant="quiet"
-                  onClick={() => onOpenMarketData({ focusSymbol: analysisProps.symbol, scope: "focus" })}
+                  onClick={() => onOpenMarketData({ focusSymbol: analysisProps.task.symbol, scope: "focus" })}
                 >
-                  {t("下载 {symbol} 历史", { symbol: analysisProps.symbol })}
+                  {t("下载 {symbol} 历史", { symbol: analysisProps.task.symbol })}
                 </Button>
               ) : null
             }

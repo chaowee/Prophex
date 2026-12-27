@@ -7,18 +7,21 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 
 from prophex_gateway._utils import safe_float
-from prophex_gateway.localization import normalize_output_language
-from prophex_gateway.models.technical import (
-    FormingBarContext,
+from prophex_gateway.contracts.generated import (
+    TIMEFRAME_MS,
     FormingBarShockDirection,
     FormingBarStructureBreach,
+)
+from prophex_gateway.localization import localize
+from prophex_gateway.models.technical import (
+    FormingBarContext,
     MarketAnalysisSnapshot,
     MarketSnapshotCandle,
     TechnicalFacts,
 )
+from prophex_gateway.services.infra.coverage import last_closed_epoch
 from prophex_gateway.services.infra.number_format import format_adaptive_number
-from prophex_gateway.services.market.helpers import ohlc_is_usable
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS, last_closed_epoch
+from prophex_gateway.services.market.market_formatting import ohlc_is_usable
 
 _SHOCK_DEVIATION_ATR = 1.8
 _SHOCK_RANGE_ATR = 2.5
@@ -105,6 +108,118 @@ def _fmt_price_like(value: float, reference_text: str) -> str:
     return formatted if formatted is not None else reference_text
 
 
+def _resolve_open_and_elapsed(
+    snapshot: MarketAnalysisSnapshot,
+    forming: MarketSnapshotCandle,
+    now_ms: int | None,
+) -> tuple[datetime, float | None]:
+    open_ts = forming.ts if forming.ts.tzinfo else forming.ts.replace(tzinfo=timezone.utc)
+    open_ms = int(open_ts.timestamp() * 1000)
+    period_ms = TIMEFRAME_MS.get(snapshot.timeframe)
+    ref_ms = now_ms
+    if ref_ms is None and snapshot.live_price_at is not None:
+        live_at = snapshot.live_price_at
+        live_at = live_at if live_at.tzinfo else live_at.replace(tzinfo=timezone.utc)
+        ref_ms = int(live_at.timestamp() * 1000)
+    elapsed_pct: float | None = None
+    if ref_ms is not None and period_ms is not None and period_ms > 0:
+        elapsed_pct = round(max(0.0, min(1.0, (ref_ms - open_ms) / period_ms)), 3)
+    return open_ts, elapsed_pct
+
+
+def _atr_metrics(
+    *,
+    effective_live: float,
+    eff_high: float,
+    eff_low: float,
+    snapshot: MarketAnalysisSnapshot,
+    technical_facts: TechnicalFacts | None,
+) -> tuple[float | None, float | None]:
+    last_close = safe_float(snapshot.candles[-1].close)
+    atr_val = safe_float(technical_facts.atr.value) if technical_facts is not None else None
+    if (
+        atr_val is not None
+        and math.isfinite(atr_val)
+        and atr_val > 0
+        and last_close is not None
+        and last_close > 0
+    ):
+        return (effective_live - last_close) / atr_val, (eff_high - eff_low) / atr_val
+    return None, None
+
+
+def _breached_edge(
+    effective_live: float,
+    technical_facts: TechnicalFacts | None,
+) -> FormingBarStructureBreach:
+    breached_edge: FormingBarStructureBreach = "none"
+    if technical_facts is not None:
+        structure = technical_facts.structure_context
+        res_upper = safe_float(structure.resistance_zone.upper)
+        sup_lower = safe_float(structure.support_zone.lower)
+        if res_upper is not None and effective_live > res_upper:
+            breached_edge = "above_resistance"
+        elif sup_lower is not None and effective_live < sup_lower:
+            breached_edge = "below_support"
+    return breached_edge
+
+
+def _shock_state(
+    dev_atr: float | None,
+    range_atr: float | None,
+    breached_edge: FormingBarStructureBreach,
+    elapsed_pct: float | None,
+) -> tuple[bool, FormingBarShockDirection]:
+    shock_alert = False
+    shock_direction: FormingBarShockDirection = "none"
+    if dev_atr is not None:
+        edge_shock = (
+            breached_edge != "none"
+            and abs(dev_atr) >= _SHOCK_EDGE_BREACH_ATR
+            and (elapsed_pct is None or elapsed_pct >= _SHOCK_EDGE_MIN_ELAPSED)
+        )
+        if (
+            abs(dev_atr) >= _SHOCK_DEVIATION_ATR
+            or (range_atr is not None and range_atr >= _SHOCK_RANGE_ATR)
+            or edge_shock
+        ):
+            shock_alert = True
+            shock_direction = "bullish" if dev_atr > 0 else "bearish" if dev_atr < 0 else "none"
+    return shock_alert, shock_direction
+
+
+def _shock_summary(
+    snapshot: MarketAnalysisSnapshot,
+    *,
+    shock_alert: bool,
+    shock_direction: FormingBarShockDirection,
+    dev_atr: float | None,
+    breached_edge: FormingBarStructureBreach,
+    elapsed_pct: float | None,
+    intrabar_change_pct: str,
+    language: str,
+) -> str | None:
+    if not shock_alert or dev_atr is None:
+        return None
+    elapsed_txt = f"{round(elapsed_pct * 100)}%" if elapsed_pct is not None else "--"
+    direction = localize(f"market.forming.dir.{shock_direction}", language)
+    edge = (
+        localize(f"market.forming.edge.{breached_edge}", language)
+        if breached_edge != "none"
+        else ""
+    )
+    return localize(
+        "market.forming.summary",
+        language,
+        timeframe=snapshot.timeframe,
+        elapsed=elapsed_txt,
+        direction=direction,
+        change=intrabar_change_pct,
+        dev=dev_atr,
+        edge=edge,
+    )
+
+
 def build_forming_bar_context(
     snapshot: MarketAnalysisSnapshot,
     *,
@@ -140,115 +255,27 @@ def build_forming_bar_context(
     eff_high = max(high_val, effective_live)
     eff_low = min(low_val, effective_live)
 
-    open_ts = forming.ts if forming.ts.tzinfo else forming.ts.replace(tzinfo=timezone.utc)
-    open_ms = int(open_ts.timestamp() * 1000)
-    period_ms = TIMEFRAME_MS.get(snapshot.timeframe)
-    ref_ms = (
-        now_ms
-        if now_ms is not None
-        else (
-            int(
-                (
-                    snapshot.live_price_at
-                    if snapshot.live_price_at.tzinfo
-                    else snapshot.live_price_at.replace(tzinfo=timezone.utc)
-                ).timestamp()
-                * 1000
-            )
-            if snapshot.live_price_at is not None
-            else None
-        )
-    )
-    elapsed_pct: float | None = None
-    if ref_ms is not None and period_ms is not None and period_ms > 0:
-        elapsed_pct = round(max(0.0, min(1.0, (ref_ms - open_ms) / period_ms)), 3)
-
+    open_ts, elapsed_pct = _resolve_open_and_elapsed(snapshot, forming, now_ms)
     intrabar_change_pct = f"{(effective_live - open_val) / open_val * 100.0:+.2f}%"
-
-    last_close = safe_float(snapshot.candles[-1].close)
-    atr_val = safe_float(technical_facts.atr.value) if technical_facts is not None else None
-    dev_atr: float | None = None
-    range_atr: float | None = None
-    if (
-        atr_val is not None
-        and math.isfinite(atr_val)
-        and atr_val > 0
-        and last_close is not None
-        and last_close > 0
-    ):
-        dev_atr = (effective_live - last_close) / atr_val
-        range_atr = (eff_high - eff_low) / atr_val
-
-    breached_edge: FormingBarStructureBreach = "none"
-    if technical_facts is not None:
-        structure = technical_facts.structure_context
-        res_upper = safe_float(structure.resistance_zone.upper)
-        sup_lower = safe_float(structure.support_zone.lower)
-        if res_upper is not None and effective_live > res_upper:
-            breached_edge = "above_resistance"
-        elif sup_lower is not None and effective_live < sup_lower:
-            breached_edge = "below_support"
-
-    shock_alert = False
-    shock_direction: FormingBarShockDirection = "none"
-    if dev_atr is not None:
-        edge_shock = (
-            breached_edge != "none"
-            and abs(dev_atr) >= _SHOCK_EDGE_BREACH_ATR
-            and (elapsed_pct is None or elapsed_pct >= _SHOCK_EDGE_MIN_ELAPSED)
-        )
-        if (
-            abs(dev_atr) >= _SHOCK_DEVIATION_ATR
-            or (range_atr is not None and range_atr >= _SHOCK_RANGE_ATR)
-            or edge_shock
-        ):
-            shock_alert = True
-            shock_direction = "bullish" if dev_atr > 0 else "bearish" if dev_atr < 0 else "none"
-
-    shock_summary: str | None = None
-    if shock_alert and dev_atr is not None:
-        english = normalize_output_language(language) == "en-US"
-        elapsed_txt = f"{round(elapsed_pct * 100)}%" if elapsed_pct is not None else "--"
-        if english:
-            dir_word = (
-                "upside surge"
-                if shock_direction == "bullish"
-                else "downside selloff"
-                if shock_direction == "bearish"
-                else "wide-range swing"
-            )
-            edge_note = (
-                "; breached closed-bar resistance"
-                if breached_edge == "above_resistance"
-                else "; breached closed-bar support"
-                if breached_edge == "below_support"
-                else ""
-            )
-            shock_summary = (
-                f"Forming {snapshot.timeframe} bar ({elapsed_txt} elapsed) shows intrabar "
-                f"{dir_word}: {intrabar_change_pct} ({dev_atr:+.2f}x ATR from last close"
-                f"{edge_note}). Closed-bar structure is unchanged; treat as live regime-shift risk."
-            )
-        else:
-            dir_word = (
-                "急涨异动"
-                if shock_direction == "bullish"
-                else "急跌异动"
-                if shock_direction == "bearish"
-                else "宽幅剧烈波动"
-            )
-            edge_note = (
-                "，且已上穿已收盘阻力上沿"
-                if breached_edge == "above_resistance"
-                else "，且已下破已收盘支撑下沿"
-                if breached_edge == "below_support"
-                else ""
-            )
-            shock_summary = (
-                f"当前 {snapshot.timeframe} 未收盘根（已走 {elapsed_txt}）出现盘中{dir_word}："
-                f"根内涨跌 {intrabar_change_pct}（相对前收盘偏离 {dev_atr:+.2f} 倍 ATR{edge_note}）；"
-                "已收盘结构未改写，需按盘中突变风险复核赔率与止损。"
-            )
+    dev_atr, range_atr = _atr_metrics(
+        effective_live=effective_live,
+        eff_high=eff_high,
+        eff_low=eff_low,
+        snapshot=snapshot,
+        technical_facts=technical_facts,
+    )
+    breached_edge = _breached_edge(effective_live, technical_facts)
+    shock_alert, shock_direction = _shock_state(dev_atr, range_atr, breached_edge, elapsed_pct)
+    shock_summary = _shock_summary(
+        snapshot,
+        shock_alert=shock_alert,
+        shock_direction=shock_direction,
+        dev_atr=dev_atr,
+        breached_edge=breached_edge,
+        elapsed_pct=elapsed_pct,
+        intrabar_change_pct=intrabar_change_pct,
+        language=language,
+    )
 
     return FormingBarContext(
         open_time=open_ts,

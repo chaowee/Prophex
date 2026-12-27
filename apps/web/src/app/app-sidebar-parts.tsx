@@ -1,7 +1,7 @@
 import { memo, type DragEvent } from "react";
 import { X } from "lucide-react";
 
-import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
+import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { formatTimeframeLabel } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button";
@@ -148,7 +148,7 @@ export function SidebarWarmupCard({
   );
 }
 
-export interface SymbolCardProps {
+interface SymbolCardProps {
   item: MarketSymbolsResponseItem;
   alertState?: "triggered" | "armed";
   isSelected: boolean;

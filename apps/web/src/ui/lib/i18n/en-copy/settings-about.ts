@@ -1,5 +1,23 @@
 /** 「关于」页与版本迭代说明的英文词典。 */
 export const EN_COPY_SETTINGS_ABOUT: Record<string, string> = {
+  "架构收敛与运行可靠性提升：提醒独立通道与桌面双语启动链路上线，轮询与状态管理统一收口，后台任务、行情与文案契约全面加固。":
+    "Architecture consolidation and runtime reliability: dedicated alert delivery and fully bilingual desktop startup, unified polling and state ownership, plus hardened task, market-data and copy contracts.",
+  "提醒事件独立通道：触价提醒改走专用 WebSocket 通道，不再占用行情流客户端名额；桌面托盘与系统通知按当前界面语言渲染，启动失败、托盘与导出文案全量双语。":
+    "Dedicated alert channel: price alerts now use a separate WebSocket endpoint instead of occupying market-stream client slots; tray, notifications and startup failures render in the active language with complete desktop bilingual copy.",
+  "轮询与页面结构收口：工作台、研究与设置页面的轮询统一纳入共享调度器，页面隐藏或网关离线时暂停非关键轮询并在恢复后补跑；图表属性按数据、画布对象、指标与交互回调分组，大页面状态钩子拆分，减少无关重渲染。":
+    "Unified polling and page structure: workspace, research and settings polling share one scheduler that pauses non-critical polls while hidden or offline and catches up on resume; ChartPanel props are grouped into data, objects, indicators and interaction groups, with oversized page hooks split to cut unrelated re-renders.",
+  "桌面语言跟随网关：首次无语言记录时按系统语言兜底，此后跟随网关保存的界面语言并持久记忆；桌面壳不再伪装网页来源连接提醒通道。":
+    "Desktop language follows the gateway: system locale is used only until a gateway language is known, after which the saved interface language is remembered; the shell no longer spoofs a browser Origin when connecting to the alert channel.",
+  "连通性与后台稳态：任务状态快照由单写线程按序落盘，慢盘不再阻塞任务查询与取消；行情流、提醒评估与消息推送解耦，离线缺口按标的首帧独立补核；全链路统一显式时钟与并发单飞原语。":
+    "Connection and background stability: task snapshots are written in order by a dedicated writer thread so slow disks no longer block queries or cancellation; market streaming, alert evaluation and event delivery are decoupled with per-symbol offline gap checks; services share explicit clocks and single-flight primitives.",
+  "依赖、运行时与契约加固：前端工具链与 Python 运行时依赖升级至最新稳定兼容版本，运行时包预编译并支持固定位置多源校验回退；API 响应契约扩展生成覆盖全部路由，技术指标与成交量分布补齐跨端逐行参考值校验。":
+    "Dependencies, runtime and contracts: front-end tooling and Python runtime dependencies are upgraded to the latest compatible stable releases; precompiled runtime bundles fall back across pinned sources; generated API response contracts cover all routes, and indicators plus volume profile gain cross-language row-by-row reference checks.",
+  "文案与错误：修复错误信封、请求体超限与非法 Host 等传输层拒绝在英文界面下仍显示英文或中文不一致的问题，访问日志降为调试级别；工具失败结果保留错误码与参数，英文视图不再丢失具体原因。":
+    "Copy and errors: localized transport rejections (error envelope, oversized body, invalid Host), lowered access logs to debug level, and preserved error codes plus parameters in tool failures so English views keep concrete reasons.",
+  "触价提醒与行情：修复提醒评估挂在行情帧监听上导致的生命周期耦合，收敛五条触发路径为单一完成函数；行情流只负责接收与分发，客户端断线重连与离线越界核查保持独立。":
+    "Alerts and market data: collapsed the five alert trigger paths into one completion path and removed alert evaluation from market-stream listeners; market streaming now only receives and distributes data while reconnect and offline crossing checks stay independent.",
+  "后台与安全：任务、事件与存储锁不再跨 SQLite I/O；存储协议按业务域拆分，巨类按职责组合收口；本地服务 Host/Origin 校验收窄并保留桌面 IPC 与回环端口；桌面便携版补充 Python/Rust 第三方许可文本与依赖审计。":
+    "Background and security: task, event and storage locks no longer span SQLite I/O; storage protocols split by domain and oversized classes decomposed into explicit collaborators; local Host/Origin checks tightened while preserving desktop IPC and loopback ports; portable desktop includes complete Python/Rust third-party notices and dependency audits.",
   "Prophex 是一个本地优先、开源的 AI 交易分析工作台：把盘面里的线索组织起来，把结论背后的理由展开，让你更清楚地作出自己的决定。":
     "Prophex is a local-first, open-source AI trading analysis workbench: it organizes the clues on your chart, lays out the reasoning behind conclusions, and helps you make your own decisions with a clearer view.",
   "事实、解释与决定各有位置：指标与结构由代码按明确规则计算，多空论据各自成段，报告交代条件、反证与失效路径。":

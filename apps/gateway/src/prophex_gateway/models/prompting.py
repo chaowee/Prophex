@@ -7,24 +7,27 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
-from prophex_gateway.localization import OutputLanguage
+from prophex_gateway.contracts.generated import (
+    DirectionalBias,
+    OutputLanguage,
+    PartialReason,
+    PlanRulingState,
+    ReportContentScope,
+    ReportOutcomeStatus,
+    ReportStatus,
+    TradeBias,
+)
 from prophex_gateway.models._validators import output_language_validator
-from prophex_gateway.models.report_outcome import ReportOutcomeStatus
 from prophex_gateway.models.reports import (
     ExecutionPlan,
     ExecutionPlans,
-    PartialReason,
     PlanMap,
-    PlanRulingState,
     PositionResult,
-    ReportContentScope,
     ReportDigest,
-    ReportStatus,
     ReportSummary,
     SegmentContext,
     StructuredLevels,
     TimeframeAlignment,
-    TradeBias,
 )
 from prophex_gateway.models.research import StrategicAnchorCard
 from prophex_gateway.models.tasks import PositionInputs, TaskCreateRequest
@@ -32,7 +35,6 @@ from prophex_gateway.models.technical import (
     DerivativeMarketContext,
     FormingBarContext,
     MarketAnalysisSnapshot,
-    SentimentDirection,
     SentimentStates,
     TechnicalFacts,
 )
@@ -42,11 +44,11 @@ PersonaType = Literal[
 ]
 #: 成品报告的唯一读者：编排层只给这两格填 `final_report_*` 槽位，
 #: `final_report` 层也只对它们可见（`prompt_builder.persona_layers`）。
+#: 关键角色失败会直接终止整次任务；前序分析与辩论角色允许降级继续。
 FINAL_REPORT_PERSONAS: frozenset[str] = frozenset({"FinalReporter", "Evaluator"})
 
 # 评估块的词表：字段与 `deterministic/assessments.py` 的 `cast(...)` 共用这些名字，
 # 内联与抄写各一份会让两处静默漂移。
-BiasDirection = Literal["bullish", "bearish", "neutral"]
 VolumeConfirmation = Literal["confirmed", "unconfirmed", "mixed", "unavailable"]
 VolatilityRegime = Literal["compressed", "normal", "expanded", "unknown"]
 BreakoutValidity = Literal[
@@ -58,9 +60,6 @@ PriceOiState = Literal[
 ]
 CrowdingRisk = Literal["high", "low", "unknown"]
 FlowConfirmation = Literal["confirmed_buying", "confirmed_selling", "mixed", "unavailable"]
-
-# 关键角色失败直接终止整次任务；前序分析与辩论角色允许降级继续。
-FAILURE_CRITICAL_PERSONAS: frozenset[str] = frozenset({"FinalReporter", "Evaluator"})
 
 # 上游摘要可见面：FinalReporter 直读全部五方一手结论，Evaluator 在过滤函数里特例可见全量。
 _VISIBLE_PRIOR_PERSONAS: dict[str, frozenset[str]] = {
@@ -318,7 +317,7 @@ class SentimentFactsPlaceholder(BaseModel):
     #
     # 四状态（leverage_regime/crowding_state/positioning_state/flow_state）与主周期
     # 窗口三率不在这里：前者由 Sentiment 角色**输出**（`PersonaPop.sentiment_states`），
-    # 网关不再持恒 unknown 的占位；后者是主周期尺度的事实，由 market_facts 的
+    # 网关只保存角色给出的值；后者是主周期尺度的事实，由 market_facts 的
     # price_action/volume_profile 承载，混进跨周期情绪块是尺度错置。
     available: bool = False
     source: Literal["snapshot", "derivatives_context", "placeholder"] = "placeholder"
@@ -435,9 +434,9 @@ class AssessmentKeyLevels(BaseModel):
 class TechnicalAssessmentBlock(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    trend_bias: BiasDirection
+    trend_bias: DirectionalBias
     structure_state: str
-    momentum_bias: BiasDirection
+    momentum_bias: DirectionalBias
     volume_confirmation: VolumeConfirmation
     volatility_regime: VolatilityRegime
     breakout_validity: BreakoutValidity
@@ -454,7 +453,7 @@ class TechnicalAssessmentBlock(BaseModel):
 
 
 class SentimentAssessmentBlock(BaseModel):
-    sentiment_bias: SentimentDirection
+    sentiment_bias: DirectionalBias
     price_oi_state: PriceOiState
     #: 拥挤按**两侧各一格**（用户裁定"两格并列"）：同一个全市场多空比自分位，
     #: `crowding_longs_risk` 看多头拥挤（p ≥ 95）、`crowding_shorts_risk` 看空头拥挤（p ≤ 5），
@@ -588,15 +587,10 @@ class PromptBuildResult(BaseModel):
 
 
 class PopValidationResult(BaseModel):
-    """一次 POP 校验的产物：校验后的 `pop` + 一条附属结论 `degraded_reason`。
+    """一次 POP 校验的产物：校验后的 `pop` 与附属结论 `degraded_reason`（`None` 表示通过）。
 
-    曾有 `is_valid` / `degraded` / `warnings` 三个格子。前两个是同一个 `len(degraded_reasons)`
-    的两种写法（`is_valid` 恒等于 `not degraded`），而**读这份结果的地方只读 `degraded_reason`**；
-    `warnings` 没有任何构造方赋过值，永远空着。这些都不进提示词、不落库、不出接口
-    （`orchestrator` 那一片只按属性读 `validation.pop` 与 `degraded_reason`），
-    留着只是让"这次校验有没有问题"看起来有两种口径。
-    `quality_issues` 同样已经不存在：它的生产者要求 `persona_results`，而唯一的 `validate(` 调用点
-    从不交这个参数，于是它恒为空表且零读者。报告上那个 `quality_issues` 是另一条路径
+    提示词、落库与接口只消费 `validation.pop` 与 `degraded_reason`，校验结论只有这一种口径。
+    报告上的 `quality_issues` 来自另一条路径
     （`report_quality_issues.build_quality_issues`，取 Evaluator 自己 POP 的 `issues`）。
     """
 

@@ -1,64 +1,45 @@
 from __future__ import annotations
 
-import re
 import warnings
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from enum import Enum
-from typing import Any, Final, Literal, cast, get_args
+from typing import Any, Final, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from prophex_gateway.contracts import SHARED_CONSTANTS
-from prophex_gateway.localization import OutputLanguage, normalize_output_language
-from prophex_gateway.models.percent import STRICT_DECIMAL_PATTERN, readable_percent
-from prophex_gateway.models.technical import (
-    MAX_ANALYSIS_CUSTOM_INDICATORS,
+from prophex_gateway.contracts.generated import (
+    ANALYSIS_TIMEFRAMES,
+    AnalysisTimeframe,
+    CoreWorkflowStep,
     IndicatorMode,
     IndicatorPresetId,
+    OutputLanguage,
+    PriceScale,
+    RoleProfileId,
+    TaskStatus,
+)
+from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.models.percent import STRICT_DECIMAL_PATTERN, readable_percent
+from prophex_gateway.models.symbols import parse_symbol
+from prophex_gateway.models.technical import (
+    MAX_ANALYSIS_CUSTOM_INDICATORS,
     IndicatorSpec,
     resolve_preset_indicator_specs,
 )
 
-SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]{2,20}$")
 _POSITION_DECIMAL_PATTERN = STRICT_DECIMAL_PATTERN
 
 
-def validate_symbol_format(value: str) -> str:
-    """Validate symbol format against SYMBOL_PATTERN. Returns value on success.
-
-    Single source of truth for symbol format validation, used by Pydantic field
-    validators and the module-level `validate_symbol` in market.helpers.
-    """
-    if not SYMBOL_PATTERN.fullmatch(value):
-        # 截断回显避免超长恶意输入
-        display = value[:32] + "…" if len(value) > 32 else value
-        raise ValueError(
-            f"Invalid symbol format: '{display}'. Expected 2-20 uppercase letters/digits (e.g., BTCUSDT)."
-        )
-    return value
+#: `TaskStatus` 由 `contracts/shared_constants.json` 生成到 `contracts/generated.py`，
+#: 这里只做导入绑定，前后端与 Python 枚举共用同一份值表。
 
 
-class TaskStatus(str, Enum):
-    queued = "queued"
-    running = "running"
-    completed = "completed"
-    failed = "failed"
-    cancelled = "cancelled"
-
-
-CoreWorkflowStep = Literal["technical", "sentiment", "debate", "judge", "position"]
 #: 「核心分析」那三步（judge / position 不在此列）：设置的默认值与任务创建的核心步骤判据共用这一份。
 CORE_ANALYSIS_STEPS: Final[tuple[CoreWorkflowStep, ...]] = ("technical", "sentiment", "debate")
-RoleProfileId = Literal["long_short_split"]
 
-AnalysisTimeframe = Literal["15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w"]
-PriceScale = Literal["linear", "log"]
-
-#: `AnalysisTimeframe` 的全部取值。**为什么只有这一份**：这张表原本被抄在四处（这里的 Literal、
-#: 流订阅的取值判据、两个 HTTP 查询各自的 `pattern`），加一档周期而漏掉任何一处都不会红任何门禁——
-#: 漏掉的那条路于是自己决定"这个周期算不算存在"。其余各处一律从这两个名字取。
-ANALYSIS_TIMEFRAMES: Final[tuple[str, ...]] = get_args(AnalysisTimeframe)
+#: `AnalysisTimeframe` / `ANALYSIS_TIMEFRAMES` / `PriceScale` 由 `contracts/shared_constants.json`
+#: 生成到 `contracts/generated.py`，这里只做导入绑定。
 ANALYSIS_TIMEFRAME_PATTERN: Final[str] = f"^({'|'.join(ANALYSIS_TIMEFRAMES)})$"
 
 #: 客观事实面板默认读取的三档：POC/VAH/VAL 与末根 K 线信号。
@@ -176,7 +157,7 @@ class WorkflowConfig(BaseModel):
         # Evaluator is always enabled by design — it produces the final quality
         # score and evaluation summary that the report and UI depend on. Removing
         # it would leave the report in an incomplete state.
-        # 原实现静默丢弃 include_evaluator=False，改为显式 warn 后覆盖
+        # `include_evaluator=False` 不被支持：显式告警后按设计覆盖为 True。
         if not self.include_evaluator:
             warnings.warn(
                 "include_evaluator=False 不被支持——评估器按设计始终启用（产出质量评分与评估摘要）。"
@@ -239,7 +220,7 @@ class TaskCreateRequest(BaseModel):
     @field_validator("symbol")
     @classmethod
     def validate_symbol(cls, value: str) -> str:
-        return validate_symbol_format(value)
+        return parse_symbol(value)
 
     @model_validator(mode="after")
     def normalize_timeframes(self) -> "TaskCreateRequest":

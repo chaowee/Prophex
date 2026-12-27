@@ -14,16 +14,13 @@ import {
   type MarketDownloadEntryResponse,
   type MarketDownloadJobResponse,
   type MarketDownloadJobStatus,
-} from "./market-data-client";
+} from "@/ui/domains/settings/market-data-client";
 import { CoverageCard } from "./MarketDataCoverageCard";
 import { MarketDataStorageSection } from "./MarketDataStorageSection";
 import { MarketDownloadProgressSection } from "./MarketDownloadProgressSection";
 import { formatCount } from "./settings-page-utils";
-import {
-  useMarketDataDownload,
-  type DepthSelection,
-  type MarketDownloadTimeframeTier,
-} from "./use-market-data-download";
+import { type DepthSelection, type MarketDownloadTimeframeTier } from "./market-data-download-selection";
+import { useMarketDataDownload } from "./use-market-data-download";
 import { useMarketDataEarliestProbe } from "./use-market-data-earliest-probe";
 import { useMarketStorage } from "./use-market-storage";
 
@@ -67,10 +64,10 @@ function depthHint(selection: DepthSelection | null, customBars: string, customB
 }
 
 /**
- * 重探结果那一行与那张卡都在 `MarketDataCoverageCard` 里——本文件不再重复一处。
+ * 重探结果那一行与覆盖卡统一由 `MarketDataCoverageCard` 呈现，本文件只负责弹窗流程。
  */
 
-export interface MarketDataModalProps {
+interface MarketDataModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   focusSymbol?: string | null;

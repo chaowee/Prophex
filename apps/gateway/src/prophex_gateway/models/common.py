@@ -1,22 +1,10 @@
 from __future__ import annotations
 
-from enum import Enum
 from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel, ConfigDict
 
 T = TypeVar("T")
-
-
-class StatusCode(str, Enum):
-    # 行情状态
-    MARKET_LIVE = "market_live"
-    MARKET_CACHED = "market_cached"
-    MARKET_UNAVAILABLE = "market_unavailable"
-    # Runtime 状态
-    RUNTIME_OK = "runtime_ok"
-    RUNTIME_ATTENTION = "runtime_attention"
-    RUNTIME_FAIL = "runtime_fail"
 
 
 class DataEnvelope(BaseModel, Generic[T]):

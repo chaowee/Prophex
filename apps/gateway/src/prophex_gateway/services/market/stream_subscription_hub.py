@@ -6,17 +6,15 @@ import threading
 import uuid
 from collections.abc import Callable, Mapping
 
-from prophex_gateway.models.tasks import ANALYSIS_TIMEFRAMES
-from prophex_gateway.services.market.market_stream_frames import (
-    iso_utc_now,
-    normalize_stream_symbol,
-)
+from prophex_gateway.contracts.generated import ANALYSIS_TIMEFRAMES
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.market.market_stream_frames import normalize_stream_symbol
 from prophex_gateway.services.market.stream_client_queue import (
     StreamClientQueue,
     StreamEvent,
 )
 
-InternalStreamsProvider = Callable[[], tuple[frozenset[str], frozenset[tuple[str, str]]]]
+StreamsProvider = Callable[[], tuple[frozenset[str], frozenset[tuple[str, str]]]]
 
 
 class StreamSubscriptionHub:
@@ -28,20 +26,22 @@ class StreamSubscriptionHub:
         lock: threading.RLock,
         max_clients: int,
         max_watchlist_symbols: int,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._lock = lock
         self._max_clients = max_clients
         self._max_watchlist_symbols = max_watchlist_symbols
+        self._clock = clock
         self._subscriptions: dict[str, tuple[str | None, str, frozenset[str]]] = {}
         self._queues: dict[str, StreamClientQueue] = {}
         self._latest_tickers: dict[str, StreamEvent] = {}
         self._latest_klines: dict[tuple[str, str], StreamEvent] = {}
         self._last_closed_klines: dict[tuple[str, str], StreamEvent] = {}
-        self._internal_streams_provider: InternalStreamsProvider | None = None
+        self._streams_provider: StreamsProvider | None = None
 
-    def set_internal_streams_provider(self, provider: InternalStreamsProvider | None) -> None:
+    def set_streams_provider(self, provider: StreamsProvider | None) -> None:
         with self._lock:
-            self._internal_streams_provider = provider
+            self._streams_provider = provider
 
     def clear(self) -> None:
         with self._lock:
@@ -195,7 +195,7 @@ class StreamSubscriptionHub:
         return watchlist | ({symbol} if symbol else set[str]())
 
     def _internal_desired_locked(self) -> tuple[frozenset[str], frozenset[tuple[str, str]]]:
-        provider = self._internal_streams_provider
+        provider = self._streams_provider
         if provider is None:
             return frozenset(), frozenset()
         return provider()
@@ -208,11 +208,11 @@ class StreamSubscriptionHub:
                 "tickers": [],
                 "klines": [],
                 "connection": connection_status,
-                "event_at": iso_utc_now(),
+                "event_at": self._clock.now_iso(),
             }
         symbol, timeframe, watchlist = subscription
         ticker_symbols = self._ticker_symbols(symbol, watchlist)
-        snapshot_at = iso_utc_now()
+        snapshot_at = self._clock.now_iso()
         klines: list[StreamEvent] = []
         if symbol is not None:
             key = (symbol, timeframe)
@@ -268,7 +268,7 @@ class StreamSubscriptionHub:
 
     def _client_accepts_event_locked(self, client_id: str, event: StreamEvent) -> bool:
         event_type = event.get("type")
-        if event_type in {"connection", "alert_triggered"}:
+        if event_type == "connection":
             return True
         subscription = self._subscriptions.get(client_id)
         if subscription is None:

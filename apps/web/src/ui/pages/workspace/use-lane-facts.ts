@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
-import { loadLaneFacts, type LaneFacts, type LaneFactsCollection } from "./facts-client";
+import { loadLaneFacts, type LaneFacts, type LaneFactsCollection } from "@/ui/domains/workspace/facts-client";
 
 /**
  * 客观背景读数：一组周期的 `/facts`（识别页的三档泳道、技术输入的主周期 + 参考周期共用）。

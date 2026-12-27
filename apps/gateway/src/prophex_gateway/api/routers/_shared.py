@@ -12,10 +12,13 @@ from typing import Any, NoReturn
 
 from fastapi import HTTPException
 
+from prophex_gateway.contracts.generated import (
+    OutputLanguage,
+)
 from prophex_gateway.error_codes import MARKET_LIVE_UNAVAILABLE
-from prophex_gateway.localization import OutputLanguage, resolve_error_message
+from prophex_gateway.localization import resolve_error_message
 from prophex_gateway.models.common import ApiError
-from prophex_gateway.models.tasks import SYMBOL_PATTERN
+from prophex_gateway.models.symbols import normalize_symbol_code, parse_symbol
 
 _RATE_LIMIT_RETRY_PATTERN = re.compile(r"binance_rate_limited_retry_after_(\d+)s", re.IGNORECASE)
 
@@ -59,8 +62,10 @@ def normalize_symbol(
 
     422 文案两族保持原样：市场读路径只说"交易对格式无效"，自选写路径带上归一后的代码。
     """
-    normalized = symbol.strip().upper()
-    if not SYMBOL_PATTERN.fullmatch(normalized):
+    normalized = normalize_symbol_code(symbol)
+    try:
+        parse_symbol(normalized)
+    except ValueError:
         key = "invalid_symbol_named" if include_symbol_in_error else "invalid_symbol"
         params = {"symbol": normalized} if include_symbol_in_error else {}
         raise_api_error(422, "invalid_symbol", resolve_error_message(key, language, **params))

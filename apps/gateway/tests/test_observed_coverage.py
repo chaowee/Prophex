@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from prophex_gateway.models.market_store import CoverageRecord, WindowGap
-from prophex_gateway.services.market_store.coverage import window_gaps
+from prophex_gateway.services.infra.coverage import window_gaps
 from prophex_gateway.services.market_store.observed_coverage import (
     coverage_from_opens,
     observed_missing_runs,

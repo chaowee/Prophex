@@ -16,26 +16,27 @@ from datetime import datetime, timezone
 from typing import Any
 
 from prophex_gateway._utils import dt_from_iso
+from prophex_gateway.contracts.generated import (
+    TIMEFRAME_MS,
+    MarketDataSource,
+)
 from prophex_gateway.error_codes import MARKET_LIVE_UNAVAILABLE
 from prophex_gateway.models.market import (
     MarketChartCoverage,
     MarketChartGap,
     MarketChartPoint,
     MarketChartResponse,
-    MarketDataSource,
 )
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.coverage import last_closed_epoch
 from prophex_gateway.services.infra.protocols import MarketDataStoreBackend
+from prophex_gateway.services.infra.time_utils import datetime_to_epoch_ms
 from prophex_gateway.services.market.binance_client import BinanceClient, BinanceClientError
 from prophex_gateway.services.market.constants import CHART_POINT_LIMIT
-from prophex_gateway.services.market.helpers import (
+from prophex_gateway.services.market.market_formatting import (
     status_code_for_source,
     status_message_for_source,
 )
-from prophex_gateway.services.market_store.coverage import (
-    TIMEFRAME_MS,
-    last_closed_epoch,
-)
-from prophex_gateway.services.market_store.time_utils import datetime_to_epoch_ms
 
 
 def _required_price_str(value: object, field: str) -> str:
@@ -90,10 +91,11 @@ def build_chart_response(
     coverage: MarketChartCoverage | None = None,
     *,
     precomputed_points: list[MarketChartPoint] | None = None,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> MarketChartResponse | None:
     if not klines:
         return None
-    now = datetime.now(timezone.utc)
+    now = clock.now()
     return MarketChartResponse.model_construct(
         symbol=symbol,
         timeframe=timeframe,
@@ -157,12 +159,13 @@ def fetch_binance_chart_window(
     timeframe: str = "1h",
     limit: int = CHART_POINT_LIMIT,
     end_time: datetime | None = None,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> MarketChartResponse | None:
     """直连拉取；BinanceClientError 向上抛给调用方处理。"""
     if client is None:
         return None
     klines = client.get_klines(symbol, interval=timeframe, limit=limit, end_time=end_time)
-    return build_chart_response(symbol, timeframe, klines)
+    return build_chart_response(symbol, timeframe, klines, clock=clock)
 
 
 def _chart_from_store(
@@ -174,6 +177,7 @@ def _chart_from_store(
     *,
     include_forming: bool,
     klines: list[dict[str, Any]] | None = None,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> MarketChartResponse | None:
     """库作答的一屏：数据行（给定的或纯本地读回来的）+ 同一份覆盖声明。
 
@@ -199,6 +203,7 @@ def _chart_from_store(
             end_time,
             bar_opens=[datetime_to_epoch_ms(point.ts) for point in points],
         ),
+        clock=clock,
     )
 
 
@@ -219,6 +224,142 @@ def _latest_window_is_stale(
     return latest_bar_ms < last_closed_epoch(now_ms, timeframe) - interval_ms
 
 
+def _read_local_only_window(
+    *,
+    symbol: str,
+    timeframe: str,
+    limit: int,
+    end_time: datetime | None,
+    store: MarketDataStoreBackend | None,
+    include_forming: bool,
+    clock: Clock = SYSTEM_CLOCK,
+) -> MarketChartResponse:
+    if store is None:
+        raise ValueError(MARKET_LIVE_UNAVAILABLE)
+    chart = _chart_from_store(
+        store,
+        symbol,
+        timeframe,
+        limit,
+        end_time,
+        include_forming=include_forming,
+        clock=clock,
+    )
+    if chart is None or not chart.points:
+        raise ValueError(MARKET_LIVE_UNAVAILABLE)
+    return chart
+
+
+def _read_store_window(
+    store: MarketDataStoreBackend,
+    *,
+    symbol: str,
+    timeframe: str,
+    limit: int,
+    end_time: datetime | None,
+    refresh_newest: bool,
+    include_forming: bool,
+    fill: bool,
+    on_fetch_error: Callable[[str], None],
+    clock: Clock = SYSTEM_CLOCK,
+) -> tuple[MarketChartResponse | None, bool, bool]:
+    try:
+        klines = store.get_window(
+            symbol,
+            timeframe=timeframe,
+            limit=limit,
+            end_time=end_time,
+            refresh_newest=refresh_newest,
+            include_forming=include_forming,
+            fill=fill,
+        )
+    except BinanceClientError as exc:
+        on_fetch_error(str(exc))
+        # 兜底这一读是**纯本地**的（`read_window_local` 的契约）：失败就是失败，不重试、不落库。
+        # 窗口**与刚才那次取数是同一个算式**（库自己算一次，正常路径与兜底路径共用）：
+        # 差一格，"库里有"就会被读成"库里没有"，而那正是这次要修的那个 503。
+        chart = _chart_from_store(
+            store,
+            symbol,
+            timeframe,
+            limit,
+            end_time,
+            include_forming=include_forming,
+            clock=clock,
+        )
+        return chart, False, True
+    chart = _chart_from_store(
+        store,
+        symbol,
+        timeframe,
+        limit,
+        end_time,
+        include_forming=include_forming,
+        klines=klines,
+        clock=clock,
+    )
+    return chart, chart is None, False
+
+
+def _read_upstream_window(
+    binance_client: BinanceClient,
+    *,
+    symbol: str,
+    timeframe: str,
+    limit: int,
+    end_time: datetime | None,
+    on_fetch_error: Callable[[str], None],
+    clock: Clock = SYSTEM_CLOCK,
+) -> tuple[MarketChartResponse | None, bool]:
+    try:
+        chart = fetch_binance_chart_window(
+            binance_client,
+            symbol,
+            timeframe=timeframe,
+            limit=limit,
+            end_time=end_time,
+            clock=clock,
+        )
+    except BinanceClientError as exc:
+        on_fetch_error(str(exc))
+        return None, True
+    return chart, False
+
+
+def _empty_history_chart(
+    *,
+    symbol: str,
+    timeframe: str,
+    limit: int,
+    end_time: datetime | None,
+    store: MarketDataStoreBackend | None,
+    clock: Clock = SYSTEM_CLOCK,
+) -> MarketChartResponse:
+    now = clock.now()
+    return MarketChartResponse(
+        symbol=symbol,
+        timeframe=timeframe,
+        points=[],
+        snapshot_at=now,
+        refreshed_at=now,
+        # 空历史窗口：这一趟取数**成功**、而这一段是空的——非 beyond_upstream 的缺口
+        # 如实记 `upstream_empty`（上游这段没有数据），不再谎称"早于上游最早一根"。
+        coverage=(
+            _coverage_declaration(
+                store,
+                symbol,
+                timeframe,
+                limit,
+                end_time,
+                bar_opens=[],
+                assume_upstream_empty=True,
+            )
+            if store is not None
+            else None
+        ),
+    )
+
+
 def read_chart_window(
     *,
     symbol: str,
@@ -235,6 +376,7 @@ def read_chart_window(
     fill: bool = True,
     local_only: bool = False,
     output_language: str = "zh-CN",
+    clock: Clock = SYSTEM_CLOCK,
 ) -> MarketChartResponse:
     """读一屏：本地行情库优先，没配库时直连上游；结果按**实际来源**盖章。
 
@@ -290,79 +432,51 @@ def read_chart_window(
     fetch_failed = False
     chart: MarketChartResponse | None = None
     if local_only:
-        if store is None:
-            raise ValueError(MARKET_LIVE_UNAVAILABLE)
-        chart = _chart_from_store(
-            store, symbol, timeframe, limit, end_time, include_forming=include_forming
+        chart = _read_local_only_window(
+            symbol=symbol,
+            timeframe=timeframe,
+            limit=limit,
+            end_time=end_time,
+            store=store,
+            include_forming=include_forming,
+            clock=clock,
         )
-        if chart is None or not chart.points:
-            raise ValueError(MARKET_LIVE_UNAVAILABLE)
     elif store is not None:
-        try:
-            klines = store.get_window(
-                symbol,
-                timeframe=timeframe,
-                limit=limit,
-                end_time=end_time,
-                refresh_newest=refresh_newest,
-                include_forming=include_forming,
-                fill=fill,
-            )
-        except BinanceClientError as exc:
-            on_fetch_error(str(exc))
-            fetch_failed = True
-            # 兜底这一读是**纯本地**的（`read_window_local` 的契约）：失败就是失败，不重试、不落库。
-            # 窗口**与刚才那次取数是同一个算式**（库自己算一次，正常路径与兜底路径共用）：
-            # 差一格，"库里有"就会被读成"库里没有"，而那正是这次要修的那个 503。
-            chart = _chart_from_store(
-                store, symbol, timeframe, limit, end_time, include_forming=include_forming
-            )
-        else:
-            chart = _chart_from_store(
-                store,
-                symbol,
-                timeframe,
-                limit,
-                end_time,
-                include_forming=include_forming,
-                klines=klines,
-            )
-            fetch_ok_empty = chart is None
+        chart, fetch_ok_empty, fetch_failed = _read_store_window(
+            store,
+            symbol=symbol,
+            timeframe=timeframe,
+            limit=limit,
+            end_time=end_time,
+            refresh_newest=refresh_newest,
+            include_forming=include_forming,
+            fill=fill,
+            on_fetch_error=on_fetch_error,
+            clock=clock,
+        )
     elif binance_client is not None:
-        try:
-            chart = fetch_binance_chart_window(
-                binance_client, symbol, timeframe=timeframe, limit=limit, end_time=end_time
-            )
-        except BinanceClientError as exc:
-            on_fetch_error(str(exc))
-            fetch_failed = True
+        chart, fetch_failed = _read_upstream_window(
+            binance_client,
+            symbol=symbol,
+            timeframe=timeframe,
+            limit=limit,
+            end_time=end_time,
+            on_fetch_error=on_fetch_error,
+            clock=clock,
+        )
     if chart is None:
         # `fetch_ok_empty` 只在"取数成功但这一段空"时为真：其余情况（取数失败、没配库、
         # 直连上游失败）都在这里收成同一个 503——最新那一屏空 = 源取不到，历史窗口空且失败 =
         # 抖动不许被读成"历史到头"。**这里刻意不给历史窗口发空 200**，那是两条不同的结论。
         if end_time is None or not fetch_ok_empty:
             raise ValueError(MARKET_LIVE_UNAVAILABLE)
-        chart = MarketChartResponse(
+        chart = _empty_history_chart(
             symbol=symbol,
             timeframe=timeframe,
-            points=[],
-            snapshot_at=datetime.now(timezone.utc),
-            refreshed_at=datetime.now(timezone.utc),
-            # 空历史窗口：这一趟取数**成功**、而这一段是空的——非 beyond_upstream 的缺口
-            # 如实记 `upstream_empty`（上游这段没有数据），不再谎称"早于上游最早一根"。
-            coverage=(
-                _coverage_declaration(
-                    store,
-                    symbol,
-                    timeframe,
-                    limit,
-                    end_time,
-                    bar_opens=[],
-                    assume_upstream_empty=True,
-                )
-                if store is not None
-                else None
-            ),
+            limit=limit,
+            end_time=end_time,
+            store=store,
+            clock=clock,
         )
     stale_live_tail = (
         response_source == "live"

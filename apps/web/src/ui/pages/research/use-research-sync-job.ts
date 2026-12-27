@@ -11,12 +11,12 @@ import {
   isResearchSyncJobTerminal,
   researchSyncConflictJobId,
   startResearchSyncJob,
-} from "./research-client";
-import type { ResearchSyncJob } from "./research-types";
+} from "@/ui/domains/research/research-client";
+import type { ResearchSyncJob } from "@/generated/gateway-response-contracts";
 
 const SYNC_POLL_BACKOFF_MS = [1_000, 2_000, 4_000] as const;
 
-export interface UseResearchSyncJobOptions {
+interface UseResearchSyncJobOptions {
   onTerminal?: (job: ResearchSyncJob) => void | Promise<void>;
   onAdopted?: (job: ResearchSyncJob) => void;
   onLost?: (jobId: string) => void;

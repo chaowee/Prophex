@@ -13,10 +13,10 @@ import {
   type GuideNodeId,
   type GuideScenarioId,
 } from "./guide-content";
-import type { DiagnosticsSummaryResponse, SettingsDataResponse } from "./settings-client";
+import type { DiagnosticsSummaryResponse, SettingsDataResponse } from "@/ui/domains/settings/settings-client";
 import { SettingsGuideTopology, type GuideAxisStatus, type GuideLiveReadiness } from "./SettingsGuideTopology";
 
-export interface SettingsGuidePanelProps {
+interface SettingsGuidePanelProps {
   settings: SettingsDataResponse;
   diagnostics: DiagnosticsSummaryResponse | null;
   onNavigateMode?: (mode: "workspace" | "research") => void;

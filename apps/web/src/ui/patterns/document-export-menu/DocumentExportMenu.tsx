@@ -1,19 +1,15 @@
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ChevronDown } from "lucide-react";
 
-import { notifyExportSaveOutcome, type ExportSaveOutcome } from "@/ui/lib/export-save";
+import { exportOutcomeFromDesktopError, notifyExportSaveOutcome, type ExportSaveOutcome } from "@/ui/lib/export-save";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { useOptionalNotify } from "@/ui/notifications/notification-contract";
 import { Button } from "@/ui/primitives/button";
 import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
 
-export type DocumentExportActionResult =
-  | boolean
-  | ExportSaveOutcome
-  | void
-  | Promise<boolean | ExportSaveOutcome | void>;
+type DocumentExportActionResult = boolean | ExportSaveOutcome | void | Promise<boolean | ExportSaveOutcome | void>;
 
-export interface DocumentExportMenuProps {
+interface DocumentExportMenuProps {
   menuLabel?: string;
   onExportHtml: () => DocumentExportActionResult;
   onExportMarkdown: () => DocumentExportActionResult;
@@ -130,23 +126,34 @@ export function DocumentExportMenu({ menuLabel, onExportHtml, onExportMarkdown, 
         silentOnUndefined: options?.silentOnUndefined,
       });
     };
+    const finishError = (error: unknown) => {
+      const outcome = exportOutcomeFromDesktopError(error);
+      if (outcome.errorKind && outcome.errorKind !== "write_failed") {
+        notifyExportSaveOutcome(
+          notify,
+          t,
+          { saved: false, path: null, via: "desktop", ...outcome },
+          { successMessage, errorMessage },
+        );
+      } else {
+        notify?.error(errorMessage, { key: "document-export" });
+      }
+    };
     try {
       const result = action();
       if (result && typeof result === "object" && "then" in result) {
         setBusy(true);
         void Promise.resolve(result)
           .then(finish)
-          .catch(() => {
-            notify?.error(errorMessage, { key: "document-export" });
-          })
+          .catch(finishError)
           .finally(() => {
             setBusy(false);
           });
       } else {
         finish(result);
       }
-    } catch {
-      notify?.error(errorMessage, { key: "document-export" });
+    } catch (error) {
+      finishError(error);
     }
   };
 

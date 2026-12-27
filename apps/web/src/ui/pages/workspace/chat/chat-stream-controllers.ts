@@ -6,11 +6,12 @@
 import { useCallback, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 
 import { gatewayErrorFact, GatewayRequestError, type ErrorFact } from "@/ui/lib/gateway-client";
-import type { ChatSseLine } from "./chat-types";
-import type { ChatContextUsage } from "./chat-context-types";
+import type { PollScheduler } from "@/ui/lib/use-polling";
+import type { ChatSseLine } from "@/ui/domains/chat/chat-types";
+import type { ChatContextUsage } from "@/ui/domains/chat/chat-context-types";
 import { applySseLine, emptyDraft, type ChatStreamStatus, type ChatStreamingDraft } from "./chat-stream";
 
-export function isNonRetryableStreamError(error: unknown): boolean {
+function isNonRetryableStreamError(error: unknown): boolean {
   if (!(error instanceof GatewayRequestError) || typeof error.status !== "number") {
     return false;
   }
@@ -276,6 +277,7 @@ export function scheduleStreamReconnect({
   isCurrent,
   reconnectAttemptsRef,
   reconnectTimerRef,
+  scheduler,
   setStreamStatus,
   reload,
 }: {
@@ -283,7 +285,8 @@ export function scheduleStreamReconnect({
   epoch: number;
   isCurrent: (sessionId: string, epoch: number) => boolean;
   reconnectAttemptsRef: MutableRefObject<number>;
-  reconnectTimerRef: MutableRefObject<number | null>;
+  reconnectTimerRef: MutableRefObject<(() => void) | null>;
+  scheduler: PollScheduler;
   setStreamStatus: Dispatch<SetStateAction<ChatStreamStatus>>;
   reload: (sessionId: string, epoch: number) => Promise<void>;
 }): void {
@@ -295,10 +298,15 @@ export function scheduleStreamReconnect({
   const attempt = reconnectAttemptsRef.current;
   reconnectAttemptsRef.current += 1;
   const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** attempt);
-  reconnectTimerRef.current = window.setTimeout(() => {
-    reconnectTimerRef.current = null;
-    if (isCurrent(sessionId, epoch)) void reload(sessionId, epoch);
-  }, delay);
+  // 后台会话的流重连不随标签页隐藏停摆；网关明确离线时暂停，恢复在线后立即续传。
+  reconnectTimerRef.current = scheduler.scheduleTimeout(
+    () => {
+      reconnectTimerRef.current = null;
+      if (isCurrent(sessionId, epoch)) void reload(sessionId, epoch);
+    },
+    delay,
+    { pauseWhenHidden: false, pauseWhenGatewayOffline: true, runOnResume: true },
+  );
 }
 
 export function useSessionStreamControllers() {

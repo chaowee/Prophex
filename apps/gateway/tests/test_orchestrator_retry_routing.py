@@ -1,4 +1,4 @@
-"""质量重试的缺陷路由（`orchestrator.helpers.route_defect_to_retry_persona`）。
+"""质量重试的缺陷路由（`workflow_defects.route_defect_to_retry_persona`）。
 
 这张路由表有一条**不可达**的路：Evaluator 报出来的缺陷一律带着
 它看得见的那份成品的字段路径（`digest.…`），而路由只认角色名——`digest` 既不是可重试
@@ -7,7 +7,7 @@
 不能路由的要**说清是哪一种不能**（"不可重试的角色"与"认不出的路径"是两件事）。
 """
 
-from prophex_gateway.services.analysis.workflow_helpers import (
+from prophex_gateway.services.analysis.workflow_defects import (
     DEFECT_SKIP_NON_RETRYABLE_PERSONA,
     DEFECT_SKIP_UNRECOGNIZED_LOCATION,
     route_defect_to_retry_persona,

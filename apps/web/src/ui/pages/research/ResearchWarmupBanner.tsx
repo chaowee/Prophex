@@ -14,7 +14,7 @@ export interface ResearchCockpitWarmupConfig {
   onDismissGlobal?: () => void;
   onOpenMarketData?: (options?: OpenMarketDataOptions) => void;
 }
-export interface ResearchWarmupBannerProps extends Omit<ResearchCockpitWarmupConfig, "coldSymbols"> {
+interface ResearchWarmupBannerProps extends Omit<ResearchCockpitWarmupConfig, "coldSymbols"> {
   symbol: string;
   symbolNeedsHistory: boolean;
 }

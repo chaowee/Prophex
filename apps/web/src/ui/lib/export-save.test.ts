@@ -40,6 +40,44 @@ describe("export-save", () => {
     expect(failed).toEqual({ saved: false, path: null, via: "desktop", errorKind: "write_failed" });
   });
 
+  it("maps structured desktop ErrorPayload codes instead of stringifying them", async () => {
+    const invoke = vi
+      .fn()
+      .mockRejectedValueOnce({ code: "error.export_too_large", params: { max_mb: "48" } })
+      .mockRejectedValueOnce({ code: "error.save_dialog_busy" })
+      .mockRejectedValueOnce({ code: "error.save_dialog_unsupported" })
+      .mockRejectedValueOnce({ code: "error.pdf_page_navigated" });
+    window.__TAURI__ = {
+      core: { invoke: invoke as <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T> },
+    };
+
+    await expect(saveTextExport({ fileName: "memo.md", contents: "# Title", format: "markdown" })).resolves.toEqual({
+      saved: false,
+      path: null,
+      via: "desktop",
+      errorKind: "too_large",
+      maxMb: "48",
+    });
+    await expect(saveTextExport({ fileName: "memo.md", contents: "# Title", format: "markdown" })).resolves.toEqual({
+      saved: false,
+      path: null,
+      via: "desktop",
+      errorKind: "busy",
+    });
+    await expect(saveTextExport({ fileName: "memo.md", contents: "# Title", format: "markdown" })).resolves.toEqual({
+      saved: false,
+      path: null,
+      via: "desktop",
+      errorKind: "unsupported",
+    });
+    await expect(saveTextExport({ fileName: "memo.md", contents: "# Title", format: "markdown" })).resolves.toEqual({
+      saved: false,
+      path: null,
+      via: "desktop",
+      errorKind: "navigated",
+    });
+  });
+
   it("reports unsupported when flagged as desktop host without Tauri invoke", async () => {
     window.__PROPHEX_DESKTOP__ = true;
     const res = await saveTextExport({ fileName: "memo.md", contents: "# Title", format: "markdown" });

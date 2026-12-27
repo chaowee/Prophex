@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import type { IndicatorMode, IndicatorPresetId } from "@/generated/gateway-contracts";
 import { useNotify } from "@/ui/notifications/notification-contract";
-import { EMPTY_INSTANCES } from "@/ui/patterns/chart-panel/chart-types";
+import { EMPTY_INSTANCES } from "@/ui/domains/workspace/chart-panel/chart-types";
 import {
   useAnalysisCustomIndicators,
   useAnalysisIndicatorMode,
@@ -10,8 +10,8 @@ import {
   writeAnalysisCustomIndicators,
   writeAnalysisIndicatorMode,
   writeAnalysisIndicatorPreset,
-} from "@/ui/patterns/chart-panel/analysis-indicator-preferences";
-import type { IndicatorSpecPayload } from "@/ui/patterns/chart-panel/chart-panel-runtime";
+} from "@/ui/domains/workspace/chart-panel/analysis-indicator-preferences";
+import type { IndicatorSpecPayload } from "@/ui/domains/workspace/chart-panel/chart-panel-runtime";
 import { useAnalysisPeriodSelection } from "./use-analysis-period-selection";
 import { useChartAssets } from "./use-chart-objects";
 import { usePositionProfile } from "./use-position-profile";
@@ -117,7 +117,7 @@ export function useWorkspaceController({
   }, [notify, selectedSymbolId]);
 
   return {
-    // market 子控制器整组透出：新增字段不再需要在控制器里再抄一遍。
+    // market 子控制器整组透出，不在这里重复声明字段。
     market: {
       ...market,
       chatDefaultModel: market.defaultModel,

@@ -9,7 +9,7 @@ import {
   type DiagnosticsSummaryResponse,
   type RuntimeStatusResponse,
   type SettingsDataResponse,
-} from "./settings-client";
+} from "@/ui/domains/settings/settings-client";
 import { runtimeLabelFromDiagnostics } from "./settings-page-utils";
 
 interface UseSettingsPageDataOptions {

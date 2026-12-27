@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 
 from prophex_gateway.json_types import JSONObject
-from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.localization import localize
 from prophex_gateway.models.prompting import (
     DeterministicAnalysisBundle,
     PersonaExecutionResult,
@@ -221,17 +221,16 @@ class PopValidatorService:
             or (tech_dir == "short" and sent_dir == "long")
         ):
             return []
-        english = normalize_output_language(language) == "en-US"
-        tech_label = "long" if tech_dir == "long" else "short"
-        sent_label = "long" if sent_dir == "long" else "short"
-        if english:
-            return [
-                f"Technical and sentiment readings diverge: technical leans {tech_label} "
-                f"while sentiment leans {sent_label}"
-            ]
-        zh_tech = "多" if tech_dir == "long" else "空"
-        zh_sent = "多" if sent_dir == "long" else "空"
-        return [f"技术面与情绪面背离：技术面偏{zh_tech}但情绪面偏{zh_sent}"]
+        tech_key = "long" if tech_dir == "long" else "short"
+        sent_key = "long" if sent_dir == "long" else "short"
+        return [
+            localize(
+                "analysis.pop.direction_divergence",
+                language,
+                tech=localize(f"analysis.pop.short_long.{tech_key}", language),
+                sent=localize(f"analysis.pop.short_long.{sent_key}", language),
+            )
+        ]
 
     @staticmethod
     def _long_short_conflict_warnings(
@@ -246,9 +245,7 @@ class PopValidatorService:
         judge = persona_map.get("Judge")
         judge_winner = judge.validation.pop.winner if judge else None
         if judge_winner is None or judge_winner == "neutral":
-            if normalize_output_language(language) == "en-US":
-                return ["Long and short directions conflict; the judge did not pick a side"]
-            return ["多空方向存在分歧，裁判未明确偏向"]
+            return [localize("analysis.pop.long_short_conflict", language)]
         return []
 
     def check_cross_persona_consistency(

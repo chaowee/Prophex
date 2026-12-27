@@ -3,12 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { formatErrorFact } from "@/ui/lib/gateway-client";
 
-vi.mock("./facts-client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./facts-client")>()),
+vi.mock("@/ui/domains/workspace/facts-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/ui/domains/workspace/facts-client")>()),
   loadLaneFacts: vi.fn(),
 }));
 
-import { loadLaneFacts, type LaneFacts, type LaneFactsResult } from "./facts-client";
+import { loadLaneFacts, type LaneFacts, type LaneFactsResult } from "@/ui/domains/workspace/facts-client";
 import { useLaneFacts } from "./use-lane-facts";
 
 function lane(timeframe: string): LaneFacts {

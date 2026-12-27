@@ -19,8 +19,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from prophex_gateway.contracts.generated import (
+    MarketDataSource,
+)
 from prophex_gateway.error_codes import MARKET_LIVE_UNAVAILABLE
-from prophex_gateway.models.market import MarketDataSource, MarketSymbolListItem
+from prophex_gateway.models.market import MarketSymbolListItem
 from prophex_gateway.runtime import GatewayRuntime
 from prophex_gateway.services.infra.storage import SQLiteStorage
 from prophex_gateway.services.market.market_symbol_service import MarketSymbolService

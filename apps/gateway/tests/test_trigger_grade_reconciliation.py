@@ -13,13 +13,13 @@ from __future__ import annotations
 
 from typing import Literal, Sequence
 
+from prophex_gateway.contracts.generated import MIN_PLAN_RR
 from prophex_gateway.models.prompting import (
     SentimentAssessmentBlock,
     TechnicalAssessmentBlock,
 )
 from prophex_gateway.models.reports import ExecutionPlan
 from prophex_gateway.models.technical import MultiWindowStructure
-from prophex_gateway.services.deterministic.constants import MIN_PLAN_RR
 from prophex_gateway.services.deterministic.plans import (
     execution_plan_trigger_gap,
     grade_for_rr,

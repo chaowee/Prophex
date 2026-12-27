@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ loadMarketSymbols: vi.fn() }));
 
-vi.mock("@/ui/pages/workspace/market-client", () => ({ loadMarketSymbols: mocks.loadMarketSymbols }));
+vi.mock("@/ui/domains/workspace/market-client", () => ({ loadMarketSymbols: mocks.loadMarketSymbols }));
 
 import { useSymbolSearch } from "./use-symbol-search";
 

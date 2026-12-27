@@ -16,13 +16,14 @@ import math
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
+
+from _indicator_reference_series import compute_indicator_series
 
 from prophex_gateway.contracts import SHARED_CONSTANTS
 from prophex_gateway.models.technical import IndicatorSpec
-from prophex_gateway.services.technical.indicator_debug_service import compute_indicator_series
+from prophex_gateway.services.technical.indicator_spec_series import compute_spec_series
 from prophex_gateway.services.technical.indicators import _ema, _rsi
-from prophex_gateway.services.technical.indicators_extended import compute_spec_series
 
 BARS: Final = 600
 TOLERANCE: Final = 1e-9
@@ -170,19 +171,26 @@ def test_rsi_still_carries_its_seed_gap_at_the_front() -> None:
     )
 
 
+@lru_cache(maxsize=1)
+def _reference_payload() -> dict[str, object]:
+    return cast(dict[str, object], json.loads(_FIXTURE_PATH.read_text(encoding="utf-8")))
+
+
 def _extended_series(
     bars: int = BARS,
 ) -> tuple[list[float], list[float], list[float], list[float], list[float], list[float]]:
-    """与前端 `indicator-cross-language-parity.test.ts` 同源的 600 根完整序列（含 open 与 takerBuyVolume）。"""
-    highs, lows, closes, volumes = _series(bars)
-    opens: list[float] = []
-    taker_buy_volumes: list[float] = []
-    for index in range(bars):
-        middle = 1000.0 + index * 0.35 + 12.0 * math.sin(index / 7.0) + 4.0 * math.sin(index / 2.3)
-        spread = 6.0 + 3.0 * ((index % 5) - 2)
-        opens.append(round(middle - (spread if index % 2 else -spread) * 0.15, 4))
-        taker_buy_volumes.append(round(volumes[index] * (0.45 + 0.15 * math.sin(index / 3.5)), 4))
-    return opens, highs, lows, closes, volumes, taker_buy_volumes
+    """从同一份 fixture 读取 600 根完整序列（含 open 与 takerBuyVolume），前后端共用输入。"""
+    assert bars == BARS
+    input_data = _reference_payload()["input"]
+    assert isinstance(input_data, dict)
+    return (
+        [float(value) for value in input_data["open"]],
+        [float(value) for value in input_data["high"]],
+        [float(value) for value in input_data["low"]],
+        [float(value) for value in input_data["close"]],
+        [float(value) for value in input_data["volume"]],
+        [float(value) for value in input_data["taker_buy_volume"]],
+    )
 
 
 def test_every_catalog_indicator_computes_aligned_spot_values_across_35_specs() -> None:
@@ -226,3 +234,36 @@ def test_every_catalog_indicator_computes_aligned_spot_values_across_35_specs() 
             got = actual[idx]
             assert got is not None
             assert abs(got - want) <= 1e-6, f"{ind_id}.{series_key}@{idx}: {got} != {want}"
+
+
+def test_every_catalog_indicator_matches_fixture_row_by_row() -> None:
+    opens, highs, lows, closes, volumes, taker_buy_volumes = _extended_series()
+    catalog = cast(dict[str, dict[str, object]], _reference_payload()["catalog"])
+    assert len(catalog) == 35
+    for indicator_id, expected in catalog.items():
+        params = [float(value) for value in cast(list[int | float], expected["params"])]
+        spec = IndicatorSpec.model_validate({"type": indicator_id, "params": params})
+        computed = compute_spec_series(
+            spec,
+            opens=opens,
+            highs=highs,
+            lows=lows,
+            closes=closes,
+            volumes=volumes,
+            taker_buy_volumes=taker_buy_volumes,
+        )
+        expected_series = cast(dict[str, list[float | None]], expected["series"])
+        assert set(computed) == set(expected_series), f"{indicator_id} 子序列集合与 fixture 不一致"
+        for key, expected_values in expected_series.items():
+            actual_values = computed[key][0]
+            assert len(actual_values) == len(expected_values) == BARS
+            for index, (actual, expected_value) in enumerate(
+                zip(actual_values, expected_values, strict=True)
+            ):
+                if expected_value is None:
+                    assert actual is None, f"{indicator_id}.{key}@{index} 应为空值"
+                else:
+                    assert actual is not None
+                    assert abs(actual - expected_value) <= TOLERANCE, (
+                        f"{indicator_id}.{key}@{index}: {actual} != {expected_value}"
+                    )

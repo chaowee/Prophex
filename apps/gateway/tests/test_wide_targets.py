@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from prophex_gateway.contracts.generated import (
+    StructureRole,
+)
 from prophex_gateway.models.technical import (
     MarketAnalysisSnapshot,
     MarketSnapshotCandle,
     MultiWindowStructure,
     RangeZone,
-    StructureRole,
     SwingPoint,
 )
 from prophex_gateway.services.deterministic.wide_targets import (

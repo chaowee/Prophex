@@ -6,8 +6,8 @@ import {
   formatSpotPerpFlowState,
 } from "@/ui/lib/report-state-labels";
 
-import type { ReportRecordResponse } from "./report-client";
-import { formatReportNumber } from "./report-numbers";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
+import { formatReportNumber } from "@/ui/domains/report/report-numbers";
 import { SentimentReadings } from "./report-sentiment-chart";
 
 function formatCoinOiSummary(derivatives: NonNullable<ReportRecordResponse["derivatives_context"]>): string | null {

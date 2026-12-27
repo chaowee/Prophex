@@ -4,7 +4,11 @@ import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button/Button";
 import { Select } from "@/ui/primitives/select/Select";
 import { TextInput } from "@/ui/primitives/text-input/TextInput";
-import type { DeepSeekModelResponse, PromptTemplateResponse, SettingsDataResponse } from "./settings-client";
+import type {
+  DeepSeekModelResponse,
+  PromptTemplateResponse,
+  SettingsDataResponse,
+} from "@/ui/domains/settings/settings-client";
 import { formatTimestampOrDash as formatTimestamp } from "@/ui/lib/presentation";
 
 import { languageCopy, THINKING_LEVEL_OPTIONS, type PromptLanguage } from "./settings-page-utils";

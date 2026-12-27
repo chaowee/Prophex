@@ -24,20 +24,23 @@ from pathlib import Path
 
 from _market_store_helpers import _kline
 
-from prophex_gateway.models.market import MarketDataSource, MarketSymbolListItem
+from prophex_gateway.contracts.generated import (
+    MarketDataSource,
+)
+from prophex_gateway.models.market import MarketSymbolListItem
 from prophex_gateway.models.market_data import MarketDownloadJob
 from prophex_gateway.models.market_store import CoverageRecord
+from prophex_gateway.services.infra.coverage import grid_floor
+from prophex_gateway.services.infra.time_utils import (
+    datetime_to_epoch_ms,
+    iso_to_epoch_ms,
+)
 from prophex_gateway.services.market.binance_client import BinanceClientError
 from prophex_gateway.services.market.market_download_service import MarketDownloadService
-from prophex_gateway.services.market_store.coverage import grid_floor
 from prophex_gateway.services.market_store.store import (
     TIMEFRAME_MS,
     KlinesProvider,
     MarketDataStore,
-)
-from prophex_gateway.services.market_store.time_utils import (
-    datetime_to_epoch_ms,
-    iso_to_epoch_ms,
 )
 
 HOUR_MS = TIMEFRAME_MS["1h"]

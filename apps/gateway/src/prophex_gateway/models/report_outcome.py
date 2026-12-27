@@ -1,25 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from prophex_gateway.models.reports import PlanSetup, TradeSide
-
-ReportOutcomeStatus = Literal[
-    "not_applicable",
-    "no_post_data",
-    "data_gap",
-    "awaiting_entry",
-    "entered_open",
-    "tp1_hit",
-    "tp2_hit",
-    "target_hit",
-    "invalidated",
-    "missed",
-    "ambiguous_intrabar",
-]
+from prophex_gateway.contracts.generated import PlanSetup, ReportOutcomeStatus, TradeDirection
 
 
 class ReportPlanOutcome(BaseModel):
@@ -31,7 +16,7 @@ class ReportPlanOutcome(BaseModel):
     symbol: str
     timeframe: str | None = None
     plan_id: str | None = None
-    direction: TradeSide | None = None
+    direction: TradeDirection | None = None
     setup: PlanSetup | None = None
     status: ReportOutcomeStatus
     invalidation_before_entry: bool = False

@@ -2,7 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { logger } from "@/ui/lib/logger";
-import { deleteMarketStore, loadMarketStorage, type MarketStorageReportResponse } from "./market-data-client";
+import {
+  deleteMarketStore,
+  loadMarketStorage,
+  type MarketStorageReportResponse,
+} from "@/ui/domains/settings/market-data-client";
 
 /**
  * 行情库「存储」区的状态机：读容量读数、逐个删除、删完重读。

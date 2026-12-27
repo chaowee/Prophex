@@ -17,15 +17,15 @@ import logging
 import os
 import sqlite3
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 from uuid import uuid4
 
-from prophex_gateway._utils import utc_now_iso
 from prophex_gateway.models.chat import ChatAttachmentModel
-from prophex_gateway.services.infra.protocols import StorageBackend
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.protocols import StorageConnections
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGES_PER_MESSAGE = 4
@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 class AttachmentValidationError(ValueError):
     """上传内容不合格：`code` 是语义键，路由按它从语言表取面向用户的句子。
 
-    `message` 保留一句中文原话（日志与既有调用方），但它不再是 HTTP 信封的来源——
+    `message` 保留一句中文原话（日志与既有调用方）；HTTP 信封的文案由 localization 按错误码生成——
     文案单源在 `localization.py`，带参的句子由路由用 `params` 格式化。
     """
 
@@ -215,9 +215,16 @@ def load_attachments_for_turn(
 
 
 class ChatAttachmentService:
-    def __init__(self, storage: StorageBackend, state_dir: Path) -> None:
+    def __init__(
+        self,
+        storage: StorageConnections,
+        state_dir: Path,
+        *,
+        clock: Clock = SYSTEM_CLOCK,
+    ) -> None:
         self._storage = storage
         self._root = state_dir / "chat-attachments"
+        self._clock = clock
 
     # --- 对外 ---
 
@@ -232,7 +239,7 @@ class ChatAttachmentService:
             return self._to_model(existing)
         self._write_bytes(sha256, data)
         attachment_id = f"att_{uuid4().hex[:12]}"
-        created_at = utc_now_iso()
+        created_at = self._clock.now_iso()
         try:
             with self._storage.write_connection() as conn:
                 if not self._path(sha256).is_file():
@@ -366,7 +373,7 @@ class ChatAttachmentService:
 
     def sweep_orphans(self, *, max_age_seconds: int = ORPHAN_MAX_AGE_SECONDS) -> int:
         """清掉从未挂到消息上、且超过 24h 的行与磁盘上的无引用孤儿文件。"""
-        now_dt = datetime.now(UTC)
+        now_dt = self._clock.now()
         cutoff_dt = now_dt - timedelta(seconds=max_age_seconds)
         cutoff = cutoff_dt.isoformat()
         cutoff_ts = cutoff_dt.timestamp()

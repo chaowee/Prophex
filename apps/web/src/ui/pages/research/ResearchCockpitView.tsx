@@ -11,13 +11,16 @@ import { ResearchPulseDetail } from "./ResearchPulseDetail";
 import { ResearchWarmupBanner, type ResearchCockpitWarmupConfig } from "./ResearchWarmupBanner";
 import { buildPulseSummaryModel } from "./research-cockpit-model";
 import { FOCUSED_LENS_OPTIONS, MACRO_PRESSURE_LABELS } from "./research-labels";
-import type { ResearchCockpitResponse, ResearchSyncJob } from "./research-types";
+import type { ResearchCockpitResponse, ResearchSyncJob } from "@/generated/gateway-response-contracts";
 
-export interface ResearchCockpitViewProps {
+interface ResearchCockpitSelectionProps {
   focusSymbol: string | null;
   onFocusSymbolChange: (symbol: string | null) => void;
   watchlistSymbols: string[];
   marketRuntimeAlert?: string | null;
+}
+
+interface ResearchCockpitDataProps {
   cockpit: ResearchCockpitResponse | null;
   loading: boolean;
   analogPreset: AnalogPresetId;
@@ -26,56 +29,65 @@ export interface ResearchCockpitViewProps {
   onLookbackDaysChange: (days: 90 | 180 | 365) => void;
   webEnabled: boolean;
   onWebEnabledChange: (next: boolean) => void;
+  warmup?: ResearchCockpitWarmupConfig;
+}
+
+interface ResearchCockpitSyncProps {
   syncJob?: ResearchSyncJob | null;
   syncCancelling?: boolean;
   syncPollError?: boolean;
   syncingMacro: boolean;
   fillingDaily: boolean;
   scanningBreadth: boolean;
-  isRunning: boolean;
   onSyncMacro: (force?: boolean) => void;
   onRequestForceSyncMacro?: () => void;
   onFillDailyHistory: () => void;
   onScanBreadth: () => void;
   onCancelSyncJob?: () => void;
+}
+
+interface ResearchCockpitRunProps {
+  isRunning: boolean;
   onStartRun: (lens: ResearchLensId, question?: string) => void;
   onCopyExternalBundle: () => void;
   onOpenImportModal: () => void;
   onAddAndInspectSymbol?: (sym: string) => void;
-  warmup?: ResearchCockpitWarmupConfig;
 }
 
-export function ResearchCockpitView({
-  focusSymbol,
-  onFocusSymbolChange,
-  watchlistSymbols,
-  marketRuntimeAlert = null,
-  cockpit,
-  loading,
-  analogPreset,
-  onAnalogPresetChange,
-  lookbackDays,
-  onLookbackDaysChange,
-  webEnabled,
-  onWebEnabledChange,
-  syncJob = null,
-  syncCancelling = false,
-  syncPollError = false,
-  syncingMacro,
-  fillingDaily,
-  scanningBreadth,
-  isRunning,
-  onSyncMacro,
-  onRequestForceSyncMacro,
-  onFillDailyHistory,
-  onScanBreadth,
-  onCancelSyncJob,
-  onStartRun,
-  onCopyExternalBundle,
-  onOpenImportModal,
-  onAddAndInspectSymbol,
-  warmup,
-}: ResearchCockpitViewProps) {
+interface ResearchCockpitViewProps {
+  selection: ResearchCockpitSelectionProps;
+  data: ResearchCockpitDataProps;
+  sync: ResearchCockpitSyncProps;
+  run: ResearchCockpitRunProps;
+}
+
+export function ResearchCockpitView({ selection, data, sync, run }: ResearchCockpitViewProps) {
+  const { focusSymbol, onFocusSymbolChange, watchlistSymbols, marketRuntimeAlert = null } = selection;
+  const {
+    cockpit,
+    loading,
+    analogPreset,
+    onAnalogPresetChange,
+    lookbackDays,
+    onLookbackDaysChange,
+    webEnabled,
+    onWebEnabledChange,
+    warmup,
+  } = data;
+  const {
+    syncJob = null,
+    syncCancelling = false,
+    syncPollError = false,
+    syncingMacro,
+    fillingDaily,
+    scanningBreadth,
+    onSyncMacro,
+    onRequestForceSyncMacro,
+    onFillDailyHistory,
+    onScanBreadth,
+    onCancelSyncJob,
+  } = sync;
+  const { isRunning, onStartRun, onCopyExternalBundle, onOpenImportModal, onAddAndInspectSymbol } = run;
   const t = useT();
   const [expandedPillar, setExpandedPillar] = useState<ResearchPulsePillar | null>("structure");
   const userToggledPillarRef = useRef(false);

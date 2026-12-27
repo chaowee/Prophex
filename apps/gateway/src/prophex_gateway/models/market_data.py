@@ -26,6 +26,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from prophex_gateway.contracts.generated import (
+    WATCHLIST_MAX_SYMBOLS,
+)
+
 #: 深度预设的毫秒数；`None` = "能取多深取多深"（起点为 0，取到上游历史耗尽为止）。
 #: 与下面的 `DownloadDepthPreset` 放在一起，避免"允许的取值"与"它的含义"两处漂移。
 DOWNLOAD_DEPTH_PRESETS: dict[str, int | None] = {
@@ -179,9 +183,8 @@ class MarketDownloadRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    #: 上限 50 与自选上限同一个数（`WatchlistService._MAX_SYMBOLS`）：下载只针对自选，
-    #: 超过自选规模的一次请求在语义上就不成立，没必要等到服务层再拒。
-    symbols: list[str] = Field(min_length=1, max_length=50)
+    #: 与自选上限同一个数：下载只针对自选，超过自选规模的一次请求在语义上就不成立。
+    symbols: list[str] = Field(min_length=1, max_length=WATCHLIST_MAX_SYMBOLS)
     timeframes: list[str] = Field(min_length=1)
     depth: MarketDataDepth
 

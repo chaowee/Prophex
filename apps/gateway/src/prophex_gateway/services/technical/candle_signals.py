@@ -11,7 +11,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Final
 
-from prophex_gateway.models.technical import CandleSignalName, MarketSnapshotCandle
+from prophex_gateway.contracts.generated import (
+    CandleSignalName,
+)
+from prophex_gateway.models.technical import MarketSnapshotCandle
 from prophex_gateway.services.infra.price_metrics import finite_price
 
 #: 九条末根形态的名字，**顺序即产出顺序**（`TechnicalAnalysisService._candle_signals` 照它发）。
@@ -68,7 +71,7 @@ def candle_signals_at(
         "outside_bar": latest_high > previous_high and latest_low < previous_low,
         # 影线的"长"要和整根的范围比，不能只和实体比：实体为 0（十字，乃至开=高=低=收那种
         # 完全没范围的一根）时 `upper_wick >= body * 1.5` 恒真，于是每根十字都同时报
-        # "长上影"和"长下影"，影线长度为 0 的那根也算。实体非 0 时判据与过去一致。
+        # "长上影"和"长下影"，影线长度为 0 的那根也算；实体非 0 时只按 `wick >= body * 1.5` 判定。
         "long_upper_wick": upper_wick >= body * 1.5
         and (body > 0 or upper_wick >= total_range * 0.5),
         "long_lower_wick": lower_wick >= body * 1.5

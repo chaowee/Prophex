@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation, Overflow
 from typing import Any, Final, Literal
 
-from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.localization import localize
 
 _NUMBER = re.compile(
     r"(?<![A-Za-z0-9_.])(?:(?<!-)-(?!-)|(?<!\+)\+(?!\+))?"
@@ -43,11 +43,12 @@ _NUMBER = re.compile(
 """
 
 _MAX_FINDINGS = 10
+AuditLocation = Literal["summary", "digest"]
 
 
 @dataclass(frozen=True)
 class NumberFinding:
-    location: Literal["summary", "digest"]
+    location: AuditLocation
     number: str
     severity: Literal["warning", "info"]
     where: str
@@ -263,7 +264,7 @@ def _audit_text(
     *,
     text: str,
     allowed: Sequence[Decimal] | _AllowedLedger,
-    location: Literal["summary", "digest"],
+    location: AuditLocation,
     where: str,
 ) -> list[NumberFinding]:
     findings: list[NumberFinding] = []
@@ -307,18 +308,10 @@ def audit_report_numbers(
     if not source_text.strip():
         return []
     allowed = _AllowedLedger(allowed_numbers(source_text, structured_levels))
-    english = normalize_output_language(language) == "en-US"
-    where_labels = (
-        {
-            "summary": "Analysis conclusion",
-            "digest": "Report body",
-        }
-        if english
-        else {
-            "summary": "分析结论",
-            "digest": "报告正文",
-        }
-    )
+    where_labels = {
+        "summary": localize("report.number_audit.where.summary", language),
+        "digest": localize("report.number_audit.where.digest", language),
+    }
     findings: list[NumberFinding] = []
 
     thesis = payload.get("report_summary_thesis")

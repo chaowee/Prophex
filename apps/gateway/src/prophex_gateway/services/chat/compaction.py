@@ -26,10 +26,9 @@ from __future__ import annotations
 
 import json
 import re
-import time
 from collections.abc import Callable, Sequence
 
-from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.localization import localize
 from prophex_gateway.models.chat import ChatCompactionSse
 from prophex_gateway.services.chat.compaction_prompts import (
     collect_reference_ids as _reference_ids,
@@ -55,6 +54,7 @@ from prophex_gateway.services.chat.formatting import as_int, as_str_list
 from prophex_gateway.services.chat.provider import ChatProviderError, ChatStreamCancelled
 from prophex_gateway.services.chat.retry_policy import RETRYABLE_PROVIDER_CODES, next_retry
 from prophex_gateway.services.chat.session_store import ChatEventRecord, ChatSessionStore
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.protocols import ChatEventView
 from prophex_gateway.services.infra.provider_catalog import (
     DEEPSEEK_VISION_MODELS,
@@ -127,9 +127,12 @@ class ChatModelSummarizer:
         self,
         chat_client: ChatStreamClient,
         credential_resolver: Callable[[], tuple[str, str] | None],
+        *,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._chat_client = chat_client
         self._credential_resolver = credential_resolver
+        self._clock = clock
 
     def summarize(
         self,
@@ -166,11 +169,11 @@ class ChatModelSummarizer:
                 if retry is None:
                     raise
                 retry_count += 1
-                deadline = time.monotonic() + retry.delay_seconds
-                while time.monotonic() < deadline:
+                deadline = self._clock.monotonic() + retry.delay_seconds
+                while self._clock.monotonic() < deadline:
                     if stop_check():
                         raise ChatStreamCancelled() from None
-                    time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+                    self._clock.sleep(min(0.05, max(0.0, deadline - self._clock.monotonic())))
         if not result.text.strip():
             raise ChatProviderError(
                 "empty_summary", "摘要模型返回了空文本", message_key="chat_empty_summary"
@@ -609,16 +612,7 @@ def _pruned_content(original: str, *, language: str | None = None) -> str:
     """工具结果裁剪：保留首尾，中间给按会话语言本地化的可读标记；不把整条证据删成一句话。"""
     if len(original) <= PRUNE_MIN_CHARS:
         return original
-    if normalize_output_language(language) == "en-US":
-        marker = (
-            f"\n\n[Tool output pruned: originally {len(original)} chars, kept head and tail only; "
-            "re-call the tool or narrow the range for full content]\n\n"
-        )
-    else:
-        marker = (
-            f"\n\n【工具结果已裁剪：原 {len(original)} 字符，仅保留首尾；"
-            "需要完整内容请重新调用工具或缩小区间】\n\n"
-        )
+    marker = localize("chat.compaction.pruned_marker", language, chars=len(original))
     return original[:PRUNE_HEAD_CHARS] + marker + original[-PRUNE_TAIL_CHARS:]
 
 

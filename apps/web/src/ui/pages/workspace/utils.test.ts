@@ -47,6 +47,7 @@ describe("resolveVisibleTaskElapsed", () => {
     last_completed_label: "technical_facts",
     completed_labels: ["data_gathering", "technical_facts"],
     degraded_labels: [],
+    active_labels: [],
   };
 
   it("keeps ticking from current_started_at while cancellation is still in flight", () => {

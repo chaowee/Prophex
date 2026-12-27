@@ -4,10 +4,17 @@ import contextlib
 import logging
 import re
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import TypeVar, cast, get_args
 
 from prophex_gateway._utils import dt_from_iso
+from prophex_gateway.contracts.generated import (
+    CrowdingState,
+    FlowState,
+    LeverageRegime,
+    PositioningState,
+    TradeBias,
+)
 from prophex_gateway.json_types import JSONObject
 from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.prompting import (
@@ -21,15 +28,9 @@ from prophex_gateway.models.reports import (
     REPORT_DIGEST_CHAPTER_KEYS,
     TRADE_BIASES,
     ExecutionPlan,
-    TradeBias,
 )
-from prophex_gateway.models.technical import (
-    CrowdingState,
-    FlowState,
-    LeverageRegime,
-    PositioningState,
-    SentimentStates,
-)
+from prophex_gateway.models.technical import SentimentStates
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.prompt_builder.persona_layers import (
     ALL_PERSONAS,
     all_citable_sources,
@@ -324,12 +325,14 @@ def normalize_evaluator_issues(value: object) -> list[EvaluatorIssue]:
     return results
 
 
-def normalize_generated_at(value: object, degraded_reasons: list[str]) -> datetime:
+def normalize_generated_at(
+    value: object, degraded_reasons: list[str], *, clock: Clock = SYSTEM_CLOCK
+) -> datetime:
     if isinstance(value, str):
         with contextlib.suppress(ValueError):
             return dt_from_iso(value)
     degraded_reasons.append("invalid_generated_at")
-    return datetime.now(timezone.utc)
+    return clock.now()
 
 
 def normalize_data_sources(payload: object, degraded_reasons: list[str]) -> list[str]:

@@ -36,6 +36,16 @@ export type MarketStreamEvent =
       klines: Array<Extract<MarketStreamEvent, { type: "kline" }>>;
       connection: "connecting" | "connected" | "reconnecting" | "disconnected";
       event_at: string;
+    };
+
+export type AlertStreamStatus = "connecting" | "connected" | "reconnecting" | "auth_failed" | "server_busy";
+
+export type AlertStreamEvent =
+  | {
+      type: "connection";
+      status: "connecting" | "connected" | "reconnecting" | "disconnected";
+      reason?: MarketStreamConnectionReason;
+      event_at?: string;
     }
   | {
       type: "alert_triggered";

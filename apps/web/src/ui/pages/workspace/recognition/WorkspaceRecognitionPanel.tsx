@@ -12,7 +12,7 @@ import { SegmentedControl } from "@/ui/primitives/segmented-control/SegmentedCon
 import { timeframeMs } from "../constants";
 import { ResearchEmptyState } from "../research-empty-state";
 import { RecognitionCard } from "./RecognitionCard";
-import type { RecognitionItemResponse } from "./recognition-client";
+import type { RecognitionItemResponse } from "@/ui/domains/workspace/recognition-client";
 import type { RecognitionFilter, WorkspaceRecognitionGroup } from "./use-workspace-recognition";
 
 const CATEGORY_TABS: ReadonlyArray<{ id: RecognitionFilter; label: string }> = [

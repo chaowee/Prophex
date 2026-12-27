@@ -1,49 +1,26 @@
-# NOTE: This file should be the single entry point for all user-facing text
+# NOTE: This file is the single entry point for all user-facing text
 # (labels, section headers, role names, error messages). Keeping translations
 # centralized here avoids scattered hard-coded strings and makes i18n simpler.
-#
-# 本模块不包含 `localization_report_text`（`normalize_user_facing_report_text` /
-# `summarize_data_gap_buckets` 那套替换与分桶摘要）：它零生产调用方，只被一条
-# "再导出能否用"的用例喂着，因此两个函数与那条用例一并移除。
 from __future__ import annotations
 
-from typing import Any, Literal, cast
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
+from typing import Any, cast
 
-OutputLanguage = Literal["zh-CN", "en-US"]
+from prophex_gateway.contracts.generated import (
+    LocalizedBias,
+    OutputLanguage,
+)
+from prophex_gateway.localization_text import (
+    TEXT_EN,
+    TEXT_ZH,
+    TOOL_OUTCOME_EN,
+    TOOL_OUTCOME_LEGACY_EN,
+    TOOL_OUTCOME_ZH,
+)
 
-_DIRECTION_LABELS: dict[OutputLanguage, dict[str, str]] = {
-    "zh-CN": {
-        "long": "偏多",
-        "short": "偏空",
-        "neutral": "观察",
-        "watch": "观察",
-    },
-    "en-US": {
-        "long": "Long",
-        "short": "Short",
-        "neutral": "Watch",
-        "watch": "Watch",
-    },
-}
-
-_ROLE_LABELS: dict[OutputLanguage, dict[str, str]] = {
-    "zh-CN": {
-        "technical": "技术面分析",
-        "sentiment": "市场情绪分析",
-        "long": "多头角色",
-        "short": "空头角色",
-        "judge": "裁判综合",
-        "evaluator": "质量评估",
-    },
-    "en-US": {
-        "technical": "Technical",
-        "sentiment": "Sentiment",
-        "long": "Long",
-        "short": "Short",
-        "judge": "Judge",
-        "evaluator": "Evaluator",
-    },
-}
+_OUTPUT_LANGUAGE: ContextVar[str | None] = ContextVar("prophex_output_language", default=None)
 
 
 def normalize_output_language(value: str | None) -> OutputLanguage:
@@ -53,18 +30,56 @@ def normalize_output_language(value: str | None) -> OutputLanguage:
     return "en-US" if normalized.startswith("en") else "zh-CN"
 
 
-def format_direction_label(direction: str | None, language: str | None) -> str:
-    normalized_language = normalize_output_language(language)
+def current_output_language() -> OutputLanguage:
+    """当前请求或后台任务绑定的输出语言；未绑定时按 zh-CN。"""
+    return normalize_output_language(_OUTPUT_LANGUAGE.get())
+
+
+def bound_output_language() -> OutputLanguage | None:
+    """已显式绑定的输出语言；未绑定时返回 None。"""
+    value = _OUTPUT_LANGUAGE.get()
+    return normalize_output_language(value) if value is not None else None
+
+
+def bind_output_language(language: str | None) -> Token[str | None]:
+    return _OUTPUT_LANGUAGE.set(normalize_output_language(language))
+
+
+def reset_output_language(token: Token[str | None]) -> None:
+    _OUTPUT_LANGUAGE.reset(token)
+
+
+@contextmanager
+def output_language_context(language: str | None) -> Iterator[None]:
+    token = bind_output_language(language)
+    try:
+        yield
+    finally:
+        reset_output_language(token)
+
+
+def is_english_output(language: str | None = None) -> bool:
+    selected = _OUTPUT_LANGUAGE.get() if language is None else language
+    return normalize_output_language(selected) == "en-US"
+
+
+def _resolve_language(language: str | None) -> OutputLanguage:
+    return current_output_language() if language is None else normalize_output_language(language)
+
+
+def format_direction_label(direction: str | None, language: str | None = None) -> str:
+    normalized_language = _resolve_language(language)
     normalized_direction = normalize_direction_value(direction)
-    return _DIRECTION_LABELS[normalized_language][normalized_direction]
+    return localize(f"direction.{normalized_direction}", normalized_language)
 
 
-def format_role_label(role: str | None, language: str | None) -> str:
-    normalized_language = normalize_output_language(language)
+def format_role_label(role: str | None, language: str | None = None) -> str:
+    normalized_language = _resolve_language(language)
     normalized_role = str(role or "").strip().lower()
     if normalized_role == "finalreporter":
-        return "Final Reporter" if normalized_language == "en-US" else "终审报告"
-    return _ROLE_LABELS[normalized_language].get(normalized_role, str(role or "--"))
+        return localize("role.finalreporter", normalized_language)
+    label = localize(f"role.{normalized_role}", normalized_language, fallback="")
+    return label or str(role or "--")
 
 
 def format_position_summary(
@@ -74,26 +89,25 @@ def format_position_summary(
     account_capital: str,
     risk_per_trade: str,
     suggested_notional: str,
-    language: str | None,
+    language: str | None = None,
 ) -> str:
     normalized_direction = normalize_direction_value(direction)
     direction_label = format_direction_label(normalized_direction, language)
-    if normalize_output_language(language) == "en-US":
-        return (
-            f"{symbol} {direction_label} setup. "
-            f"Based on capital {account_capital} and risk {risk_per_trade}, "
-            f"the estimated notional size is {suggested_notional}."
-        )
-    return (
-        f"{symbol} {direction_label}方案，按本金 {account_capital} 和风险 {risk_per_trade} "
-        f"估算名义仓位 {suggested_notional}。"
+    return localize(
+        "position.summary",
+        language,
+        symbol=symbol,
+        direction=direction_label,
+        account_capital=account_capital,
+        risk_per_trade=risk_per_trade,
+        suggested_notional=suggested_notional,
     )
 
 
-def normalize_direction_value(value: str | None) -> Literal["long", "short", "neutral", "watch"]:
+def normalize_direction_value(value: str | None) -> LocalizedBias:
     raw = str(value or "").strip().lower()
     if raw in {"long", "short", "neutral", "watch"}:
-        return cast(Literal["long", "short", "neutral", "watch"], raw)
+        return cast(LocalizedBias, raw)
     # 复合词优先匹配，避免后续 "long"/"short" 子串匹配误命中。
     # long_liquidation（多头去杠杆 → 偏空信号）、short_covering（空头回补 → 偏多信号）
     if any(
@@ -192,6 +206,13 @@ _ERROR_MESSAGES_ZH: dict[str, str] = {
     # --- 请求体校验（app.py 的 422 信封；字段名保持英文原样，不进翻译面） ---
     "validation_failed": "提交的内容有字段未通过校验：{fields}",
     "validation_failed_request": "请求整体",
+    # --- 传输层与未处理异常（app.py / web_static.py） ---
+    "internal_error": "服务器内部错误",
+    "payload_too_large": "请求体超过允许的最大大小",
+    "invalid_content_length_not_integer": "Content-Length 请求头不是有效整数",
+    "invalid_content_length_negative": "Content-Length 请求头不能为负数",
+    "invalid_host": "无效的 Host 请求头",
+    "gateway_starting": "网关尚未完成启动，请稍后重试",
     # --- Chat 会话（chat.py + chat 服务异常） ---
     "chat_unavailable": "Chat 尚未完成启动，请稍后重试",
     "chat_session_not_found": "未找到会话",
@@ -384,6 +405,12 @@ _ERROR_MESSAGES_EN: dict[str, str] = {
     "migration_pending": "A database migration is incomplete.",
     "validation_failed": "Some submitted fields failed validation: {fields}.",
     "validation_failed_request": "the request as a whole",
+    "internal_error": "An internal error occurred.",
+    "payload_too_large": "Request body exceeds maximum allowed size.",
+    "invalid_content_length_not_integer": "Content-Length header is not a valid integer.",
+    "invalid_content_length_negative": "Content-Length header must not be negative.",
+    "invalid_host": "Invalid Host header.",
+    "gateway_starting": "The gateway is still starting; try again shortly.",
     "chat_unavailable": "Chat has not finished starting up; try again shortly.",
     "chat_session_not_found": "Session not found.",
     "chat_model_not_listed": "Model {model} is not in the available list.",
@@ -545,46 +572,70 @@ _ERROR_MESSAGES_EN: dict[str, str] = {
 }
 
 
-# 工具结果的 EN 面：zh 原文住在抛出点（`tools.py` / `search.py` / `turn_recovery.py`，
-# 那是模型可见的会话内容，生成时定语言），EN 按语义码在这里取——投影渲染 UI 预览时调用。
-# 每码一句静态文案：动态细节（交易对、底层异常）不进 EN 面——工具轨迹本身带着工具名与
-# 参数摘要，码已指明失败类别。码不在表里时透出码本身：缺翻译必须可见，不被编一句盖住。
-_TOOL_OUTCOME_MESSAGES_EN: dict[str, str] = {
-    "cancelled": "The turn was stopped; tools were not run.",
-    "unknown_tool": "No tool with this name exists.",
-    "web_disabled": "Web access is off for this session.",
-    "invalid_arguments": "Tool arguments failed validation.",
-    "tool_failed": "The tool execution failed.",
-    "tool_timeout": "The tool timed out and was abandoned.",
-    "no_data": "The local data store has nothing for this request.",
-    "payload_too_large": "A single candle exceeds the 1 MB cap; narrow the granularity or range.",
-    "not_collected": "No collected derivatives data for this symbol yet; it is collected during analysis runs.",
-    "report_not_found": "No such report.",
-    "web_not_configured": "No DeepSeek API key configured; web tools are unavailable.",
-    "fetch_budget_exhausted": "This turn's fetch quota (3 pages) is used up.",
-    "invalid_response_shape": "The fetch response has no body.",
-    "invalid_response_json": "The response is not valid JSON.",
-    "response_too_large": "The upstream response exceeded the 2 MB cap.",
-    "invalid_credentials": "The configured API key contains invalid control characters.",
-    "invalid_url": "The URL failed local validation (scheme, length, credentials, or a local/private host).",
-    "proxy_error": "The proxy connection failed.",
-    "request_timeout": "The upstream request timed out.",
-    "network_error": "The network request failed.",
-    "redirect_rejected": "The fetch was rejected by the redirect policy.",
-    # `turn_recovery.py` 的悬空调用收尾（码是这两个常量本身）。
-    "TOOL_OUTCOME_UNKNOWN": "The tool call was interrupted after being recorded and has no result; read-only tools can be retried safely.",
-    "TOOL_NOT_STARTED": "The tool call was interrupted before it ran; retry it if needed.",
-}
+# 工具结果的语义面：新事件把 `message_key` / `params` 一起落进 tool/result 的 `meta`，
+# 投影按当前语言从键表渲染；旧事件没有 `params`，EN 面回落到历史静态表、zh 面沿用原文。
+# 码不在表里时透出码本身：缺翻译必须可见，不被编一句盖住。
+def _tool_template(code: str, message_key: str | None, language: OutputLanguage) -> str | None:
+    key = (message_key or f"chat.tool.outcome.{code}").removeprefix("chat.tool.outcome.")
+    table = TOOL_OUTCOME_EN if is_english_output(language) else TOOL_OUTCOME_ZH
+    return table.get(key)
 
 
-def tool_outcome_message(code: str, persisted_message: str, language: str | None) -> str:
+def _format_tool_template(template: str, params: dict[str, Any]) -> str | None:
+    if "{" not in template:
+        return template
+    try:
+        return template.format(**params)
+    except (KeyError, IndexError, ValueError):
+        return None
+
+
+def render_tool_outcome_text(
+    code: str,
+    language: str | None = None,
+    *,
+    params: dict[str, Any] | None = None,
+    message_key: str | None = None,
+    fallback: str | None = None,
+) -> str:
+    """按码与参数渲染工具错误句子；缺模板时返回 fallback 或码本身。"""
+    normalized_language = _resolve_language(language)
+    template = _tool_template(code, message_key, normalized_language)
+    if template is not None:
+        rendered = _format_tool_template(template, params or {})
+        if rendered is not None:
+            return rendered
+    if fallback is not None:
+        return fallback
+    return code
+
+
+def tool_outcome_message(
+    code: str,
+    persisted_message: str,
+    language: str | None = None,
+    *,
+    params: dict[str, Any] | None = None,
+    message_key: str | None = None,
+) -> str:
     """工具错误结果的面向用户文案（UI 预览用）。
 
-    zh 面沿用结果里的原文（zh 是源语言，两语言同形）；EN 面按码取表，
-    缺码透出码本身。"""
-    if normalize_output_language(language) != "en-US":
+    有结构化参数的新事件按当前语言取模板；旧事件（无参数）zh 面沿用原文、
+    EN 面回落到历史静态表，码不在表里时透出码本身。"""
+    normalized_language = _resolve_language(language)
+    if params is None:
+        if not is_english_output(normalized_language):
+            return persisted_message
+        return TOOL_OUTCOME_LEGACY_EN.get(code, code)
+    template = _tool_template(code, message_key, normalized_language)
+    if template is not None:
+        rendered = _format_tool_template(template, params)
+        if rendered is not None:
+            return rendered
+    if not is_english_output(normalized_language) and persisted_message:
         return persisted_message
-    return _TOOL_OUTCOME_MESSAGES_EN.get(code, code)
+    legacy = TOOL_OUTCOME_LEGACY_EN.get(code)
+    return legacy if legacy is not None else code
 
 
 def provider_error_face(
@@ -606,6 +657,53 @@ def provider_error_face(
     return detail or code
 
 
+def localize(
+    key: str,
+    language: str | None = None,
+    *,
+    fallback: str | None = None,
+    **params: Any,
+) -> str:
+    """按 key 从 localization 表取当前语言的句子；缺失时返回 fallback 或原 key。"""
+    normalized_language = _resolve_language(language)
+    if is_english_output(normalized_language):
+        error_table, copy_table = _ERROR_MESSAGES_EN, TEXT_EN
+    else:
+        error_table, copy_table = _ERROR_MESSAGES_ZH, TEXT_ZH
+    template = error_table.get(key)
+    if template is None:
+        template = copy_table.get(key)
+    if template is None:
+        template = fallback if fallback is not None else key
+    if params and "{" in template:
+        return template.format(**params)
+    return template
+
+
+def localize_pair(
+    zh_text: str | None,
+    en_text: str | None,
+    language: str | None = None,
+) -> str | None:
+    """从调用方已构造的双语对中按当前语言选一面（用于逐步生成双语候选的领域对象）。"""
+    selected = _resolve_language(language)
+    return en_text if is_english_output(selected) else zh_text
+
+
+def localize_or_fallback(
+    key: str,
+    language: str | None = None,
+    *,
+    fallback: str,
+    **params: Any,
+) -> str:
+    """中文面沿用调用方已生成的原文，英文面按 key 取表；缺键时回落原文。"""
+    resolved = _resolve_language(language)
+    if not is_english_output(resolved):
+        return fallback
+    return localize(key, resolved, fallback=fallback, **params)
+
+
 def resolve_error_message(
     key: str,
     language: str | None = None,
@@ -618,9 +716,4 @@ def resolve_error_message(
     表中缺 key 不是错误：调用方拿到的会是它自己给的兜底——"没有翻译"必须可见，
     而不是被一句编出来的笼统话盖住。带占位符的模板只在调用点传齐参数。
     """
-    normalized_language = normalize_output_language(language)
-    table = _ERROR_MESSAGES_EN if normalized_language == "en-US" else _ERROR_MESSAGES_ZH
-    template = table.get(key, fallback if fallback is not None else key)
-    if params and "{" in template:
-        return template.format(**params)
-    return template
+    return localize(key, language, fallback=fallback, **params)

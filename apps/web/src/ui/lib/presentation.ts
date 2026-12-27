@@ -342,8 +342,8 @@ const SIGNAL_INDICATOR_LABELS: Record<string, string> = {
   obv: "OBV",
   volume_confirmation: "量能确认",
   funding_rate: "资金费率",
-  // 5m 那条已不再产出，标签**留着**：旧报告的 signal_events 还带着
-  // 这个 id，而 `gate:contract` 的对账是单向的（网关产出的必须有标签；历史 id 允许只在这边）。
+  // 5m 不在当前产出清单里，标签**保留**：旧报告的 signal_events 仍可能带这个
+  // id，而 `gate:contract` 的对账是单向的（网关产出的必须有标签；历史 id 允许只在这边）。
   taker_buy_sell_ratio: "主动买卖比",
   taker_buy_sell_ratio_1h: "主动买卖比(1h)",
   long_short_ratio: "多空比",

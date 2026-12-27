@@ -2,7 +2,7 @@ import { currentUiLanguage } from "@/ui/lib/i18n/ui-language";
 import type { OutputLanguage } from "@/generated/gateway-contracts";
 import { formatDirectionLabel, formatReportStatusLabel, formatTimeframeLabel } from "@/ui/lib/presentation";
 
-import type { ReportRecordResponse } from "./report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 import { resolveExecutionRulingState, resolveRestingWatchPlan, resolveSelectedExecutionPlan } from "./report-plan-box";
 import { formatPlanGrade, formatPlanRulingState, formatPlanSetup } from "./report-quality-labels";
 
@@ -22,12 +22,13 @@ export function reportRowConclusionLabel(
   return report.status === "partial" ? `${base} · ${formatReportStatusLabel("partial", language)}` : base;
 }
 
+type ReportPlanSummaryFields = Partial<
+  Pick<ReportRecordResponse, "ruling_state" | "selected_plan_setup" | "selected_plan_grade" | "execution_plans">
+>;
+
 /** 报告列表行的方案状态摘要：严格区分激活选定方案、右侧挂单观察与空仓观望。 */
 export function reportRowPlanLabel(
-  report: Pick<
-    ReportRecordResponse,
-    "ruling_state" | "selected_plan_setup" | "selected_plan_grade" | "execution_plans"
-  >,
+  report: ReportPlanSummaryFields,
   language: OutputLanguage = currentUiLanguage(),
 ): string | null {
   const ruling =
@@ -61,10 +62,7 @@ export function reportRowPlanLabel(
  * 组合周期、裁决方向·置信度与三态方案标签，不裸露机器 ID。
  */
 export function formatReportCompactSummary(
-  report: Pick<
-    ReportRecordResponse,
-    "symbol" | "status" | "summary" | "ruling_state" | "selected_plan_setup" | "selected_plan_grade" | "execution_plans"
-  >,
+  report: Pick<ReportRecordResponse, "symbol" | "status" | "summary"> & ReportPlanSummaryFields,
   options?: { includeSymbol?: boolean; language?: OutputLanguage },
 ): string {
   const language = options?.language ?? currentUiLanguage();

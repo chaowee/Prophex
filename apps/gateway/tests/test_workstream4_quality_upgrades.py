@@ -33,9 +33,9 @@ from prophex_gateway.services.deterministic.assessment_metrics import (
     volatility_regime_with_meta,
 )
 from prophex_gateway.services.deterministic.assessments import technical_assessment
-from prophex_gateway.services.deterministic.helpers import structured_levels
+from prophex_gateway.services.deterministic.plan_levels import structured_levels
 from prophex_gateway.services.market.binance_client import BinanceClientError
-from prophex_gateway.services.market.helpers import compute_sentiment_window
+from prophex_gateway.services.market.sentiment_snapshot import compute_sentiment_window
 from prophex_gateway.services.market.sentiment_windows import append_derivative_windows
 from prophex_gateway.services.market.spot_perp_flow import SpotPerpFlowCollector
 from prophex_gateway.services.report.canvas_account import canvas_readout_summary

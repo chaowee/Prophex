@@ -5,14 +5,17 @@ import logging
 import sqlite3
 import uuid
 from datetime import datetime
-from typing import Any, Callable, Iterable, Literal, cast
+from typing import Any, Callable, Iterable, cast
 
 from pydantic import ValidationError
 
+from prophex_gateway.contracts.generated import (
+    ChartAssetKind,
+    PriceScale,
+)
 from prophex_gateway.models.chart_objects import (
     MAX_ASSETS_PER_SYMBOL,
     ChartAssetCreateRequest,
-    ChartAssetKind,
     ChartAssetPayload,
     ChartAssetResponse,
     ChartAssetRestoreResponse,
@@ -21,7 +24,8 @@ from prophex_gateway.models.chart_objects import (
     ChartToolPreferenceResponse,
 )
 from prophex_gateway.services.chart.chart_object_repository import ChartAssetRepository
-from prophex_gateway.services.infra.protocols import StorageBackend
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.protocols import StorageConnections
 
 logger = logging.getLogger(__name__)
 
@@ -29,9 +33,9 @@ logger = logging.getLogger(__name__)
 class ChartAssetService:
     """Public persistence boundary for human-approved chart assets."""
 
-    def __init__(self, storage: StorageBackend) -> None:
+    def __init__(self, storage: StorageConnections, *, clock: Clock = SYSTEM_CLOCK) -> None:
         self._storage = storage
-        self._repository = ChartAssetRepository(storage)
+        self._repository = ChartAssetRepository(storage, clock=clock)
         self._on_asset_updated: Callable[[ChartAssetResponse], Any] | None = None
         self._on_asset_deleted: Callable[[str], Any] | None = None
         self._on_asset_restored: Callable[[str], int] | None = None
@@ -71,7 +75,7 @@ class ChartAssetService:
         """读取界面全局「隐藏图层」开关（`ui_preferences.chart_layer_view`）。"""
         return self._read_layer_view_payload().get("hidden") is True
 
-    def current_price_scale(self) -> Literal["linear", "log"]:
+    def current_price_scale(self) -> PriceScale:
         """读取界面主图 Y 轴当前刻度（线性 / 对数）。"""
         return "log" if self._read_layer_view_payload().get("yAxisMode") == "log" else "linear"
 

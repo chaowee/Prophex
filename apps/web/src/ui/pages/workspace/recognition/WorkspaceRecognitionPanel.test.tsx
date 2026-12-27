@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { UiLanguageProvider } from "@/ui/lib/i18n/ui-language";
 import "@/ui/testing/preload-en-copy";
 
-import type { RecognitionItemResponse, RecognitionScanPayload } from "./recognition-client";
+import type { RecognitionItemResponse, RecognitionScanPayload } from "@/ui/domains/workspace/recognition-client";
 import type { RecognitionFilter, WorkspaceRecognitionGroup } from "./use-workspace-recognition";
 import { WorkspaceRecognitionPanel } from "./WorkspaceRecognitionPanel";
 
@@ -33,6 +33,8 @@ const SAMPLE_TRENDLINE: RecognitionItemResponse = {
     note: "[4h 识别] 上升支撑趋势线",
     visibility_mode: "all",
     visibility_timeframes: [],
+    visibility_start_at: null,
+    visibility_end_at: null,
   },
   adopt_draft: {
     kind: "ray",
@@ -44,7 +46,11 @@ const SAMPLE_TRENDLINE: RecognitionItemResponse = {
     note: "[4h 识别] 上升支撑趋势线",
     visibility_mode: "all",
     visibility_timeframes: [],
+    visibility_start_at: null,
+    visibility_end_at: null,
   },
+  intrabar_status: "intact",
+  intrabar_note: null,
 };
 
 const SAMPLE_DIVERGENCE: RecognitionItemResponse = {
@@ -72,6 +78,8 @@ const SAMPLE_DIVERGENCE: RecognitionItemResponse = {
     note: "[4h 识别] 常规顶背离",
     visibility_mode: "all",
     visibility_timeframes: [],
+    visibility_start_at: null,
+    visibility_end_at: null,
   },
   adopt_draft: {
     kind: "trend_line",
@@ -83,7 +91,11 @@ const SAMPLE_DIVERGENCE: RecognitionItemResponse = {
     note: "[4h 识别] 常规顶背离",
     visibility_mode: "all",
     visibility_timeframes: [],
+    visibility_start_at: null,
+    visibility_end_at: null,
   },
+  intrabar_status: "intact",
+  intrabar_note: null,
 };
 
 function makeGroup(overrides: Partial<WorkspaceRecognitionGroup> = {}): WorkspaceRecognitionGroup {

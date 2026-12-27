@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
+from prophex_gateway.contracts.generated import (
+    DirectionalBias,
+    RecognitionState,
+)
 from prophex_gateway.models.chart_objects import ChartAnchor
-from prophex_gateway.models.recognition import RecognitionDirection, RecognitionState
 from prophex_gateway.services.market.market_levels import LevelReadout
 from prophex_gateway.services.recognition.context import (
     CandidateItem,
@@ -58,6 +61,157 @@ def _parse_price_pair(raw: str) -> tuple[float, float] | None:
     return (low, high) if high > low else None
 
 
+def _detect_poc_node(
+    ctx: RecognitionContext,
+    *,
+    poc_wall_price: str | None,
+    last_idx: int,
+    atr: float,
+) -> tuple[CandidateItem, KeyLevelZone] | None:
+    if not poc_wall_price:
+        return None
+    try:
+        poc_val = float(poc_wall_price)
+    except ValueError:
+        poc_val = 0.0
+    if not (poc_val > 0 and abs(ctx.last_close - poc_val) <= 4.5 * atr):
+        return None
+    above_now = ctx.last_close >= poc_val
+    dist_atr = abs(ctx.last_close - poc_val) / atr
+    state: RecognitionState = "testing" if dist_atr <= 0.55 else "active"
+    direction: DirectionalBias = "bullish" if above_now else "bearish"
+    fresh_zh, fresh_en = freshness_labels(state, 0)
+    poc_str = ctx.fmt_price(poc_val)
+    dist_str = pct_distance_str(poc_val, ctx.last_close)
+
+    title_zh = "突出筹码峰（POC 承接位）" if above_now else "突出筹码峰（POC 压制位）"
+    title_en = (
+        "Prominent Volume POC (Support)" if above_now else "Prominent Volume POC (Resistance)"
+    )
+    evidence_zh = f"全窗最大成交密集轴心 {poc_str} · 距现价 {dist_str}"
+    evidence_en = f"Peak volume node {poc_str} ({dist_str} from close)"
+
+    anchors = [ctx.anchor(max(0, last_idx - 80), poc_val)]
+    id_anchors = [ChartAnchor(price=poc_str)]
+    draft = ctx.draft(
+        "horizontal_line",
+        anchors,
+        f"[{ctx.timeframe} 识别] {title_zh} {poc_str}",
+        f"[{ctx.timeframe}] {title_en} {poc_str}",
+    )
+    cand = CandidateItem(
+        item_id=stable_item_id("volume_poc", direction, id_anchors),
+        category="sr_fib",
+        family="volume_poc",
+        direction=direction,
+        state=state,
+        title_zh=title_zh,
+        title_en=title_en,
+        freshness_zh=fresh_zh,
+        freshness_en=fresh_en,
+        evidence_zh=evidence_zh,
+        evidence_en=evidence_en,
+        bars_ago=0,
+        score=60.0 + (14.0 if state == "testing" else max(0.0, 8.0 - dist_atr * 2.0)),
+        start_idx=0,
+        end_idx=last_idx,
+        reference_price=poc_val,
+        preview_draft=draft,
+        adopt_draft=draft,
+    )
+    zone = KeyLevelZone(
+        price=poc_val,
+        label_zh=f"POC 筹码峰 {poc_str}",
+        label_en=f"Volume POC {poc_str}",
+        category="sr_fib",
+        family="volume_poc",
+        direction=direction,
+    )
+    return cand, zone
+
+
+def _build_hvn_item(
+    ctx: RecognitionContext,
+    *,
+    cluster: Mapping[str, float | str],
+    last_idx: int,
+    atr: float,
+) -> tuple[CandidateItem, KeyLevelZone] | None:
+    raw_range = str(cluster.get("range") or "")
+    share_raw = cluster.get("share_pct")
+    share_pct = (
+        float(share_raw)
+        if isinstance(share_raw, (int, float)) and not isinstance(share_raw, bool)
+        else 0.0
+    )
+    bounds = _parse_price_pair(raw_range)
+    if bounds is None or share_pct < 14.0:
+        return None
+    low_b, high_b = bounds
+    mid_b = (low_b + high_b) / 2.0
+    if abs(ctx.last_close - mid_b) > 4.5 * atr:
+        return None
+    if ctx.last_close > high_b:
+        hvn_dir: DirectionalBias = "bullish"
+        hvn_state: RecognitionState = (
+            "testing" if (ctx.last_close - high_b) <= 0.45 * atr else "active"
+        )
+        hvn_zh = "高量筹码承接带（HVN）"
+        hvn_en = "High-Volume Support Band (HVN)"
+    elif ctx.last_close < low_b:
+        hvn_dir = "bearish"
+        hvn_state = "testing" if (low_b - ctx.last_close) <= 0.45 * atr else "active"
+        hvn_zh = "高量筹码压制带（HVN）"
+        hvn_en = "High-Volume Resistance Band (HVN)"
+    else:
+        hvn_dir = "neutral"
+        hvn_state = "testing"
+        hvn_zh = "高量筹码换手密集带（HVN）"
+        hvn_en = "Active High-Volume Node Band (HVN)"
+
+    lo_str, hi_str = ctx.fmt_price(low_b), ctx.fmt_price(high_b)
+    fresh_zh, fresh_en = freshness_labels(hvn_state, 0)
+    evidence_zh = f"区间 {lo_str}–{hi_str} · 汇集全窗 {share_pct:.1f}% 成交量"
+    evidence_en = f"Band {lo_str}–{hi_str} · {share_pct:.1f}% of window volume"
+    anchors = [ctx.anchor(max(0, last_idx - 60), high_b), ctx.anchor(last_idx, low_b)]
+    id_anchors = [ChartAnchor(price=hi_str), ChartAnchor(price=lo_str)]
+    draft = ctx.draft(
+        "rectangle",
+        anchors,
+        f"[{ctx.timeframe} 识别] {hvn_zh} {lo_str}–{hi_str}",
+        f"[{ctx.timeframe}] {hvn_en} {lo_str}–{hi_str}",
+    )
+    cand = CandidateItem(
+        item_id=stable_item_id("volume_hvn", hvn_dir, id_anchors),
+        category="sr_fib",
+        family="volume_hvn",
+        direction=hvn_dir,
+        state=hvn_state,
+        title_zh=hvn_zh,
+        title_en=hvn_en,
+        freshness_zh=fresh_zh,
+        freshness_en=fresh_en,
+        evidence_zh=evidence_zh,
+        evidence_en=evidence_en,
+        bars_ago=0,
+        score=53.0 + min(share_pct, 35.0) * 0.35 + (10.0 if hvn_state == "testing" else 0.0),
+        start_idx=max(0, last_idx - 60),
+        end_idx=last_idx,
+        reference_price=mid_b,
+        preview_draft=draft,
+        adopt_draft=draft,
+    )
+    zone = KeyLevelZone(
+        price=mid_b,
+        label_zh=f"高量筹码带 {lo_str}–{hi_str}",
+        label_en=f"HVN band {lo_str}–{hi_str}",
+        category="sr_fib",
+        family="volume_hvn",
+        direction=hvn_dir,
+    )
+    return cand, zone
+
+
 def _detect_volume_profile_nodes(
     ctx: RecognitionContext,
 ) -> tuple[list[CandidateItem], list[KeyLevelZone]]:
@@ -70,69 +224,10 @@ def _detect_volume_profile_nodes(
     items: list[CandidateItem] = []
     zones: list[KeyLevelZone] = []
 
-    if vp.poc_wall_price:
-        try:
-            poc_val = float(vp.poc_wall_price)
-        except ValueError:
-            poc_val = 0.0
-        if poc_val > 0 and abs(ctx.last_close - poc_val) <= 4.5 * atr:
-            above_now = ctx.last_close >= poc_val
-            dist_atr = abs(ctx.last_close - poc_val) / atr
-            state: RecognitionState = "testing" if dist_atr <= 0.55 else "active"
-            direction: RecognitionDirection = "bullish" if above_now else "bearish"
-            fresh_zh, fresh_en = freshness_labels(state, 0)
-            poc_str = ctx.fmt_price(poc_val)
-            dist_str = pct_distance_str(poc_val, ctx.last_close)
-
-            title_zh = "突出筹码峰（POC 承接位）" if above_now else "突出筹码峰（POC 压制位）"
-            title_en = (
-                "Prominent Volume POC (Support)"
-                if above_now
-                else "Prominent Volume POC (Resistance)"
-            )
-            evidence_zh = f"全窗最大成交密集轴心 {poc_str} · 距现价 {dist_str}"
-            evidence_en = f"Peak volume node {poc_str} ({dist_str} from close)"
-
-            anchors = [ctx.anchor(max(0, last_idx - 80), poc_val)]
-            id_anchors = [ChartAnchor(price=poc_str)]
-            draft = ctx.draft(
-                "horizontal_line",
-                anchors,
-                f"[{ctx.timeframe} 识别] {title_zh} {poc_str}",
-                f"[{ctx.timeframe}] {title_en} {poc_str}",
-            )
-            items.append(
-                CandidateItem(
-                    item_id=stable_item_id("volume_poc", direction, id_anchors),
-                    category="sr_fib",
-                    family="volume_poc",
-                    direction=direction,
-                    state=state,
-                    title_zh=title_zh,
-                    title_en=title_en,
-                    freshness_zh=fresh_zh,
-                    freshness_en=fresh_en,
-                    evidence_zh=evidence_zh,
-                    evidence_en=evidence_en,
-                    bars_ago=0,
-                    score=60.0 + (14.0 if state == "testing" else max(0.0, 8.0 - dist_atr * 2.0)),
-                    start_idx=0,
-                    end_idx=last_idx,
-                    reference_price=poc_val,
-                    preview_draft=draft,
-                    adopt_draft=draft,
-                )
-            )
-            zones.append(
-                KeyLevelZone(
-                    price=poc_val,
-                    label_zh=f"POC 筹码峰 {poc_str}",
-                    label_en=f"Volume POC {poc_str}",
-                    category="sr_fib",
-                    family="volume_poc",
-                    direction=direction,
-                )
-            )
+    poc_result = _detect_poc_node(ctx, poc_wall_price=vp.poc_wall_price, last_idx=last_idx, atr=atr)
+    if poc_result is not None:
+        items.append(poc_result[0])
+        zones.append(poc_result[1])
 
     va_item, va_zones = _detect_value_area_band(ctx, vp_levels)
     if va_item is not None:
@@ -140,84 +235,10 @@ def _detect_volume_profile_nodes(
         zones.extend(va_zones)
 
     for cluster in vp.high_volume_clusters[:1]:
-        raw_range = str(cluster.get("range") or "")
-        share_raw = cluster.get("share_pct")
-        share_pct = (
-            float(share_raw)
-            if isinstance(share_raw, (int, float)) and not isinstance(share_raw, bool)
-            else 0.0
-        )
-        bounds = _parse_price_pair(raw_range)
-        if bounds is None or share_pct < 14.0:
-            continue
-        low_b, high_b = bounds
-        mid_b = (low_b + high_b) / 2.0
-        if abs(ctx.last_close - mid_b) > 4.5 * atr:
-            continue
-        if ctx.last_close > high_b:
-            hvn_dir: RecognitionDirection = "bullish"
-            hvn_state: RecognitionState = (
-                "testing" if (ctx.last_close - high_b) <= 0.45 * atr else "active"
-            )
-            hvn_zh = "高量筹码承接带（HVN）"
-            hvn_en = "High-Volume Support Band (HVN)"
-        elif ctx.last_close < low_b:
-            hvn_dir = "bearish"
-            hvn_state = "testing" if (low_b - ctx.last_close) <= 0.45 * atr else "active"
-            hvn_zh = "高量筹码压制带（HVN）"
-            hvn_en = "High-Volume Resistance Band (HVN)"
-        else:
-            hvn_dir = "neutral"
-            hvn_state = "testing"
-            hvn_zh = "高量筹码换手密集带（HVN）"
-            hvn_en = "Active High-Volume Node Band (HVN)"
-
-        lo_str, hi_str = ctx.fmt_price(low_b), ctx.fmt_price(high_b)
-        fresh_zh, fresh_en = freshness_labels(hvn_state, 0)
-        evidence_zh = f"区间 {lo_str}–{hi_str} · 汇集全窗 {share_pct:.1f}% 成交量"
-        evidence_en = f"Band {lo_str}–{hi_str} · {share_pct:.1f}% of window volume"
-        anchors = [ctx.anchor(max(0, last_idx - 60), high_b), ctx.anchor(last_idx, low_b)]
-        id_anchors = [ChartAnchor(price=hi_str), ChartAnchor(price=lo_str)]
-        draft = ctx.draft(
-            "rectangle",
-            anchors,
-            f"[{ctx.timeframe} 识别] {hvn_zh} {lo_str}–{hi_str}",
-            f"[{ctx.timeframe}] {hvn_en} {lo_str}–{hi_str}",
-        )
-        items.append(
-            CandidateItem(
-                item_id=stable_item_id("volume_hvn", hvn_dir, id_anchors),
-                category="sr_fib",
-                family="volume_hvn",
-                direction=hvn_dir,
-                state=hvn_state,
-                title_zh=hvn_zh,
-                title_en=hvn_en,
-                freshness_zh=fresh_zh,
-                freshness_en=fresh_en,
-                evidence_zh=evidence_zh,
-                evidence_en=evidence_en,
-                bars_ago=0,
-                score=53.0
-                + min(share_pct, 35.0) * 0.35
-                + (10.0 if hvn_state == "testing" else 0.0),
-                start_idx=max(0, last_idx - 60),
-                end_idx=last_idx,
-                reference_price=mid_b,
-                preview_draft=draft,
-                adopt_draft=draft,
-            )
-        )
-        zones.append(
-            KeyLevelZone(
-                price=mid_b,
-                label_zh=f"高量筹码带 {lo_str}–{hi_str}",
-                label_en=f"HVN band {lo_str}–{hi_str}",
-                category="sr_fib",
-                family="volume_hvn",
-                direction=hvn_dir,
-            )
-        )
+        hvn = _build_hvn_item(ctx, cluster=cluster, last_idx=last_idx, atr=atr)
+        if hvn is not None:
+            items.append(hvn[0])
+            zones.append(hvn[1])
 
     return items, zones
 
@@ -248,7 +269,7 @@ def _detect_value_area_band(
     edge_dist_atr = min(abs(ctx.last_close - vah), abs(ctx.last_close - val)) / atr
 
     if ctx.last_close > vah:
-        va_dir: RecognitionDirection = "bullish"
+        va_dir: DirectionalBias = "bullish"
         va_state: RecognitionState = "testing" if (ctx.last_close - vah) <= 0.45 * atr else "active"
         title_zh = "筹码价值区上沿承接带（VAH–VAL）"
         title_en = "Volume Value Area Band (Above VAH)"
@@ -352,7 +373,7 @@ def _build_swing_avwap_candidate(
             or abs(ctx.last_close - avwap) > 1.35 * atr
         ):
             return None
-        direction: RecognitionDirection = "bullish"
+        direction: DirectionalBias = "bullish"
         id_prefix = "swing_avwap_low"
         title_zh_test, title_zh_act = "前低锚定 VWAP 支撑回测", "前低锚定 VWAP 多头成本线"
         title_en_test, title_en_act = (

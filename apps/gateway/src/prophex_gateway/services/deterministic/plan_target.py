@@ -1,6 +1,6 @@
 """系统执行目标：把目标地图的 TP1 落到方案上。
 
-Judge 不再选目标；角色由 `plan_map` 按结构确定。这里只做一件事：把那一档写进
+执行目标由 `plan_map` 按结构确定，Judge 不参与选目标。这里只做一件事：把那一档写进
 `selected_target`，并按它重算 rr/评级——入场与止损不动。条件单尚未确认成交时
 只记录目标，不按一个还没发生的成交重算。
 
@@ -9,13 +9,16 @@ Judge 不再选目标；角色由 `plan_map` 按结构确定。这里只做一�
 
 from __future__ import annotations
 
+from prophex_gateway.contracts.generated import (
+    MIN_PLAN_RR,
+    ExecutionPlanStatus,
+)
 from prophex_gateway.models.prompting import (
     SentimentAssessmentBlock,
     TechnicalAssessmentBlock,
 )
-from prophex_gateway.models.reports import ExecutionPlan, ExecutionPlanStatus
+from prophex_gateway.models.reports import ExecutionPlan
 from prophex_gateway.models.technical import MarketSnapshotCandle, TechnicalFacts
-from prophex_gateway.services.deterministic.constants import MIN_PLAN_RR
 from prophex_gateway.services.deterministic.plans import (
     _with_current_pricing,
     apply_structure_penalty,

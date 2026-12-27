@@ -239,7 +239,7 @@ async function downloadWithNode(url, destination, proxy) {
     await downloadViaProxy(url, destination, proxy);
     return;
   }
-  const response = await fetch(url, { redirect: "follow" });
+  const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(300_000) });
   if (!response.ok || !response.body) {
     throw new Error(`HTTP ${response.status} ${response.statusText}`);
   }
@@ -266,9 +266,95 @@ function extractZip(zipPath, destination) {
   if (result.status !== 0) throw new Error("解压运行时 bundle 失败。");
 }
 
+function bundleSources(bundle) {
+  if (!Array.isArray(bundle.sources) || bundle.sources.length === 0) {
+    fail("runtime-bundle.json 缺少 sources 列表。");
+  }
+  return bundle.sources.map((source, index) => {
+    if (
+      !source ||
+      typeof source.url !== "string" ||
+      !/^https?:\/\//.test(source.url) ||
+      !/^[0-9a-f]{64}$/.test(source.sha256 ?? "") ||
+      !Number.isInteger(source.sizeBytes) ||
+      source.sizeBytes <= 0
+    ) {
+      fail(`runtime-bundle.json 的第 ${index + 1} 个 source 缺少合法的 url、sha256 或 sizeBytes。`);
+    }
+    return source;
+  });
+}
+
+async function verifyZipAgainstSource(zipPath, source) {
+  const actualSize = fs.statSync(zipPath).size;
+  if (actualSize !== source.sizeBytes) {
+    throw new Error(`体积不符：期望 ${source.sizeBytes}，实际 ${actualSize}`);
+  }
+  const actualHash = await sha256File(zipPath);
+  if (actualHash !== source.sha256) {
+    throw new Error(`SHA-256 校验失败：期望 ${source.sha256}，实际 ${actualHash}`);
+  }
+}
+
+async function fetchVerifiedSource(source, zipPath, proxy) {
+  let downloaded = downloadWithCurl(source.url, zipPath, proxy);
+  if (!downloaded) {
+    try {
+      await downloadWithNode(source.url, zipPath, proxy);
+      downloaded = true;
+    } catch (error) {
+      throw new Error(`下载失败：${error.message}`);
+    }
+  }
+  if (!downloaded) {
+    throw new Error("curl 与 Node 内置下载均失败");
+  }
+  await verifyZipAgainstSource(zipPath, source);
+}
+
+function swapVendorFromStaging(staging, logger) {
+  const staleDir = path.join(downloadDir, `stale-${Date.now()}`);
+  const movedOld = [];
+  const movedNew = [];
+  try {
+    for (const relative of ["python", "wheels"]) {
+      const target = path.join(vendorRoot, relative);
+      if (fs.existsSync(target)) {
+        fs.mkdirSync(staleDir, { recursive: true });
+        const backup = path.join(staleDir, relative);
+        fs.renameSync(target, backup);
+        movedOld.push([target, backup]);
+      }
+    }
+    for (const relative of ["python", "wheels"]) {
+      fs.renameSync(path.join(staging, "vendor", relative), path.join(vendorRoot, relative));
+      movedNew.push(relative);
+    }
+    logger.log(`[runtime-bundle] 已替换本地运行时；旧目录备份到 ${staleDir}。`);
+  } catch (error) {
+    for (const relative of movedNew) {
+      try {
+        fs.rmSync(path.join(vendorRoot, relative), { recursive: true, force: true });
+      } catch (rollbackError) {
+        logger.log(`[runtime-bundle] 回滚新目录 ${relative} 失败：${rollbackError.message}`);
+      }
+    }
+    for (const [target, backup] of movedOld) {
+      if (!fs.existsSync(target) && fs.existsSync(backup)) {
+        try {
+          fs.renameSync(backup, target);
+        } catch (rollbackError) {
+          logger.log(`[runtime-bundle] 回滚旧目录 ${target} 失败：${rollbackError.message}`);
+        }
+      }
+    }
+    throw error;
+  }
+}
+
 export async function ensureRuntimeBundle(logger = console) {
   const bundle = readJson(bundleManifestPath);
-  if (!bundle.url || !bundle.sha256) fail("runtime-bundle.json 缺少 url 或 sha256。");
+  const sources = bundleSources(bundle);
 
   const installed = installedRuntime();
   if (installed) {
@@ -282,39 +368,55 @@ export async function ensureRuntimeBundle(logger = console) {
     logger.log("[runtime-bundle] 本地运行时与清单不一致，准备重新下载。");
   }
 
-  const stale = ["python", "wheels"].filter((relative) => fs.existsSync(path.join(vendorRoot, relative)));
-  if (stale.length > 0) {
-    const staleDir = path.join(downloadDir, `stale-${Date.now()}`);
-    fs.mkdirSync(staleDir, { recursive: true });
-    for (const relative of stale) {
-      fs.renameSync(path.join(vendorRoot, relative), path.join(staleDir, relative));
-    }
-    logger.log(`[runtime-bundle] 旧 vendor 目录已移到 ${staleDir}，重新下载。`);
-  }
-
   fs.mkdirSync(downloadDir, { recursive: true });
-  const zipName = path.basename(new URL(bundle.url).pathname) || "prophex-runtime.zip";
-  const zipPath = path.join(downloadDir, zipName);
-  logger.log(`[runtime-bundle] 正在下载 Windows 运行时（${formatBytes(bundle.sizeBytes)}）：${bundle.url}`);
+  const zipName = path.basename(new URL(sources[0].url).pathname) || "prophex-runtime.zip";
+  const manualZipPath = path.join(downloadDir, zipName);
   const proxy = detectProxy();
   if (proxy) logger.log(`[runtime-bundle] 使用代理 ${proxy}`);
 
-  if (!downloadWithCurl(bundle.url, zipPath, proxy)) {
-    logger.log("[runtime-bundle] curl 不可用或下载失败，改用 Node 内置下载。");
-    try {
-      await downloadWithNode(bundle.url, zipPath, proxy);
-    } catch (error) {
-      fail(`下载失败：${error.message}。可设置 HTTPS_PROXY 后重试，或手动下载后放到 ${zipPath}。`);
+  let sourceZip = null;
+  if (fs.existsSync(manualZipPath)) {
+    for (const source of sources) {
+      try {
+        await verifyZipAgainstSource(manualZipPath, source);
+        sourceZip = manualZipPath;
+        logger.log(`[runtime-bundle] 复用已下载并通过校验的 ${manualZipPath}。`);
+        break;
+      } catch (error) {
+        logger.log(`[runtime-bundle] 现有 ${manualZipPath} 不匹配源：${error.message}`);
+      }
+    }
+    if (!sourceZip) {
+      logger.log(`[runtime-bundle] 现有 ${manualZipPath} 未通过校验；保留原文件并重新下载临时副本。`);
     }
   }
 
-  const actualSize = fs.statSync(zipPath).size;
-  if (bundle.sizeBytes && actualSize !== bundle.sizeBytes) {
-    fail(`运行时 bundle 体积不符：期望 ${bundle.sizeBytes}，实际 ${actualSize}。`);
+  const failures = [];
+  if (!sourceZip) {
+    for (let index = 0; index < sources.length; index += 1) {
+      const source = sources[index];
+      const candidatePath = path.join(downloadDir, `${zipName}.download-${process.pid}-${index}`);
+      logger.log(
+        `[runtime-bundle] 正在从源 ${index + 1}/${sources.length} 下载 Windows 运行时（${formatBytes(source.sizeBytes)}）：${source.url}`,
+      );
+      fs.rmSync(candidatePath, { force: true });
+      try {
+        await fetchVerifiedSource(source, candidatePath, proxy);
+        sourceZip = candidatePath;
+        break;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        failures.push(`${source.url}：${message}`);
+        fs.rmSync(candidatePath, { force: true });
+        logger.log(`[runtime-bundle] 源 ${index + 1} 校验失败，尝试下一个源：${message}`);
+      }
+    }
   }
-  const actualHash = await sha256File(zipPath);
-  if (actualHash !== bundle.sha256) {
-    fail(`运行时 bundle 校验失败：期望 ${bundle.sha256}，实际 ${actualHash}。`);
+  if (!sourceZip) {
+    fail(
+      `所有运行时源均失败：\n- ${failures.join("\n- ")}\n` +
+        `可设置 HTTPS_PROXY 后重试，或手动下载后放到 ${manualZipPath}（需匹配清单体积与 SHA-256）。`,
+    );
   }
 
   logger.log("[runtime-bundle] 校验通过，正在解压。");
@@ -322,21 +424,21 @@ export async function ensureRuntimeBundle(logger = console) {
   fs.rmSync(staging, { recursive: true, force: true });
   fs.mkdirSync(staging, { recursive: true });
   try {
-    extractZip(zipPath, staging);
+    extractZip(sourceZip, staging);
     for (const relative of ["vendor/python", "vendor/wheels"]) {
       if (!fs.existsSync(path.join(staging, ...relative.split("/")))) {
         throw new Error(`运行时 bundle 缺少 ${relative}。`);
       }
     }
     fs.mkdirSync(vendorRoot, { recursive: true });
-    fs.renameSync(path.join(staging, "vendor", "python"), path.join(vendorRoot, "python"));
-    fs.renameSync(path.join(staging, "vendor", "wheels"), path.join(vendorRoot, "wheels"));
+    swapVendorFromStaging(staging, logger);
   } catch (error) {
     fs.rmSync(staging, { recursive: true, force: true });
+    if (sourceZip !== manualZipPath) fs.rmSync(sourceZip, { force: true });
     fail(error.message);
   }
   fs.rmSync(staging, { recursive: true, force: true });
-  fs.rmSync(zipPath, { force: true });
+  if (sourceZip !== manualZipPath) fs.rmSync(sourceZip, { force: true });
   cleanupStaleVendorDirs(logger);
   logger.log(`[runtime-bundle] 已就绪（Python ${bundle.pythonVersion}）。`);
   return true;

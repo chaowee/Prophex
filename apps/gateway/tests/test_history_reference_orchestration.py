@@ -16,9 +16,11 @@ from _analysis_orchestrator_harness import (
     reports_for_task,
 )
 
+from prophex_gateway.contracts.generated import (
+    ReportContentScope,
+)
 from prophex_gateway.models.reports import (
     AnalysisReport,
-    ReportContentScope,
     ReportReference,
     ReportSummary,
 )

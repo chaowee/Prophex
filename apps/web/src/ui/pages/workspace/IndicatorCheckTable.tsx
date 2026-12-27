@@ -3,7 +3,7 @@ import { Button } from "@/ui/primitives/button";
 import { ScrollArea } from "@/ui/primitives/scroll-area";
 import { formatTimestampOrDash } from "@/ui/lib/presentation";
 import { indicatorLabel } from "./indicator-labels";
-import type { DebugIndicatorsResponse, IndicatorDebugEntry } from "./debug-client";
+import type { DebugIndicatorsResponse, DebugIndicatorEntry } from "@/generated/gateway-response-contracts";
 import type { IndicatorCheckState } from "./use-indicator-check";
 
 function formatValue(value: number | null): string {
@@ -14,7 +14,7 @@ function formatValue(value: number | null): string {
   return value.toFixed(8);
 }
 
-function formatRange(entry: IndicatorDebugEntry): string {
+function formatRange(entry: DebugIndicatorEntry): string {
   if (entry.min_value === null || entry.max_value === null) return "--";
   return `${formatValue(entry.min_value)} – ${formatValue(entry.max_value)}`;
 }

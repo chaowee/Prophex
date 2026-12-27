@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Callable
 
+from prophex_gateway.localization import output_language_context
 from prophex_gateway.models.prompting import (
-    FAILURE_CRITICAL_PERSONAS,
+    FINAL_REPORT_PERSONAS,
     AnalysisExecutionContext,
     PersonaExecutionResult,
     PersonaType,
@@ -29,18 +29,21 @@ from prophex_gateway.services.analysis.persona_runner_service import (
     PersonaRunnerService,
 )
 from prophex_gateway.services.analysis.pop_validator_service import PopValidatorService
-from prophex_gateway.services.analysis.workflow_helpers import (
-    PersonaPlanStep,
+from prophex_gateway.services.analysis.workflow_defects import (
     apply_round2_evaluator_fatal_defects,
     build_parse_retry_hint,
+)
+from prophex_gateway.services.analysis.workflow_stages import (
+    PersonaPlanStep,
     fill_final_report_slots,
     filter_prior_summaries,
     note_prompt_size,
     record_stage_started,
     stage_index,
 )
+from prophex_gateway.services.evidence.payloads import build_shared_inputs
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
-from prophex_gateway.services.prompt_builder.payloads import build_shared_inputs
 from prophex_gateway.services.prompt_builder.prompt_builder_service import PromptBuilderService
 from prophex_gateway.services.settings.settings_service import SettingsService
 
@@ -48,7 +51,7 @@ from prophex_gateway.services.settings.settings_service import SettingsService
 class AnalysisPersonaExecutor:
     """Persona execution (including parallel waves), partial-report recovery and finalization."""
 
-    _CRITICAL_PERSONAS = FAILURE_CRITICAL_PERSONAS
+    _CRITICAL_PERSONAS = FINAL_REPORT_PERSONAS
 
     def __init__(
         self,
@@ -59,6 +62,7 @@ class AnalysisPersonaExecutor:
         log_service: LogService | None,
         finalizer: AnalysisReportFinalizer,
         get_global_timeout: Callable[[], int],
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._prompt_builder_service = prompt_builder_service
         self._persona_runner_service = persona_runner_service
@@ -66,6 +70,7 @@ class AnalysisPersonaExecutor:
         self._log_service = log_service
         self._finalizer = finalizer
         self._get_global_timeout = get_global_timeout
+        self._clock = clock
         self._settings_service: SettingsService | None = None
 
     def set_settings_service(self, settings_service: SettingsService) -> None:
@@ -329,16 +334,17 @@ class AnalysisPersonaExecutor:
             step: PersonaPlanStep,
         ) -> tuple[PromptBuildResult, PersonaResult, bool]:
             stage_id, persona, round_index, is_rebuttal = step
-            return self._infer_persona_stage(
-                req,
-                stage_id=stage_id,
-                persona=persona,
-                round_index=round_index,
-                is_rebuttal=is_rebuttal,
-                correction_hints=None,
-                results_snapshot=results_snapshot,
-                summaries_snapshot=summaries_snapshot,
-            )
+            with output_language_context(req.request.output_language):
+                return self._infer_persona_stage(
+                    req,
+                    stage_id=stage_id,
+                    persona=persona,
+                    round_index=round_index,
+                    is_rebuttal=is_rebuttal,
+                    correction_hints=None,
+                    results_snapshot=results_snapshot,
+                    summaries_snapshot=summaries_snapshot,
+                )
 
         with ThreadPoolExecutor(max_workers=len(wave)) as pool:
             futures = [pool.submit(_worker, step) for step in wave]
@@ -440,7 +446,7 @@ class AnalysisPersonaExecutor:
             )
 
         remaining = max(
-            float(self._global_timeout_seconds) - (time.monotonic() - execution_started_at),
+            float(self._global_timeout_seconds) - (self._clock.monotonic() - execution_started_at),
             1.0,
         )
         persona_result = self._persona_runner_service.run_persona(
@@ -480,7 +486,8 @@ class AnalysisPersonaExecutor:
                 prior_summaries_override=summaries_snapshot,
             )
             remaining = max(
-                float(self._global_timeout_seconds) - (time.monotonic() - execution_started_at),
+                float(self._global_timeout_seconds)
+                - (self._clock.monotonic() - execution_started_at),
                 1.0,
             )
             persona_result = self._persona_runner_service.run_persona(

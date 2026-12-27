@@ -6,7 +6,7 @@ import type {
   DeribitOptionWallSnapshot,
   SessionFlowSummary,
   VolumeProfileSummary,
-} from "./research-types";
+} from "@/generated/gateway-response-contracts";
 
 function clampMeterPct(value: number | null | undefined): number | null {
   if (value === null || value === undefined || !Number.isFinite(value)) return null;

@@ -10,19 +10,23 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from prophex_gateway.models.market import MarketChartResponse, MarketDataSource
+from prophex_gateway.contracts.generated import (
+    TIMEFRAME_MS,
+    MarketDataSource,
+)
+from prophex_gateway.models.market import MarketChartResponse
 from prophex_gateway.models.technical import MarketAnalysisSnapshot
+from prophex_gateway.services.infra.coverage import last_closed_epoch
 from prophex_gateway.services.infra.protocols import MarketDataStoreBackend
 from prophex_gateway.services.market.analysis_window import ANALYSIS_WINDOW_BARS
 from prophex_gateway.services.market.binance_client import BinanceClient
 from prophex_gateway.services.market.chart_windows import read_chart_window
-from prophex_gateway.services.market.helpers import (
+from prophex_gateway.services.market.market_formatting import (
     ohlc_is_usable,
     snapshot_candles,
     status_message_for_source,
 )
 from prophex_gateway.services.market.refresh_backoff import localized_refresh_reason
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS, last_closed_epoch
 
 
 class FactMarket(Protocol):
@@ -30,7 +34,8 @@ class FactMarket(Protocol):
 
     def current_live_source(self) -> MarketDataSource: ...
 
-    _last_refresh_error: str | None
+    @property
+    def _last_refresh_error(self) -> str | None: ...
 
     def get_chart_window(
         self,

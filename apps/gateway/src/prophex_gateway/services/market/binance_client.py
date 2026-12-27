@@ -4,7 +4,6 @@ import json
 import logging
 import re
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -13,8 +12,16 @@ from urllib.parse import urlencode
 
 import httpx
 
-from prophex_gateway.services.infra.http_client_pool import HttpClientPool
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.http_client_pool import HttpClientPool, build_pooled_client
 from prophex_gateway.services.infra.proxy import ProxyRuntime, redact_proxy_credentials
+from prophex_gateway.services.market.binance_payloads import (
+    kline_point_from_row,
+    long_short_ratio_items,
+    retry_after_seconds,
+    sorted_by_timestamp,
+    taker_ratio_items,
+)
 from prophex_gateway.services.market.refresh_backoff import MarketRefreshBackoff
 from prophex_gateway.services.market.request_budget import (
     BinanceRequestBudget,
@@ -24,6 +31,9 @@ from prophex_gateway.services.market.request_budget import (
 )
 
 logger = logging.getLogger(__name__)
+
+_DEFAULT_MAX_RETRIES = 3
+_DEFAULT_RETRY_BACKOFF_BASE = 1.0
 
 
 class _ThreadResponseMeta(threading.local):
@@ -71,124 +81,32 @@ def _ratio_rows(data: dict[str, Any] | list[Any], error_code: str) -> list[dict[
     return [row for row in data if isinstance(row, dict)]
 
 
-def _long_short_ratio_items(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """多空比三端点共用的行形状（全局、大户账户、大户仓位）。"""
-    return [
-        {
-            "longShortRatio": str(row.get("longShortRatio", "0")),
-            "longAccount": str(row.get("longAccount", "0")),
-            "shortAccount": str(row.get("shortAccount", "0")),
-            "timestamp": str(row.get("timestamp", "")),
-        }
-        for row in rows
-    ]
-
-
-def _taker_ratio_items(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
-    return [
-        {
-            "buySellRatio": str(row.get("buySellRatio", "0")),
-            "buyVol": str(row.get("buyVol", "0")),
-            "sellVol": str(row.get("sellVol", "0")),
-            "timestamp": str(row.get("timestamp", "")),
-        }
-        for row in rows
-    ]
-
-
-def _sorted_by_timestamp(items: list[dict[str, str]]) -> list[dict[str, str]]:
-    """上游统计表的行序不作契约：按 `timestamp` 排序，缺时间戳的行排在最前。"""
-    return sorted(items, key=lambda item: int(item.get("timestamp") or 0))
-
-
-def _retry_after_seconds(response: httpx.Response) -> float | None:
-    """429/418 的 `Retry-After`（秒）；缺省或非数值时交给退避的既有口径。"""
-    raw = response.headers.get("Retry-After")
-    if not raw:
-        return None
-    try:
-        return max(0.0, float(raw))
-    except ValueError:
-        return None
-
-
-def _kline_point_from_row(item: list[Any]) -> dict[str, Any]:
-    return {
-        "ts": datetime.fromtimestamp(item[0] / 1000, tz=timezone.utc).isoformat(),
-        "open": str(item[1]),
-        "high": str(item[2]),
-        "low": str(item[3]),
-        "close": str(item[4]),
-        "volume": str(item[5]),
-        "quote_volume": str(item[7]) if len(item) > 7 else None,
-        "trade_count": int(item[8]) if len(item) > 8 else None,
-        "taker_buy_base_volume": str(item[9]) if len(item) > 9 else None,
-        "taker_buy_quote_volume": str(item[10]) if len(item) > 10 else None,
-    }
-
-
-class BinanceClient:
-    MAX_RETRIES = 3
-    RETRY_BACKOFF_BASE = 1.0
-    CONNECT_TIMEOUT = 10.0
-    READ_TIMEOUT = 30.0
-    REQUEST_WEIGHT_BUDGET_PER_MINUTE = 600
-    # 418/429 must reach MarketService so it can back off instead of
-    # multiplying requests during a temporary rate limit or ban.
-    RETRYABLE_STATUS_CODES: frozenset[int] = frozenset()
+class BinanceHttpTransport:
+    """Binance REST 传输层：请求预算、限流冷却、重试与非成功状态的统一出口。"""
 
     def __init__(
         self,
-        base_url: str = "https://fapi.binance.com",
         *,
-        spot_base_url: str = "https://data-api.binance.vision",
-        spot_fallback_base_url: str | None = "https://api.binance.com",
-        request_weight_budget_per_minute: int = REQUEST_WEIGHT_BUDGET_PER_MINUTE,
-        proxy_runtime: ProxyRuntime | None = None,
-        client_factory: Callable[[], httpx.Client] | None = None,
-        refresh_backoff: MarketRefreshBackoff | None = None,
-        request_budget: BinanceRequestBudget | None = None,
-        futures_data_budget: FuturesDataWindowBudget | None = None,
+        base_url: str,
+        pool: HttpClientPool,
+        proxy_runtime: ProxyRuntime,
+        refresh_backoff: MarketRefreshBackoff,
+        request_budget: BinanceRequestBudget,
+        futures_data_budget: FuturesDataWindowBudget,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
-        self._base_url = base_url.rstrip("/")
-        self._spot_base_url = spot_base_url.rstrip("/")
-        fallback = spot_fallback_base_url.rstrip("/") if spot_fallback_base_url else None
-        self._spot_fallback_base_url = (
-            fallback if fallback and fallback != self._spot_base_url else None
-        )
-        self._unsupported_spot_symbols: set[str] = set()
-        self._spot_symbols_lock = threading.Lock()
-        self._request_budget = request_budget or BinanceRequestBudget(
-            per_minute=request_weight_budget_per_minute
-        )
-        self._futures_data_budget = futures_data_budget or FuturesDataWindowBudget()
-        self._refresh_backoff = refresh_backoff or MarketRefreshBackoff()
-        self._proxy_runtime = proxy_runtime or ProxyRuntime()
-        self._client_factory = client_factory
+        self._base_url = base_url
+        self._pool = pool
+        self._proxy_runtime = proxy_runtime
+        self._refresh_backoff = refresh_backoff
+        self._request_budget = request_budget
+        self._futures_data_budget = futures_data_budget
+        self._clock = clock
         self._thread_meta = _ThreadResponseMeta()
-        self._pool = HttpClientPool(
-            self._build_client, generation=lambda: self._proxy_runtime.generation
-        )
-
-    def _build_client(self) -> httpx.Client:
-        if self._client_factory is not None:
-            return self._client_factory()
-        return self._proxy_runtime.build_client(
-            timeout=httpx.Timeout(self.CONNECT_TIMEOUT, read=self.READ_TIMEOUT),
-            target_url=self._base_url,
-        )
 
     @property
-    def refresh_backoff(self) -> MarketRefreshBackoff:
-        return self._refresh_backoff
-
-    @property
-    def egress_fingerprint(self) -> str:
-        """当前代理计划的出口指纹；退避判据读它，不读环境变量。"""
-        return self._proxy_runtime.current().egress_fingerprint
-
-    def shutdown(self) -> None:
-        self._pool.close()
+    def server_ceiling_ms(self) -> int | None:
+        return self._thread_meta.server_ceiling_ms
 
     def _reconcile_headers(
         self, response: httpx.Response, *, egress_fingerprint: str | None = None
@@ -275,15 +193,12 @@ class BinanceClient:
         error = BinanceClientError(
             f"http_{response.status_code}",
             detail=banned_detail,
-            retry_after_seconds=_retry_after_seconds(response),
+            retry_after_seconds=retry_after_seconds(response),
             egress_fingerprint=egress,
         )
         if response.status_code in {418, 429}:
             self._refresh_backoff.record(error)
-        if (
-            400 <= response.status_code < 500
-            and response.status_code not in self.RETRYABLE_STATUS_CODES
-        ):
+        if 400 <= response.status_code < 500:
             raise error
         return None, error
 
@@ -292,7 +207,7 @@ class BinanceClient:
         url: str,
         weight: int,
         *,
-        attempts: int = MAX_RETRIES,
+        attempts: int = _DEFAULT_MAX_RETRIES,
         is_futures_data: bool = False,
     ) -> httpx.Response:
         last_exc: BinanceClientError | None = None
@@ -304,7 +219,7 @@ class BinanceClient:
             if error is not None and error.code == "proxy_error":
                 raise error
             if attempt < attempts - 1:
-                wait = self.RETRY_BACKOFF_BASE * (2**attempt)
+                wait = _DEFAULT_RETRY_BACKOFF_BASE * (2**attempt)
                 # 中间重试不是结论：最终失败由调用方记一条 WARNING。每跳一次都刷
                 # WARNING 会让诊断日志在断网时被同一条消息淹没（实测 1.9 万条/19 天）。
                 logger.debug(
@@ -314,16 +229,16 @@ class BinanceClient:
                     wait,
                     last_exc,
                 )
-                time.sleep(wait)
+                self._clock.sleep(wait)
         raise last_exc or BinanceClientError("request_failed")
 
-    def _request_with_retry(
+    def request(
         self,
         path: str,
         params: dict[str, Any] | None = None,
         *,
         allow_empty_list: bool = False,
-        attempts: int = MAX_RETRIES,
+        attempts: int = _DEFAULT_MAX_RETRIES,
     ) -> dict[str, Any] | list[Any]:
         """取一次上游并返回解析后的 JSON；失败一律以 `BinanceClientError` 的原话抛出。
 
@@ -338,7 +253,7 @@ class BinanceClient:
         ticker / exchangeInfo 那类端点拿着一个空结果继续往下走，各自编一个结论出来。
         """
         self._thread_meta.server_ceiling_ms = None
-        weight = self._request_weight(path, params)
+        weight = self.request_weight(path, params)
         query = urlencode(params) if params else ""
         url = f"{self._base_url}{path}" + (f"?{query}" if query else "")
         response = self._get_with_retry(
@@ -353,7 +268,7 @@ class BinanceClient:
             raise BinanceClientError("invalid_json_response") from exc
         if result in (None, ""):
             raise BinanceClientError("empty_payload")
-        # 空列表是**按端点**放行的，不是整体放宽：见 `_request_with_retry` 的参数说明。
+        # 空列表是**按端点**放行的，不是整体放宽：见 `request` 的参数说明。
         if result == [] and not allow_empty_list:
             raise BinanceClientError("empty_payload")
         if not isinstance(result, (dict, list)):
@@ -361,7 +276,7 @@ class BinanceClient:
         return result
 
     @staticmethod
-    def _request_weight(path: str, params: dict[str, Any] | None) -> int:
+    def request_weight(path: str, params: dict[str, Any] | None) -> int:
         if path == "/fapi/v1/ticker/24hr":
             return 1 if params and params.get("symbol") else 40
         if path == "/fapi/v1/premiumIndex":
@@ -376,6 +291,93 @@ class BinanceClient:
                 return 5
             return 10
         return 1
+
+
+class BinanceClient:
+    MAX_RETRIES = _DEFAULT_MAX_RETRIES
+    RETRY_BACKOFF_BASE = _DEFAULT_RETRY_BACKOFF_BASE
+    CONNECT_TIMEOUT = 10.0
+    READ_TIMEOUT = 30.0
+    REQUEST_WEIGHT_BUDGET_PER_MINUTE = 600
+
+    def __init__(
+        self,
+        base_url: str = "https://fapi.binance.com",
+        *,
+        spot_base_url: str = "https://data-api.binance.vision",
+        spot_fallback_base_url: str | None = "https://api.binance.com",
+        request_weight_budget_per_minute: int = REQUEST_WEIGHT_BUDGET_PER_MINUTE,
+        proxy_runtime: ProxyRuntime | None = None,
+        client_factory: Callable[[], httpx.Client] | None = None,
+        refresh_backoff: MarketRefreshBackoff | None = None,
+        request_budget: BinanceRequestBudget | None = None,
+        futures_data_budget: FuturesDataWindowBudget | None = None,
+        clock: Clock = SYSTEM_CLOCK,
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._spot_base_url = spot_base_url.rstrip("/")
+        fallback = spot_fallback_base_url.rstrip("/") if spot_fallback_base_url else None
+        self._spot_fallback_base_url = (
+            fallback if fallback and fallback != self._spot_base_url else None
+        )
+        self._clock = clock
+        self._unsupported_spot_symbols: set[str] = set()
+        self._spot_symbols_lock = threading.Lock()
+        self._request_budget = request_budget or BinanceRequestBudget(
+            per_minute=request_weight_budget_per_minute,
+            clock=clock.monotonic,
+            sleeper=clock.sleep,
+        )
+        self._refresh_backoff = refresh_backoff or MarketRefreshBackoff(clock=clock)
+        self._proxy_runtime = proxy_runtime or ProxyRuntime()
+        self._client_factory = client_factory
+        self._pool = HttpClientPool(
+            lambda: build_pooled_client(
+                client_factory=self._client_factory,
+                proxy_runtime=self._proxy_runtime,
+                timeout=httpx.Timeout(self.CONNECT_TIMEOUT, read=self.READ_TIMEOUT),
+                target_url=self._base_url,
+            ),
+            generation=lambda: self._proxy_runtime.generation,
+        )
+        self._transport = BinanceHttpTransport(
+            base_url=self._base_url,
+            pool=self._pool,
+            proxy_runtime=self._proxy_runtime,
+            refresh_backoff=self._refresh_backoff,
+            request_budget=self._request_budget,
+            futures_data_budget=futures_data_budget
+            or FuturesDataWindowBudget(clock=clock.monotonic, sleeper=clock.sleep),
+            clock=clock,
+        )
+
+    @property
+    def refresh_backoff(self) -> MarketRefreshBackoff:
+        return self._refresh_backoff
+
+    @property
+    def egress_fingerprint(self) -> str:
+        """当前代理计划的出口指纹；退避判据读它，不读环境变量。"""
+        return self._proxy_runtime.current().egress_fingerprint
+
+    def shutdown(self) -> None:
+        self._pool.close()
+
+    @staticmethod
+    def _request_weight(path: str, params: dict[str, Any] | None) -> int:
+        return BinanceHttpTransport.request_weight(path, params)
+
+    def _request_with_retry(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        *,
+        allow_empty_list: bool = False,
+        attempts: int = _DEFAULT_MAX_RETRIES,
+    ) -> dict[str, Any] | list[Any]:
+        return self._transport.request(
+            path, params, allow_empty_list=allow_empty_list, attempts=attempts
+        )
 
     def get_usdtm_symbols(self) -> list[dict[str, Any]]:
         # 取证端点单次尝试（规则见 `_request_with_retry`）。
@@ -469,7 +471,7 @@ class BinanceClient:
         data = self._request_with_retry("/fapi/v1/klines", params, allow_empty_list=True)
         if not isinstance(data, list):
             raise BinanceClientError("invalid_klines_payload")
-        server_ceiling_ms = self._thread_meta.server_ceiling_ms if end_time is not None else None
+        server_ceiling_ms = self._transport.server_ceiling_ms if end_time is not None else None
         points: list[dict[str, Any]] = []
         for item in data:
             if not isinstance(item, list) or len(item) < 6:
@@ -481,7 +483,7 @@ class BinanceClient:
                 and int(item[6]) > server_ceiling_ms
             ):
                 continue
-            points.append(_kline_point_from_row(item))
+            points.append(kline_point_from_row(item))
         return points
 
     def get_spot_klines(
@@ -544,9 +546,7 @@ class BinanceClient:
         if not isinstance(data, list):
             raise BinanceClientError("invalid_spot_klines_payload")
         return [
-            _kline_point_from_row(item)
-            for item in data
-            if isinstance(item, list) and len(item) >= 6
+            kline_point_from_row(item) for item in data if isinstance(item, list) and len(item) >= 6
         ]
 
     def get_funding_rate(self, symbol: str) -> str:
@@ -612,7 +612,7 @@ class BinanceClient:
             {"symbol": symbol, "period": period, "limit": str(limit)},
         )
         rows = _ratio_rows(data, "invalid_global_long_short_ratio_payload")
-        return _sorted_by_timestamp(_long_short_ratio_items(rows))
+        return sorted_by_timestamp(long_short_ratio_items(rows))
 
     def get_top_trader_long_short_account_ratio(
         self, symbol: str, period: str = "5m", limit: int = 2
@@ -622,7 +622,7 @@ class BinanceClient:
             {"symbol": symbol, "period": period, "limit": str(limit)},
         )
         rows = _ratio_rows(data, "invalid_top_trader_account_ratio_payload")
-        return _sorted_by_timestamp(_long_short_ratio_items(rows))
+        return sorted_by_timestamp(long_short_ratio_items(rows))
 
     def get_top_trader_long_short_position_ratio(
         self, symbol: str, period: str = "5m", limit: int = 2
@@ -632,7 +632,7 @@ class BinanceClient:
             {"symbol": symbol, "period": period, "limit": str(limit)},
         )
         rows = _ratio_rows(data, "invalid_top_trader_position_ratio_payload")
-        return _sorted_by_timestamp(_long_short_ratio_items(rows))
+        return sorted_by_timestamp(long_short_ratio_items(rows))
 
     def get_taker_buy_sell_ratio(
         self, symbol: str, period: str = "5m", limit: int = 2
@@ -642,7 +642,7 @@ class BinanceClient:
             {"symbol": symbol, "period": period, "limit": str(limit)},
         )
         rows = _ratio_rows(data, "invalid_taker_buy_sell_ratio_payload")
-        return _sorted_by_timestamp(_taker_ratio_items(rows))
+        return sorted_by_timestamp(taker_ratio_items(rows))
 
     def get_all_premium_index(self) -> dict[str, dict[str, str]]:
         """全市场实时资金费率与标记/指数价（1 次请求，权重 10；供全市场选美一级粗筛）。"""

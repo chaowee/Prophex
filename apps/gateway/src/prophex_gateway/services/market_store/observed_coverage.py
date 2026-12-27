@@ -12,9 +12,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
 from prophex_gateway.models.market_store import ShortfallReport, WindowGap
-from prophex_gateway.services.market_store.coverage import (
-    TIMEFRAME_MS,
+from prophex_gateway.services.infra.coverage import (
     contiguous_epoch_spans,
     count_bars,
     grid_floor,

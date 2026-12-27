@@ -5,25 +5,25 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Literal
 
-from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.contracts.generated import (
+    INVALIDATION_LEVEL_PLAN_BASIS,
+    OBSERVATION_ZONE_PLAN_BASIS,
+    PlanTargetRole,
+    PriceLadderRole,
+    PricePositionSide,
+)
+from prophex_gateway.localization import localize
 from prophex_gateway.models.report_provenance import ReportInputProvenance
 from prophex_gateway.models.reports import (
     ExecutionPlans,
     PlanMap,
-    PlanTargetRole,
     PriceLadderItem,
-    PriceLadderRole,
     SegmentContext,
     StructuredLevels,
 )
 from prophex_gateway.models.technical import TechnicalFacts
-from prophex_gateway.services.deterministic.helpers import (
-    INVALIDATION_LEVEL_PLAN_BASIS,
-    OBSERVATION_ZONE_PLAN_BASIS,
-    selected_execution_plan,
-)
+from prophex_gateway.services.deterministic.plan_levels import selected_execution_plan
 from prophex_gateway.services.deterministic.plans import plan_atr, plan_stop_level
 from prophex_gateway.services.deterministic.values import fmt_price, to_float
 
@@ -211,6 +211,171 @@ def _clean_canvas_note(note: str | None, canvas_val: float) -> str | None:
     return trimmed
 
 
+def _collect_structured_levels(
+    structured_levels: StructuredLevels | None,
+    *,
+    has_plan_levels: bool,
+    is_actionable_plan: bool,
+    output_language: str,
+    raw: list[_LadderCluster],
+) -> None:
+    if structured_levels is None:
+        return
+    if (
+        not has_plan_levels
+        and structured_levels.observation_zone_basis != OBSERVATION_ZONE_PLAN_BASIS
+    ):
+        obs_val, obs_range = _parse_range(structured_levels.observation_zone)
+        if obs_val is not None and obs_val > 0:
+            raw.append(
+                _LadderCluster(
+                    price=obs_val,
+                    price_text=fmt_price(obs_val),
+                    roles=["observation_zone"],
+                    priority=3,
+                    range_text=obs_range,
+                )
+            )
+    if (
+        not is_actionable_plan
+        and structured_levels.invalidation_level_basis != INVALIDATION_LEVEL_PLAN_BASIS
+    ):
+        inv_val = to_float(structured_levels.invalidation_level or "")
+        if inv_val is not None and inv_val > 0:
+            raw.append(
+                _LadderCluster(
+                    price=inv_val,
+                    price_text=fmt_price(inv_val),
+                    roles=["invalidation"],
+                    priority=3,
+                    label_hint=(
+                        localize("report.price_ladder.system_structure", output_language)
+                        if has_plan_levels
+                        else None
+                    ),
+                )
+            )
+
+
+def _collect_segment_context(
+    segment_context: SegmentContext | None,
+    raw: list[_LadderCluster],
+) -> None:
+    if segment_context is None:
+        return
+    poc_val = to_float(segment_context.poc_wall_price or "")
+    if poc_val is not None and poc_val > 0:
+        raw.append(
+            _LadderCluster(
+                price=poc_val,
+                price_text=fmt_price(poc_val),
+                roles=["poc_wall"],
+                priority=3,
+            )
+        )
+    if segment_context.box is not None:
+        box_label = f"{segment_context.box.window}B"
+        upper_val = to_float(segment_context.box.upper or "")
+        lower_val = to_float(segment_context.box.lower or "")
+        if upper_val is not None and upper_val > 0:
+            raw.append(
+                _LadderCluster(
+                    price=upper_val,
+                    price_text=fmt_price(upper_val),
+                    roles=["box_upper"],
+                    priority=4,
+                    label_hint=box_label,
+                )
+            )
+        if lower_val is not None and lower_val > 0:
+            raw.append(
+                _LadderCluster(
+                    price=lower_val,
+                    price_text=fmt_price(lower_val),
+                    roles=["box_lower"],
+                    priority=4,
+                    label_hint=box_label,
+                )
+            )
+    for hvn in segment_context.high_volume_zones[:1]:
+        hvn_mid, hvn_range = _parse_range(hvn.range)
+        if hvn_mid is not None and hvn_mid > 0:
+            raw.append(
+                _LadderCluster(
+                    price=hvn_mid,
+                    price_text=fmt_price(hvn_mid),
+                    roles=["hvn_band"],
+                    priority=5,
+                    range_text=hvn_range,
+                    label_hint=f"{hvn.share_pct:.1f}%" if hvn.share_pct is not None else None,
+                )
+            )
+
+
+def _collect_canvas_levels(
+    provenance: ReportInputProvenance,
+    raw: list[_LadderCluster],
+) -> None:
+    for entry in provenance.canvas_evidence.entries:
+        canvas_val = to_float(entry.reference_price or "")
+        if canvas_val is None or canvas_val <= 0:
+            continue
+        raw.append(
+            _LadderCluster(
+                price=canvas_val,
+                price_text=fmt_price(canvas_val),
+                roles=["canvas_level"],
+                priority=3 if entry.citations else 5,
+                range_text=entry.range_text,
+                label_hint=_clean_canvas_note(entry.note, canvas_val),
+            )
+        )
+
+
+def _collect_recognized_structures(
+    provenance: ReportInputProvenance,
+    raw: list[_LadderCluster],
+) -> None:
+    structures = sorted(
+        [item for item in (provenance.recognized_structures or []) if item.reference_price],
+        key=lambda item: -(item.score or 0.0),
+    )
+    deduped_structures: list[_LadderCluster] = []
+    for struct in structures:
+        s_val = to_float(struct.reference_price or "")
+        if s_val is None or s_val <= 0:
+            continue
+        hit = next(
+            (
+                item
+                for item in deduped_structures
+                if abs(item.price - s_val) <= max(s_val * 0.0015, 1e-9)
+            ),
+            None,
+        )
+        if hit is not None:
+            if (
+                struct.title
+                and hit.label_hint
+                and struct.title not in hit.label_hint
+                and " / " not in hit.label_hint
+            ):
+                hit.label_hint = f"{hit.label_hint} / {struct.title}"
+            continue
+        deduped_structures.append(
+            _LadderCluster(
+                price=s_val,
+                price_text=fmt_price(s_val),
+                roles=["recognized_sr"],
+                priority=4,
+                label_hint=struct.title,
+            )
+        )
+        if len(deduped_structures) >= 4:
+            break
+    raw.extend(deduped_structures)
+
+
 def _collect_structure_and_provenance(
     *,
     structured_levels: StructuredLevels | None,
@@ -221,158 +386,23 @@ def _collect_structure_and_provenance(
     output_language: str = "zh-CN",
     raw: list[_LadderCluster],
 ) -> None:
-    if structured_levels is not None:
-        if (
-            not has_plan_levels
-            and structured_levels.observation_zone_basis != OBSERVATION_ZONE_PLAN_BASIS
-        ):
-            obs_val, obs_range = _parse_range(structured_levels.observation_zone)
-            if obs_val is not None and obs_val > 0:
-                raw.append(
-                    _LadderCluster(
-                        price=obs_val,
-                        price_text=fmt_price(obs_val),
-                        roles=["observation_zone"],
-                        priority=3,
-                        range_text=obs_range,
-                    )
-                )
-        if (
-            not is_actionable_plan
-            and structured_levels.invalidation_level_basis != INVALIDATION_LEVEL_PLAN_BASIS
-        ):
-            inv_val = to_float(structured_levels.invalidation_level or "")
-            if inv_val is not None and inv_val > 0:
-                english = normalize_output_language(output_language) == "en-US"
-                raw.append(
-                    _LadderCluster(
-                        price=inv_val,
-                        price_text=fmt_price(inv_val),
-                        roles=["invalidation"],
-                        priority=3,
-                        label_hint=(
-                            ("System structure" if english else "系统结构")
-                            if has_plan_levels
-                            else None
-                        ),
-                    )
-                )
-
-    if segment_context is not None:
-        poc_val = to_float(segment_context.poc_wall_price or "")
-        if poc_val is not None and poc_val > 0:
-            raw.append(
-                _LadderCluster(
-                    price=poc_val,
-                    price_text=fmt_price(poc_val),
-                    roles=["poc_wall"],
-                    priority=3,
-                )
-            )
-        if segment_context.box is not None:
-            box_label = f"{segment_context.box.window}B"
-            upper_val = to_float(segment_context.box.upper or "")
-            lower_val = to_float(segment_context.box.lower or "")
-            if upper_val is not None and upper_val > 0:
-                raw.append(
-                    _LadderCluster(
-                        price=upper_val,
-                        price_text=fmt_price(upper_val),
-                        roles=["box_upper"],
-                        priority=4,
-                        label_hint=box_label,
-                    )
-                )
-            if lower_val is not None and lower_val > 0:
-                raw.append(
-                    _LadderCluster(
-                        price=lower_val,
-                        price_text=fmt_price(lower_val),
-                        roles=["box_lower"],
-                        priority=4,
-                        label_hint=box_label,
-                    )
-                )
-        for hvn in segment_context.high_volume_zones[:1]:
-            hvn_mid, hvn_range = _parse_range(hvn.range)
-            if hvn_mid is not None and hvn_mid > 0:
-                raw.append(
-                    _LadderCluster(
-                        price=hvn_mid,
-                        price_text=fmt_price(hvn_mid),
-                        roles=["hvn_band"],
-                        priority=5,
-                        range_text=hvn_range,
-                        label_hint=f"{hvn.share_pct:.1f}%" if hvn.share_pct is not None else None,
-                    )
-                )
-
+    _collect_structured_levels(
+        structured_levels,
+        has_plan_levels=has_plan_levels,
+        is_actionable_plan=is_actionable_plan,
+        output_language=output_language,
+        raw=raw,
+    )
+    _collect_segment_context(segment_context, raw)
     if provenance is not None:
-        for entry in provenance.canvas_evidence.entries:
-            canvas_val = to_float(entry.reference_price or "")
-            if canvas_val is None or canvas_val <= 0:
-                continue
-            raw.append(
-                _LadderCluster(
-                    price=canvas_val,
-                    price_text=fmt_price(canvas_val),
-                    roles=["canvas_level"],
-                    priority=3 if entry.citations else 5,
-                    range_text=entry.range_text,
-                    label_hint=_clean_canvas_note(entry.note, canvas_val),
-                )
-            )
-        structures = sorted(
-            [item for item in (provenance.recognized_structures or []) if item.reference_price],
-            key=lambda item: -(item.score or 0.0),
-        )
-        deduped_structures: list[_LadderCluster] = []
-        for struct in structures:
-            s_val = to_float(struct.reference_price or "")
-            if s_val is None or s_val <= 0:
-                continue
-            hit = next(
-                (
-                    item
-                    for item in deduped_structures
-                    if abs(item.price - s_val) <= max(s_val * 0.0015, 1e-9)
-                ),
-                None,
-            )
-            if hit is not None:
-                if (
-                    struct.title
-                    and hit.label_hint
-                    and struct.title not in hit.label_hint
-                    and " / " not in hit.label_hint
-                ):
-                    hit.label_hint = f"{hit.label_hint} / {struct.title}"
-                continue
-            deduped_structures.append(
-                _LadderCluster(
-                    price=s_val,
-                    price_text=fmt_price(s_val),
-                    roles=["recognized_sr"],
-                    priority=4,
-                    label_hint=struct.title,
-                )
-            )
-            if len(deduped_structures) >= 4:
-                break
-        raw.extend(deduped_structures)
+        _collect_canvas_levels(provenance, raw)
+        _collect_recognized_structures(provenance, raw)
 
 
-def build_price_ladder(
-    *,
-    live_price: str | None = None,
-    technical_facts: TechnicalFacts | None = None,
-    execution_plans: ExecutionPlans | None = None,
-    structured_levels: StructuredLevels | None = None,
-    segment_context: SegmentContext | None = None,
-    provenance: ReportInputProvenance | None = None,
-    output_language: str = "zh-CN",
-) -> list[PriceLadderItem]:
-    """生成按价格严格降序排列的空间价位尺（最多 10 档，同价容差合并多重角色）。"""
+def _resolve_anchor_and_atr(
+    live_price: str | None,
+    technical_facts: TechnicalFacts | None,
+) -> tuple[float | None, float | None]:
     live_val = to_float(live_price or "")
     raw_close = getattr(technical_facts, "price", None) if technical_facts is not None else None
     close_val = to_float(raw_close or "") if isinstance(raw_close, str) else None
@@ -388,30 +418,13 @@ def build_price_ladder(
         if technical_facts is not None and hasattr(technical_facts, "atr")
         else None
     )
+    return anchor_val, atr
 
-    raw: list[_LadderCluster] = []
-    _collect_plan_candidates(execution_plans, raw)
-    has_plan_levels = any(
-        role in item.roles
-        for item in raw
-        for role in ("plan_entry", "observation_zone", "plan_stop", "invalidation")
-    )
-    is_actionable_plan = (
-        execution_plans is not None and execution_plans.ruling_state == "actionable_selected"
-    )
-    _collect_structure_and_provenance(
-        structured_levels=structured_levels,
-        segment_context=segment_context,
-        provenance=provenance,
-        has_plan_levels=has_plan_levels,
-        is_actionable_plan=is_actionable_plan,
-        output_language=output_language,
-        raw=raw,
-    )
 
-    ref_scale = anchor_val or (max((item.price for item in raw), default=0.0))
-    tolerance = max((atr or 0.0) * 0.08, ref_scale * 0.0015)
-
+def _merge_clusters(
+    raw: list[_LadderCluster],
+    tolerance: float,
+) -> list[_LadderCluster]:
     merged: list[_LadderCluster] = []
     for candidate in sorted(raw, key=lambda item: (item.priority, -item.price)):
         existing = next(
@@ -428,7 +441,13 @@ def build_price_ladder(
                 existing.label_hint = candidate.label_hint
             continue
         merged.append(candidate)
+    return merged
 
+
+def _select_ladder_clusters(
+    merged: list[_LadderCluster],
+    anchor_val: float | None,
+) -> list[_LadderCluster]:
     has_anchor = anchor_val is not None and anchor_val > 0
     cap = _MAX_LADDER_ITEMS - (1 if has_anchor else 0)
     kept = sorted(merged, key=lambda item: (item.priority, abs(item.price - (anchor_val or 0.0))))[
@@ -460,33 +479,72 @@ def build_price_ladder(
                     priority=0,
                 )
             )
-
     kept.sort(key=lambda item: item.price, reverse=True)
-    result: list[PriceLadderItem] = []
-    for cluster in kept:
-        if "live_price" in cluster.roles:
-            dist: float | None = 0.0
-            side: Literal["above", "at", "below"] = "at"
-        elif anchor_val is not None and anchor_val > 0:
-            dist = round(((cluster.price - anchor_val) / anchor_val) * 100.0, 2)
-            side = (
-                "above"
-                if cluster.price > anchor_val
-                else "below"
-                if cluster.price < anchor_val
-                else "at"
-            )
-        else:
-            dist = None
-            side = "at"
-        result.append(
-            PriceLadderItem(
-                price=cluster.price_text,
-                range_text=cluster.range_text,
-                roles=cluster.roles,
-                label_hint=cluster.label_hint,
-                distance_pct=dist,
-                side=side,
-            )
+    return kept
+
+
+def _to_price_ladder_item(
+    cluster: _LadderCluster,
+    anchor_val: float | None,
+) -> PriceLadderItem:
+    if "live_price" in cluster.roles:
+        dist: float | None = 0.0
+        side: PricePositionSide = "at"
+    elif anchor_val is not None and anchor_val > 0:
+        dist = round(((cluster.price - anchor_val) / anchor_val) * 100.0, 2)
+        side = (
+            "above"
+            if cluster.price > anchor_val
+            else "below"
+            if cluster.price < anchor_val
+            else "at"
         )
-    return result
+    else:
+        dist = None
+        side = "at"
+    return PriceLadderItem(
+        price=cluster.price_text,
+        range_text=cluster.range_text,
+        roles=cluster.roles,
+        label_hint=cluster.label_hint,
+        distance_pct=dist,
+        side=side,
+    )
+
+
+def build_price_ladder(
+    *,
+    live_price: str | None = None,
+    technical_facts: TechnicalFacts | None = None,
+    execution_plans: ExecutionPlans | None = None,
+    structured_levels: StructuredLevels | None = None,
+    segment_context: SegmentContext | None = None,
+    provenance: ReportInputProvenance | None = None,
+    output_language: str = "zh-CN",
+) -> list[PriceLadderItem]:
+    """生成按价格严格降序排列的空间价位尺（最多 10 档，同价容差合并多重角色）。"""
+    anchor_val, atr = _resolve_anchor_and_atr(live_price, technical_facts)
+    raw: list[_LadderCluster] = []
+    _collect_plan_candidates(execution_plans, raw)
+    has_plan_levels = any(
+        role in item.roles
+        for item in raw
+        for role in ("plan_entry", "observation_zone", "plan_stop", "invalidation")
+    )
+    is_actionable_plan = (
+        execution_plans is not None and execution_plans.ruling_state == "actionable_selected"
+    )
+    _collect_structure_and_provenance(
+        structured_levels=structured_levels,
+        segment_context=segment_context,
+        provenance=provenance,
+        has_plan_levels=has_plan_levels,
+        is_actionable_plan=is_actionable_plan,
+        output_language=output_language,
+        raw=raw,
+    )
+    ref_scale = anchor_val or (max((item.price for item in raw), default=0.0))
+    tolerance = max((atr or 0.0) * 0.08, ref_scale * 0.0015)
+    merged = _merge_clusters(raw, tolerance)
+    kept = _select_ladder_clusters(merged, anchor_val)
+    return [_to_price_ladder_item(cluster, anchor_val) for cluster in kept]

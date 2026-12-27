@@ -12,8 +12,8 @@ import {
 
 import type { OutputLanguage, SignalCategory } from "@/generated/gateway-contracts";
 import type { SignalEventResponse } from "@/generated/gateway-response-contracts";
-import type { ReportRecordResponse } from "./report-client";
-import { formatReportNumber } from "./report-numbers";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
+import { formatReportNumber } from "@/ui/domains/report/report-numbers";
 import { formatJudgeSelectedPlanLabel } from "./report-structure-labels";
 
 const SIGNAL_CATEGORY_ORDER: SignalCategory[] = ["trend", "momentum", "structure", "volume", "sentiment"];

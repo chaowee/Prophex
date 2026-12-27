@@ -9,9 +9,10 @@ import { ConfirmDialog } from "@/ui/primitives/confirm/ConfirmDialog";
 import { ResearchCockpitView } from "./ResearchCockpitView";
 import { ResearchExternalAiModal } from "./ResearchExternalAiModal";
 import { ResearchMemoView } from "./ResearchMemoView";
-import { useResearchController, type ResearchSidebarSyncPayload } from "./use-research-controller";
+import type { ResearchSidebarSyncPayload } from "./research-controller-types";
+import { useResearchController } from "./use-research-controller";
 
-export interface ResearchPageProps {
+interface ResearchPageProps {
   watchlistSymbols?: string[];
   selectedResearchId?: string | null;
   marketRuntimeAlert?: string | null;
@@ -156,43 +157,51 @@ export function ResearchPage({
             />
           ) : (
             <ResearchCockpitView
-              focusSymbol={ctrl.focusSymbol}
-              onFocusSymbolChange={ctrl.setFocusSymbol}
-              watchlistSymbols={watchlistSymbols}
-              marketRuntimeAlert={marketRuntimeAlert}
-              cockpit={ctrl.cockpit}
-              loading={ctrl.cockpitLoading}
-              analogPreset={ctrl.analogPreset}
-              onAnalogPresetChange={ctrl.setAnalogPreset}
-              lookbackDays={ctrl.lookbackDays}
-              onLookbackDaysChange={ctrl.setLookbackDays}
-              webEnabled={ctrl.webEnabled}
-              onWebEnabledChange={ctrl.setWebEnabled}
-              syncJob={ctrl.syncJob}
-              syncCancelling={ctrl.syncCancelling}
-              syncPollError={ctrl.syncPollError}
-              syncingMacro={ctrl.syncingMacro}
-              fillingDaily={ctrl.fillingDaily}
-              scanningBreadth={ctrl.scanningBreadth}
-              isRunning={isRunning}
-              onSyncMacro={(force = false) => void ctrl.handleSyncMacro(force)}
-              onRequestForceSyncMacro={() => setForceSyncConfirmOpen(true)}
-              onFillDailyHistory={() => void ctrl.handleFillDailyHistory()}
-              onScanBreadth={() => void ctrl.handleScanBreadth()}
-              onCancelSyncJob={() => void ctrl.handleCancelSyncJob()}
-              onStartRun={(lens, question) => void ctrl.handleStartRun(lens, question)}
-              onCopyExternalBundle={() => void ctrl.handleCopyExternalBundle()}
-              onOpenImportModal={() => setImportOpen(true)}
-              onAddAndInspectSymbol={onAddAndInspectSymbol}
-              warmup={{
-                marketLiveReady,
-                showGlobalColdStrip: showColdWarmupStrip,
-                coldSymbols,
-                jobRunning: marketDataJobRunning,
-                startingQuickWarmup,
-                onQuickWarmup,
-                onDismissGlobal: onDismissWarmup,
-                onOpenMarketData,
+              selection={{
+                focusSymbol: ctrl.focusSymbol,
+                onFocusSymbolChange: ctrl.setFocusSymbol,
+                watchlistSymbols,
+                marketRuntimeAlert,
+              }}
+              data={{
+                cockpit: ctrl.cockpit,
+                loading: ctrl.cockpitLoading,
+                analogPreset: ctrl.analogPreset,
+                onAnalogPresetChange: ctrl.setAnalogPreset,
+                lookbackDays: ctrl.lookbackDays,
+                onLookbackDaysChange: ctrl.setLookbackDays,
+                webEnabled: ctrl.webEnabled,
+                onWebEnabledChange: ctrl.setWebEnabled,
+                warmup: {
+                  marketLiveReady,
+                  showGlobalColdStrip: showColdWarmupStrip,
+                  coldSymbols,
+                  jobRunning: marketDataJobRunning,
+                  startingQuickWarmup,
+                  onQuickWarmup,
+                  onDismissGlobal: onDismissWarmup,
+                  onOpenMarketData,
+                },
+              }}
+              sync={{
+                syncJob: ctrl.syncJob,
+                syncCancelling: ctrl.syncCancelling,
+                syncPollError: ctrl.syncPollError,
+                syncingMacro: ctrl.syncingMacro,
+                fillingDaily: ctrl.fillingDaily,
+                scanningBreadth: ctrl.scanningBreadth,
+                onSyncMacro: (force = false) => void ctrl.handleSyncMacro(force),
+                onRequestForceSyncMacro: () => setForceSyncConfirmOpen(true),
+                onFillDailyHistory: () => void ctrl.handleFillDailyHistory(),
+                onScanBreadth: () => void ctrl.handleScanBreadth(),
+                onCancelSyncJob: () => void ctrl.handleCancelSyncJob(),
+              }}
+              run={{
+                isRunning,
+                onStartRun: (lens, question) => void ctrl.handleStartRun(lens, question),
+                onCopyExternalBundle: () => void ctrl.handleCopyExternalBundle(),
+                onOpenImportModal: () => setImportOpen(true),
+                onAddAndInspectSymbol,
               }}
             />
           )}

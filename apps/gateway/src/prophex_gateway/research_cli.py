@@ -13,12 +13,14 @@ from typing import Any
 import httpx
 
 from prophex_gateway.config import AppSettings, default_state_dir
+from prophex_gateway.contracts.generated import (
+    AnalogPresetId,
+)
 from prophex_gateway.local_runtime_core import (
     GatewayLockError,
     acquire_gateway_lock,
     release_gateway_lock,
 )
-from prophex_gateway.models.research import AnalogPresetId
 from prophex_gateway.models.research_bridge import ResearchImportRequest
 from prophex_gateway.runtime import GatewayRuntime
 

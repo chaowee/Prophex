@@ -3,8 +3,8 @@ import { translate } from "@/ui/lib/i18n/ui-language";
 import { formatDirectionLabel, formatTimeframeLabel } from "@/ui/lib/presentation";
 
 import type { PriceLadderItemResponse, ReportDigestSections } from "@/generated/gateway-response-contracts";
-import type { ReportRecordResponse } from "./report-client";
-import { formatReportNumber, formatReportRange } from "./report-numbers";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
+import { formatReportNumber, formatReportRange } from "@/ui/domains/report/report-numbers";
 import {
   formatAlignmentSide,
   formatAlignmentVsMain,
@@ -17,7 +17,7 @@ import {
 import { volumeProfileRows } from "./report-structure-labels";
 
 export type LevelRow = { label: string; value: string };
-export type AlignmentRow = { timeframe: string; topology: string; vsMain: string };
+type AlignmentRow = { timeframe: string; topology: string; vsMain: string };
 export type AlignmentGroup = { side: "higher" | "lower"; label: string; summary: string; rows: AlignmentRow[] };
 
 /**
@@ -201,7 +201,7 @@ export function hasReportDataRailContent({
 }): boolean {
   return Boolean(
     priceLadder?.length ||
-    hasReadingsData(segment, timeframeAlignment, signals, language) ||
+    hasReadingsData(segment ?? null, timeframeAlignment ?? null, signals, language) ||
     quality ||
     severityCounts(issues).total > 0,
   );

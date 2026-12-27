@@ -6,12 +6,10 @@ import functools
 import os
 import socket
 import sys
-import time
 from ctypes import wintypes
 from pathlib import Path
 from typing import Any, Final
 
-from prophex_gateway.config import resolve_stop_wait_seconds
 from prophex_gateway.local_runtime_permissions import ensure_owner_can_replace
 
 
@@ -110,19 +108,6 @@ def _process_start_marker(pid: int | None) -> int | None:
         return int(creation.value)
     finally:
         kernel32.CloseHandle(handle)
-
-
-def _wait_for_process_exit(pid: int | None, timeout_seconds: float | None = None) -> bool:
-    if timeout_seconds is None:
-        timeout_seconds = resolve_stop_wait_seconds()
-    if not pid or pid <= 0:
-        return True
-    deadline = time.time() + timeout_seconds
-    while time.time() < deadline:
-        if not _process_exists(pid):
-            return True
-        time.sleep(0.1)
-    return not _process_exists(pid)
 
 
 def _unlink_if_exists(path: Path) -> bool:

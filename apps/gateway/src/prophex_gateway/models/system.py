@@ -5,7 +5,10 @@ from typing import Final, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from prophex_gateway.models.common import StatusCode
+from prophex_gateway.contracts.generated import (
+    RuntimeMode,
+    StatusCode,
+)
 
 CheckStatus = Literal["ok", "attention", "fail"]
 """就绪与诊断共用的三态。`"unknown"` 不属于任何一项检查的结论——它只表示"还没探测"。"""
@@ -15,6 +18,13 @@ CHECK_STATUSES: Final = frozenset(get_args(CheckStatus))
 
 ReadinessStatus = CheckStatus | Literal["unknown"]
 """对外那一格就绪状态：三态之外多一个 `"unknown"`（诊断服务尚未装配时的回退值）。"""
+
+
+class ShutdownResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ok: bool
+    accepted: bool
 
 
 class DiscoveryRecord(BaseModel):
@@ -37,7 +47,7 @@ class RuntimeStatus(BaseModel):
     version: str
     environment: str
     # 扩展 Literal 包含 "unknown"，与 runtime._default_runtime_mode 的回退值兼容
-    runtime_mode: Literal["live", "unknown"]
+    runtime_mode: RuntimeMode
     # 扩展 Literal 包含 "unknown"，与 runtime.status 的回退值兼容
     readiness_status: ReadinessStatus
     started_at: datetime
@@ -158,6 +168,48 @@ class TrayUnreadAlertBrief(BaseModel):
     price: str
 
 
+class TraySummaryMenuCopy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    open: str
+    sound_on: str
+    sound_off: str
+    open_data: str
+    quit: str
+    latest: str
+    ack_all: str
+
+
+class TraySummaryNotificationCopy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    alert_title: str
+    alert_offline_title: str
+    alert_body: str
+    offline_title: str
+    offline_body: str
+    tray_title: str
+    tray_body: str
+    watchdog_title: str
+    watchdog_body: str
+
+
+class TraySummaryCopy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tooltip_starting: str
+    tooltip_idle: str
+    tooltip_unread: str
+    tooltip_armed: str
+    status_starting: str
+    status_unread: str
+    status_no_armed: str
+    status_monitoring: str
+    status_waiting: str
+    menu: TraySummaryMenuCopy
+    notifications: TraySummaryNotificationCopy
+
+
 class TraySummaryResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -167,3 +219,4 @@ class TraySummaryResponse(BaseModel):
     unread_count: int
     offline_unread_ids: list[str] = Field(default_factory=list)
     latest_unread: TrayUnreadAlertBrief | None = None
+    tray_copy: TraySummaryCopy

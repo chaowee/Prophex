@@ -361,9 +361,38 @@ test("keeps the analysis group label at one effective declaration", () => {
   assert.match(block, /@apply type-title-sm/, "分组名走 `type-title-sm` 这一档");
   assert.match(block, /color: var\(--text\)/, "并且用的是主文字色，不是灰");
 
-  const tier = ruleBlock(typography, ".type-title-sm {");
+  const tier = ruleBlock(typography, "@utility type-title-sm {");
   assert.match(tier, /font-size: var\(--font-13\)/, "这一档字号 13");
   assert.match(tier, /font-weight: var\(--weight-semibold\)/, "字重 600");
+});
+
+test("defines the typography scale as Tailwind utilities so @apply can consume it", () => {
+  const typography = readFileSync(new URL("../src/app/styles/typography.css", import.meta.url), "utf8");
+  assert.doesNotMatch(
+    typography,
+    /@layer\s+utilities/,
+    "自定义字阶必须走 @utility，不能放回不会被 @apply 识别的普通层",
+  );
+  for (const name of [
+    "type-page-title",
+    "type-title-lg",
+    "type-title-sm",
+    "type-title-md",
+    "type-body-md",
+    "type-body-xs",
+    "type-body-2xs",
+    "type-body-lg",
+    "type-reading",
+    "type-label-sm",
+    "type-label-md",
+    "type-data-xs",
+    "type-data-md",
+    "type-control-sm",
+    "type-control-md",
+    "type-control-lg",
+  ]) {
+    assert.match(typography, new RegExp(`@utility ${name} \\{`), `${name} 必须以 @utility 声明`);
+  }
 });
 
 test("reports a custom selector without a component consumer", () => {
@@ -393,6 +422,83 @@ test("keeps a template-built variant and rejects its same-prefix neighbour", () 
     analyzeCss(".chart-panel__feedback--error, .chart-panel__feedback-count { color: black; }", source),
     [".chart-panel__feedback-count"],
   );
+});
+
+test("keeps modal centering in Tailwind translate utilities instead of duplicating it in keyframes", () => {
+  const modal = readFileSync(new URL("../src/ui/primitives/modal/Modal.tsx", import.meta.url), "utf8");
+  const baseline = readFileSync(new URL("../src/app/styles/ui-baseline.css", import.meta.url), "utf8");
+  assert.match(modal, /-translate-x-1\/2 -translate-y-1\/2/, "弹窗居中必须继续由 Tailwind translate 工具类承担");
+  const keyframes = baseline.slice(baseline.indexOf("@keyframes modal-in"), baseline.indexOf("@keyframes page-up"));
+  assert.doesNotMatch(
+    keyframes,
+    /-50%/,
+    "弹窗 keyframes 不得再写 -50% 位移：Tailwind v4 的 translate 属性会与它叠加成双倍偏移",
+  );
+});
+
+test("transitions press feedback through the scale property", () => {
+  for (const path of ["../src/ui/primitives/button/Button.tsx", "../src/ui/primitives/icon-button/IconButton.tsx"]) {
+    const source = readFileSync(new URL(path, import.meta.url), "utf8");
+    assert.match(source, /scale_var\(--motion-duration-press\)_var\(--motion-easing-press\)/);
+    assert.doesNotMatch(
+      source,
+      /transform_var\(--motion-duration-press\)_var\(--motion-easing-press\)/,
+      "Tailwind v4 的 active:scale 写的是 scale 属性，过渡不能再挂在 transform 上",
+    );
+  }
+});
+
+test("aligns right-rail analysis actions to the content edge on one baseline", () => {
+  const analysis = readFileSync(new URL("../src/app/styles/workspace/analysis-controls.css", import.meta.url), "utf8");
+  const profile = readFileSync(new URL("../src/app/styles/workspace/profile-section.css", import.meta.url), "utf8");
+  const report = readFileSync(new URL("../src/app/styles/workspace/research-report.css", import.meta.url), "utf8");
+
+  assert.match(
+    ruleBlock(analysis, ".analysis-workbench {"),
+    /--analysis-action-edge-inset: calc\(var\(--space-12\) \+ 1px\);/,
+    "动作光学补偿必须来自统一变量，不能在每处写死像素",
+  );
+  for (const [name, css, selector] of [
+    ["分析周期", report, ".analysis-toolbar__section-head {"],
+    ["本次分析", profile, ".analysis-run-section__header {"],
+    ["参考历史报告", profile, ".analysis-support-row.analysis-run-section__reference {"],
+  ]) {
+    assert.match(ruleBlock(css, selector), /align-items: baseline/, `${name} 的标题与动作必须共用基线`);
+  }
+  for (const [css, selector] of [
+    [report, ".analysis-toolbar__section-head > button:not(.button-solid) {"],
+    [profile, ".analysis-run-section__header > button:not(.button-solid),"],
+    [profile, ".analysis-run-section__group-row > button:not(.button-solid) {"],
+    [report, ".analysis-support-row__actions {"],
+  ]) {
+    assert.match(
+      ruleBlock(css, selector),
+      /margin-right: calc\(var\(--analysis-action-edge-inset\) \* -1\);/,
+      `${selector} 必须用统一负外边距把动作文字拉回内容右边界`,
+    );
+  }
+});
+
+test("stacks both indicator schemes so the rail reserves the taller height", () => {
+  const profile = readFileSync(new URL("../src/app/styles/workspace/profile-section.css", import.meta.url), "utf8");
+  assert.match(
+    ruleBlock(profile, ".analysis-run-section__group-row {"),
+    /align-items: center/,
+    "指标方案行必须居中排布，使有/无「配置指标」时标签与动作位置一致",
+  );
+  assert.match(
+    ruleBlock(profile, ".analysis-run-section__group-row {"),
+    /min-height: var\(--control-height-dense\)/,
+    "指标方案行必须按 dense 控件高度留位，避免「配置指标」出现/消失导致下方跳动",
+  );
+  assert.match(ruleBlock(profile, ".analysis-indicator-schemes {"), /display: grid/);
+  const scheme = ruleBlock(profile, ".analysis-indicator-scheme {");
+  assert.match(scheme, /grid-area: 1 \/ 1/, "两层必须叠在同一格内，由较高一层撑高容器");
+  assert.match(scheme, /visibility: hidden/);
+  assert.match(scheme, /pointer-events: none/);
+  const active = ruleBlock(profile, ".analysis-indicator-scheme.is-active {");
+  assert.match(active, /visibility: visible/);
+  assert.match(active, /pointer-events: auto/);
 });
 
 test("ignores global selectors and typography utility rules", () => {

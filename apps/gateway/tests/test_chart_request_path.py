@@ -1,4 +1,4 @@
-# 私有字段访问为受控回归护栏：`_refresher_thread` / `_last_refresh_error` / `_cache_ts` / `store.now` / `thread.join` 覆写均系钉住本文件契约的受控观测，非生产偶发访问。
+# 私有字段访问为受控回归护栏：刷新线程、缓存时间戳、`_last_refresh_error` / `store.now` / `thread.join` 覆写均系钉住本文件契约的受控观测，非生产偶发访问。
 """图表请求路径：请求线程不联网、慢在哪看得见、后台刷新有确定的生命周期。
 
 背景（实测）：`get_chart_window` 曾在请求线程里 `refresh_readiness(force=False)`，于是快照一过期
@@ -27,7 +27,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 import pytest
 from _chart_request_helpers import (
@@ -46,6 +45,7 @@ from _chart_request_helpers import (
 from _chart_request_helpers import (
     write_window as _write_window,
 )
+from _clock_helpers import FixedClock
 from _market_store_helpers import stub_fresh_tickers
 
 from prophex_gateway.error_codes import MARKET_LIVE_UNAVAILABLE
@@ -73,24 +73,9 @@ def _wait_until(predicate: Any, timeout: float = 3.0) -> bool:
     return bool(predicate())
 
 
-#: 受控时钟用例专用的"真实时钟"引用：`time.monotonic` 会被换掉，等待不能挂在被换掉的那个上。
-_REAL_MONOTONIC = time.monotonic
-
-
-class _Clock:
-    """受控时钟：`market_service` 的 `time.monotonic` 由测试显式推进，节拍仍走真实等待。"""
-
-    def __init__(self, now: float = 1000.0) -> None:
-        self.now = now
-
-    def __call__(self) -> float:
-        return self.now
-
-
 def _poll_until(predicate: Callable[[], bool], *, timeout: float = 3.0) -> bool:
-    """按**真实**时钟轮询：受控时钟会把 `time.monotonic` 换掉，等待不能挂在它上面。"""
-    deadline = _REAL_MONOTONIC() + timeout
-    while _REAL_MONOTONIC() < deadline:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         if predicate():
             return True
         time.sleep(0.01)
@@ -171,18 +156,17 @@ def test_a_stale_snapshot_no_longer_refuses_the_latest_window(tmp_path: Path) ->
     """
     upstream = _Upstream()
     store = MarketDataStore(tmp_path, upstream, max_pages_per_request=2, auto_fill_limit=10_000)
-    service = _service(upstream, store=store)
+    clock = FixedClock(monotonic=1000.0)
+    service = _service(upstream, store=store, clock=clock)
     # 窗口右端钉在库里那段的最右一格**之后**那一格（`NOW_MS` 的说明）：不钉的话"现在"会跑到几周
     # 以后，读的窗口自然读空。
     store.now = lambda: NOW_MS
     _write_window(store, limit=400)
-    with mock.patch("prophex_gateway.services.market.market_service.time.monotonic") as clock:
-        clock.return_value = 1000.0
-        _seed_snapshot(service, upstream)
-        clock.return_value = 1000.0 + CACHE_TTL + 1
-        assert service.current_live_source() == "cached", "前提：快照已过期（判据没动）"
+    _seed_snapshot(service, upstream)
+    clock.set_monotonic(1000.0 + CACHE_TTL + 1)
+    assert service.current_live_source() == "cached", "前提：快照已过期（判据没动）"
 
-        chart = service.get_chart_window("BTCUSDT", timeframe="1h", limit=400)
+    chart = service.get_chart_window("BTCUSDT", timeframe="1h", limit=400)
 
     assert len(chart.points) == 400, "库里有这一屏 ⇒ 图留着"
     assert chart.data_source == "cached"
@@ -226,20 +210,19 @@ def test_a_historical_window_survives_the_snapshot_going_stale(tmp_path: Path) -
     """曾连上、后来断了（`cached`）也一样：历史窗口照答，且不借这次请求去补刷快照。"""
     upstream = _Upstream()
     store = MarketDataStore(tmp_path, upstream, max_pages_per_request=2, auto_fill_limit=10_000)
-    service = _service(upstream, store=store)
+    clock = FixedClock(monotonic=1000.0)
+    service = _service(upstream, store=store, clock=clock)
     _write_window(store, limit=400)
-    with mock.patch("prophex_gateway.services.market.market_service.time.monotonic") as clock:
-        clock.return_value = 1000.0
-        _seed_snapshot(service, upstream)
-        clock.return_value = 1000.0 + CACHE_TTL + 1
-        assert service.current_live_source() == "cached"
+    _seed_snapshot(service, upstream)
+    clock.set_monotonic(1000.0 + CACHE_TTL + 1)
+    assert service.current_live_source() == "cached"
 
-        chart = service.get_chart_window(
-            "BTCUSDT",
-            timeframe="1h",
-            limit=400,
-            end_time=datetime.fromtimestamp(END_MS / 1000, tz=UTC),
-        )
+    chart = service.get_chart_window(
+        "BTCUSDT",
+        timeframe="1h",
+        limit=400,
+        end_time=datetime.fromtimestamp(END_MS / 1000, tz=UTC),
+    )
 
     assert len(chart.points) == 400
     assert chart.data_source == "cached"
@@ -531,18 +514,18 @@ def test_background_refresher_fills_the_snapshot_then_stops_with_shutdown() -> N
     thread: threading.Thread | None = None
     try:
         service.start_snapshot_refresher()
-        thread = service._refresher_thread
+        thread = service._snapshots.refresher_thread
         assert thread is not None and thread.is_alive()
         assert thread.name == REFRESHER_THREAD_NAME
         service.start_snapshot_refresher()  # 幂等：再启一次不该多一条线程
-        assert service._refresher_thread is thread
+        assert service._snapshots.refresher_thread is thread
 
         assert _wait_until(lambda: service.current_live_source() == "live"), "后台线没有点亮快照"
         assert upstream.calls == ["symbols", "ticker"], "快照正好被补刷一次（不多打上游）"
     finally:
         service.shutdown()
 
-    assert service._refresher_thread is None
+    assert service._snapshots.refresher_thread is None
     assert thread is not None and not thread.is_alive(), "shutdown() 必须把刷新线程收干净"
 
 
@@ -556,11 +539,11 @@ def test_background_refresher_refreshes_again_on_the_next_beat(
     thread: threading.Thread | None = None
     try:
         service.start_snapshot_refresher()
-        thread = service._refresher_thread
+        thread = service._snapshots.refresher_thread
         assert thread is not None
         assert _wait_until(lambda: upstream.calls.count("ticker") >= 1)
         # 快照过期（真实路径里由 `CACHE_TTL` 判定，这里直接落到结论上：时钟不必被伪造）。
-        service._cache_ts = None
+        service._snapshots.cache_ts = None
         assert _wait_until(lambda: upstream.calls.count("ticker") >= 2), "第二轮没有刷新"
     finally:
         service.shutdown()
@@ -597,17 +580,18 @@ def test_the_refresher_keeps_refreshing_while_a_fresh_ticker_flows(
     interval = 0.02
     round_trip = 0.005
     monkeypatch.setattr(market_service_module, "SNAPSHOT_REFRESH_INTERVAL_SECONDS", interval)
-    clock = _Clock()
-    monkeypatch.setattr("prophex_gateway.services.market.market_service.time.monotonic", clock)
+    clock = FixedClock()
     upstream = _Upstream()
-    service = _service(upstream)
+    service = _service(upstream, clock=clock)
     # **假 ticker 源**：恒新鲜——它正是老实现里让刷新永不发生的那个条件。
     stub_fresh_tickers(service)
     ages: list[float] = []
 
     def record_age() -> None:
-        if service._cache_ts is not None:
-            ages.append(clock.now - service._cache_ts)  # 这次刷新要替换掉的那个年龄
+        if service._snapshots.cache_ts is not None:
+            ages.append(
+                clock.monotonic() - service._snapshots.cache_ts
+            )  # 这次刷新要替换掉的那个年龄
 
     def wait_for_ticker_count(count: int) -> bool:
         return _poll_until(lambda: upstream.calls.count("ticker") >= count)
@@ -616,11 +600,11 @@ def test_the_refresher_keeps_refreshing_while_a_fresh_ticker_flows(
     thread: threading.Thread | None = None
     try:
         service.start_snapshot_refresher()
-        thread = service._refresher_thread
+        thread = service._snapshots.refresher_thread
         assert wait_for_ticker_count(1), "第一次刷新没发生"
         for _ in range(3):
             # 受控时钟推进一步 = 一个节拍 + 一轮往返：到点必须补，而 ticker 一直是新鲜的。
-            clock.now += interval + round_trip
+            clock.advance(interval + round_trip)
             assert wait_for_ticker_count(upstream.calls.count("ticker") + 1), (
                 "流新鲜时快照没有被补——这就是那个 hole"
             )
@@ -645,17 +629,17 @@ def test_a_timed_out_join_cannot_produce_a_second_refresher_thread() -> None:
     thread: threading.Thread | None = None
     try:
         service.start_snapshot_refresher()
-        thread = service._refresher_thread
+        thread = service._snapshots.refresher_thread
         assert thread is not None and thread.is_alive()
         assert upstream.entered.wait(timeout=3), "后台线没进到上游那一步，摆不出'停机超时'"
         # 模拟停机超时：join 到点返回，而线程仍卡在上游里（真实那一次是 BinanceClient 已关）。
         thread.__dict__["join"] = lambda timeout=None: None
-        service._stop_snapshot_refresher()
+        service._snapshots.stop_snapshot_refresher()
         assert thread.is_alive(), "线程仍活着——正是 join 超时那一刻的实际状态"
-        assert service._refresher_thread is thread, "活着的线程不许把引用丢掉"
+        assert service._snapshots.refresher_thread is thread, "活着的线程不许把引用丢掉"
 
         service.start_snapshot_refresher()
-        assert service._refresher_thread is thread, "引用还在 ⇒ 起不出第二条刷新线"
+        assert service._snapshots.refresher_thread is thread, "引用还在 ⇒ 起不出第二条刷新线"
     finally:
         upstream.release.set()
         if thread is not None:

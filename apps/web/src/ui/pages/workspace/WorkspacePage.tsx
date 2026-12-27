@@ -1,15 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { OpenMarketDataOptions } from "@/ui/lib/market-data-entry";
-import { formatErrorFact } from "@/ui/lib/gateway-client";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
-import { ChartPanel } from "@/ui/patterns/chart-panel";
-import type { ChartIndicatorInstance } from "@/ui/patterns/chart-panel";
+import { ChartPanel } from "@/ui/domains/workspace/chart-panel";
+import type { ChartIndicatorInstance } from "@/ui/domains/workspace/chart-panel";
 import {
   useIndicatorPreference,
   writeIndicatorPreference,
   dedupeIndicatorInstances,
-} from "@/ui/patterns/chart-panel/chart-panel-runtime";
+} from "@/ui/domains/workspace/chart-panel/chart-panel-runtime";
 import type { MarketEgressSnapshot } from "@/ui/lib/market-diagnostics";
 import { resolveMarketSourceState, type MarketLiveStatus } from "@/ui/lib/market-source-state";
 
@@ -19,14 +18,15 @@ import { buildWorkspaceOfflineCard } from "./workspace-offline-card";
 import { WorkspaceLazyModals } from "./WorkspaceLazyModals";
 import { useSymbolReadiness } from "./use-symbol-readiness";
 import type { SymbolReadinessSeed } from "./symbol-readiness";
-import { formatMarketStatusMessage } from "./workspace-labels";
-import { computeWarmupBars, resolveMarketAvailability } from "./workspace-controller-utils";
-import {
-  resolveChartFreshnessTimestamp,
-  resolveChartStatusLabel,
-  resolveMarketFreshnessDisplay,
-} from "./market-freshness";
+import { computeWarmupBars } from "./workspace-controller-utils";
+import { resolveChartFreshnessTimestamp, resolveMarketFreshnessDisplay } from "./market-freshness";
 import { resolveWorkspaceNotice } from "./workspace-notice";
+import {
+  useChartPanelDataProps,
+  useChartPanelIndicatorProps,
+  useChartPanelInteractionProps,
+  useChartPanelObjectProps,
+} from "./use-chart-panel-props";
 import type { WorkspaceGatewayFailure } from "./workspace-controller-types";
 import { analysisPanelProps } from "./workspace-analysis-props";
 import { WorkspaceMarketToolbar } from "./WorkspaceMarketToolbar";
@@ -200,14 +200,6 @@ function WorkspacePageComponent({
   // "还在确认 / 问过了没答上来"这两档的**判据与措辞**都在 `market-source-state.ts`（那里把
   // "还没问"与"这一轮没拿到"分开）；这里只剩"卡片什么时候才该占屏"这一件事，见下面。
 
-  // 没有载荷时用诊断结论兜底（见 resolveMarketAvailability）：诊断已判可用时，面板该说
-  // "正在加载图表"而不是"正在确认行情源"。这也让面板里那条"未知"分支只在真的没有结论时命中。
-  const marketAvailability = resolveMarketAvailability({
-    chartAvailable: market.chart?.market_available,
-    detailAvailable: market.detail?.market_available,
-    marketUnavailable,
-  });
-
   // 工具条常驻读数统一承担连接状态、快照降级与上游阻断摘要，画布内不再重复叠放常驻状态药丸。
   const marketFreshness = resolveMarketFreshnessDisplay(
     market.streamStatus,
@@ -291,6 +283,37 @@ function WorkspacePageComponent({
     [analysis, marketFreshness.analysisHint, readiness, reports, selectedSymbolId, task, ui],
   );
 
+  // 图表四组 props 各由一件事务的 hook 装配，避免把几十个平铺字段继续往下传。
+  const chartDataProps = useChartPanelDataProps({
+    selectedSymbolId,
+    chartPoints,
+    market,
+    marketUnavailable,
+    detailAvailable: market.detail?.market_available,
+    isActive,
+    railExpanded: ui.researchTab === "chat",
+    railTransitionEndToken,
+    language: uiLanguage,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    workspaceNotice,
+    isLoadingLevels: reports.isLoadingChartLevels,
+    returnToLatestToken,
+    windowGaps: market.windowCoverage.holes,
+    gapSourceUnavailable: marketUnavailable === true || marketLiveStatus === "attention",
+  });
+  const chartObjectProps = useChartPanelObjectProps(chartAssets);
+  const chartIndicatorProps = useChartPanelIndicatorProps({
+    indicatorInstances,
+    onIndicatorsChange: handleIndicatorsChange,
+    reports,
+    recognition,
+  });
+  const chartInteractionProps = useChartPanelInteractionProps({
+    market,
+    viewportFocusRequest: recognition.viewportFocusRequest,
+    onOpenMarketData: onOpenMarketData ? handleOpenFocusedMarketData : undefined,
+  });
+
   return (
     <div className="workspace-layout">
       {offlineCard ? (
@@ -330,116 +353,58 @@ function WorkspacePageComponent({
             />
 
             <ChartPanel
-              isActive={isActive}
-              railExpanded={ui.researchTab === "chat"}
-              railTransitionEndToken={railTransitionEndToken}
-              language={uiLanguage}
-              timezone={Intl.DateTimeFormat().resolvedOptions().timeZone}
-              indicatorInstances={indicatorInstances}
-              symbol={selectedSymbolId}
-              data={chartPoints}
-              dataTimeframe={market.chart?.timeframe ?? null}
-              dataSymbol={market.chart?.symbol ?? null}
-              timeframe={market.timeframe}
-              dataSource={market.chart?.data_source}
-              // 视口在不在最右由图表运行时上报：跟随 / 浏览两态不再由加载路径推导。
-              onViewportFollowingChange={market.setViewportFollowing}
-              // 首次取数就失败与"该周期确实没有行情"必须分开：这条旗标只说"这次没取到"，
-              // 不与后端随快照发来的状态串共用一条判据（见 `buildEmptyState`）。
-              loadFailed={market.chartRefreshMessage !== null && (market.chart?.points.length ?? 0) === 0}
-              // 后端偶尔回英文状态串（如 "Binance live market feed is fresh."）；
-              // formatMarketStatusMessage 把已知状态映射为中文（未识别的原样返回），
-              // 空态副文案拿到的总是映射后的结果。本次刷新失败的事实先组装成句子。
-              statusMessage={
-                market.chartRefreshMessage !== null
-                  ? formatErrorFact(market.chartRefreshMessage)
-                  : (formatMarketStatusMessage(market.chart?.status_message ?? null, market.chart?.status_code) ??
-                    (market.marketError === null ? null : formatErrorFact(market.marketError)))
-              }
-              marketAvailable={marketAvailability}
-              isLoading={market.isLoading}
-              suggestions={reports.chartPreviewSuggestions}
-              planBoxSuggestions={reports.chartPlanBoxSuggestions}
-              planBoxSuppression={reports.planBoxSuppression}
-              recognitionPreviews={recognition.recognitionPreviews}
-              viewportFocusRequest={recognition.viewportFocusRequest}
-              streamStatusLabel={resolveChartStatusLabel(market.streamStatus)}
-              streamConnected={market.streamStatus === "connected"}
-              isLoadingLevels={reports.isLoadingChartLevels}
-              isLoadingHistory={market.isLoadingHistory}
-              streamLastEventAt={market.streamLastEventAt}
-              onLoadOlderBars={market.loadOlderBars}
-              hasNewerBars={market.hasNewerBars}
-              hasTrimmedRightEdge={market.hasTrimmedRightEdge}
-              onLoadNewerBars={market.loadNewerBars}
-              returnToLatestToken={returnToLatestToken}
-              historyUnlockToken={market.historyUnlockToken}
-              warmupShortfall={market.warmupShortfall}
-              onIndicatorsChange={handleIndicatorsChange}
-              assets={chartAssets.chartAssets}
-              preferences={chartAssets.chartPreferences}
-              onCreateAsset={chartAssets.createChartAsset}
-              onUpdateAsset={chartAssets.updateChartAsset}
-              onCommitMove={chartAssets.commitChartAssetMove}
-              onDeleteAsset={chartAssets.deleteChartAsset}
-              onDeleteAssets={chartAssets.deleteChartAssets}
-              onSavePreference={chartAssets.saveChartPreference}
-              onUndo={chartAssets.undoChartCommand}
-              onRedo={chartAssets.redoChartCommand}
-              canUndo={chartAssets.canUndoChartCommand}
-              canRedo={chartAssets.canRedoChartCommand}
-              saveError={chartAssets.chartAssetSaveError}
-              assetSaveStates={chartAssets.chartAssetSaveStates}
-              onRetrySave={chartAssets.retryChartAssetSave}
-              retryingSave={chartAssets.retryingChartAssetSave}
-              noticeMessage={workspaceNotice?.message ?? null}
-              noticeTone={workspaceNotice?.tone}
-              windowGaps={market.windowCoverage.holes}
-              gapSourceUnavailable={marketUnavailable === true || marketLiveStatus === "attention"}
-              suppressPersistentSourceBadge
-              onOpenMarketData={onOpenMarketData ? handleOpenFocusedMarketData : undefined}
+              data={chartDataProps}
+              interaction={chartInteractionProps}
+              objects={chartObjectProps}
+              indicators={chartIndicatorProps}
             />
           </>
         </section>
       )}
       <WorkspaceResearchDock
+        analysis={researchAnalysisProps}
         recognition={recognition}
-        report={reports.visibleReport}
-        reports={reports.reports}
-        selectedReportId={reports.selectedReportId}
-        // 选中与"打开整页"是两件事：选中给画布建议定锚，打开才是进入报告页。
-        // 点行 = **只选中**（右栏的建议立刻跟着切，人留在工作台）；进整页由行尾
-        // 那个「打开」负责——这两个动作捆在一次点击上，想切建议的人必然被弹走。
-        onSelectReport={handleSelectReport}
-        reportDetailError={reports.reportDetailError}
-        isLoadingReportDetail={reports.isLoadingReportDetail}
-        onRetryReportDetail={reports.retryReportDetail}
-        reportsError={reports.reportsError}
-        onRetryReports={reports.retryReports}
-        isLoadingReports={!reports.reportsLoaded}
-        reportsTotal={reports.reportsTotal}
-        hasMoreReports={reports.hasMoreReports}
-        isLoadingMoreReports={reports.isLoadingMoreReports}
-        onLoadMoreReports={reports.loadMoreReports}
-        loadMoreReportsError={reports.loadMoreReportsError}
-        activeTab={ui.researchTab}
-        onActiveTabChange={ui.setResearchTab}
-        isActive={isActive}
-        onWidthTransitionEnd={handleWidthTransitionEnd}
-        chartTimeframe={market.timeframe}
-        chatAvailableModels={market.availableModels}
-        chatVisionModels={market.chatVisionModels}
-        chatDefaultModel={market.chatDefaultModel}
-        chatSettingsLoadFailed={market.settingsLoadFailed}
-        onRetryChatSettings={market.retryLoadSettings}
-        chatPendingReference={chatPendingReference}
-        onChatPendingReferenceConsumed={onChatPendingReferenceConsumed}
-        isReportPreviewEnabled={reports.isReportPreviewEnabled}
-        onToggleReportPreview={reports.toggleReportPreview}
-        onOpenReport={handleOpenReport}
-        onDeleteReport={reports.deleteReport}
-        analysisProps={researchAnalysisProps}
-        onOpenMarketData={onOpenMarketData}
+        chat={{
+          availableModels: market.availableModels,
+          visionModels: market.chatVisionModels,
+          defaultModel: market.chatDefaultModel,
+          settingsLoadFailed: market.settingsLoadFailed,
+          onRetrySettings: market.retryLoadSettings,
+          pendingReference: chatPendingReference,
+          onPendingReferenceConsumed: onChatPendingReferenceConsumed,
+        }}
+        reports={{
+          report: reports.visibleReport,
+          reports: reports.reports,
+          selectedReportId: reports.selectedReportId,
+          // 选中与"打开整页"是两件事：选中给画布建议定锚，打开才是进入报告页。
+          // 点行 = **只选中**（右栏的建议立刻跟着切，人留在工作台）；进整页由行尾
+          // 那个「打开」负责——这两个动作捆在一次点击上，想切建议的人必然被弹走。
+          onSelectReport: handleSelectReport,
+          reportDetailError: reports.reportDetailError,
+          isLoadingReportDetail: reports.isLoadingReportDetail,
+          onRetryReportDetail: reports.retryReportDetail,
+          reportsError: reports.reportsError,
+          onRetryReports: reports.retryReports,
+          isLoadingReports: !reports.reportsLoaded,
+          reportsTotal: reports.reportsTotal,
+          hasMoreReports: reports.hasMoreReports,
+          isLoadingMoreReports: reports.isLoadingMoreReports,
+          onLoadMoreReports: reports.loadMoreReports,
+          loadMoreReportsError: reports.loadMoreReportsError,
+          isReportPreviewEnabled: reports.isReportPreviewEnabled,
+          onToggleReportPreview: reports.toggleReportPreview,
+          onOpenReport: handleOpenReport,
+          onDeleteReport: reports.deleteReport,
+        }}
+        shell={{
+          activeTab: ui.researchTab,
+          onActiveTabChange: ui.setResearchTab,
+          isActive,
+          onWidthTransitionEnd: handleWidthTransitionEnd,
+          chartTimeframe: market.timeframe,
+          onOpenMarketData,
+        }}
       />
 
       <WorkspaceLazyModals

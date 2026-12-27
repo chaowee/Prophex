@@ -4,8 +4,8 @@ import type { OutputLanguage } from "@/generated/gateway-contracts";
 import { translate, useT } from "@/ui/lib/i18n/ui-language";
 import { formatDirectionLabel, formatTimeframeLabel } from "@/ui/lib/presentation";
 
-import type { ReportExecutionPlan, ReportExecutionPlans, ReportPlanMap } from "./report-client";
-import { formatReportNumber, formatReportRange, parseReportPriceRange } from "./report-numbers";
+import type { ExecutionPlan, ExecutionPlans, PlanMap } from "@/generated/gateway-response-contracts";
+import { formatReportNumber, formatReportRange, parseReportPriceRange } from "@/ui/domains/report/report-numbers";
 import { isPlanAwaitingTrigger, resolveRestingWatchPlan, resolveSelectedExecutionPlan } from "./report-plan-box";
 import { planStopLevel } from "./report-plan-levels";
 import {
@@ -24,7 +24,7 @@ function parseFinitePrice(raw: string | null | undefined): number | null {
   return Number.isFinite(num) && num > 0 ? num : null;
 }
 
-function isOutsideZone(candidate: ReportExecutionPlan): boolean {
+function isOutsideZone(candidate: ExecutionPlan): boolean {
   const live = parseFinitePrice(candidate.current_price);
   if (live === null || !candidate.entry_zone) return false;
   const bounds = parseReportPriceRange(candidate.entry_zone);
@@ -36,7 +36,7 @@ function isOutsideZone(candidate: ReportExecutionPlan): boolean {
 }
 
 /** 结合新字段与旧报告价格事实，诚实判定候选方案在分析时现价下的可执行状态。 */
-function candidateLiveStatusLabel(candidate: ReportExecutionPlan, language: OutputLanguage): string {
+function candidateLiveStatusLabel(candidate: ExecutionPlan, language: OutputLanguage): string {
   const triggerLabel = formatPlanTriggerState(candidate.trigger_state, language);
   if (triggerLabel) return triggerLabel;
   const gradeLabel = formatPlanGrade(candidate.grade, language);
@@ -82,7 +82,7 @@ export function PlanTargetLadderTable({
   awaitingTrigger,
   language,
 }: {
-  planMap: ReportPlanMap;
+  planMap: PlanMap;
   awaitingTrigger: boolean;
   language: OutputLanguage;
 }) {
@@ -133,7 +133,7 @@ export function PlanTargetLadderTable({
   );
 }
 
-export function CandidateMenuDetails({ plans, language }: { plans: ReportExecutionPlans; language: OutputLanguage }) {
+export function CandidateMenuDetails({ plans, language }: { plans: ExecutionPlans; language: OutputLanguage }) {
   const t = useT();
   if (!plans.candidates?.length) return null;
   const selectedActive = resolveSelectedExecutionPlan(plans)?.plan ?? null;

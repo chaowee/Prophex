@@ -15,9 +15,9 @@ import sqlite3
 from contextlib import AbstractContextManager
 from typing import Protocol
 
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
 from prophex_gateway.models.market_store import CoverageRecord
-from prophex_gateway.services.market_store.coverage import (
-    TIMEFRAME_MS,
+from prophex_gateway.services.infra.coverage import (
     merge_spans,
     subtract_written_span,
 )

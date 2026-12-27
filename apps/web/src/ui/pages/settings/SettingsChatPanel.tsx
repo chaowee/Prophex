@@ -1,7 +1,7 @@
 /**
  * 设置页「会话模型」pane。
  *
- * 只保留模型与会话思考等级；温度/Top P/最大输出不再暴露。key/base_url 复用分析模型。
+ * 只设置模型与会话思考等级；温度/Top P/最大输出不属于设置项。key/base_url 复用分析模型。
  */
 
 import { chatModelLabel } from "@/ui/lib/chat-model-label";
@@ -9,7 +9,7 @@ import { useT } from "@/ui/lib/i18n/ui-language";
 import { Select } from "@/ui/primitives/select/Select";
 
 import { THINKING_LEVEL_OPTIONS } from "./settings-page-utils";
-import type { SettingsDataResponse } from "./settings-client";
+import type { SettingsDataResponse } from "@/ui/domains/settings/settings-client";
 
 type ChatModelResponse = SettingsDataResponse["chat_model"];
 

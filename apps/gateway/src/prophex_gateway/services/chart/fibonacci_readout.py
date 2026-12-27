@@ -25,9 +25,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, Overflow
-from typing import Any, Final, Literal
+from typing import Any, Final
 
 from prophex_gateway.contracts import SHARED_CONSTANTS, decimal_tuple
+from prophex_gateway.contracts.generated import PriceScale
 from prophex_gateway.models.chart_objects import (
     NO_BASIS_PRICE,
     REQUIRED_ASSET_ANCHOR_COUNTS,
@@ -39,7 +40,6 @@ from prophex_gateway.services.infra.price_decimal import (
     plain_decimal_str,
 )
 
-PriceScale = Literal["linear", "log"]
 _MIN_FIB_QUANTUM: Final = Decimal("1e-12")
 
 RETRACEMENT_LEVELS: Final[tuple[Decimal, ...]] = decimal_tuple(

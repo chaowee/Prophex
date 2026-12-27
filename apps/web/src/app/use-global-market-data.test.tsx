@@ -12,8 +12,8 @@ const uiPrefActions = vi.hoisted(() => ({
   saveUiPreference: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("@/ui/pages/settings/market-data-client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/ui/pages/settings/market-data-client")>()),
+vi.mock("@/ui/domains/settings/market-data-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/ui/domains/settings/market-data-client")>()),
   ...actions,
 }));
 
@@ -28,7 +28,7 @@ import {
   resetUiPreferencesStore,
 } from "@/ui/lib/ui-preferences-store";
 import { NotificationTestWrapper } from "@/ui/notifications/notification-test-wrapper";
-import type { MarketDataCoverageResponse, MarketDownloadJobResponse } from "@/ui/pages/settings/market-data-client";
+import type { MarketDataCoverageResponse, MarketDownloadJobResponse } from "@/ui/domains/settings/market-data-client";
 
 import { ResearchWarmupBanner } from "@/ui/pages/research/ResearchWarmupBanner";
 

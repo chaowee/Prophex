@@ -4,15 +4,16 @@ import contextlib
 import json
 import logging
 import os
+import sys
 from contextvars import ContextVar
-from datetime import datetime, timezone
 from pathlib import Path
-from threading import Lock
+from threading import RLock, local
 from typing import TextIO
 
 from pydantic import ValidationError
 
 from prophex_gateway.models.system import SystemLogEntry
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 
@@ -29,12 +30,19 @@ _TAIL_CHUNK_BYTES = 64 * 1024
 
 class LogService:
     def __init__(
-        self, log_file: Path, *, max_bytes: int = 2 * 1024 * 1024, max_backup_count: int = 2
+        self,
+        log_file: Path,
+        *,
+        max_bytes: int = 2 * 1024 * 1024,
+        max_backup_count: int = 2,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._log_file = log_file
         self._max_bytes = max_bytes
         self._max_backup_count = max_backup_count
-        self._lock = Lock()
+        self._clock = clock
+        self._lock = RLock()
+        self._append_state = local()
         self._stream: TextIO | None = None
         self._bytes_written = 0
         self._min_level = _LOG_LEVEL_ORDER.get(
@@ -92,10 +100,9 @@ class LogService:
         except OSError as exc:
             # 空列表在界面上读起来是"没有日志"，而这里是"没读到"。响应形状里没有第三态，
             # 所以这一格至少留下痕迹（界面上仍会说"暂无日志"——那是形状问题，另计）。
-            logging.getLogger(__name__).warning(
-                "Could not read the log file %s for listing (%s); reporting no entries.",
-                self._log_file,
-                exc,
+            self._self_warning(
+                "Could not read the log file for listing; reporting no entries",
+                error=str(exc),
             )
             return []
 
@@ -106,12 +113,13 @@ class LogService:
             try:
                 entries.append(SystemLogEntry.model_validate_json(line))
             except (ValidationError, json.JSONDecodeError):
-                logging.getLogger(__name__).warning("Skipping malformed log entry")
+                self._self_warning("Skipping malformed log entry")
         return entries
 
     def read_log_snapshots(self) -> list[tuple[str, str]]:
         """在轮转锁保护下读取当前日志与备份文件，避免 Windows 上导出与 rename 轮转并发触发 WinError 32。"""
         snapshots: list[tuple[str, str]] = []
+        failures: list[tuple[Path, OSError]] = []
         with self._lock:
             if self._stream is not None and not self._stream.closed:
                 with contextlib.suppress(OSError):
@@ -127,9 +135,12 @@ class LogService:
                         (path.name, path.read_text(encoding="utf-8", errors="replace"))
                     )
                 except OSError as exc:
-                    logging.getLogger(__name__).warning(
-                        "Could not read log file %s for diagnostics snapshot: %s", path, exc
-                    )
+                    failures.append((path, exc))
+        for path, error in failures:
+            self._self_warning(
+                f"Could not read log file {path.name} for diagnostics snapshot",
+                error=str(error),
+            )
         return snapshots
 
     def _read_tail_lines(self, limit: int) -> list[str]:
@@ -155,8 +166,34 @@ class LogService:
         # 它不在最后 `limit` 行里（循环在拿到 limit+1 个换行后才停），会被切片丢掉。
         return buffer.decode("utf-8", errors="replace").splitlines()[-limit:]
 
-    def _append(self, level: str, source: str, message: str, context: dict[str, object]) -> None:
+    def _self_warning(self, message: str, **context: object) -> None:
+        """本模块的告警直接写结构化日志；写日志自身失败时不能反过来再抛出。"""
+        try:
+            self._append(
+                "WARNING",
+                __name__,
+                message,
+                context,
+                skip_rotation=True,
+                reentrant=True,
+            )
+        except OSError as exc:
+            sys.stderr.write(f"[log_service] could not persist own warning: {exc}\n")
+
+    def _append(
+        self,
+        level: str,
+        source: str,
+        message: str,
+        context: dict[str, object],
+        *,
+        skip_rotation: bool = False,
+        reentrant: bool = False,
+    ) -> None:
         if _LOG_LEVEL_ORDER[level] < self._min_level:
+            return
+        depth = int(getattr(self._append_state, "depth", 0))
+        if depth > 0 and not reentrant:
             return
         payload = {"request_id": request_id_var.get(), **context}
         entry_context: dict[str, str] = {}
@@ -175,7 +212,7 @@ class LogService:
             elif key not in _RESERVED_ENTRY_KEYS:
                 extra_context[key] = normalized
         record: dict[str, object] = {
-            "ts": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "ts": self._clock.now_iso().replace("+00:00", "Z"),
             "level": level,
             "source": source,
             "message": message,
@@ -189,11 +226,16 @@ class LogService:
         line = json.dumps(record, ensure_ascii=True) + "\n"
         encoded_len = len(line.encode("utf-8"))
         with self._lock:
-            self._rotate_if_needed()
-            handle = self._ensure_stream_locked()
-            handle.write(line)
-            handle.flush()
-            self._bytes_written += encoded_len
+            self._append_state.depth = depth + 1
+            try:
+                if not skip_rotation:
+                    self._rotate_if_needed()
+                handle = self._ensure_stream_locked()
+                handle.write(line)
+                handle.flush()
+                self._bytes_written += encoded_len
+            finally:
+                self._append_state.depth = depth
 
     def _backup_path(self, index: int) -> Path:
         return self._log_file.parent / f"{self._log_file.name}.{index}"
@@ -216,23 +258,23 @@ class LogService:
                     source.replace(self._backup_path(index))
             self._bytes_written = 0
         except OSError as exc:
-            logging.getLogger(__name__).warning(
-                "Log rotation failed for %s: %s", self._log_file, exc
-            )
+            self._self_warning("Log rotation failed", error=str(exc))
 
 
 class LogServiceHandler(logging.Handler):
     def __init__(self, log_service: LogService) -> None:
         super().__init__()
         self._log_service = log_service
+        self._emit_state = local()
 
     def emit(self, record: logging.LogRecord) -> None:
-        if record.name == __name__:
+        if getattr(self._emit_state, "active", False):
             return
         if record.name == "asyncio" and any(
             marker in record.getMessage() for marker in _IGNORED_ASYNCIO_MESSAGES
         ):
             return
+        self._emit_state.active = True
         try:
             message = self.format(record)
             if record.levelno >= logging.ERROR:
@@ -245,3 +287,5 @@ class LogServiceHandler(logging.Handler):
                 self._log_service.debug(record.name, message)
         except (OSError, RuntimeError):
             self.handleError(record)
+        finally:
+            self._emit_state.active = False

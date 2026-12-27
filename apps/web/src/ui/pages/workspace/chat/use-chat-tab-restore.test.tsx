@@ -5,22 +5,23 @@ const mocks = vi.hoisted(() => ({
   getChatSession: vi.fn(),
 }));
 
-vi.mock("./chat-client", () => ({
+vi.mock("@/ui/domains/chat/chat-client", () => ({
   getChatSession: mocks.getChatSession,
 }));
 
 import { GatewayRequestError } from "@/ui/lib/gateway-client";
 
-import type { ChatSession } from "./chat-types";
+import type { ChatSessionModel } from "@/generated/gateway-response-contracts";
 import { useChatTabRestore } from "./use-chat-tab-restore";
 
-const SESSION: ChatSession = {
+const SESSION: ChatSessionModel = {
   session_id: "chat_a",
   title: "会话 A",
   model: "deepseek-flash",
   web_enabled: false,
   created_at: "2026-11-07T00:00:00+00:00",
   updated_at: "2026-11-07T00:00:00+00:00",
+  has_active_turn: false,
 };
 
 describe("useChatTabRestore", () => {

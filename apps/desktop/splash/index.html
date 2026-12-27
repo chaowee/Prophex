@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Prophex</title>
+    <title></title>
     <style>
       :root {
         --paper: #fafafa;
@@ -275,12 +275,12 @@
   <body>
     <div class="drag-bar" data-tauri-drag-region>
       <div class="win-controls" id="win-controls" hidden>
-        <button type="button" class="win-btn" id="btn-min" aria-label="最小化">
+        <button type="button" class="win-btn" id="btn-min">
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
             <line x1="1" y1="5" x2="9" y2="5" stroke="currentColor" stroke-width="1.2" />
           </svg>
         </button>
-        <button type="button" class="win-btn win-btn--close" id="btn-close" aria-label="关闭">
+        <button type="button" class="win-btn win-btn--close" id="btn-close">
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
             <line x1="1.5" y1="1.5" x2="8.5" y2="8.5" stroke="currentColor" stroke-width="1.2" />
             <line x1="8.5" y1="1.5" x2="1.5" y2="8.5" stroke="currentColor" stroke-width="1.2" />
@@ -292,7 +292,7 @@
     <div class="stage" id="stage">
       <div class="cam" id="cam">
         <div class="datum-line" id="datum-line"></div>
-        <div class="lockup-layer" id="lockup-layer" aria-label="Prophex">
+        <div class="lockup-layer" id="lockup-layer" role="img">
           <div class="sp-mark" id="sp-mark" aria-hidden="true">
             <svg viewBox="0 0 200 200">
               <line
@@ -319,54 +319,74 @@
               />
             </svg>
           </div>
-          <div class="sp-wordmark" id="sp-wordmark" aria-hidden="true">
-            <span>P</span><span>r</span><span>o</span><span>p</span><span>h</span><span>e</span><span>x</span>
-          </div>
+          <div class="sp-wordmark" id="sp-wordmark" aria-hidden="true"></div>
         </div>
         <div class="boot-status" id="boot-status" role="status" aria-live="polite"></div>
       </div>
     </div>
 
     <section class="error-card" id="error-card" role="alert">
-      <h2 class="error-card__title" id="error-title">Prophex 启动失败</h2>
+      <h2 class="error-card__title" id="error-title"></h2>
       <p class="error-card__detail" id="error-detail"></p>
       <div class="error-card__actions">
-        <button type="button" class="btn" id="btn-open-logs">打开日志目录</button>
-        <button type="button" class="btn" id="btn-quit">退出</button>
-        <button type="button" class="btn btn--solid" id="btn-retry">重试</button>
+        <button type="button" class="btn" id="btn-open-logs"></button>
+        <button type="button" class="btn" id="btn-quit"></button>
+        <button type="button" class="btn btn--solid" id="btn-retry"></button>
       </div>
     </section>
 
-    <button type="button" class="btn preview-replay" id="btn-replay">重播启动动画</button>
+    <button type="button" class="btn preview-replay" id="btn-replay"></button>
 
+    <script src="copy.generated.js"></script>
     <script>
       (() => {
         const tauri = window.__TAURI__;
         const isDesktop = Boolean(tauri && tauri.core && typeof tauri.core.invoke === "function");
-        const isEn = (navigator.language || "").toLowerCase().startsWith("en");
         const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const copyTables = window.__PROPHEX_DESKTOP_COPY__ || {};
+        const fallbackLanguage = "zh-CN";
+        let currentLanguage = fallbackLanguage;
+        let bootReady = false;
+        let bootError = null;
+        let handoffStarted = false;
+        let currentStage = "starting_gateway";
+        let startAt = performance.now();
 
-        const copy = isEn
-          ? {
-              starting_gateway: "Starting local engine…",
-              checking_storage: "Verifying local data and armed alerts…",
-              loading_workspace: "Opening workspace…",
-              failed_title: "Prophex failed to start",
-              open_logs: "Open data folder",
-              quit: "Quit",
-              retry: "Retry",
-              replay: "Replay animation",
-            }
-          : {
-              starting_gateway: "正在启动本地引擎…",
-              checking_storage: "正在校验数据与设防提醒…",
-              loading_workspace: "正在载入工作台…",
-              failed_title: "Prophex 启动失败",
-              open_logs: "打开数据目录",
-              quit: "退出",
-              retry: "重试",
-              replay: "重播启动动画",
-            };
+        function normalizeLanguage(value) {
+          return String(value || "").trim().toLowerCase().startsWith("en") ? "en-US" : "zh-CN";
+        }
+        function copyTable() {
+          return copyTables[currentLanguage] || copyTables[fallbackLanguage] || {};
+        }
+        function lookupCopy(key) {
+          const table = copyTable();
+          return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : null;
+        }
+        function interpolate(template, params) {
+          if (!params) return template;
+          return template.replace(/\{(\w+)\}/g, (match, name) =>
+            Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match
+          );
+        }
+        function text(key, params) {
+          const template = lookupCopy(key);
+          return template === null ? key : interpolate(template, params);
+        }
+        function resolveParams(params) {
+          if (!params || typeof params !== "object") return {};
+          const resolved = {};
+          for (const [name, value] of Object.entries(params)) {
+            resolved[name] = value && typeof value === "object" ? formatError(value) : String(value);
+          }
+          return resolved;
+        }
+        function formatError(error) {
+          if (!error || typeof error !== "object" || typeof error.code !== "string") {
+            return text("error.unknown", { code: String(error ?? "") });
+          }
+          const rendered = lookupCopy(error.code) === null ? null : text(error.code, resolveParams(error.params));
+          return rendered ?? text("error.unknown", { code: error.code });
+        }
 
         const stageEl = document.getElementById("stage");
         const camEl = document.getElementById("cam");
@@ -376,7 +396,15 @@
         const bodyEl = document.getElementById("sp-body");
         const ringEl = document.getElementById("sp-ring");
         const wordEl = document.getElementById("sp-wordmark");
-        const wordChars = Array.from(wordEl.children);
+        const appNameChars = Array.from(
+          (copyTables[fallbackLanguage] && copyTables[fallbackLanguage]["app.name"]) || ""
+        );
+        const wordChars = appNameChars.map((char) => {
+          const span = document.createElement("span");
+          span.textContent = char;
+          wordEl.appendChild(span);
+          return span;
+        });
         const statusEl = document.getElementById("boot-status");
         const errorCard = document.getElementById("error-card");
         const errorTitle = document.getElementById("error-title");
@@ -386,19 +414,41 @@
         const btnRetry = document.getElementById("btn-retry");
         const btnReplay = document.getElementById("btn-replay");
         const winControls = document.getElementById("win-controls");
+        const btnMin = document.getElementById("btn-min");
+        const btnClose = document.getElementById("btn-close");
+        const lockupEl = document.getElementById("lockup-layer");
 
-        errorTitle.textContent = copy.failed_title;
-        btnOpenLogs.textContent = copy.open_logs;
-        btnQuit.textContent = copy.quit;
-        btnRetry.textContent = copy.retry;
-        btnReplay.textContent = copy.replay;
+        function stageText() {
+          const key = "boot.stage." + currentStage;
+          return lookupCopy(key) === null ? "" : text(key);
+        }
+
+        function applyCopy(language) {
+          currentLanguage = normalizeLanguage(language);
+          document.documentElement.lang = currentLanguage;
+          document.title = text("app.name");
+          errorTitle.textContent = text("splash.error.title");
+          btnOpenLogs.textContent = text("splash.action.open_logs");
+          btnQuit.textContent = text("splash.action.quit");
+          btnRetry.textContent = text("splash.action.retry");
+          btnReplay.textContent = text("splash.action.replay");
+          btnMin.setAttribute("aria-label", text("splash.window.minimize"));
+          btnClose.setAttribute("aria-label", text("splash.window.close"));
+          lockupEl.setAttribute("aria-label", text("app.name"));
+          if (bootError) errorDetail.textContent = formatError(bootError);
+          if (statusEl.classList.contains("is-visible")) {
+            setStatus(stageText(), true);
+          } else {
+            statusEl.textContent = stageText();
+          }
+        }
 
         if (isDesktop) {
           winControls.hidden = false;
-          document.getElementById("btn-min").addEventListener("click", () => {
+          btnMin.addEventListener("click", () => {
             void tauri.core.invoke("desktop_window_minimize");
           });
-          document.getElementById("btn-close").addEventListener("click", () => {
+          btnClose.addEventListener("click", () => {
             void tauri.core.invoke("desktop_quit");
           });
           btnOpenLogs.addEventListener("click", () => {
@@ -410,10 +460,16 @@
           btnRetry.addEventListener("click", () => {
             errorCard.classList.remove("is-open");
             bootError = null;
-            setStatus(copy.starting_gateway, true);
+            bootReady = false;
+            handoffStarted = false;
+            stageEl.classList.remove("is-dissolving");
+            startAt = performance.now();
+            currentStage = "starting_gateway";
+            setStatus(stageText(), true);
             void tauri.core.invoke("desktop_retry_boot");
           });
         } else {
+          applyCopy(navigator.language);
           btnReplay.classList.add("is-visible");
           btnReplay.addEventListener("click", () => {
             startAt = performance.now();
@@ -493,33 +549,34 @@
           });
         }
 
-        function setStatus(text, visible) {
-          if (text) statusEl.textContent = text;
-          statusEl.classList.toggle("is-visible", Boolean(visible && text && !bootError));
+        function setStatus(status, visible) {
+          if (status) statusEl.textContent = status;
+          statusEl.classList.toggle("is-visible", Boolean(visible && status && !bootError));
         }
-
-        let bootReady = false;
-        let bootError = null;
-        let handoffStarted = false;
-        let currentStageText = copy.starting_gateway;
 
         function applyBootState(payload) {
           if (!payload || typeof payload !== "object") return;
+          if (typeof payload.language === "string" && payload.language) {
+            applyCopy(payload.language);
+          }
           if (payload.stage === "error") {
-            bootError = payload.detail || copy.failed_title;
-            errorDetail.textContent = bootError;
+            bootError = payload.error || { code: "error.unknown", params: { code: "" } };
+            bootReady = false;
+            handoffStarted = false;
+            stageEl.classList.remove("is-dissolving");
+            errorDetail.textContent = formatError(bootError);
             errorCard.classList.add("is-open");
             setStatus("", false);
             return;
           }
           if (payload.stage === "ready") {
             bootReady = true;
-            currentStageText = copy.loading_workspace;
+            currentStage = "loading_workspace";
             return;
           }
-          if (payload.stage && copy[payload.stage]) {
-            currentStageText = copy[payload.stage];
-            setStatus(currentStageText, performance.now() - startAt > 1550);
+          if (payload.stage && lookupCopy("boot.stage." + payload.stage) !== null) {
+            currentStage = payload.stage;
+            setStatus(stageText(), performance.now() - startAt > 1550);
           }
         }
 
@@ -531,15 +588,14 @@
             tauri.core.invoke("desktop_handoff_to_workspace").catch((err) => {
               handoffStarted = false;
               stageEl.classList.remove("is-dissolving");
-              applyBootState({
-                stage: "error",
-                detail: typeof err === "string" && err ? err : copy.failed_title,
-              });
+              const error =
+                err && typeof err === "object" && typeof err.code === "string"
+                  ? err
+                  : { code: "error.unknown", params: { code: String(err ?? "") } };
+              applyBootState({ stage: "error", error });
             });
           }, 240);
         }
-
-        let startAt = performance.now();
 
         function tick(now) {
           if (!layout) computeLayout();
@@ -587,11 +643,10 @@
 
           if (isDesktop) {
             if (!bootReady && !bootError && t >= 1.55) {
-              setStatus(currentStageText, true);
+              setStatus(stageText(), true);
             }
             if (bootReady && !bootError && t >= MIN_PLAY_T) {
               beginHandoff();
-              return;
             }
           }
 
@@ -604,9 +659,13 @@
           void tauri.event.listen("prophex://boot-state", (event) => {
             applyBootState(event.payload);
           });
-          void tauri.core.invoke("desktop_get_boot_state").then((state) => {
-            applyBootState(state);
-          });
+          void tauri.core.invoke("desktop_get_boot_state")
+            .then((state) => {
+              applyBootState(state);
+            })
+            .catch(() => {
+              applyCopy(navigator.language);
+            });
         }
       })();
     </script>

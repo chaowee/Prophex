@@ -3,6 +3,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::net::TcpListener;
 use std::path::Path;
 
+use crate::desktop_error::ErrorPayload;
+
 const LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
 const LOG_TAIL_MAX_BYTES: u64 = 64 * 1024;
 
@@ -16,17 +18,16 @@ pub fn find_available_port(base_port: u16, max_candidates: u16) -> Option<u16> {
     None
 }
 
-pub fn read_token_file(data_dir: &Path) -> Result<String, String> {
+pub fn read_token_file(data_dir: &Path) -> Result<String, ErrorPayload> {
     let token_path = data_dir.join(".token");
-    let raw = fs::read_to_string(&token_path).map_err(|e| {
-        format!(
-            "未能读取本机访问令牌（{}）：{e}",
-            token_path.display()
-        )
+    let raw = fs::read_to_string(&token_path).map_err(|error| {
+        ErrorPayload::new("error.token_read")
+            .with_text("path", token_path.display().to_string())
+            .with_text("error", error.to_string())
     })?;
     let trimmed = raw.trim().to_string();
     if trimmed.len() < 12 {
-        return Err("本机访问令牌格式无效。".to_string());
+        return Err(ErrorPayload::new("error.token_invalid"));
     }
     Ok(trimmed)
 }
@@ -110,8 +111,18 @@ mod tests {
     #[test]
     fn read_token_file_validates_minimum_length() {
         let dir = unique_temp_dir("token");
+        let missing = read_token_file(&dir).expect_err("missing token must fail");
+        assert_eq!(missing.code, "error.token_read");
+        assert_eq!(
+            missing.params.get("path").cloned(),
+            Some(crate::desktop_error::ErrorParam::Text(
+                dir.join(".token").display().to_string()
+            ))
+        );
+
         fs::write(dir.join(".token"), "short").expect("write short token");
-        assert!(read_token_file(&dir).is_err());
+        let invalid = read_token_file(&dir).expect_err("short token must fail");
+        assert_eq!(invalid.code, "error.token_invalid");
 
         fs::write(dir.join(".token"), "  valid-token-123456  \n").expect("write valid token");
         assert_eq!(

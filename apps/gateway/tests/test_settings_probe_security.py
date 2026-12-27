@@ -14,7 +14,7 @@ from prophex_gateway.models.settings import DeepSeekModelSettings, SettingsUpdat
 from prophex_gateway.services.infra.provider_catalog import normalize_base_url
 from prophex_gateway.services.infra.provider_registry_service import ProviderCheckResult
 from prophex_gateway.services.infra.storage import SQLiteStorage
-from prophex_gateway.services.settings.helpers import model_invocation_signature
+from prophex_gateway.services.settings.settings_payload import model_invocation_signature
 from prophex_gateway.services.settings.settings_service import (
     BaseUrlChangedRequiresKeyError,
     SettingsService,
@@ -112,7 +112,7 @@ def test_candidate_probe_and_graceful_shutdown_endpoints(
 
     app = create_app()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1:18432") as client:
         runtime = cast(Any, client.app).state.runtime
         runtime.set_server_exit_trigger(lambda: shutdown_triggered.append(True))
         seen_models: list[DeepSeekModelSettings] = []

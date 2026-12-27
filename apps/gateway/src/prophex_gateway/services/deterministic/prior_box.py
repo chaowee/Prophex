@@ -25,6 +25,47 @@ def _matches_rounded_bound(unrounded: float, bound: float) -> bool:
     return abs(unrounded - bound) <= max(_ROUND4_HALF_ULP, abs(bound) * 1e-6)
 
 
+def _refine_window_bound(
+    levels: Sequence[float | None],
+    *,
+    window: int,
+    tail_start: int,
+    bound: float,
+    upward: bool,
+) -> float:
+    """边界由尾窗极值刷新时，回退到首次越界根之前 `window` 根的先验极值。"""
+    tail = [val for val in levels[tail_start:] if val is not None]
+    if upward:
+        if not tail or max(tail) < bound:
+            return bound
+        for idx in range(tail_start, len(levels)):
+            current = levels[idx]
+            if current is None:
+                continue
+            prior = [val for val in levels[idx - window : idx] if val is not None]
+            if len(prior) >= 2 and current > max(prior):
+                return max(prior)
+        return bound
+    if not tail or min(tail) > bound:
+        return bound
+    for idx in range(tail_start, len(levels)):
+        current = levels[idx]
+        if current is None:
+            continue
+        prior = [val for val in levels[idx - window : idx] if val is not None]
+        if len(prior) >= 2 and current < min(prior):
+            return min(prior)
+    return bound
+
+
+def _bound_from_window(bound: float | None, window_value: float | None) -> bool:
+    return (
+        bound is not None
+        and window_value is not None
+        and _matches_rounded_bound(window_value, bound)
+    )
+
+
 def prior_reference_box(
     candles: Sequence[MarketSnapshotCandle],
     *,
@@ -46,42 +87,17 @@ def prior_reference_box(
     effective_lookback = min(lookback_bars, max(window - 1, 1))
     tail_start = max(window, len(candles) - effective_lookback)
 
-    upper_from_window = (
-        primary_upper is not None
-        and window_high is not None
-        and _matches_rounded_bound(window_high, primary_upper)
-    )
-    lower_from_window = (
-        primary_lower is not None
-        and window_low is not None
-        and _matches_rounded_bound(window_low, primary_lower)
-    )
+    resolved_upper = primary_upper
+    if window_high is not None and _bound_from_window(primary_upper, window_high):
+        resolved_upper = _refine_window_bound(
+            highs, window=window, tail_start=tail_start, bound=window_high, upward=True
+        )
 
-    resolved_upper = window_high if upper_from_window else primary_upper
-    if upper_from_window and window_high is not None:
-        tail_highs = [val for val in highs[tail_start:] if val is not None]
-        if tail_highs and max(tail_highs) >= window_high:
-            for idx in range(tail_start, len(candles)):
-                current_high = highs[idx]
-                if current_high is None:
-                    continue
-                prior_highs = [val for val in highs[idx - window : idx] if val is not None]
-                if len(prior_highs) >= 2 and current_high > max(prior_highs):
-                    resolved_upper = max(prior_highs)
-                    break
-
-    resolved_lower = window_low if lower_from_window else primary_lower
-    if lower_from_window and window_low is not None:
-        tail_lows = [val for val in lows[tail_start:] if val is not None]
-        if tail_lows and min(tail_lows) <= window_low:
-            for idx in range(tail_start, len(candles)):
-                current_low = lows[idx]
-                if current_low is None:
-                    continue
-                prior_lows = [val for val in lows[idx - window : idx] if val is not None]
-                if len(prior_lows) >= 2 and current_low < min(prior_lows):
-                    resolved_lower = min(prior_lows)
-                    break
+    resolved_lower = primary_lower
+    if window_low is not None and _bound_from_window(primary_lower, window_low):
+        resolved_lower = _refine_window_bound(
+            lows, window=window, tail_start=tail_start, bound=window_low, upward=False
+        )
 
     if (
         resolved_lower is not None

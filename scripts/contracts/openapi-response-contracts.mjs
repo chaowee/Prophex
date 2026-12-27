@@ -22,22 +22,48 @@ export const RESPONSE_SCHEMA_SPECS = [
   { schemaName: "ReportUserDecision", exportName: "ReportUserDecisionResponse" },
 ];
 
-const SCHEMA_EXPORT_BY_NAME = Object.fromEntries(
-  RESPONSE_SCHEMA_SPECS.map((entry) => [entry.schemaName, entry.exportName]),
-);
+function sanitizeSchemaName(name) {
+  const cleaned = name.replace(/[^A-Za-z0-9_]/g, "_");
+  return /^[0-9]/.test(cleaned) ? `_${cleaned}` : cleaned;
+}
 
 function isNullableSchema(schema) {
   return Array.isArray(schema?.anyOf) && schema.anyOf.some((branch) => branch?.type === "null");
 }
 
+const RESPONSE_OPTIONAL_FIELDS = {
+  SettingsData: new Set(["capabilities"]),
+  DiagnosticsSummary: new Set(["market_egress"]),
+  DiagnosticCheck: new Set(["checked_at", "reason"]),
+  SystemLogEntry: new Set(["context"]),
+  RuntimeCapabilities: new Set(["chat_vision_models"]),
+};
+
+function compareCodeUnits(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 export function renderResponseContractsModule(responseSchemas, unionSources) {
   const knownUnions = new Set(Object.keys(unionSources));
+  const legacySpecs = new Map(RESPONSE_SCHEMA_SPECS.map((spec) => [spec.schemaName, spec]));
+  const schemaExportByName = {};
+  const usedExportNames = new Set();
+  for (const schemaName of Object.keys(responseSchemas).sort(compareCodeUnits)) {
+    if (knownUnions.has(schemaName)) continue;
+    const exportName = legacySpecs.get(schemaName)?.exportName ?? sanitizeSchemaName(schemaName);
+    if (usedExportNames.has(exportName)) {
+      throw new Error(`Response schema export name collision: ${exportName}`);
+    }
+    usedExportNames.add(exportName);
+    schemaExportByName[schemaName] = exportName;
+  }
+
   const usedImports = new Set();
   const context = {
     knownUnions,
     usedImports,
     unionByValues: buildUnionLookup(unionSources),
-    schemaExportByName: SCHEMA_EXPORT_BY_NAME,
+    schemaExportByName,
   };
 
   const blocks = [];
@@ -55,6 +81,23 @@ export function renderResponseContractsModule(responseSchemas, unionSources) {
       propLines.push(`  ${propName}${isOptional ? "?" : ""}: ${tsType};`);
     }
     blocks.push(`export interface ${spec.exportName} {\n${propLines.join("\n")}\n}`);
+  }
+
+  for (const [schemaName, schema] of Object.entries(responseSchemas).sort(([a], [b]) => compareCodeUnits(a, b))) {
+    if (knownUnions.has(schemaName) || legacySpecs.has(schemaName)) continue;
+    const exportName = schemaExportByName[schemaName];
+    if (schema.type === "object" && schema.properties && Object.keys(schema.properties).length > 0) {
+      // 响应模型默认按完整序列化（response_model_exclude_unset 不为真），声明了默认值的字段也会出现；
+      // 少数明确为旧网关兼容而可缺省的字段仍保留可选标记。
+      const optionalFields = RESPONSE_OPTIONAL_FIELDS[schemaName] ?? new Set();
+      const propLines = Object.entries(schema.properties).map(([propName, propSchema]) => {
+        const tsType = resolveSchemaToTs(propSchema, context);
+        return `  ${propName}${optionalFields.has(propName) ? "?" : ""}: ${tsType};`;
+      });
+      blocks.push(`export interface ${exportName} {\n${propLines.join("\n")}\n}`);
+    } else {
+      blocks.push(`export type ${exportName} = ${resolveSchemaToTs(schema, context)};`);
+    }
   }
 
   const lines = ["// 由 `pnpm run contracts:generate` 从 FastAPI OpenAPI 自动生成，请勿手改。", ""];

@@ -2,8 +2,8 @@ import { translate } from "@/ui/lib/i18n/ui-language";
 import { formatTrendLabel } from "@/ui/lib/presentation";
 import type { OutputLanguage } from "@/generated/gateway-contracts";
 
-import type { ReportRecordResponse } from "./report-client";
-import { clampPercentile, formatReportNumber } from "./report-numbers";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
+import { clampPercentile, formatReportNumber } from "@/ui/domains/report/report-numbers";
 
 type DerivativesContext = NonNullable<ReportRecordResponse["derivatives_context"]>;
 

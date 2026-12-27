@@ -2,22 +2,26 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Event, Lock
 from typing import Final, Literal, Protocol
 
+from prophex_gateway.contracts.generated import (
+    ResearchSourceHealth,
+    ResearchUpstreamSource,
+)
+from prophex_gateway.localization import localize
 from prophex_gateway.models.research import (
     CrossAssetCorrelationItem,
     DeribitOptionWallSnapshot,
     MacroMetricReading,
     MacroRegimeSnapshot,
     MacroSourceStatusItem,
-    ResearchSourceHealth,
-    ResearchUpstreamSource,
 )
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.proxy import ProxyRuntime
 from prophex_gateway.services.macro.macro_analytics import (
@@ -82,6 +86,171 @@ class MacroDeribitClient(Protocol):
     def close(self) -> None: ...
 
 
+@dataclass
+class _YahooFetchState:
+    yahoo_blocked: bool = False
+    stooq_blocked: bool = False
+    yahoo_attempts: int = 0
+    last_err: MacroUpstreamError | None = None
+    failed_count: int = 0
+
+
+def _emit_progress(
+    progress: MacroProgressCallback | None,
+    source: ResearchUpstreamSource,
+    status: MacroProgressStatus,
+    detail: str | None,
+    code: str | None,
+) -> None:
+    if progress is not None:
+        progress(source, status, detail, code)
+
+
+def _is_stopped(should_stop: Callable[[], bool] | None) -> bool:
+    return should_stop is not None and should_stop()
+
+
+def _cooldown_for_health(now: datetime, health: str) -> datetime | None:
+    if health == "rate_limited":
+        return now + timedelta(minutes=_COOLDOWN_MINUTES_RATE_LIMIT)
+    if health == "region_restricted":
+        return now + timedelta(minutes=_COOLDOWN_MINUTES_REGION)
+    return None
+
+
+def _primary_error(
+    errors_by_id: Mapping[str, MacroUpstreamError],
+    ordered_ids: Sequence[str],
+) -> MacroUpstreamError | None:
+    health_priority = {"region_restricted": 3, "rate_limited": 2}
+    primary_err: MacroUpstreamError | None = None
+    primary_rank = 0
+    for sid in ordered_ids:
+        err = errors_by_id.get(sid)
+        if err is None:
+            continue
+        rank = health_priority.get(err.health, 1)
+        if primary_err is None or rank > primary_rank:
+            primary_err = err
+            primary_rank = rank
+    return primary_err
+
+
+def _latest_staged_date(
+    staged_points: Mapping[str, list[tuple[str, float]]],
+) -> str | None:
+    latest_date: str | None = None
+    for pts in staged_points.values():
+        if pts and (latest_date is None or pts[-1][0] > latest_date):
+            latest_date = pts[-1][0]
+    return latest_date
+
+
+def _collect_fred_points(
+    fred: MacroFredClient,
+    all_series_ids: Sequence[str],
+    *,
+    start_date: str,
+    should_stop: Callable[[], bool] | None,
+    progress: MacroProgressCallback | None,
+) -> tuple[
+    dict[str, list[tuple[str, float]]],
+    dict[str, MacroUpstreamError],
+    bool,
+]:
+    staged_points: dict[str, list[tuple[str, float]]] = {}
+    errors_by_id: dict[str, MacroUpstreamError] = {}
+    total = len(all_series_ids)
+    stop_batch = Event()
+    completed_count = 0
+    cancelled = False
+
+    def _fetch_fred_series(
+        series_id: str,
+    ) -> tuple[str, list[tuple[str, float]] | None, MacroUpstreamError | None]:
+        if stop_batch.is_set() or _is_stopped(should_stop):
+            return series_id, None, None
+        try:
+            return series_id, fred.fetch_series(series_id, start_date=start_date), None
+        except MacroUpstreamError as exc:
+            if exc.health in {"region_restricted", "rate_limited"}:
+                stop_batch.set()
+            return series_id, None, exc
+
+    pool = ThreadPoolExecutor(max_workers=4)
+    try:
+        for offset in range(0, total, 4):
+            if stop_batch.is_set():
+                break
+            if _is_stopped(should_stop):
+                cancelled = True
+                break
+            batch = all_series_ids[offset : offset + 4]
+            futures = [pool.submit(_fetch_fred_series, sid) for sid in batch]
+            for fut in as_completed(futures):
+                if _is_stopped(should_stop):
+                    cancelled = True
+                    break
+                series_id, pts, err = fut.result()
+                completed_count += 1
+                _emit_progress(progress, "fred", "running", f"FRED {completed_count}/{total}", None)
+                if pts:
+                    staged_points[series_id] = pts
+                elif err is not None:
+                    errors_by_id[series_id] = err
+            if cancelled:
+                break
+    finally:
+        pool.shutdown(wait=not cancelled, cancel_futures=cancelled)
+    return staged_points, errors_by_id, cancelled
+
+
+def _fetch_yahoo_ticker(
+    *,
+    ticker: str,
+    fred_fallback: str | None,
+    stooq_symbol: str | None,
+    cutoff: str,
+    yahoo: MacroYahooClient,
+    fred: MacroFredClient,
+    stooq: MacroStooqClient,
+    state: _YahooFetchState,
+    pace_seconds: float,
+    sleep_fn: Callable[[float], None],
+    should_stop: Callable[[], bool] | None,
+) -> tuple[list[tuple[str, float]], MacroUpstreamError | None, bool]:
+    pts: list[tuple[str, float]] = []
+    ticker_err: MacroUpstreamError | None = None
+    if not state.yahoo_blocked:
+        if state.yahoo_attempts > 0 and pace_seconds > 0:
+            sleep_fn(pace_seconds)
+            if _is_stopped(should_stop):
+                return [], None, True
+        state.yahoo_attempts += 1
+        try:
+            pts = [p for p in yahoo.fetch_daily_close(ticker) if p[0] >= cutoff]
+        except MacroUpstreamError as exc:
+            ticker_err = exc
+            state.last_err = exc
+            if exc.health in {"region_restricted", "rate_limited"}:
+                state.yahoo_blocked = True
+    if not pts and fred_fallback:
+        try:
+            pts = [p for p in fred.fetch_series(fred_fallback, start_date=cutoff) if p[0] >= cutoff]
+        except MacroUpstreamError as exc:
+            ticker_err = ticker_err or exc
+            state.last_err = state.last_err or exc
+    if not pts and not state.stooq_blocked and stooq_symbol:
+        try:
+            pts = [p for p in stooq.fetch_daily_close(stooq_symbol) if p[0] >= cutoff]
+        except MacroUpstreamError as exc:
+            ticker_err = ticker_err or exc
+            state.last_err = state.last_err or exc
+            if exc.health in {"region_restricted", "rate_limited"}:
+                state.stooq_blocked = True
+    return pts, ticker_err, False
+
+
 class MacroService:
     """编排 FRED / Yahoo Finance / Deribit 增量缓存、单源隔离同步与 0-网络宏观体制读数。"""
 
@@ -99,6 +268,7 @@ class MacroService:
         now_fn: Callable[[], datetime] | None = None,
         yahoo_pace_seconds: float = _DEFAULT_YAHOO_PACE_SECONDS,
         sleep_fn: Callable[[float], None] | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._store = store
         self._proxy_runtime = proxy_runtime
@@ -109,12 +279,12 @@ class MacroService:
         )
         self._stooq: MacroStooqClient = stooq_client or StooqCsvClient(proxy_runtime=proxy_runtime)
         self._deribit: MacroDeribitClient = deribit_client or DeribitPublicClient(
-            proxy_runtime=proxy_runtime, now_fn=now_fn
+            proxy_runtime=proxy_runtime, now_fn=now_fn, clock=clock
         )
         self._log_service = log_service
-        self._now_fn = now_fn or (lambda: datetime.now(UTC))
+        self._now_fn = now_fn or clock.now
         self._yahoo_pace_seconds = max(0.0, yahoo_pace_seconds)
-        self._sleep_fn = sleep_fn or time.sleep
+        self._sleep_fn = sleep_fn or clock.sleep
         self._sync_lock = Lock()
 
     def close_clients(self) -> None:
@@ -205,11 +375,6 @@ class MacroService:
 
     def _record_failure(self, source: ResearchUpstreamSource, exc: MacroUpstreamError) -> None:
         now = self._now_fn().astimezone(UTC)
-        cooldown: datetime | None = None
-        if exc.health == "rate_limited":
-            cooldown = now + timedelta(minutes=_COOLDOWN_MINUTES_RATE_LIMIT)
-        elif exc.health == "region_restricted":
-            cooldown = now + timedelta(minutes=_COOLDOWN_MINUTES_REGION)
         self._store.record_source_status(
             source=source,
             health=exc.health,
@@ -217,7 +382,7 @@ class MacroService:
             last_error_code=exc.code,
             last_error_detail=exc.detail,
             egress_fingerprint=self._current_egress(),
-            cooldown_until=cooldown,
+            cooldown_until=_cooldown_for_health(now, exc.health),
         )
         if self._log_service is not None:
             self._log_service.warning(
@@ -227,6 +392,22 @@ class MacroService:
                 code=exc.code,
             )
 
+    def _should_skip_sync(
+        self,
+        source: ResearchUpstreamSource,
+        *,
+        force: bool,
+        progress: MacroProgressCallback | None,
+    ) -> bool:
+        if self._is_fresh(source, force=force):
+            _emit_progress(progress, source, "skipped", "fresh", None)
+            return True
+        if self._can_skip_cooldown(source, force=force):
+            status = self._store.get_source_status(source)
+            _emit_progress(progress, source, "skipped", "cooldown", status.last_error_code)
+            return True
+        return False
+
     def _sync_fred(
         self,
         *,
@@ -234,83 +415,25 @@ class MacroService:
         should_stop: Callable[[], bool] | None = None,
         progress: MacroProgressCallback | None = None,
     ) -> None:
-        if self._is_fresh("fred", force=force):
-            if progress is not None:
-                progress("fred", "skipped", "fresh", None)
-            return
-        if self._can_skip_cooldown("fred", force=force):
-            if progress is not None:
-                status = self._store.get_source_status("fred")
-                progress("fred", "skipped", "cooldown", status.last_error_code)
+        if self._should_skip_sync("fred", force=force, progress=progress):
             return
         now = self._now_fn().astimezone(UTC)
         start_date = (now - timedelta(days=420)).strftime("%Y-%m-%d")
-        latest_date: str | None = None
-        staged_points: dict[str, list[tuple[str, float]]] = {}
-        errors_by_id: dict[str, MacroUpstreamError] = {}
         all_series_ids = [s[0] for s in FRED_SERIES_SPECS] + list(FRED_NET_LIQUIDITY_RAW)
         total = len(all_series_ids)
-        stop_batch = Event()
-
-        def _fetch_fred_series(
-            series_id: str,
-        ) -> tuple[str, list[tuple[str, float]] | None, MacroUpstreamError | None]:
-            if stop_batch.is_set() or (should_stop is not None and should_stop()):
-                return series_id, None, None
-            try:
-                return series_id, self._fred.fetch_series(series_id, start_date=start_date), None
-            except MacroUpstreamError as exc:
-                if exc.health in {"region_restricted", "rate_limited"}:
-                    stop_batch.set()
-                return series_id, None, exc
-
-        completed_count = 0
-        cancelled = False
-        pool = ThreadPoolExecutor(max_workers=4)
-        try:
-            for offset in range(0, total, 4):
-                if stop_batch.is_set():
-                    break
-                if should_stop is not None and should_stop():
-                    cancelled = True
-                    break
-                batch = all_series_ids[offset : offset + 4]
-                futures = [pool.submit(_fetch_fred_series, sid) for sid in batch]
-                for fut in as_completed(futures):
-                    if should_stop is not None and should_stop():
-                        cancelled = True
-                        break
-                    series_id, pts, err = fut.result()
-                    completed_count += 1
-                    if progress is not None:
-                        progress("fred", "running", f"FRED {completed_count}/{total}", None)
-                    if pts:
-                        staged_points[series_id] = pts
-                        if latest_date is None or pts[-1][0] > latest_date:
-                            latest_date = pts[-1][0]
-                    elif err is not None:
-                        errors_by_id[series_id] = err
-                if cancelled:
-                    break
-        finally:
-            pool.shutdown(wait=not cancelled, cancel_futures=cancelled)
-        if cancelled or (should_stop is not None and should_stop()):
-            if progress is not None:
-                progress("fred", "cancelled", None, None)
+        staged_points, errors_by_id, cancelled = _collect_fred_points(
+            self._fred,
+            all_series_ids,
+            start_date=start_date,
+            should_stop=should_stop,
+            progress=progress,
+        )
+        if cancelled or _is_stopped(should_stop):
+            _emit_progress(progress, "fred", "cancelled", None, None)
             return
 
-        health_priority = {"region_restricted": 3, "rate_limited": 2}
-        primary_err: MacroUpstreamError | None = None
-        primary_rank = 0
-        for sid in all_series_ids:
-            err = errors_by_id.get(sid)
-            if err is None:
-                continue
-            rank = health_priority.get(err.health, 1)
-            if primary_err is None or rank > primary_rank:
-                primary_err = err
-                primary_rank = rank
-
+        primary_err = _primary_error(errors_by_id, all_series_ids)
+        latest_date = _latest_staged_date(staged_points)
         missing_count = total - len(staged_points)
         if staged_points:
             err_code = "partial_failure" if missing_count > 0 and primary_err is not None else None
@@ -319,12 +442,6 @@ class MacroService:
                 if missing_count > 0 and primary_err is not None
                 else None
             )
-            cooldown_until: datetime | None = None
-            if primary_err is not None:
-                if primary_err.health == "rate_limited":
-                    cooldown_until = now + timedelta(minutes=_COOLDOWN_MINUTES_RATE_LIMIT)
-                elif primary_err.health == "region_restricted":
-                    cooldown_until = now + timedelta(minutes=_COOLDOWN_MINUTES_REGION)
             self._store.commit_source_sync(
                 source="fred",
                 series_points=staged_points,
@@ -335,16 +452,24 @@ class MacroService:
                 last_error_code=err_code,
                 last_error_detail=err_detail,
                 egress_fingerprint=self._current_egress(),
-                cooldown_until=cooldown_until,
+                cooldown_until=(
+                    _cooldown_for_health(now, primary_err.health)
+                    if primary_err is not None
+                    else None
+                ),
             )
-            if progress is not None:
-                progress("fred", "ok", err_detail or f"FRED {len(staged_points)}/{total}", err_code)
+            _emit_progress(
+                progress,
+                "fred",
+                "ok",
+                err_detail or f"FRED {len(staged_points)}/{total}",
+                err_code,
+            )
         elif primary_err is not None:
             self._record_failure("fred", primary_err)
-            if progress is not None:
-                progress("fred", "error", primary_err.detail, primary_err.code)
-        elif progress is not None:
-            progress("fred", "error", "No series returned", "empty_response")
+            _emit_progress(progress, "fred", "error", primary_err.detail, primary_err.code)
+        else:
+            _emit_progress(progress, "fred", "error", "No series returned", "empty_response")
 
     def _sync_yahoo(
         self,
@@ -353,84 +478,50 @@ class MacroService:
         should_stop: Callable[[], bool] | None = None,
         progress: MacroProgressCallback | None = None,
     ) -> None:
-        if self._is_fresh("yahoo", force=force):
-            if progress is not None:
-                progress("yahoo", "skipped", "fresh", None)
-            return
-        if self._can_skip_cooldown("yahoo", force=force):
-            if progress is not None:
-                status = self._store.get_source_status("yahoo")
-                progress("yahoo", "skipped", "cooldown", status.last_error_code)
+        if self._should_skip_sync("yahoo", force=force, progress=progress):
             return
         now = self._now_fn().astimezone(UTC)
         cutoff = (now - timedelta(days=420)).strftime("%Y-%m-%d")
-        latest_date: str | None = None
         staged_points: dict[str, list[tuple[str, float]]] = {}
-        failed_count = 0
-        last_err: MacroUpstreamError | None = None
-        yahoo_blocked = False
-        stooq_blocked = False
-        yahoo_attempts = 0
+        state = _YahooFetchState()
         total = len(CROSS_ASSET_SPECS)
-        for idx, (ticker, _label_zh, _label_en, fred_fallback, stooq_symbol) in enumerate(
+        for idx, (ticker, _label_key, fred_fallback, stooq_symbol) in enumerate(
             CROSS_ASSET_SPECS, start=1
         ):
-            if should_stop is not None and should_stop():
-                if progress is not None:
-                    progress("yahoo", "cancelled", None, None)
+            if _is_stopped(should_stop):
+                _emit_progress(progress, "yahoo", "cancelled", None, None)
                 return
-            if progress is not None:
-                progress("yahoo", "running", f"YAHOO {idx}/{total}", None)
-            pts: list[tuple[str, float]] = []
-            ticker_err: MacroUpstreamError | None = None
-            if not yahoo_blocked:
-                if yahoo_attempts > 0 and self._yahoo_pace_seconds > 0:
-                    self._sleep_fn(self._yahoo_pace_seconds)
-                    if should_stop is not None and should_stop():
-                        if progress is not None:
-                            progress("yahoo", "cancelled", None, None)
-                        return
-                yahoo_attempts += 1
-                try:
-                    pts = [p for p in self._yahoo.fetch_daily_close(ticker) if p[0] >= cutoff]
-                except MacroUpstreamError as exc:
-                    ticker_err = exc
-                    last_err = exc
-                    if exc.health in {"region_restricted", "rate_limited"}:
-                        yahoo_blocked = True
-            if not pts and fred_fallback:
-                try:
-                    pts = [
-                        p
-                        for p in self._fred.fetch_series(fred_fallback, start_date=cutoff)
-                        if p[0] >= cutoff
-                    ]
-                except MacroUpstreamError as exc:
-                    ticker_err = ticker_err or exc
-                    last_err = last_err or exc
-            if not pts and not stooq_blocked and stooq_symbol:
-                try:
-                    pts = [p for p in self._stooq.fetch_daily_close(stooq_symbol) if p[0] >= cutoff]
-                except MacroUpstreamError as exc:
-                    ticker_err = ticker_err or exc
-                    last_err = last_err or exc
-                    if exc.health in {"region_restricted", "rate_limited"}:
-                        stooq_blocked = True
+            _emit_progress(progress, "yahoo", "running", f"YAHOO {idx}/{total}", None)
+            pts, ticker_err, cancelled = _fetch_yahoo_ticker(
+                ticker=ticker,
+                fred_fallback=fred_fallback,
+                stooq_symbol=stooq_symbol,
+                cutoff=cutoff,
+                yahoo=self._yahoo,
+                fred=self._fred,
+                stooq=self._stooq,
+                state=state,
+                pace_seconds=self._yahoo_pace_seconds,
+                sleep_fn=self._sleep_fn,
+                should_stop=should_stop,
+            )
+            if cancelled:
+                _emit_progress(progress, "yahoo", "cancelled", None, None)
+                return
             if pts:
                 staged_points[ticker] = pts
-                if latest_date is None or pts[-1][0] > latest_date:
-                    latest_date = pts[-1][0]
             elif ticker_err is not None:
-                failed_count += 1
-        if should_stop is not None and should_stop():
-            if progress is not None:
-                progress("yahoo", "cancelled", None, None)
+                state.failed_count += 1
+        if _is_stopped(should_stop):
+            _emit_progress(progress, "yahoo", "cancelled", None, None)
             return
         if staged_points:
-            err_code = "partial_failure" if failed_count > 0 and last_err is not None else None
+            err_code = (
+                "partial_failure" if state.failed_count > 0 and state.last_err is not None else None
+            )
             err_detail = (
-                f"{failed_count}/{total} tickers failed ({last_err.code})"
-                if failed_count > 0 and last_err is not None
+                f"{state.failed_count}/{total} tickers failed ({state.last_err.code})"
+                if state.failed_count > 0 and state.last_err is not None
                 else None
             )
             self._store.commit_source_sync(
@@ -439,21 +530,23 @@ class MacroService:
                 health="ok",
                 updated_at=now,
                 last_success_at=now,
-                latest_data_date=latest_date,
+                latest_data_date=_latest_staged_date(staged_points),
                 last_error_code=err_code,
                 last_error_detail=err_detail,
                 egress_fingerprint=self._current_egress(),
             )
-            if progress is not None:
-                progress(
-                    "yahoo", "ok", err_detail or f"YAHOO {len(staged_points)}/{total}", err_code
-                )
-        elif last_err is not None:
-            self._record_failure("yahoo", last_err)
-            if progress is not None:
-                progress("yahoo", "error", last_err.detail, last_err.code)
-        elif progress is not None:
-            progress("yahoo", "error", "No series returned", "empty_response")
+            _emit_progress(
+                progress,
+                "yahoo",
+                "ok",
+                err_detail or f"YAHOO {len(staged_points)}/{total}",
+                err_code,
+            )
+        elif state.last_err is not None:
+            self._record_failure("yahoo", state.last_err)
+            _emit_progress(progress, "yahoo", "error", state.last_err.detail, state.last_err.code)
+        else:
+            _emit_progress(progress, "yahoo", "error", "No series returned", "empty_response")
 
     def _sync_deribit(
         self,
@@ -528,8 +621,7 @@ class MacroService:
         metrics_by_id: dict[str, MacroMetricReading] = {}
         data_gaps: list[str] = []
 
-        en = language == "en-US"
-        for series_id, label_zh, label_en, unit in FRED_SERIES_SPECS:
+        for series_id, label_key, unit in FRED_SERIES_SPECS:
             pts = self._store.read_series(source="fred", series_id=series_id, limit=300)
             if not pts:
                 data_gaps.append(f"fred:{series_id}")
@@ -543,7 +635,7 @@ class MacroService:
             reading = MacroMetricReading(
                 series_id=series_id,
                 source="fred",
-                label=label_en if en else label_zh,
+                label=localize(label_key, language),
                 latest_date=latest_day,
                 value=f"{latest_val:.2f}",
                 change_20d=change_20d,
@@ -567,12 +659,12 @@ class MacroService:
             nl_reading = MacroMetricReading(
                 series_id="FED_NET_LIQ",
                 source="fred",
-                label="Fed Net Liquidity" if en else "美联储净流动性",
+                label=localize("macro.fed_net_liquidity.label", language),
                 latest_date=nl_day,
                 value=f"{nl_val:.3f}",
                 change_20d=nl_delta,
                 percentile_252d=percentile_rank(nl_vals, nl_val, min_points=12),
-                unit="T USD" if en else "万亿美元",
+                unit=localize("macro.fed_net_liquidity.unit", language),
             )
             metrics.insert(0, nl_reading)
             metrics_by_id["FED_NET_LIQ"] = nl_reading
@@ -583,7 +675,7 @@ class MacroService:
         btc_rets = daily_returns(btc_daily)
         correlations: list[CrossAssetCorrelationItem] = []
 
-        for ticker, label_zh, label_en, _fred_fallback, _stooq_symbol in CROSS_ASSET_SPECS:
+        for ticker, label_key, _fred_fallback, _stooq_symbol in CROSS_ASSET_SPECS:
             pts = self._store.read_series(source="yahoo", series_id=ticker, limit=300)
             if not pts:
                 data_gaps.append(f"yahoo:{ticker}")
@@ -609,7 +701,7 @@ class MacroService:
             correlations.append(
                 CrossAssetCorrelationItem(
                     asset_id=ticker,
-                    label=label_en if en else label_zh,
+                    label=localize(label_key, language),
                     corr_recent_20d=corr_recent,
                     corr_baseline_120d=corr_base,
                     shift=shift,

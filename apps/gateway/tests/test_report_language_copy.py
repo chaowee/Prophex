@@ -35,7 +35,7 @@ from prophex_gateway.models.technical import (
 from prophex_gateway.services.analysis.pop_persona_validation import (
     validate_persona_specific_fields,
 )
-from prophex_gateway.services.analysis.workflow_helpers import _defect_location_root
+from prophex_gateway.services.analysis.workflow_defects import _defect_location_root
 from prophex_gateway.services.deterministic.price_volume import build_price_action
 from prophex_gateway.services.report.price_ladder import build_price_ladder
 from prophex_gateway.services.report.report_number_audit import audit_report_numbers

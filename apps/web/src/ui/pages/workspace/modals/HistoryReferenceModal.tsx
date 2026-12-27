@@ -4,7 +4,7 @@ import { Button } from "@/ui/primitives/button";
 import { Modal } from "@/ui/primitives/modal/Modal";
 import { formatTimeframeLabel, formatTimestampOrDash } from "@/ui/lib/presentation";
 import { reportRowConclusionLabel, reportRowPlanLabel } from "../report-row-meta";
-import type { ReportRecordResponse } from "../report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 import { REPORT_LIST_FAILED_TITLE } from "../workspace-labels";
 
 interface HistoryReferenceModalProps {

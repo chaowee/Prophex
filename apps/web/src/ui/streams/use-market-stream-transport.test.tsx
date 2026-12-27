@@ -48,6 +48,8 @@ describe("useMarketStreamTransport", () => {
   });
 
   afterEach(() => {
+    window.dispatchEvent(new Event("prophex:test-reset"));
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
     vi.useRealTimers();
   });
 

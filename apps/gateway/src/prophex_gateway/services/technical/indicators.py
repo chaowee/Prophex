@@ -4,7 +4,7 @@ import math
 from collections import deque
 from typing import Any, Final, Sequence, overload
 
-from prophex_gateway.models.technical import (
+from prophex_gateway.contracts.generated import (
     AdxStrength,
     BollingerBandwidthState,
     IndicatorBias,
@@ -12,14 +12,15 @@ from prophex_gateway.models.technical import (
     MacdCrossSignal,
     MacdHistogramState,
     MacdZeroAxis,
-    NumericIndicator,
     RsiRegime,
     RsiZone,
 )
+from prophex_gateway.models.technical import NumericIndicator
 from prophex_gateway.services.infra.number_format import format_adaptive_number
 from prophex_gateway.services.infra.price_metrics import (
     true_ranges,
     wilder_atr_series,
+    wilder_rsi,
     wilder_seeded,
 )
 from prophex_gateway.services.technical.indicator_summary_copy import (
@@ -263,26 +264,8 @@ RSI_PERIOD: Final = 14
 
 
 def _rsi(values: list[float], period: int = RSI_PERIOD) -> list[float | None]:
-    if len(values) < 2:
-        return [None for _ in values]
-    gains = [0.0]
-    losses = [0.0]
-    for index in range(1, len(values)):
-        change = values[index] - values[index - 1]
-        gains.append(max(change, 0.0))
-        losses.append(max(-change, 0.0))
-    result: list[float | None] = [None] * len(values)
-    avg_gain = sum(gains[1 : period + 1]) / period
-    avg_loss = sum(losses[1 : period + 1]) / period
-    if len(values) > period:
-        rs = math.inf if avg_loss == 0 else avg_gain / avg_loss
-        result[period] = 100 - (100 / (1 + rs))
-    for index in range(period + 1, len(values)):
-        avg_gain = ((avg_gain * (period - 1)) + gains[index]) / period
-        avg_loss = ((avg_loss * (period - 1)) + losses[index]) / period
-        rs = math.inf if avg_loss == 0 else avg_gain / avg_loss
-        result[index] = 100 - (100 / (1 + rs))
-    return result
+    """RSI 委托 `price_metrics.wilder_rsi`，与技术指标之外的基率扫描共用同一把 Wilder 尺。"""
+    return wilder_rsi(values, period)
 
 
 def _macd(

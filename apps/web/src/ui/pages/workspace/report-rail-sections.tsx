@@ -10,9 +10,14 @@ import { ReportOutcomeSection, type OutcomeLoadState } from "./ReportOutcomeSect
 import { SelectedPlanBlock } from "./report-plan-block";
 import { ReportPositionSection } from "./report-position-section";
 import { ReportPriceLadder } from "./ReportPriceLadder";
-import type { PriceLadderItemResponse, ReportPositionResult } from "@/generated/gateway-response-contracts";
-import type { ReportExecutionPlans, ReportRecordResponse } from "./report-client";
-import { formatReportNumber, formatReportRange } from "./report-numbers";
+import type {
+  PriceLadderItemResponse,
+  ReportPositionResult,
+  StructuredLevels,
+} from "@/generated/gateway-response-contracts";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
+import type { ExecutionPlans } from "@/generated/gateway-response-contracts";
+import { formatReportNumber, formatReportRange } from "@/ui/domains/report/report-numbers";
 import { formatIssueLocation } from "./report-quality-labels";
 import {
   type AlignmentGroup,
@@ -27,7 +32,7 @@ import { SignalMeter } from "./report-signal-sections";
 import { volumeProfileRows } from "./report-structure-labels";
 
 /** 无执行方案时的关键价位回退：只读 structured_levels，不冒充方向方案。 */
-export function KeyLevelsFallback({ levels }: { levels: Record<string, string | null> | null | undefined }) {
+export function KeyLevelsFallback({ levels }: { levels: StructuredLevels | null | undefined }) {
   const t = useT();
   const rows: LevelRow[] = [];
   if (levels?.observation_zone) {
@@ -257,8 +262,8 @@ export function ReportDataRail({
   contentLanguage,
   showExecutionPlan = true,
 }: {
-  plans?: ReportExecutionPlans | null | undefined;
-  levels?: Record<string, string | null> | null | undefined;
+  plans?: ExecutionPlans | null | undefined;
+  levels?: StructuredLevels | null | undefined;
   priceLadder?: PriceLadderItemResponse[];
   signals: ReportRecordResponse["signal_events"];
   quality: ReportRecordResponse["quality_score"] | undefined;
@@ -280,7 +285,7 @@ export function ReportDataRail({
   const counts = severityCounts(issues);
   const hasPlans = Boolean(plans && (plans.long_plan || plans.short_plan || plans.candidates?.length));
   const hasLevels = Boolean(levels?.observation_zone || levels?.invalidation_level);
-  const hasReadings = hasReadingsData(segment, timeframeAlignment, signals, language);
+  const hasReadings = hasReadingsData(segment ?? null, timeframeAlignment ?? null, signals, language);
   const blocks: Array<{ title: string; node: ReactNode }> = [];
   if (priceLadder?.length) {
     blocks.push({
@@ -323,7 +328,9 @@ export function ReportDataRail({
   if (hasReadings) {
     blocks.push({
       title: t("盘面读数"),
-      node: <ReadingsBlock segment={segment} signals={signals} timeframeAlignment={timeframeAlignment} />,
+      node: (
+        <ReadingsBlock segment={segment ?? null} signals={signals} timeframeAlignment={timeframeAlignment ?? null} />
+      ),
     });
   }
   if (quality || counts.total > 0) {

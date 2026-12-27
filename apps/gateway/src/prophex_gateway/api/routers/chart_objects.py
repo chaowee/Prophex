@@ -2,9 +2,16 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from prophex_gateway.api.deps import get_output_language, get_runtime, require_local_token
+from prophex_gateway.api.deps import (
+    get_chart_asset_service,
+    get_output_language,
+    require_local_token,
+)
 from prophex_gateway.api.routers._shared import raise_api_error
-from prophex_gateway.localization import OutputLanguage, resolve_error_message
+from prophex_gateway.contracts.generated import (
+    OutputLanguage,
+)
+from prophex_gateway.localization import resolve_error_message
 from prophex_gateway.models.chart_objects import (
     MAX_ASSETS_PER_SYMBOL,
     ChartAssetCreateRequest,
@@ -14,7 +21,7 @@ from prophex_gateway.models.chart_objects import (
     normalize_chart_symbol,
 )
 from prophex_gateway.models.common import DataEnvelope, ListEnvelope
-from prophex_gateway.runtime import GatewayRuntime
+from prophex_gateway.services.chart.chart_object_service import ChartAssetService
 
 router = APIRouter(
     prefix="/api/v1/chart/assets",
@@ -39,10 +46,10 @@ def _validated_symbol(symbol: str, language: OutputLanguage) -> str:
 def list_chart_assets(
     symbol: str,
     include_deleted: bool = False,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chart_asset_service: ChartAssetService = Depends(get_chart_asset_service),
     language: OutputLanguage = Depends(get_output_language),
 ) -> ListEnvelope[ChartAssetResponse]:
-    items = runtime.chart_asset_service.list_assets(
+    items = chart_asset_service.list_assets(
         _validated_symbol(symbol, language), include_deleted=include_deleted
     )
     return ListEnvelope(items=items, total=len(items))
@@ -51,11 +58,11 @@ def list_chart_assets(
 @router.post("", response_model=DataEnvelope[ChartAssetResponse])
 def create_chart_asset(
     payload: ChartAssetCreateRequest,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chart_asset_service: ChartAssetService = Depends(get_chart_asset_service),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[ChartAssetResponse]:
     try:
-        return DataEnvelope(data=runtime.chart_asset_service.create_asset(payload))
+        return DataEnvelope(data=chart_asset_service.create_asset(payload))
     except ValueError as exc:
         if str(exc) == "chart_asset_limit_exceeded":
             raise_api_error(
@@ -78,11 +85,11 @@ def create_chart_asset(
 def update_chart_asset(
     asset_id: str,
     payload: ChartAssetUpdateRequest,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chart_asset_service: ChartAssetService = Depends(get_chart_asset_service),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[ChartAssetResponse]:
     try:
-        return DataEnvelope(data=runtime.chart_asset_service.update_asset(asset_id, payload))
+        return DataEnvelope(data=chart_asset_service.update_asset(asset_id, payload))
     except KeyError as exc:
         raise_api_error(
             404,
@@ -101,19 +108,19 @@ def update_chart_asset(
 
 @router.delete("/{asset_id}", response_model=DataEnvelope[bool])
 def delete_chart_asset(
-    asset_id: str, runtime: GatewayRuntime = Depends(get_runtime)
+    asset_id: str, chart_asset_service: ChartAssetService = Depends(get_chart_asset_service)
 ) -> DataEnvelope[bool]:
-    return DataEnvelope(data=runtime.chart_asset_service.delete_asset(asset_id))
+    return DataEnvelope(data=chart_asset_service.delete_asset(asset_id))
 
 
 @router.post("/{asset_id}/restore", response_model=DataEnvelope[ChartAssetRestoreResponse])
 def restore_chart_asset(
     asset_id: str,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    chart_asset_service: ChartAssetService = Depends(get_chart_asset_service),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[ChartAssetRestoreResponse]:
     try:
-        restored = runtime.chart_asset_service.restore_asset(asset_id)
+        restored = chart_asset_service.restore_asset(asset_id)
     except ValueError as exc:
         if str(exc) == "chart_asset_limit_exceeded":
             raise_api_error(

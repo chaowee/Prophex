@@ -3,7 +3,7 @@ from __future__ import annotations
 from test_plan_candidates import _assessments, _facts
 
 from prophex_gateway.models.reports import ExecutionPlan
-from prophex_gateway.services.deterministic.helpers import structured_levels_for_plan
+from prophex_gateway.services.deterministic.plan_levels import structured_levels_for_plan
 from prophex_gateway.services.deterministic.plan_map import build_plan_map
 from prophex_gateway.services.deterministic.plan_target import with_execution_target
 from prophex_gateway.services.deterministic.plans import plan_stop_level, plan_stop_price

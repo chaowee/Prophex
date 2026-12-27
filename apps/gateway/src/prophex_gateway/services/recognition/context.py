@@ -15,22 +15,24 @@ from decimal import Decimal, InvalidOperation
 from typing import Final
 
 from prophex_gateway._utils import safe_float
-from prophex_gateway.localization import OutputLanguage
-from prophex_gateway.models.chart_objects import (
-    ChartAnchor,
+from prophex_gateway.contracts.generated import (
     ChartAssetKind,
-    ChartAssetPayload,
-)
-from prophex_gateway.models.recognition import (
+    DirectionalBias,
+    OutputLanguage,
     RecognitionCategory,
-    RecognitionDirection,
-    RecognitionItem,
     RecognitionScale,
     RecognitionState,
 )
+from prophex_gateway.localization import localize_pair
+from prophex_gateway.models.chart_objects import (
+    ChartAnchor,
+    ChartAssetPayload,
+)
+from prophex_gateway.models.recognition import RecognitionItem
 from prophex_gateway.models.technical import IndicatorSpec, MarketSnapshotCandle
-from prophex_gateway.services.deterministic.pivots import Pivot, alternating_chain
+from prophex_gateway.services.infra.coverage import last_closed_epoch
 from prophex_gateway.services.infra.number_format import format_adaptive_number
+from prophex_gateway.services.infra.pivots import Pivot, alternating_chain
 from prophex_gateway.services.infra.price_metrics import reference_range
 from prophex_gateway.services.market.market_levels import (
     LevelReadout,
@@ -39,7 +41,6 @@ from prophex_gateway.services.market.market_levels import (
     volume_profile_levels,
     volume_profile_zones,
 )
-from prophex_gateway.services.market_store.coverage import last_closed_epoch
 from prophex_gateway.services.technical.indicator_semantics import evaluate_indicators
 from prophex_gateway.services.technical.indicators import _atr
 from prophex_gateway.services.technical.swing_window import (
@@ -62,7 +63,7 @@ class KeyLevelZone:
     label_en: str
     category: RecognitionCategory
     family: str
-    direction: RecognitionDirection
+    direction: DirectionalBias
 
 
 @dataclass
@@ -72,7 +73,7 @@ class CandidateItem:
     item_id: str
     category: RecognitionCategory
     family: str
-    direction: RecognitionDirection
+    direction: DirectionalBias
     state: RecognitionState
     title_zh: str
     title_en: str
@@ -91,7 +92,6 @@ class CandidateItem:
     confluence_en: str | None = None
 
     def to_model(self, ctx: RecognitionContext) -> RecognitionItem:
-        zh = ctx.language == "zh-CN"
         ref_str = ctx.fmt_price(self.reference_price) if self.reference_price is not None else None
         return RecognitionItem(
             item_id=self.item_id,
@@ -99,10 +99,12 @@ class CandidateItem:
             family=self.family,
             direction=self.direction,
             state=self.state,
-            title=self.title_zh if zh else self.title_en,
-            freshness_label=self.freshness_zh if zh else self.freshness_en,
-            evidence=self.evidence_zh if zh else self.evidence_en,
-            confluence_note=self.confluence_zh if zh else self.confluence_en,
+            title=localize_pair(self.title_zh, self.title_en, ctx.language) or self.title_zh,
+            freshness_label=localize_pair(self.freshness_zh, self.freshness_en, ctx.language)
+            or self.freshness_zh,
+            evidence=localize_pair(self.evidence_zh, self.evidence_en, ctx.language)
+            or self.evidence_zh,
+            confluence_note=localize_pair(self.confluence_zh, self.confluence_en, ctx.language),
             bars_ago=self.bars_ago,
             score=round(self.score, 2),
             focus_start_time=ctx.candles[self.start_idx].ts,
@@ -215,7 +217,7 @@ class RecognitionContext:
         note_zh: str,
         note_en: str,
     ) -> ChartAssetPayload:
-        note = note_zh if self.language == "zh-CN" else note_en
+        note = localize_pair(note_zh, note_en, self.language) or note_zh
         return ChartAssetPayload(
             kind=kind,
             anchors=anchors,

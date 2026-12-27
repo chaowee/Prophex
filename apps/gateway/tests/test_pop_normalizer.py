@@ -73,7 +73,7 @@ def test_the_prompt_evidence_rebuild_matches_the_collector_face_in_chinese() -> 
     from datetime import UTC, datetime
 
     from prophex_gateway.models.technical import DerivativeMarketContext
-    from prophex_gateway.services.prompt_builder.payloads import sentiment_evidence_lines
+    from prophex_gateway.services.infra.evidence_text import sentiment_evidence_lines
 
     context = DerivativeMarketContext(
         symbol="BTCUSDT",
@@ -108,7 +108,7 @@ def test_the_prompt_evidence_rebuild_gives_english_lines_for_en_runs() -> None:
     from datetime import UTC, datetime
 
     from prophex_gateway.models.technical import DerivativeMarketContext
-    from prophex_gateway.services.prompt_builder.payloads import sentiment_evidence_lines
+    from prophex_gateway.services.infra.evidence_text import sentiment_evidence_lines
 
     context = DerivativeMarketContext(
         symbol="BTCUSDT",
@@ -276,7 +276,7 @@ def test_only_the_sentiment_persona_carries_states() -> None:
 def test_the_final_reporter_reads_the_sentiment_states() -> None:
     """终稿写 flow_and_positioning 的人必须看得见结构化判定。"""
     from prophex_gateway.models.technical import SentimentStates
-    from prophex_gateway.services.analysis.workflow_helpers import filter_prior_summaries
+    from prophex_gateway.services.analysis.workflow_stages import filter_prior_summaries
 
     summary = PriorPersonaSummary(
         persona="Sentiment",

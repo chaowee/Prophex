@@ -17,12 +17,15 @@ from urllib.parse import quote
 
 import httpx
 
+from prophex_gateway.contracts.generated import (
+    ResearchSourceHealth,
+)
 from prophex_gateway.models.research import (
     DeribitOptionWallSnapshot,
     OptionExpirySummary,
     OptionStrikeWall,
-    ResearchSourceHealth,
 )
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.http_client_pool import HttpClientPool
 from prophex_gateway.services.infra.proxy import ProxyRuntime, redact_proxy_credentials
 
@@ -359,10 +362,11 @@ class DeribitPublicClient:
         base_url: str = DERIBIT_BOOK_SUMMARY_URL,
         timeout_seconds: float = 15.0,
         now_fn: Callable[[], datetime] | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._base_url = base_url
         self._pool = pool or _default_pool(proxy_runtime, timeout_seconds, base_url)
-        self._now_fn = now_fn or (lambda: datetime.now(UTC))
+        self._now_fn = now_fn or clock.now
 
     def close(self) -> None:
         self._pool.close()

@@ -1,19 +1,19 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ChatAttachmentUploadError } from "./chat-attachment-client";
-import type { ChatAttachment } from "./chat-types";
+import { ChatAttachmentUploadError } from "@/ui/domains/chat/chat-attachment-client";
+import type { ChatAttachmentModel } from "@/generated/gateway-response-contracts";
 import { useChatAttachments } from "./use-chat-attachments";
-import type { ChatDraftAttachment } from "./use-chat-drafts";
+import type { ChatDraftAttachment } from "./chat-draft-types";
 
 const uploadMock = vi.hoisted(() => vi.fn());
 
-vi.mock("./chat-attachment-client", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./chat-attachment-client")>();
+vi.mock("@/ui/domains/chat/chat-attachment-client", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/ui/domains/chat/chat-attachment-client")>();
   return { ...original, uploadChatAttachment: uploadMock };
 });
 
-const UPLOADED: ChatAttachment = {
+const UPLOADED: ChatAttachmentModel = {
   attachment_id: "att_1",
   mime: "image/png",
   width: 640,

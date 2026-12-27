@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { MarketDataCoverageResponse, MarketDownloadJobResponse } from "@/ui/pages/settings/market-data-client";
+import type { MarketDataCoverageResponse, MarketDownloadJobResponse } from "@/ui/domains/settings/market-data-client";
 
 import { summarizeMarketDataReadiness, symbolNeedsWarmup } from "./market-data-readiness";
 

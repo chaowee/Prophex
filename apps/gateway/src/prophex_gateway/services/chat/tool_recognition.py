@@ -2,30 +2,26 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any, cast
 
+from prophex_gateway.contracts.generated import (
+    TIMEFRAME_MS,
+    IndicatorMode,
+    RecognitionScale,
+)
 from prophex_gateway.models.chart_objects import normalize_chart_symbol
 from prophex_gateway.models.chat import ChatToolOutcome
-from prophex_gateway.models.recognition import RecognitionScale
-from prophex_gateway.models.technical import IndicatorMode, IndicatorSpec
+from prophex_gateway.models.technical import IndicatorSpec
 from prophex_gateway.services.chat.contracts import (
     ChatMarketReader,
     ChatRecognitionScanner,
 )
 from prophex_gateway.services.chat.tool_kline import require_str
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
+from prophex_gateway.services.chat.tool_outcome import error_outcome, ok_outcome
 
 _VALID_SCALES = frozenset({"standard", "macro"})
 _VALID_CATEGORIES = frozenset({"trend_channel", "sr_fib", "classic_pattern", "signal_divergence"})
-
-
-def _json_default(value: object) -> object:
-    if isinstance(value, datetime):
-        return value.isoformat()
-    return str(value)
 
 
 def scan_chart_recognition_tool(
@@ -58,13 +54,7 @@ def scan_chart_recognition_tool(
         raise ValueError(f"不支持的识别类别：{category_filter}")
 
     if recognition_service is None:
-        return ChatToolOutcome(
-            content=json.dumps(
-                {"code": "recognition_unavailable", "message": "图表识别服务未就绪"},
-                ensure_ascii=False,
-            ),
-            is_error=True,
-        )
+        return error_outcome("recognition_unavailable", params={})
 
     try:
         fact = market_service.build_fact_snapshot(symbol, timeframe)
@@ -117,8 +107,8 @@ def scan_chart_recognition_tool(
             for item in items
         ],
     }
-    return ChatToolOutcome(
-        content=json.dumps(payload, ensure_ascii=False, default=_json_default),
+    return ok_outcome(
+        payload,
         meta={
             "as_of": scan_res.as_of.isoformat() if scan_res.as_of else None,
             "source": source,

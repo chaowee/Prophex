@@ -5,17 +5,20 @@ from typing import Any, cast
 
 from test_plan_candidates import _assessments, _facts, _plans, _snapshot, _window
 
+from prophex_gateway.contracts.generated import (
+    PriceVsAverage,
+    TradeDirection,
+)
 from prophex_gateway.models.prompting import (
     AnalysisExecutionContext,
     DeterministicAnalysisBundle,
     PersonaExecutionResult,
 )
-from prophex_gateway.models.reports import ExecutionPlan, TradeSide
+from prophex_gateway.models.reports import ExecutionPlan
 from prophex_gateway.models.technical import (
     IndicatorLineReading,
     IndicatorReading,
     MaFan,
-    PriceVsAverage,
     TechnicalFacts,
 )
 from prophex_gateway.services.analysis.plan_selection import (
@@ -25,7 +28,7 @@ from prophex_gateway.services.analysis.plan_selection import (
     selected_plan_waits_for_trigger,
     sync_judge_plan_selection,
 )
-from prophex_gateway.services.deterministic.helpers import structured_levels
+from prophex_gateway.services.deterministic.plan_levels import structured_levels
 from prophex_gateway.services.prompt_builder.pop_normalizer import normalize_selected_plan
 
 
@@ -264,7 +267,7 @@ def test_the_judge_selection_is_read_from_the_last_judge_result() -> None:
     assert judge_plan_selection([]) is None
 
 
-def _candidate(plan_id: str, direction: TradeSide) -> ExecutionPlan:
+def _candidate(plan_id: str, direction: TradeDirection) -> ExecutionPlan:
     return ExecutionPlan(
         direction=direction,
         plan_id=plan_id,

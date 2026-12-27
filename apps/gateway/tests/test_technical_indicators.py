@@ -178,8 +178,8 @@ def test_the_long_fan_is_unavailable_without_540_bars_but_near_ma_still_reads() 
 
 def test_sliding_window_indicators_recover_exact_precision_after_massive_spike_exits() -> None:
     """巨量异常 K 线滑出滚动窗口后，后续零量/平稳窗口不得残留浮点抵消漂移或极端爆炸值。"""
+    from prophex_gateway.services.technical.indicator_spec_series import _cvd, _mfi, _vwap
     from prophex_gateway.services.technical.indicators import _sma
-    from prophex_gateway.services.technical.indicators_extended import _cvd, _mfi, _vwap
     from prophex_gateway.services.technical.indicators_oscillators import _brar, _cr, _vr
 
     length = 45

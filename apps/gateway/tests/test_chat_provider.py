@@ -82,6 +82,26 @@ def test_text_and_usage_are_merged_from_deltas() -> None:
     assert seen == ["你好", "，世界"]
 
 
+def test_prompt_tokens_details_cached_tokens_maps_on_chat_usage() -> None:
+    frames = [
+        {
+            "choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}],
+            "usage": {
+                "prompt_tokens": 5000,
+                "completion_tokens": 300,
+                "prompt_tokens_details": {"cached_tokens": 4200},
+            },
+        },
+        "[DONE]",
+    ]
+    result = _run(_client(_sse_response(frames)))
+    assert result.usage == {
+        "prompt_tokens": 5000,
+        "completion_tokens": 300,
+        "prompt_cache_hit_tokens": 4200,
+    }
+
+
 def test_reasoning_deltas_become_thinking_with_field_aliases() -> None:
     frames = [
         {"choices": [{"delta": {"reasoning_content": "先想"}}]},
@@ -286,6 +306,55 @@ def test_length_truncated_tool_call_is_not_returned() -> None:
     result = _run(_client(_sse_response(frames)))
     assert result.finish_reason == "length"
     assert result.tool_calls == [], "截断的 tool_call 参数不能执行"
+
+
+def test_non_sse_json_completion_body_shares_the_parser() -> None:
+    body = {
+        "choices": [
+            {
+                "message": {
+                    "content": "答",
+                    "reasoning_content": "想",
+                    "tool_calls": [{"id": "c1", "function": {"name": "tool_a", "arguments": "{}"}}],
+                },
+                "finish_reason": "tool_calls",
+            }
+        ],
+        "usage": {
+            "prompt_tokens": 12,
+            "completion_tokens": 3,
+            "prompt_tokens_details": {"cached_tokens": 8},
+        },
+    }
+    response = httpx.Response(200, headers={"content-type": "application/json"}, json=body)
+    result = _run(_client(response))
+
+    assert result.text == "答"
+    assert result.thinking == "想"
+    assert result.finish_reason == "tool_calls"
+    assert [(call.call_id, call.name, call.arguments) for call in result.tool_calls] == [
+        ("c1", "tool_a", "{}")
+    ]
+    assert result.usage == {
+        "prompt_tokens": 12,
+        "completion_tokens": 3,
+        "prompt_cache_hit_tokens": 8,
+    }
+
+
+def test_stream_request_timeout_shape_is_shared() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["timeout"] = request.extensions.get("timeout")
+        return _sse_response(
+            [{"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}, "[DONE]"]
+        )
+
+    _run(DeepSeekChatClient(transport=httpx.MockTransport(handler)))
+    timeout = captured["timeout"]
+    assert isinstance(timeout, dict)
+    assert timeout == {"connect": 10.0, "read": 5.0, "write": 30.0, "pool": 30.0}
 
 
 def test_quota_forbidden_and_server_errors_are_classified() -> None:

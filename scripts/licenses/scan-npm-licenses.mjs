@@ -10,9 +10,11 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const store = path.join(repoRoot, "node_modules", ".pnpm");
 const noticesNpm = path.join(repoRoot, "notices", "npm");
 const inventoryOut = path.join(noticesNpm, "INVENTORY.md");
-// 这两个包的许可文本早在 那一轮就落在 notices/ 顶层（设置页 ?raw 指着它们），
-// 不再复制第二份——一个事实只写一遍。
+// 这两个包的许可文本由 notices/ 顶层承载（设置页 ?raw 指向它们），这里不复制第二份。
 const alreadyAtTopLevel = new Set(["klinecharts", "class-variance-authority"]);
+// 唯一一个包内不带许可文件、由上游仓库补拉全文的包；其余缺许可文本一律视为缺失。
+const MANUAL_TEXT_PACKAGES = new Set(["react-remove-scroll-bar"]);
+const compareText = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 
 const licenseFileRe = /^(license|licence|copying|notice|authors|copyright)/i;
 
@@ -75,7 +77,7 @@ for (const p of pkgs.values()) {
   byName.get(p.name).push(p);
 }
 for (const list of byName.values()) {
-  list.sort((a, b) => a.version.localeCompare(b.version));
+  list.sort((a, b) => compareText(a.version, b.version));
 }
 function pickFromSiblingStore(parentDir, depName) {
   const nodeModulesDir = parentDir
@@ -120,7 +122,7 @@ for (const name of [...runtimeRoots, ...devRoots]) {
   const key = pkg.name + "@" + pkg.version;
   if (!selectedMap.has(key)) selectedMap.set(key, pkg);
 }
-const selected = [...selectedMap.values()].sort((a, b) => a.name.localeCompare(b.name));
+const selected = [...selectedMap.values()].sort((a, b) => compareText(a.name, b.name));
 
 const checkOnly = process.argv.includes("--check");
 
@@ -146,7 +148,18 @@ for (const pkg of selected) {
   }
   const destDir = path.join(noticesNpm, ...pkg.name.split("/"));
   if (pkg.licenseFiles.length === 0) {
-    missingText.push(pkg);
+    const hasManualText =
+      MANUAL_TEXT_PACKAGES.has(pkg.name) &&
+      fs.existsSync(destDir) &&
+      fs
+        .readdirSync(destDir, { withFileTypes: true })
+        .some(
+          (entry) =>
+            entry.isFile() && licenseFileRe.test(entry.name) && fs.statSync(path.join(destDir, entry.name)).size > 0,
+        );
+    if (!hasManualText) {
+      missingText.push(pkg);
+    }
     continue;
   }
   if (!checkOnly) {
@@ -169,7 +182,7 @@ for (const pkg of selected) {
 }
 
 // 全量清单：逐包 name@version + license 字段（字段是自由文本，原样照抄）
-const all = [...pkgs.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+const all = [...pkgs.values()].sort((a, b) => compareText(a.name, b.name) || compareText(a.version, b.version));
 const lines = [
   "# npm 依赖全量清单（机器生成）",
   "",
@@ -212,9 +225,12 @@ if (checkOnly) {
   if (actualInventory !== renderedInventory) {
     driftedFiles.push("changed notices/npm/INVENTORY.md");
   }
-  if (driftedFiles.length > 0) {
+  if (driftedFiles.length > 0 || missingText.length > 0) {
     console.error("npm license notices drifted from installed dependencies:");
     for (const item of driftedFiles) console.error(`  - ${item}`);
+    for (const pkg of missingText) {
+      console.error(`  - missing license text for ${pkg.name}@${pkg.version}`);
+    }
     console.error("Run `node scripts/licenses/scan-npm-licenses.mjs` to refresh notices/npm/.");
     process.exit(1);
   }

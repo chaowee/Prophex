@@ -2,18 +2,20 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { IndicatorCheckTable } from "./IndicatorCheckTable";
-import type { DebugIndicatorsResponse } from "./debug-client";
+import type { DebugIndicatorsResponse } from "@/generated/gateway-response-contracts";
 import type { IndicatorCheckState } from "./use-indicator-check";
 
 function okData(overrides: Partial<DebugIndicatorsResponse> = {}): DebugIndicatorsResponse {
   return {
     symbol: "BTCUSDT",
     timeframe: "1h",
+    indicator_mode: "preset",
     candle_count: 600,
     last_bar_ts: "2026-07-19T04:00:00Z",
     ready_count: 26,
     warming_up_count: 0,
     indicators: {},
+    coverage: [],
     ...overrides,
   };
 }

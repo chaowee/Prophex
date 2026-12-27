@@ -23,17 +23,21 @@ from _canvas_prompt_sample import (
     _technical_facts,
 )
 
+from prophex_gateway.contracts.generated import AnalysisTimeframe
 from prophex_gateway.models.chart_objects import (
     ChartAnchor,
     ChartAssetCreateRequest,
     ChartAssetResponse,
 )
 from prophex_gateway.models.prompting import AnalysisExecutionContext, PromptBuildRequest
-from prophex_gateway.models.tasks import AnalysisTimeframe, TaskCreateRequest, WorkflowConfig
+from prophex_gateway.models.tasks import (
+    TaskCreateRequest,
+    WorkflowConfig,
+)
 from prophex_gateway.services.analysis.orchestrator_personas import AnalysisPersonaExecutor
 from prophex_gateway.services.analysis.orchestrator_types import ExecutionRunContext
 from prophex_gateway.services.analysis.orchestrator_workflow import AnalysisWorkflowStages
-from prophex_gateway.services.analysis.workflow_helpers import build_objective_backgrounds
+from prophex_gateway.services.analysis.workflow_stages import build_objective_backgrounds
 from prophex_gateway.services.chart.chart_object_service import ChartAssetService
 from prophex_gateway.services.chart.fibonacci_readout import fibonacci_readouts_for
 from prophex_gateway.services.geometry_readout import geometry_readouts_for

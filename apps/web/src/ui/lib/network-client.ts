@@ -17,7 +17,7 @@ type NetworkReconnectResult = {
  * 它只负责"建立/重建"，不返回一份新的界面状态：行情与模型的最终结论仍由随后的
  * 诊断轮次给出，避免这里与诊断各说一套。
  */
-export const NETWORK_RECONNECT_TIMEOUT_MS = 120_000;
+const NETWORK_RECONNECT_TIMEOUT_MS = 120_000;
 
 export async function reconnectUpstreams(options?: { signal?: AbortSignal }): Promise<NetworkReconnectResult | null> {
   const response = await fetchGatewayJson<{ data: NetworkReconnectResult }>(

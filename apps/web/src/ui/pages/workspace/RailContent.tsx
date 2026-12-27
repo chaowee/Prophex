@@ -4,7 +4,7 @@ import { Trash2 } from "lucide-react";
 import { formatErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { ReportDeleteDialog } from "./report-delete-dialog";
-import type { ReportRecordResponse } from "./report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 import { ReportRailEmpty } from "./ReportRailEmpty";
 import { reportRowConclusionLabel, reportRowPlanLabel } from "./report-row-meta";
 import { formatTimeframeLabel, formatTimestampOrDash } from "@/ui/lib/presentation";

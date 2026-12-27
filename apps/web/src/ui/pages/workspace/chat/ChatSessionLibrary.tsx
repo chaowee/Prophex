@@ -15,7 +15,7 @@ import { Button } from "@/ui/primitives/button";
 import { InlineConfirm } from "@/ui/primitives/confirm";
 import { TextInput } from "@/ui/primitives/text-input/TextInput";
 
-import type { ChatSession } from "./chat-types";
+import type { ChatSessionModel } from "@/generated/gateway-response-contracts";
 import {
   CHAT_SESSION_EMPTY_TITLE,
   CHAT_SESSION_LOADING_TITLE,
@@ -44,7 +44,7 @@ export function ChatSessionLibrary({
   onStop,
   onStopSession,
 }: {
-  sessions: ChatSession[];
+  sessions: ChatSessionModel[];
   sessionsTotal: number;
   sessionsLoaded: boolean;
   activeSessionId: string | null;
@@ -88,7 +88,7 @@ export function ChatSessionLibrary({
     }
   }, [activeSessionId]);
 
-  const startRename = (session: ChatSession) => {
+  const startRename = (session: ChatSessionModel) => {
     setConfirmingDeleteId(null);
     setRowError(null);
     setRenameDraft(session.title);

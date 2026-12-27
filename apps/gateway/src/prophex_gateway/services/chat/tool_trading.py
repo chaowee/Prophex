@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
-from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal, cast
 
-from prophex_gateway._utils import utc_now_iso
-from prophex_gateway.models.alerts import PriceAlertStatus
+from prophex_gateway.contracts.generated import (
+    TRADE_DIRECTION_VALUES,
+    PriceAlertStatus,
+)
 from prophex_gateway.models.chart_objects import normalize_chart_symbol
 from prophex_gateway.models.chat import ChatToolOutcome
 from prophex_gateway.services.chat.contracts import (
@@ -18,32 +18,14 @@ from prophex_gateway.services.chat.contracts import (
     ChatWatchlistReader,
 )
 from prophex_gateway.services.chat.tool_kline import require_str
+from prophex_gateway.services.chat.tool_outcome import error_outcome, ok_outcome
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.price_decimal import finite_decimal
 
 _VALID_ALERT_STATUSES: frozenset[str] = frozenset(
     {"armed", "paused", "triggered", "triggered_offline"}
 )
-_VALID_DIRECTIONS: frozenset[str] = frozenset({"long", "short"})
-
-
-def _json_default(value: object) -> object:
-    if isinstance(value, datetime):
-        return value.isoformat()
-    return str(value)
-
-
-def _ok(payload: dict[str, Any], meta: dict[str, object]) -> ChatToolOutcome:
-    return ChatToolOutcome(
-        content=json.dumps(payload, ensure_ascii=False, default=_json_default),
-        meta=meta,
-    )
-
-
-def _err(code: str, message: str) -> ChatToolOutcome:
-    return ChatToolOutcome(
-        content=json.dumps({"code": code, "message": message}, ensure_ascii=False),
-        is_error=True,
-    )
+_VALID_DIRECTIONS: frozenset[str] = frozenset(TRADE_DIRECTION_VALUES)
 
 
 def _numeric_str(args: dict[str, Any], key: str, *, required: bool) -> str | None:
@@ -81,9 +63,10 @@ def list_alerts_tool(
     *,
     alert_service: ChatAlertReader | None,
     market_service: ChatMarketReader,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> ChatToolOutcome:
     if alert_service is None:
-        return _err("alerts_unavailable", "本机触价提醒服务未就绪")
+        return error_outcome("alerts_unavailable", params={})
     raw_symbol = args.get("symbol")
     symbol: str | None = None
     if raw_symbol is not None and str(raw_symbol).strip():
@@ -113,8 +96,8 @@ def list_alerts_tool(
             live_dec, finite_decimal(alert.price_low), finite_decimal(alert.price_high)
         )
         items.append(row)
-    return _ok(
-        {"total": len(items), "alerts": items, "as_of": utc_now_iso()},
+    return ok_outcome(
+        {"total": len(items), "alerts": items, "as_of": clock.now_iso()},
         {"source": "local_alerts", "count": len(items)},
     )
 
@@ -124,9 +107,10 @@ def get_watchlist_tool(
     *,
     watchlist_service: ChatWatchlistReader | None,
     market_service: ChatMarketReader,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> ChatToolOutcome:
     if watchlist_service is None:
-        return _err("watchlist_unavailable", "自选列表服务未就绪")
+        return error_outcome("watchlist_unavailable", params={})
     symbols = watchlist_service.list_symbols()
     items: list[dict[str, Any]] = []
     for symbol in symbols:
@@ -143,8 +127,8 @@ def get_watchlist_tool(
                 "snapshot_at": snapshot_at.isoformat() if snapshot_at is not None else None,
             }
         )
-    return _ok(
-        {"total": len(items), "symbols": items, "as_of": utc_now_iso()},
+    return ok_outcome(
+        {"total": len(items), "symbols": items, "as_of": clock.now_iso()},
         {"source": "local_watchlist", "count": len(items)},
     )
 
@@ -157,7 +141,7 @@ def estimate_position_tool(
     output_language: str = "zh-CN",
 ) -> ChatToolOutcome:
     if position_service is None:
-        return _err("position_unavailable", "仓位测算服务未就绪")
+        return error_outcome("position_unavailable", params={})
     symbol = normalize_chart_symbol(require_str(args, "symbol"))
     direction = require_str(args, "direction").lower()
     if direction not in _VALID_DIRECTIONS:
@@ -174,10 +158,7 @@ def estimate_position_tool(
     if basis_price is None:
         cached = finite_decimal(market_service.live_symbol_ticker(symbol).get("price"))
         if cached is None or cached <= 0:
-            return _err(
-                "entry_price_unavailable",
-                f"未提供 entry_price，且本地暂无 {symbol} 缓存报价；请显式指定入场价。",
-            )
+            return error_outcome("entry_price_unavailable", params={"symbol": symbol})
         basis_price = format(cached.normalize(), "f")
         basis_source = "cached_live_price"
 
@@ -197,15 +178,13 @@ def estimate_position_tool(
 
     result = position_service.estimate(**estimate_kwargs)
     if result is None:
-        return _err(
-            "invalid_position_params", "仓位参数无效：资金、风险比例与价格必须为正有限数值。"
-        )
+        return error_outcome("invalid_position_params", params={})
 
     payload = result.model_dump(mode="json")
     payload["symbol"] = symbol
     payload["basis_price"] = basis_price
     payload["basis_price_source"] = basis_source
-    return _ok(
+    return ok_outcome(
         payload,
         {
             "source": "position_calculator",

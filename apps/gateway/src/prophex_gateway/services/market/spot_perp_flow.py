@@ -9,18 +9,22 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Final
 
 from prophex_gateway._utils import safe_float
-from prophex_gateway.models.technical import SpotPerpFlowContext, SpotPerpFlowState
+from prophex_gateway.contracts.generated import (
+    TIMEFRAME_MS,
+    SpotPerpFlowState,
+)
+from prophex_gateway.models.technical import SpotPerpFlowContext
 from prophex_gateway.services.infra.cache_utils import TTLLRUCache
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.coverage import grid_floor
 from prophex_gateway.services.infra.protocols import MarketDataStoreBackend
+from prophex_gateway.services.infra.time_utils import iso_to_epoch_ms
 from prophex_gateway.services.market.binance_client import BinanceClient, BinanceClientError
 from prophex_gateway.services.market.constants import SENTIMENT_CACHE_TTL_SECONDS
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS, grid_floor
-from prophex_gateway.services.market_store.time_utils import iso_to_epoch_ms
 
 SPOT_PERP_TIMEFRAME: Final[str] = "1h"
 SPOT_PERP_WINDOW_BARS: Final[int] = 12
@@ -200,13 +204,15 @@ class SpotPerpFlowCollector:
         binance_client: BinanceClient | None,
         market_data_store: MarketDataStoreBackend | None = None,
         now_ms: Callable[[], int] | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._client = binance_client
         self._market_data_store = market_data_store
-        self._now_ms: Callable[[], int] = now_ms or (lambda: int(time.time() * 1000))
+        self._now_ms: Callable[[], int] = now_ms or clock.now_ms
         self._cache = TTLLRUCache[SpotPerpFlowContext](
             max_size=100,
             ttl_seconds=SENTIMENT_CACHE_TTL_SECONDS,
+            clock=clock,
         )
 
     def collect(

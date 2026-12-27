@@ -5,24 +5,29 @@ from datetime import datetime, timezone
 import pytest
 from pydantic import ValidationError
 
+from prophex_gateway.contracts.generated import (
+    MaFanOrder,
+    PriceVsAverage,
+    StructureState,
+)
 from prophex_gateway.models.technical import (
     DerivativeMarketContext,
     IndicatorLineReading,
     IndicatorReading,
     IndicatorSpec,
     MaFan,
-    MaFanOrder,
     MarketAnalysisSnapshot,
     MarketSnapshotCandle,
     NumericIndicator,
-    PriceVsAverage,
     RangeZone,
     StructureContext,
-    StructureState,
     TechnicalFacts,
 )
 from prophex_gateway.services.deterministic import assessments
-from prophex_gateway.services.deterministic.helpers import ema_stack_topology, sentiment_bias
+from prophex_gateway.services.deterministic.trend_readings import (
+    ema_stack_topology,
+    sentiment_bias,
+)
 from prophex_gateway.services.technical.indicator_semantics import evaluate_indicators
 
 

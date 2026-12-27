@@ -20,15 +20,23 @@ from typing import NoReturn
 
 from fastapi import APIRouter, Depends
 
-from prophex_gateway.api.deps import get_output_language, get_runtime, require_local_token
+from prophex_gateway.api.deps import (
+    get_market_download_service,
+    get_market_storage_service,
+    get_output_language,
+    require_local_token,
+)
 from prophex_gateway.api.routers._shared import raise_api_error, raise_market_unavailable
+from prophex_gateway.contracts.generated import (
+    OutputLanguage,
+)
 from prophex_gateway.error_codes import (
     DOWNLOAD_ALREADY_RUNNING,
     MARKET_STORE_BUSY,
     MARKET_STORE_IN_USE,
     MARKET_STORE_NOT_FOUND,
 )
-from prophex_gateway.localization import OutputLanguage, resolve_error_message
+from prophex_gateway.localization import resolve_error_message
 from prophex_gateway.models.common import DataEnvelope, ListEnvelope
 from prophex_gateway.models.market_data import (
     MarketDataCoverage,
@@ -39,18 +47,21 @@ from prophex_gateway.models.market_data import (
     MarketStorageReport,
     MarketStoreDeleteResult,
 )
-from prophex_gateway.runtime import GatewayRuntime
+from prophex_gateway.services.infra.store_errors import (
+    InvalidSymbolError,
+    StoreFileBusyError,
+    UnknownStoreError,
+)
 from prophex_gateway.services.market.market_download_service import (
     DownloadAlreadyRunningError,
+    MarketDownloadService,
     SymbolNotInWatchlistError,
     UnknownDownloadJobError,
     UnknownTimeframeError,
 )
-from prophex_gateway.services.market.market_storage_service import StoreInUseError
-from prophex_gateway.services.market_store.store_support import (
-    InvalidSymbolError,
-    StoreFileBusyError,
-    UnknownStoreError,
+from prophex_gateway.services.market.market_storage_service import (
+    MarketStorageService,
+    StoreInUseError,
 )
 
 router = APIRouter(
@@ -81,10 +92,10 @@ def _raise_symbol_not_watchlisted(
 
 
 def _job_or_404(
-    runtime: GatewayRuntime, job_id: str, language: OutputLanguage
+    market_download_service: MarketDownloadService, job_id: str, language: OutputLanguage
 ) -> MarketDownloadJob:
     try:
-        return runtime.market_download_service.job_progress(job_id)
+        return market_download_service.job_progress(job_id)
     except UnknownDownloadJobError as exc:
         raise_api_error(
             404,
@@ -96,11 +107,11 @@ def _job_or_404(
 
 @router.get("/coverage", response_model=ListEnvelope[MarketDataCoverage])
 def get_coverage(
-    runtime: GatewayRuntime = Depends(get_runtime),
+    market_download_service: MarketDownloadService = Depends(get_market_download_service),
     language: OutputLanguage = Depends(get_output_language),
 ) -> ListEnvelope[MarketDataCoverage]:
     try:
-        items = runtime.market_download_service.coverage()
+        items = market_download_service.coverage()
     except ValueError as exc:
         raise_market_unavailable(exc, language)
     return ListEnvelope(items=items, total=len(items))
@@ -108,19 +119,19 @@ def get_coverage(
 
 @router.get("/storage", response_model=DataEnvelope[MarketStorageReport])
 def get_storage(
-    runtime: GatewayRuntime = Depends(get_runtime),
+    market_storage_service: MarketStorageService = Depends(get_market_storage_service),
 ) -> DataEnvelope[MarketStorageReport]:
     """本机行情库的容量读数：总量、所在卷剩余空间、低空间判断与逐库占用。
 
     它只是**读数**：随响应返回的 `low_space` 只驱动界面那一条提醒，不构成下载闸门。
     """
-    return DataEnvelope(data=runtime.market_storage_service.report())
+    return DataEnvelope(data=market_storage_service.report())
 
 
 @router.delete("/stores/{symbol}", response_model=DataEnvelope[MarketStoreDeleteResult])
 def delete_store(
     symbol: str,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    market_storage_service: MarketStorageService = Depends(get_market_storage_service),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[MarketStoreDeleteResult]:
     """删除一个交易对的行情库（破坏性操作，不可撤销）。
@@ -129,7 +140,7 @@ def delete_store(
     被占用（409）。它们都与"行情源不可用"无关，因此不走 503。
     """
     try:
-        result = runtime.market_storage_service.delete(symbol)
+        result = market_storage_service.delete(symbol)
     except InvalidSymbolError as exc:
         raise_api_error(
             422,
@@ -167,7 +178,7 @@ def delete_store(
 @router.post("/earliest-known", response_model=DataEnvelope[MarketDataEarliestKnownProbe])
 def reprobe_earliest_known(
     payload: MarketDataEarliestKnownRequest,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    market_download_service: MarketDownloadService = Depends(get_market_download_service),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[MarketDataEarliestKnownProbe]:
     """重探一个 `(交易对, 周期)` 的上游起点：一次 `limit=1` 的上游请求。
@@ -177,9 +188,7 @@ def reprobe_earliest_known(
     不许读成"上游没有更旧的"。
     """
     try:
-        result = runtime.market_download_service.reprobe_earliest_known(
-            payload.symbol, payload.timeframe
-        )
+        result = market_download_service.reprobe_earliest_known(payload.symbol, payload.timeframe)
     except UnknownTimeframeError as exc:
         _raise_invalid_timeframe(exc, language)
     except SymbolNotInWatchlistError as exc:
@@ -192,11 +201,11 @@ def reprobe_earliest_known(
 @router.post("/downloads", response_model=DataEnvelope[MarketDownloadJob])
 def start_download(
     payload: MarketDownloadRequest,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    market_download_service: MarketDownloadService = Depends(get_market_download_service),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[MarketDownloadJob]:
     try:
-        job = runtime.market_download_service.start_download(
+        job = market_download_service.start_download(
             payload.symbols, payload.timeframes, payload.depth
         )
     except UnknownTimeframeError as exc:
@@ -225,7 +234,7 @@ def start_download(
 # ——把"现在有没有在跑的下载"答成"你要的那个下载不存在"。
 @router.get("/downloads/active", response_model=DataEnvelope[MarketDownloadJob | None])
 def get_active_download(
-    runtime: GatewayRuntime = Depends(get_runtime),
+    market_download_service: MarketDownloadService = Depends(get_market_download_service),
 ) -> DataEnvelope[MarketDownloadJob | None]:
     """当前在跑的下载（没有就是 `null`），供**重挂**的调用方重新接上它。
 
@@ -235,26 +244,26 @@ def get_active_download(
     任务态只在内存里，网关重启后一律答 `null`：那表示"这个进程不知道"，不是"没有下载"，而调用方
     重发一次同样的下载请求就是续传（见服务模块 docstring）。
     """
-    return DataEnvelope(data=runtime.market_download_service.active_job())
+    return DataEnvelope(data=market_download_service.active_job())
 
 
 @router.get("/downloads/{job_id}", response_model=DataEnvelope[MarketDownloadJob])
 def get_download(
     job_id: str,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    market_download_service: MarketDownloadService = Depends(get_market_download_service),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[MarketDownloadJob]:
-    return DataEnvelope(data=_job_or_404(runtime, job_id, language))
+    return DataEnvelope(data=_job_or_404(market_download_service, job_id, language))
 
 
 @router.post("/downloads/{job_id}/cancel", response_model=DataEnvelope[MarketDownloadJob])
 def cancel_download(
     job_id: str,
-    runtime: GatewayRuntime = Depends(get_runtime),
+    market_download_service: MarketDownloadService = Depends(get_market_download_service),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[MarketDownloadJob]:
     try:
-        job = runtime.market_download_service.cancel_download(job_id)
+        job = market_download_service.cancel_download(job_id)
     except UnknownDownloadJobError as exc:
         raise_api_error(
             404,

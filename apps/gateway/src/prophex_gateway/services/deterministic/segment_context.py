@@ -21,14 +21,16 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from prophex_gateway.models.reports import (
+from prophex_gateway.contracts.generated import (
     DepartureRetest,
+    SegmentLocation,
+    TradeDirection,
+)
+from prophex_gateway.models.reports import (
     ReferenceTimeframePosition,
     SegmentBox,
     SegmentContext,
     SegmentDeparture,
-    SegmentLocation,
-    TradeSide,
     VolumeZoneItem,
 )
 from prophex_gateway.models.technical import (
@@ -224,7 +226,7 @@ def _departure(
 ) -> SegmentDeparture | None:
     start = max(len(candles) - SEGMENT_DEPARTURE_MAX_BARS, 0)
     index: int | None = None
-    direction: TradeSide | None = None
+    direction: TradeDirection | None = None
     # 找**从内到外的那一次穿越**，不是"最近一根还在外面"：回抽那根通常仍收在边外，
     # 按后者会把回抽当成新的离开，于是 `bars` 永远从回抽那根起算。
     for cursor in range(start, len(candles)):
@@ -274,7 +276,7 @@ def _departure(
 def _extreme(
     candles: Sequence[MarketSnapshotCandle],
     start: int,
-    direction: TradeSide,
+    direction: TradeDirection,
 ) -> float | None:
     values: list[float] = []
     for candle in candles[start:]:
@@ -290,7 +292,7 @@ def _retest(
     candles: Sequence[MarketSnapshotCandle],
     *,
     index: int,
-    direction: TradeSide,
+    direction: TradeDirection,
     lower: float,
     upper: float,
 ) -> tuple[DepartureRetest, int | None]:

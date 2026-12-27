@@ -1,24 +1,16 @@
-import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 
 import { logger } from "@/ui/lib/logger";
-import { useChartStreamLiveness } from "@/ui/patterns/chart-panel/use-chart-stream-liveness";
+import { useChartStreamLiveness } from "@/ui/domains/workspace/chart-panel/use-chart-stream-liveness";
 import type { StreamStatus } from "@/ui/streams/market-stream-context";
 import { timeframeMs, type MarketTimeframe } from "./constants";
-import { loadMarketChart, type MarketChartResponse } from "./market-client";
+import { loadMarketChart, type MarketChartResponse } from "@/ui/domains/workspace/market-client";
 import { mergeWindow, windowCoverageOf, type ChartWindow } from "./chart-window-coverage";
 import { chartRequestLimit, chartWindowBars } from "./workspace-controller-utils";
+import { useChartTailSyncEffects, type SyncTailOptions } from "./use-chart-tail-listeners";
 
-/** 断流兜底轮询的节拍：流不在时按它把屏对到库的当下。纯本机读（fill=false），一秒一拍不伤任何上游。 */
-const FALLBACK_POLL_MS = 1_000;
 /** 已有窗口时的尾部增量对账根数：满足网关路由下限（100）且避免每秒重复传整窗。 */
 const TAIL_DELTA_LIMIT = 100;
-/** 断流期间的周期性 REST 补洞节拍：行情源未完全离线时每 15 秒向网关请求 `fill=true` 拉取新 K 线。 */
-const REST_BACKFILL_INTERVAL_MS = 15_000;
-
-interface SyncTailOptions {
-  fill?: boolean;
-  deltaOnly?: boolean;
-}
 
 function sameTailCoverage(current: ChartWindow, incoming: MarketChartResponse): boolean {
   const incomingFirstTs = incoming.points[0]?.ts;
@@ -138,26 +130,6 @@ export function useChartTailSync({
   const activeContextRef = useRef({ symbol: selectedSymbolId, timeframe });
   const inFlightControllerRef = useRef<AbortController | null>(null);
   activeContextRef.current = { symbol: selectedSymbolId, timeframe };
-
-  useEffect(() => {
-    inFlightControllerRef.current?.abort();
-    inFlightControllerRef.current = null;
-    tailSyncBusyRef.current = false;
-    tailSyncDirtyRef.current = false;
-    pendingJumpKeyRef.current = undefined;
-    pendingFillRef.current = false;
-    inFlightJumpKeyRef.current = null;
-    inFlightFillRef.current = false;
-    unbridgedJumpKeyRef.current = null;
-    return () => {
-      inFlightControllerRef.current?.abort();
-      inFlightControllerRef.current = null;
-    };
-  }, [selectedSymbolId, timeframe]);
-
-  useEffect(() => {
-    unbridgedJumpKeyRef.current = null;
-  }, [chartAdvancedAt]);
 
   const syncTail = useCallback(
     (jumpKey?: string, options?: SyncTailOptions) => {
@@ -279,41 +251,29 @@ export function useChartTailSync({
     streamLastEventAt,
     chartAdvancedAt,
   });
-  const isChartStalled = chartStalledSeconds !== null;
 
-  useEffect(() => {
-    if (!isChartStalled) return;
-    syncTail();
-  }, [isChartStalled, syncTail]);
-
-  useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      if (viewportAtLatestRef.current) syncTail();
-      if (isActive && selectedSymbolId && streamStatus !== "connected") refreshDetail();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [isActive, refreshDetail, selectedSymbolId, streamStatus, syncTail, viewportAtLatestRef]);
-
-  useEffect(() => {
-    if (!isActive || !selectedSymbolId || streamStatus === "connected" || marketOffline) return;
-    const interval = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (viewportAtLatestRef.current) syncTail(undefined, { deltaOnly: true });
-      refreshDetail();
-    }, FALLBACK_POLL_MS);
-    return () => window.clearInterval(interval);
-  }, [isActive, marketOffline, refreshDetail, selectedSymbolId, streamStatus, syncTail, viewportAtLatestRef]);
-
-  useEffect(() => {
-    if (!isActive || !selectedSymbolId || streamStatus === "connected" || marketOffline) return;
-    const interval = window.setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (viewportAtLatestRef.current) syncTail(undefined, { fill: true });
-    }, REST_BACKFILL_INTERVAL_MS);
-    return () => window.clearInterval(interval);
-  }, [isActive, marketOffline, selectedSymbolId, streamStatus, syncTail, viewportAtLatestRef]);
+  useChartTailSyncEffects({
+    isActive,
+    selectedSymbolId,
+    timeframe,
+    chartAdvancedAt,
+    viewportAtLatestRef,
+    streamStatus,
+    marketOffline,
+    refreshDetail,
+    syncTail,
+    chartStalledSeconds,
+    refs: {
+      tailSyncBusyRef,
+      tailSyncDirtyRef,
+      pendingJumpKeyRef,
+      pendingFillRef,
+      inFlightJumpKeyRef,
+      inFlightFillRef,
+      unbridgedJumpKeyRef,
+      inFlightControllerRef,
+    },
+  });
 
   return { syncTail, chartStalledSeconds };
 }

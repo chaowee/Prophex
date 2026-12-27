@@ -1,6 +1,6 @@
 import type { ErrorFact } from "@/ui/lib/gateway-client";
 
-import type { DiagnosticsSummaryResponse } from "./settings-client";
+import type { DiagnosticsSummaryResponse } from "@/ui/domains/settings/settings-client";
 import { SettingsDiagnosticsSection } from "./SettingsDiagnosticsSection";
 import { SettingsLicenseSection } from "./SettingsLicenseSection";
 import { SettingsVersionSection } from "./SettingsVersionSection";

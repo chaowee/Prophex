@@ -12,13 +12,13 @@ import sqlite3
 from collections.abc import Callable, Mapping
 from uuid import uuid4
 
-from prophex_gateway._utils import utc_now_iso
 from prophex_gateway.models.chat import ChatAttachmentModel, ChatToolCallPlan, ChatTurnStatus
 from prophex_gateway.services.chat.attachments import ChatAttachmentService
 from prophex_gateway.services.chat.contracts import ChatReferenceLoader
 from prophex_gateway.services.chat.provider import ChatStreamResult
 from prophex_gateway.services.chat.session_store import ChatSessionStore
 from prophex_gateway.services.chat.turn_recovery import append_interrupted_tool_results
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 
 
 def append_user_turn_inputs(
@@ -33,6 +33,7 @@ def append_user_turn_inputs(
     attachment_service: ChatAttachmentService | None,
     reference_loader: ChatReferenceLoader,
     load_references: bool,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> None:
     """落用户消息、绑定图片附件、按需装载首次引用的报告快照。"""
     _, message_id = store.append_user_message(
@@ -52,7 +53,7 @@ def append_user_turn_inputs(
     if load_references:
         for report_id in referenced_report_ids:
             payload = reference_loader.load_reference(report_id)
-            payload["loaded_at"] = utc_now_iso()
+            payload["loaded_at"] = clock.now_iso()
             store.append_event(session_id, "reference/report", payload)
 
 
@@ -86,6 +87,8 @@ def persist_step_assistant(
     step: int,
     result: ChatStreamResult,
     calls: list[ChatToolCallPlan],
+    *,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> None:
     """落一条 `assistant/step`：中间步骤的正文/思考/usage/调用 id（工具参数仍在 tool/call）。"""
     store.append_event(
@@ -104,7 +107,7 @@ def persist_step_assistant(
                 {"call_id": call.call_id, "name": call.name, "arguments": call.arguments}
                 for call in calls
             ],
-            "created_at": utc_now_iso(),
+            "created_at": clock.now_iso(),
         },
     )
 
@@ -181,9 +184,11 @@ def persist_turn_end(
     turn_id: str,
     status: ChatTurnStatus,
     error: Mapping[str, object] | None,
+    *,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> int | None:
     """收口：先补悬空工具结果，再写 `turn/end`；会话已删时返回 None 让调用方只广播。"""
-    append_interrupted_tool_results(store, session_id, turn_id)
+    append_interrupted_tool_results(store, session_id, turn_id, clock=clock)
     try:
         return store.append_event(
             session_id,

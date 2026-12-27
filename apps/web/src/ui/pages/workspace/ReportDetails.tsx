@@ -5,7 +5,7 @@ import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { formatQualityDimension, formatIssueLocation } from "./report-quality-labels";
 import { PersonaViewsRail, SignalEventRail } from "./report-signal-sections";
 import { InputProvenanceSection } from "./report-input-provenance";
-import type { ReportRecordResponse } from "./report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 
 const QUALITY_SEVERITY_LABELS: Record<string, string> = {
   error: "严重",

@@ -14,11 +14,11 @@ from pathlib import Path
 import pytest
 from _market_store_helpers import _kline
 
+from prophex_gateway.services.infra.time_utils import iso_to_epoch_ms
 from prophex_gateway.services.market_store.store import (
     TIMEFRAME_MS,
     MarketDataStore,
 )
-from prophex_gateway.services.market_store.time_utils import iso_to_epoch_ms
 
 HOUR_MS = TIMEFRAME_MS["1h"]
 START = iso_to_epoch_ms("2026-01-01T00:00:00+00:00")
@@ -146,7 +146,7 @@ def test_an_interior_hole_fetches_even_when_an_upstream_boundary_shortens_the_wi
     # 库：比"边界"更早的一段（下游此前下过的深历史）+ 更晚的一段，中间缺 [START+7h, START+8h]。
     _write(store, [START + 2 * HOUR_MS, START + 3 * HOUR_MS])
     _write(store, [START + 9 * HOUR_MS, START + 10 * HOUR_MS, START + 11 * HOUR_MS])
-    monkeypatch.setattr(store, "_ask_earliest_known", lambda *_args, **_kwargs: boundary)
+    monkeypatch.setattr(store._probe, "ask", lambda *_args, **_kwargs: boundary)
     assert store.probe_earliest_known("BTCUSDT", "1h") == boundary
     calls_before = len(provider.calls)
 

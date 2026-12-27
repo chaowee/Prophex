@@ -3,10 +3,11 @@
 import { useCallback, type Dispatch, type RefObject, type SetStateAction } from "react";
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
-import { fetchChatMessages } from "./chat-client";
-import type { ChatContextUsage } from "./chat-context-types";
+import { fetchChatMessages } from "@/ui/domains/chat/chat-client";
+import type { ChatContextUsage } from "@/ui/domains/chat/chat-context-types";
 import { applyLiveBaseline, emptyDraft, type ChatStreamStatus, type ChatStreamingDraft } from "./chat-stream";
-import type { ChatMessagesResponse, ChatUiGenerating, ChatUiItem } from "./chat-types";
+import type { ChatUiItem } from "@/ui/domains/chat/chat-types";
+import type { ChatMessagesResponse, ChatUiGenerating } from "@/generated/gateway-response-contracts";
 
 export function useChatProjection({
   activeSessionIdRef,

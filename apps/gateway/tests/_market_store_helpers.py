@@ -15,9 +15,9 @@
 
 from __future__ import annotations
 
+from prophex_gateway.services.infra.time_utils import epoch_ms_to_iso
 from prophex_gateway.services.market.market_service import MarketService
 from prophex_gateway.services.market_store.store import TIMEFRAME_MS, MarketDataStore
-from prophex_gateway.services.market_store.time_utils import epoch_ms_to_iso
 
 HOUR_MS = TIMEFRAME_MS["1h"]
 

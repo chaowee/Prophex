@@ -10,9 +10,10 @@ from __future__ import annotations
 import hashlib
 import json
 
-from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.contracts.generated import ANALYSIS_TIMEFRAMES
+from prophex_gateway.localization import localize
 from prophex_gateway.models.chat import ChatRunParams
-from prophex_gateway.models.tasks import ANALYSIS_TIMEFRAMES, SYMBOL_PATTERN
+from prophex_gateway.models.symbols import is_valid_symbol, normalize_symbol_code
 from prophex_gateway.services.infra.provider_catalog import DEEPSEEK_PROVIDER_ID, context_window_for
 
 
@@ -28,8 +29,8 @@ def normalize_workspace_view(
     workspace_symbol: str | None,
     workspace_timeframe: str | None,
 ) -> tuple[str | None, str | None]:
-    symbol = (workspace_symbol or "").strip().upper()
-    valid_symbol = symbol if SYMBOL_PATTERN.fullmatch(symbol) else None
+    symbol = normalize_symbol_code(workspace_symbol or "")
+    valid_symbol = symbol if is_valid_symbol(symbol) else None
     timeframe = (workspace_timeframe or "").strip()
     valid_timeframe = timeframe if timeframe in ANALYSIS_TIMEFRAMES else None
     return valid_symbol, valid_timeframe
@@ -46,27 +47,16 @@ def compose_turn_system_prompt(
     symbol, timeframe = normalize_workspace_view(workspace_symbol, workspace_timeframe)
     if symbol is None and timeframe is None:
         return base_prompt
-    if normalize_output_language(language) == "en-US":
-        parts = []
-        if symbol is not None:
-            parts.append(f"Symbol: {symbol}")
-        if timeframe is not None:
-            parts.append(f"Chart timeframe: {timeframe}")
-        return (
-            f"{base_prompt}\n\n[Current Workspace View]\n"
-            f"{'; '.join(parts)}. Use this view as the default context when the user omits a "
-            "symbol or timeframe, unless the user's message or referenced reports specify otherwise."
-        )
-    parts_zh = []
+    parts: list[str] = []
     if symbol is not None:
-        parts_zh.append(f"交易对：{symbol}")
+        parts.append(localize("chat.prompt.workspace_symbol", language, symbol=symbol))
     if timeframe is not None:
-        parts_zh.append(f"图表周期：{timeframe}")
-    return (
-        f"{base_prompt}\n\n[当前工作台视图]\n"
-        f"{'；'.join(parts_zh)}。用户未显式指明标的或周期时默认参考该视图；"
-        "若用户消息或引用报告另有指明，以用户明确内容为准。"
-    )
+        parts.append(localize("chat.prompt.workspace_timeframe", language, timeframe=timeframe))
+    separator = localize("format.sentence_separator", language)
+    joined = separator.join(parts)
+    header = localize("chat.prompt.workspace_view_header", language)
+    instruction = localize("chat.prompt.workspace_view_instruction", language, parts=joined)
+    return f"{base_prompt}\n\n{header}\n{instruction}"
 
 
 def build_request_snapshot(

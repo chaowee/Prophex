@@ -7,7 +7,7 @@ import platform
 import re
 import tempfile
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -15,6 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from prophex_gateway.config import AppSettings
 from prophex_gateway.localization import resolve_error_message
 from prophex_gateway.models.system import DiagnosticsExportResponse, MigrationState
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.proxy import redact_proxy_credentials, redact_proxy_url
 from prophex_gateway.services.settings.settings_service import SettingsService
@@ -204,10 +205,13 @@ class DiagnosticsExportService:
         app_settings: AppSettings,
         settings_service: SettingsService,
         log_service: LogService,
+        *,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._app_settings = app_settings
         self._settings_service = settings_service
         self._log_service = log_service
+        self._clock = clock
 
     def export_bundle(
         self,
@@ -217,7 +221,7 @@ class DiagnosticsExportService:
     ) -> DiagnosticsExportResponse:
         export_dir = self._app_settings.paths.diagnostics_export_dir
         export_dir.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+        timestamp = self._clock.now().strftime("%Y%m%d_%H%M%S_%f")
         export_path = export_dir / f"diag_{timestamp}.zip"
 
         # 诊断包的用途就是"把本地证据一次带走"：日志、设置、系统信息三类恒齐全，

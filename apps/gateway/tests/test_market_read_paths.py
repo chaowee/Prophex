@@ -41,7 +41,7 @@ def test_symbol_detail_reads_an_expired_snapshot_as_cached(
     upstream = _Upstream()
     service = _service(upstream, store=None)
     _seed_snapshot(service, upstream)
-    service._cache_ts = 0.0  # 早已过期：结论是 cached，不是 live，也不是 unavailable
+    service._snapshots.cache_ts = 0.0  # 早已过期：结论是 cached，不是 live，也不是 unavailable
     monkeypatch.setattr(
         service,
         "refresh_readiness",

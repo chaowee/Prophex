@@ -3,8 +3,8 @@ from __future__ import annotations
 import sqlite3
 from typing import cast
 
-from prophex_gateway._utils import utc_now_iso
-from prophex_gateway.services.infra.protocols import StorageBackend
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.protocols import StorageConnections
 
 _ASSET_COLUMNS = (
     "asset_id, symbol, payload_json, visibility_start_at, visibility_end_at, "
@@ -15,8 +15,9 @@ _ASSET_COLUMNS = (
 class ChartAssetRepository:
     """SQLite queries for persisted chart assets, isolated from general storage."""
 
-    def __init__(self, storage: StorageBackend) -> None:
+    def __init__(self, storage: StorageConnections, *, clock: Clock = SYSTEM_CLOCK) -> None:
         self._storage = storage
+        self._clock = clock
 
     def list_rows(self, symbol: str, *, include_deleted: bool = False) -> list[sqlite3.Row]:
         deleted_clause = "" if include_deleted else "AND deleted_at IS NULL "
@@ -47,7 +48,7 @@ class ChartAssetRepository:
         visibility_start_at: str | None,
         visibility_end_at: str | None,
     ) -> None:
-        now = utc_now_iso()
+        now = self._clock.now_iso()
         with self._storage.write_connection() as connection:
             connection.execute(
                 """
@@ -79,7 +80,7 @@ class ChartAssetRepository:
                         payload_json,
                         visibility_start_at,
                         visibility_end_at,
-                        utc_now_iso(),
+                        self._clock.now_iso(),
                         asset_id,
                     ),
                 )
@@ -94,7 +95,7 @@ class ChartAssetRepository:
                         payload_json,
                         visibility_start_at,
                         visibility_end_at,
-                        utc_now_iso(),
+                        self._clock.now_iso(),
                         asset_id,
                         expected_version,
                     ),
@@ -107,7 +108,7 @@ class ChartAssetRepository:
             result = connection.execute(
                 "UPDATE chart_assets SET deleted_at = ?, updated_at = ?, version = version + 1 "
                 "WHERE asset_id = ? AND deleted_at IS NULL",
-                (utc_now_iso(), utc_now_iso(), asset_id),
+                (self._clock.now_iso(), self._clock.now_iso(), asset_id),
             )
             connection.commit()
             return result.rowcount > 0
@@ -117,7 +118,7 @@ class ChartAssetRepository:
             result = connection.execute(
                 "UPDATE chart_assets SET deleted_at = NULL, updated_at = ?, version = version + 1 "
                 "WHERE asset_id = ? AND deleted_at IS NOT NULL",
-                (utc_now_iso(), asset_id),
+                (self._clock.now_iso(), asset_id),
             )
             connection.commit()
             return result.rowcount > 0
@@ -133,6 +134,6 @@ class ChartAssetRepository:
             connection.execute(
                 """INSERT INTO chart_tool_preferences(tool, style_json, updated_at) VALUES (?, ?, ?)
                 ON CONFLICT(tool) DO UPDATE SET style_json = excluded.style_json, updated_at = excluded.updated_at""",
-                (tool, style_json, utc_now_iso()),
+                (tool, style_json, self._clock.now_iso()),
             )
             connection.commit()

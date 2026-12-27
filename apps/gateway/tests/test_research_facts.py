@@ -260,12 +260,12 @@ def test_breadth_tags_and_research_emphasis_cleanup_cover_all_enums_and_dangling
     )
 
     for tag in ("leader", "resilient_divergence", "funding_squeeze", "watchlist_peer", "weak"):
-        zh_label = fmt_breadth_tag(tag, en=False)
-        en_label = fmt_breadth_tag(tag, en=True)
+        zh_label = fmt_breadth_tag(tag, language="zh-CN")
+        en_label = fmt_breadth_tag(tag, language="en-US")
         assert zh_label != tag
         assert en_label != tag
-    assert fmt_status_label("not_scanned", en=False) == "尚未扫描"
-    assert fmt_status_label("not_scanned", en=True) == "not scanned"
+    assert fmt_status_label("not_scanned", language="zh-CN") == "尚未扫描"
+    assert fmt_status_label("not_scanned", language="en-US") == "not scanned"
 
     title, summary, sections, rows, counter = enforce_research_document_emphasis(
         title="!!标题孤立标记",

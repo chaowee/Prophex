@@ -7,10 +7,11 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK
 
 MAX_STEPS = 24
 MAX_TOOL_CALLS = 60
@@ -35,7 +36,7 @@ class TurnBudget:
     max_steps: int = MAX_STEPS
     max_tool_calls: int = MAX_TOOL_CALLS
     max_wall_seconds: float = MAX_WALL_SECONDS
-    now: Callable[[], float] = time.monotonic
+    now: Callable[[], float] = SYSTEM_CLOCK.monotonic
     steps: int = 0
     tool_calls: int = 0
     started_at: float = field(init=False)

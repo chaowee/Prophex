@@ -1,6 +1,6 @@
 """谁能看见谁的先前发言（`_VISIBLE_PRIOR_PERSONAS`）——这条策略**零用例**。
 
-`orchestrator.helpers.filter_prior_summaries` 是唯一执行它的地方；**"这一层收不收"也由它派生**
+`workflow_stages.filter_prior_summaries` 是唯一执行它的地方；**"这一层收不收"也由它派生**
 （`prompt_builder/persona_layers.py` 从同一张表算收件人）。所以这里钉的是真那条：
 表改一格，可见面就改一格；表里写错一个人名，不会有任何人被通知。
 """
@@ -16,7 +16,7 @@ from prophex_gateway.models.prompting import (
     PersonaType,
     PriorPersonaSummary,
 )
-from prophex_gateway.services.analysis.workflow_helpers import filter_prior_summaries
+from prophex_gateway.services.analysis.workflow_stages import filter_prior_summaries
 
 GENERATED_AT: Final = datetime(2026, 8, 13, tzinfo=timezone.utc)
 PERSONAS: Final[tuple[PersonaType, ...]] = (

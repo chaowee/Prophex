@@ -46,8 +46,7 @@ def _env_float(name: str, default: float) -> float:
         raise ValueError(f"Invalid float for env var {name}={raw!r}, expected a number") from None
 
 
-# `PROPHEX_STOP_WAIT_SECONDS` 的**唯一读者**。它曾有两个各自 getenv 的主人
-# （这里与 `local_runtime_core._wait_for_process_exit` 的兜底），各自抄了一份 `5.0`。
+# `PROPHEX_STOP_WAIT_SECONDS` 的**唯一读者**；默认值与等待进程退出的实现共用这一处。
 DEFAULT_STOP_WAIT_SECONDS: float = 5.0
 
 
@@ -101,7 +100,7 @@ class AppSettings(BaseModel):
     默认值的**唯一来源是 `load`**：它从环境变量或代码内常量构造每一个字段。
     因此这里的 Field 只声明类型、别名与校验，不再重复写 `default=`——重复的默认值
     会与 `load` 里的字面量各自漂移，而没有任何门禁能发现这种漂移。
-    唯一例外是 `max_stream_clients`：它不是环境变量配置项，`load` 不传值。
+    内部客户端上限（`max_stream_clients` / `max_alert_stream_clients`）不是环境变量配置项，`load` 不传值。
 
     **这里不是"启动后仍在生效的配置"的全集**：`provider_request_timeout_seconds` 只是启动前
     兜底值（见该字段上的注释）。分析全局超时不在本模型里：`runtime.startup` 与
@@ -169,6 +168,7 @@ class AppSettings(BaseModel):
     persona_cache_ttl_seconds: float = Field(alias="PROPHEX_PERSONA_CACHE_TTL")
     persona_cache_max_entries: int = Field(alias="PROPHEX_PERSONA_CACHE_MAX")
     max_stream_clients: int = 64
+    max_alert_stream_clients: int = 16
     paths: GatewayPaths
 
     @field_validator("token", mode="before")
@@ -263,7 +263,7 @@ class AppSettings(BaseModel):
         environment = os.getenv("PROPHEX_ENV", "development")
         # 生产环境未设置 PROPHEX_WEB_ALLOWED_ORIGINS 时默认空字符串
         # （解析为空列表，CORS 中间件不注册），强制显式配置——回退到开发源
-        # （localhost:5173）等于让生产 CORS 对着开发端口开。
+        # （localhost:5174）等于让生产 CORS 对着开发端口开。
         default_origins = (
             "" if environment == "production" else "http://127.0.0.1:5174,http://localhost:5174"
         )
@@ -276,7 +276,7 @@ class AppSettings(BaseModel):
             {
                 "host": os.getenv("PROPHEX_HOST", "127.0.0.1"),
                 "port": _env_int("PROPHEX_PORT", 18432),
-                "version": os.getenv("PROPHEX_VERSION", "0.4.1"),
+                "version": os.getenv("PROPHEX_VERSION", "0.4.2"),
                 "app_name": os.getenv("PROPHEX_APP_NAME", "Prophex Gateway"),
                 "environment": environment,
                 "token": os.getenv("PROPHEX_LOCAL_TOKEN"),

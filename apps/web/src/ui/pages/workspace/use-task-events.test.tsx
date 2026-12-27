@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { MAX_TASK_EVENTS, useTaskEvents } from "./use-task-events";
-import type { RuntimeEventResponse } from "./task-client";
+import type { RuntimeEventResponse } from "@/ui/domains/workspace/task-client";
 
 function event(seq: number): RuntimeEventResponse {
   return {

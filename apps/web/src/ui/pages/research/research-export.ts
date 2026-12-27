@@ -7,9 +7,9 @@ import {
   collectAppCss,
   printWithCollapsedDetails,
   saveExportHtmlDocument,
-} from "@/ui/pages/workspace/report-export";
-import { cleanEmphasisToMarkdown } from "@/ui/pages/workspace/report-emphasis-parse";
-import { formatReportNumber } from "@/ui/pages/workspace/report-numbers";
+} from "@/ui/domains/report/report-export";
+import { cleanEmphasisToMarkdown } from "@/ui/domains/report/report-emphasis-parse";
+import { formatReportNumber } from "@/ui/domains/report/report-numbers";
 
 import {
   GUARDRAIL_STATUS_LABELS,
@@ -19,7 +19,7 @@ import {
   STRATEGIC_ZONE_ROLE_LABELS,
   splitResearchSectionBlocks,
 } from "./research-labels";
-import type { ResearchDocument } from "./research-types";
+import type { ResearchDocument } from "@/generated/gateway-response-contracts";
 
 function escapeMarkdownCell(raw: string): string {
   return raw
@@ -170,7 +170,7 @@ function escapeHtml(raw: string): string {
 }
 
 /** 克隆当前预览的 `.research-memo` DOM 并净化交互控件，使导出 HTML 100% 尊重项目内样式。 */
-export function cloneCleanResearchMemoHtml(doc: ResearchDocument): string | null {
+function cloneCleanResearchMemoHtml(doc: ResearchDocument): string | null {
   const memo = document.querySelector(".research-memo");
   if (!(memo instanceof HTMLElement)) {
     return null;

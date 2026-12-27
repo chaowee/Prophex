@@ -16,30 +16,47 @@ vi.mock("./chat/ChatPanel", () => ({
   ),
 }));
 
-import { WorkspaceResearchDock } from "./WorkspaceResearchDock";
+import { WorkspaceResearchDock, type WorkspaceResearchDockProps } from "./WorkspaceResearchDock";
 import { formatTimestampOrDash } from "@/ui/lib/presentation";
-import { readinessFor } from "./symbol-readiness-test-helper";
-import { makePositionGroup } from "./trading-profile-test-fixture";
+import { makeDeleteReport } from "./rail-content-test-helper";
+import { workbenchProps } from "./workspace-analysis-workbench-test-helper";
 
-const analysisProps = {
-  symbol: "BTCUSDT",
-  task: null,
-  readiness: readinessFor(),
-  taskEvents: [],
-  analysisTimeframe: "1h" as const,
-  reference: undefined,
-  referenceError: null,
-  onRetryReference: vi.fn(),
-  isStarting: false,
-  isCancelling: false,
-  onAnalysisTimeframeChange: vi.fn(),
-  onOpenTechnicalInputs: vi.fn(),
-  position: makePositionGroup(),
-  onOpenHistory: vi.fn(),
-  onClearHistory: vi.fn(),
-  onStart: vi.fn(),
-  onCancel: vi.fn(),
-};
+const analysisProps = workbenchProps();
+
+function dockProps(
+  overrides: {
+    report?: WorkspaceResearchDockProps["reports"]["report"];
+    reports?: WorkspaceResearchDockProps["reports"]["reports"];
+    selectedReportId?: string;
+    onSelectReport?: (reportId: string) => void;
+    isReportPreviewEnabled?: boolean;
+    onToggleReportPreview?: () => void;
+    onOpenReport?: (reportId: string) => void;
+    activeTab?: WorkspaceResearchDockProps["shell"]["activeTab"];
+    onActiveTabChange?: WorkspaceResearchDockProps["shell"]["onActiveTabChange"];
+    isActive?: boolean;
+    chatPendingReference?: string | null;
+  } = {},
+): WorkspaceResearchDockProps {
+  return {
+    analysis: analysisProps,
+    reports: {
+      report: overrides.report ?? null,
+      reports: overrides.reports ?? [],
+      selectedReportId: overrides.selectedReportId ?? "",
+      onSelectReport: overrides.onSelectReport ?? vi.fn(),
+      isReportPreviewEnabled: overrides.isReportPreviewEnabled,
+      onToggleReportPreview: overrides.onToggleReportPreview,
+      onOpenReport: overrides.onOpenReport,
+    },
+    chat: { pendingReference: overrides.chatPendingReference ?? null },
+    shell: {
+      activeTab: overrides.activeTab,
+      isActive: overrides.isActive,
+      onActiveTabChange: overrides.onActiveTabChange,
+    },
+  };
+}
 
 /** 一次指针点击：jsdom 没有 PointerEvent，用 MouseEvent 带上位移信息。 */
 function clickAt(target: Element, start: [number, number] = [10, 10], end: [number, number] = start) {
@@ -49,15 +66,7 @@ function clickAt(target: Element, start: [number, number] = [10, 10], end: [numb
 
 describe("WorkspaceResearchDock", () => {
   it("provides a keyboard-operable tab interface", async () => {
-    render(
-      <WorkspaceResearchDock
-        analysisProps={analysisProps}
-        report={null}
-        reports={[]}
-        selectedReportId=""
-        onSelectReport={vi.fn()}
-      />,
-    );
+    render(<WorkspaceResearchDock {...dockProps()} />);
     const analysis = screen.getByRole("tab", { name: "分析" });
     const recognition = screen.getByRole("tab", { name: "识别" });
     const report = screen.getByRole("tab", { name: "报告" });
@@ -110,15 +119,7 @@ describe("WorkspaceResearchDock", () => {
   });
 
   it("keeps the chat rail open while interacting with the canvas or sidebar until a tab or close action", async () => {
-    render(
-      <WorkspaceResearchDock
-        analysisProps={analysisProps}
-        report={null}
-        reports={[]}
-        selectedReportId=""
-        onSelectReport={vi.fn()}
-      />,
-    );
+    render(<WorkspaceResearchDock {...dockProps()} />);
     const chat = screen.getByRole("tab", { name: "会话" });
     const analysis = screen.getByRole("tab", { name: "分析" });
     const dock = screen.getByRole("complementary", { name: "研究坞" });
@@ -142,15 +143,7 @@ describe("WorkspaceResearchDock", () => {
   });
 
   it("treats a portaled listbox (model select) as part of the chat layer", () => {
-    render(
-      <WorkspaceResearchDock
-        analysisProps={analysisProps}
-        report={null}
-        reports={[]}
-        selectedReportId=""
-        onSelectReport={vi.fn()}
-      />,
-    );
+    render(<WorkspaceResearchDock {...dockProps()} />);
     fireEvent.click(screen.getByRole("tab", { name: "会话" }));
 
     const listbox = document.createElement("div");
@@ -167,18 +160,7 @@ describe("WorkspaceResearchDock", () => {
 
   it("does not collapse from outside clicks while the workbench layer is hidden", () => {
     const onActiveTabChange = vi.fn();
-    render(
-      <WorkspaceResearchDock
-        analysisProps={analysisProps}
-        report={null}
-        reports={[]}
-        selectedReportId=""
-        onSelectReport={vi.fn()}
-        activeTab="chat"
-        isActive={false}
-        onActiveTabChange={onActiveTabChange}
-      />,
-    );
+    render(<WorkspaceResearchDock {...dockProps({ activeTab: "chat", isActive: false, onActiveTabChange })} />);
     onActiveTabChange.mockClear();
 
     clickAt(document.body);
@@ -186,32 +168,13 @@ describe("WorkspaceResearchDock", () => {
   });
 
   it("keeps the chat panel mounted but not visible while the workbench layer is hidden", async () => {
-    render(
-      <WorkspaceResearchDock
-        analysisProps={analysisProps}
-        report={null}
-        reports={[]}
-        selectedReportId=""
-        onSelectReport={vi.fn()}
-        activeTab="chat"
-        isActive={false}
-      />,
-    );
+    render(<WorkspaceResearchDock {...dockProps({ activeTab: "chat", isActive: false })} />);
 
     expect((await screen.findByTestId("chat-panel")).getAttribute("data-visible")).toBe("false");
   });
 
   it("selects and focuses the chat tab when a report reference is pending", async () => {
-    render(
-      <WorkspaceResearchDock
-        analysisProps={analysisProps}
-        report={null}
-        reports={[]}
-        selectedReportId=""
-        onSelectReport={vi.fn()}
-        chatPendingReference="rpt_1"
-      />,
-    );
+    render(<WorkspaceResearchDock {...dockProps({ chatPendingReference: "rpt_1" })} />);
 
     const chat = screen.getByRole("tab", { name: "会话" });
     expect(chat.getAttribute("aria-selected")).toBe("true");
@@ -220,15 +183,7 @@ describe("WorkspaceResearchDock", () => {
   });
 
   it("renders the honest empty state in the recognition tab when no scan payload is mounted yet", () => {
-    render(
-      <WorkspaceResearchDock
-        analysisProps={analysisProps}
-        report={null}
-        reports={[]}
-        selectedReportId=""
-        onSelectReport={vi.fn()}
-      />,
-    );
+    render(<WorkspaceResearchDock {...dockProps()} />);
 
     fireEvent.click(screen.getByRole("tab", { name: "识别" }));
 
@@ -239,24 +194,27 @@ describe("WorkspaceResearchDock", () => {
   it("keeps prior reports available in the report tab", () => {
     const onSelectReport = vi.fn();
     const reports = [
-      {
-        report_id: "rpt_previous",
+      makeDeleteReport("rpt_previous", {
         task_id: "task_previous",
-        symbol: "BTCUSDT",
-        status: "completed" as const,
-        output_language: "zh-CN" as const,
         created_at: "2026-07-23T00:00:00Z",
         updated_at: "2026-07-23T01:00:00Z",
-        summary: { direction: "long", confidence: "78%", thesis: "结构保持上行。" },
-      },
+        summary: {
+          direction: "long",
+          confidence: "78%",
+          thesis: "结构保持上行。",
+          primary_timeframe: null,
+          reference_timeframes: [],
+        },
+      }),
     ];
     render(
       <WorkspaceResearchDock
-        analysisProps={analysisProps}
-        report={reports[0]!}
-        reports={reports}
-        selectedReportId="rpt_previous"
-        onSelectReport={onSelectReport}
+        {...dockProps({
+          report: reports[0] ?? null,
+          reports,
+          selectedReportId: "rpt_previous",
+          onSelectReport,
+        })}
       />,
     );
     fireEvent.click(screen.getByRole("tab", { name: "报告" }));
@@ -277,25 +235,31 @@ describe("WorkspaceResearchDock", () => {
     const onSelectReport = vi.fn();
     const onOpenReport = vi.fn();
     const onToggleReportPreview = vi.fn();
-    const older = {
-      report_id: "rpt_old",
+    const older = makeDeleteReport("rpt_old", {
       task_id: "task_old",
-      symbol: "BTCUSDT",
-      status: "completed" as const,
-      output_language: "zh-CN" as const,
       created_at: "2026-07-22T00:00:00Z",
       updated_at: "2026-07-22T01:00:00Z",
-      summary: { direction: "long", confidence: "70%", thesis: "上一次的结论。" },
-    };
-    const newer = {
-      ...older,
-      report_id: "rpt_new",
+      summary: {
+        direction: "long",
+        confidence: "70%",
+        thesis: "上一次的结论。",
+        primary_timeframe: null,
+        reference_timeframes: [],
+      },
+    });
+    const newer = makeDeleteReport("rpt_new", {
       task_id: "task_new",
       updated_at: "2026-07-23T01:00:00Z",
       reference_report_id: "rpt_old",
-      summary: { direction: "long", confidence: "78%", thesis: "结构保持上行。" },
+      summary: {
+        direction: "long",
+        confidence: "78%",
+        thesis: "结构保持上行。",
+        primary_timeframe: null,
+        reference_timeframes: [],
+      },
       execution_plans: {
-        ruling_state: "actionable_selected" as const,
+        ruling_state: "actionable_selected",
         selected_direction: "long",
         selected_plan: "long_range",
         long_plan: {
@@ -307,22 +271,39 @@ describe("WorkspaceResearchDock", () => {
           stop_loss: "57000",
           invalidation_level: "57000",
           targets: ["62000"],
+          target_refs: [],
+          selected_target: null,
           rr: "2.33",
           grade: "B",
           status: "actionable",
+          trigger_price: null,
+          trigger_state: null,
+          current_price: null,
+          current_rr: null,
+          current_grade: null,
+          current_pricing_state: null,
+          rationale: null,
+          watch_only_reason: null,
         },
+        short_plan: null,
+        candidates: [],
+        plan_map: null,
+        resting_plan_id: null,
+        resting_plan: null,
+        resting_plan_map: null,
       },
-    };
+    });
     render(
       <WorkspaceResearchDock
-        analysisProps={analysisProps}
-        report={newer}
-        reports={[newer, older]}
-        selectedReportId="rpt_new"
-        isReportPreviewEnabled
-        onToggleReportPreview={onToggleReportPreview}
-        onSelectReport={onSelectReport}
-        onOpenReport={onOpenReport}
+        {...dockProps({
+          report: newer,
+          reports: [newer, older],
+          selectedReportId: "rpt_new",
+          isReportPreviewEnabled: true,
+          onToggleReportPreview,
+          onSelectReport,
+          onOpenReport,
+        })}
       />,
     );
     fireEvent.click(screen.getByRole("tab", { name: "报告" }));
@@ -344,15 +325,7 @@ describe("WorkspaceResearchDock", () => {
   });
 
   it("uses a concise live empty state for reports", () => {
-    render(
-      <WorkspaceResearchDock
-        analysisProps={analysisProps}
-        report={null}
-        reports={[]}
-        selectedReportId=""
-        onSelectReport={vi.fn()}
-      />,
-    );
+    render(<WorkspaceResearchDock {...dockProps()} />);
 
     fireEvent.click(screen.getByRole("tab", { name: "报告" }));
 

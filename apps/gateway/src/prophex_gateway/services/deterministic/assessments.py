@@ -12,9 +12,14 @@ from __future__ import annotations
 from typing import Any, cast
 
 from prophex_gateway._utils import safe_float
+from prophex_gateway.contracts.generated import (
+    AlignmentSide,
+    AlignmentVsMain,
+    DirectionalBias,
+    ReferenceAlignment,
+)
 from prophex_gateway.models.prompting import (
     AssessmentKeyLevels,
-    BiasDirection,
     BreakoutValidity,
     CrowdingRisk,
     DataQuality,
@@ -27,10 +32,7 @@ from prophex_gateway.models.prompting import (
 )
 from prophex_gateway.models.reports import (
     AlignmentReading,
-    AlignmentSide,
     AlignmentTimeframe,
-    AlignmentVsMain,
-    ReferenceAlignment,
     TimeframeAlignment,
 )
 from prophex_gateway.models.tasks import timeframe_rank
@@ -41,14 +43,13 @@ from prophex_gateway.models.technical import (
     TechnicalFacts,
 )
 from prophex_gateway.services.deterministic.assessment_metrics import (
-    major_anchor_side,
-    volatility_regime_with_meta,
-)
-from prophex_gateway.services.deterministic.assessment_metrics import (
     momentum_bias as _metric_momentum_bias,
 )
 from prophex_gateway.services.deterministic.assessment_metrics import (
     trend_bias as _metric_trend_bias,
+)
+from prophex_gateway.services.deterministic.assessment_metrics import (
+    volatility_regime_with_meta,
 )
 from prophex_gateway.services.deterministic.data_profile import (
     calc_context_freshness,
@@ -59,24 +60,23 @@ from prophex_gateway.services.deterministic.data_profile import (
     list_missing_sentiment_sources,
     list_missing_tech_sources,
 )
-from prophex_gateway.services.deterministic.helpers import (
+from prophex_gateway.services.deterministic.price_volume import (
     avg_trade_size_reading,
+    taker_flow_reading,
+)
+from prophex_gateway.services.deterministic.trend_readings import (
     facts_trend_topology,
     flow_confirmation,
     price_oi_state,
     sentiment_bias,
-    taker_flow_reading,
 )
 from prophex_gateway.services.deterministic.values import to_float
+from prophex_gateway.services.infra.clock import Clock
 from prophex_gateway.services.market.market_sentiment import (
     CROWDING_HIGH_PCT,
     CROWDING_LOW_PCT,
     describe_sentiment,
 )
-
-
-def _major_anchor_side(facts: TechnicalFacts) -> str:
-    return major_anchor_side(facts)
 
 
 def _trend_bias(facts: TechnicalFacts) -> str:
@@ -141,27 +141,6 @@ def _channel_volatility_signals(facts: TechnicalFacts) -> tuple[str, bool, bool]
         elif bandwidth_state == "unknown" and reading.bandwidth_state:
             bandwidth_state = reading.bandwidth_state
     return bandwidth_state, squeeze_on, ttm_squeeze
-
-
-def _volatility_regime(
-    state_code: str,
-    bandwidth_state: str,
-    squeeze_on: bool,
-    atr_value: float | None,
-    price_value: float | None,
-    timeframe: str = "1h",
-    candles: list[Any] | None = None,
-) -> str:
-    regime, _meta = volatility_regime_with_meta(
-        candles or [],
-        state_code=state_code,
-        bandwidth_state=bandwidth_state,
-        squeeze_on=squeeze_on,
-        atr_value=atr_value,
-        price_value=price_value,
-        timeframe=timeframe,
-    )
-    return regime
 
 
 def _timeframe_alignment(
@@ -357,7 +336,9 @@ def _trend_context_block(facts: TechnicalFacts, price_value: float | None) -> di
     }
 
 
-def _technical_data_profile(snapshot: MarketAnalysisSnapshot) -> dict[str, Any]:
+def _technical_data_profile(
+    snapshot: MarketAnalysisSnapshot, *, clock: Clock | None = None
+) -> dict[str, Any]:
     available_sources = list_available_tech_sources(snapshot)
     missing_sources = list_missing_tech_sources(snapshot)
     total_count = 3
@@ -368,7 +349,7 @@ def _technical_data_profile(snapshot: MarketAnalysisSnapshot) -> dict[str, Any]:
         "completeness": f"{available_count}/{total_count}",
         "completeness_pct": round(available_count / max(total_count, 1), 2),
     }
-    freshness_minutes = calc_freshness(snapshot)
+    freshness_minutes = calc_freshness(snapshot, clock=clock)
     if freshness_minutes is not None:
         profile["data_freshness_minutes"] = freshness_minutes
         coverage_end = calc_coverage_end(snapshot)
@@ -389,6 +370,7 @@ def technical_assessment(
     technical_facts: TechnicalFacts,
     reference_technical_facts: list[TechnicalFacts],
     reference_snapshots: list[MarketAnalysisSnapshot] | None = None,
+    clock: Clock | None = None,
 ) -> TechnicalAssessmentBlock:
     structure = technical_facts.structure_context
     volume_change = to_float(snapshot.volume_change_pct_window)
@@ -501,13 +483,13 @@ def technical_assessment(
 
     trend_context = _trend_context_block(technical_facts, price_value)
     trend_context.update(volatility_meta)
-    data_profile = _technical_data_profile(snapshot)
+    data_profile = _technical_data_profile(snapshot, clock=clock)
     invalidation_level, target_level = _key_levels(trend_bias, structure)
 
     return TechnicalAssessmentBlock(
-        trend_bias=cast(BiasDirection, trend_bias),
+        trend_bias=cast(DirectionalBias, trend_bias),
         structure_state=structure.state,
-        momentum_bias=cast(BiasDirection, momentum_bias),
+        momentum_bias=cast(DirectionalBias, momentum_bias),
         volume_confirmation=cast(VolumeConfirmation, volume_confirmation),
         volatility_regime=cast(VolatilityRegime, volatility_regime),
         breakout_validity=cast(BreakoutValidity, breakout_validity),
@@ -530,7 +512,7 @@ def technical_assessment(
 
 
 def sentiment_assessment(
-    *, derivatives_context: DerivativeMarketContext
+    *, derivatives_context: DerivativeMarketContext, clock: Clock | None = None
 ) -> SentimentAssessmentBlock:
     bias = sentiment_bias(derivatives_context)
     oi_state = price_oi_state(derivatives_context)
@@ -597,7 +579,9 @@ def sentiment_assessment(
         "missing_sources": missing_sentiment_sources,
         "completeness": f"{sentiment_available_count}/{sentiment_total_count}",
         "completeness_pct": round(sentiment_available_count / max(sentiment_total_count, 1), 2),
-        "data_freshness_minutes": calc_context_freshness(derivatives_context.collected_at),
+        "data_freshness_minutes": calc_context_freshness(
+            derivatives_context.collected_at, clock=clock
+        ),
     }
 
     price_oi_horizons: dict[str, dict[str, float | None]] = {}

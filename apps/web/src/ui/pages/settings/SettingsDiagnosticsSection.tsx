@@ -10,7 +10,7 @@ import {
   formatDiagnosticsStatusWord,
   formatTimestampOrDash as formatTimestamp,
 } from "@/ui/lib/presentation";
-import type { DiagnosticsSummaryResponse } from "./settings-client";
+import type { DiagnosticsSummaryResponse } from "@/ui/domains/settings/settings-client";
 import { SettingsActionRow } from "./SettingsActionRow";
 
 /** 诊断状态 → 状态胶囊的色调。未知状态退回 attention，不编一档新的。 */
@@ -27,8 +27,7 @@ function statusTone(status: string): "connected" | "error" | "attention" {
 /**
  * 「诊断与维护」那一节：当前诊断读数、逐项检查的折叠列表，以及日志/诊断包两行入口。
  *
- * 单独成文件是为了让这一节的状态分支（有诊断 / 读取失败 / 正在读取）不再叠在整页组件里；
- * DOM、类名与文案逐字未变。
+ * 独立成文件，把这一节的状态分支（有诊断 / 读取失败 / 正在读取）与整页组件分离。
  */
 export function SettingsDiagnosticsSection({
   busyAction,

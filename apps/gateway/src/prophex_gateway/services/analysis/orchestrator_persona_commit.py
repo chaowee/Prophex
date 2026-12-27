@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from prophex_gateway.contracts.generated import (
+    DegradationKind,
+)
 from prophex_gateway.models.prompting import (
-    FAILURE_CRITICAL_PERSONAS,
+    FINAL_REPORT_PERSONAS,
     PersonaExecutionResult,
     PersonaType,
     PriorPersonaSummary,
@@ -11,14 +14,11 @@ from prophex_gateway.models.prompting import (
 )
 from prophex_gateway.services.analysis.orchestrator_types import (
     PersonaStageRequest,
-    StageDegradationKind,
 )
 from prophex_gateway.services.analysis.persona_runner_service import PersonaResult
 from prophex_gateway.services.analysis.pop_validator_service import PopValidatorService
-from prophex_gateway.services.analysis.workflow_helpers import (
-    reconcile_sentiment_validation,
-    stage_index,
-)
+from prophex_gateway.services.analysis.workflow_defects import reconcile_sentiment_validation
+from prophex_gateway.services.analysis.workflow_stages import stage_index
 from prophex_gateway.services.infra.log_service import LogService
 
 
@@ -26,7 +26,7 @@ def remember_degraded_stage(
     req: PersonaStageRequest,
     stage_id: str,
     *,
-    kind: StageDegradationKind = "content",
+    kind: DegradationKind = "content",
     reason: str | None = None,
 ) -> None:
     if stage_id not in req.run.degraded_stages:
@@ -78,7 +78,7 @@ def handle_persona_stage_failure(
             task_id=req.task_id,
             persona=persona,
         )
-    if persona in FAILURE_CRITICAL_PERSONAS:
+    if persona in FINAL_REPORT_PERSONAS:
         if persona == "FinalReporter" and req.results:
             on_final_reporter_failure(
                 req,

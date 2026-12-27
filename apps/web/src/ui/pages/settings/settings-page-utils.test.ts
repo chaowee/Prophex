@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { DeepSeekModelResponse } from "./settings-client";
+import type { DeepSeekModelResponse } from "@/ui/domains/settings/settings-client";
 import {
   diagnosticsModelCheck,
   modelPillFromCheck,

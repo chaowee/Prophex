@@ -1,20 +1,20 @@
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 
-import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
-import type { MarketQuoteUpdate } from "@/ui/streams/use-market-stream-transport";
+import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
+import type { MarketQuoteUpdate } from "@/ui/streams/market-stream-transport-runtime";
 
-export interface LiveQuoteSnapshot {
+interface LiveQuoteSnapshot {
   price: string;
   change_24h: string;
 }
 
 type Listener = () => void;
 
-export interface LiveQuoteSeedOptions {
+interface LiveQuoteSeedOptions {
   preserveLive?: boolean;
 }
 
-export interface LiveQuoteStore {
+interface LiveQuoteStore {
   seed(items: readonly MarketSymbolsResponseItem[], options?: LiveQuoteSeedOptions): void;
   applyQuotes(events: readonly MarketQuoteUpdate[]): void;
   setStreamConnected(connected: boolean): void;

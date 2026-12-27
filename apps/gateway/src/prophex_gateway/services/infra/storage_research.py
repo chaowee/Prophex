@@ -5,17 +5,19 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 
-from prophex_gateway.models.research import (
-    ReportUserDecision,
+from prophex_gateway.contracts.generated import (
     ReportUserDecisionStatus,
-    ResearchDocument,
-    ResearchDocumentSummaryItem,
     ResearchLensId,
-    StrategicAnchorCard,
     StrategicGuardrailStatus,
 )
+from prophex_gateway.models.research import (
+    ReportUserDecision,
+    ResearchDocument,
+    ResearchDocumentSummaryItem,
+    StrategicAnchorCard,
+)
 from prophex_gateway.services.infra.document_serial import allocate_document_no
-from prophex_gateway.services.infra.protocols import StorageBackend
+from prophex_gateway.services.infra.protocols import StorageConnections
 
 
 def _parse_iso(value: str) -> datetime:
@@ -26,7 +28,7 @@ def _parse_iso(value: str) -> datetime:
 class ResearchRepository:
     """隔离 `report_decisions`、`research_documents` 与 `strategic_anchors` 表读写。"""
 
-    def __init__(self, storage: StorageBackend) -> None:
+    def __init__(self, storage: StorageConnections) -> None:
         self._storage = storage
 
     # ── 报告用户决定便签 ─────────────────────────────────────────────────

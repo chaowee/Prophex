@@ -6,65 +6,27 @@ import math
 from bisect import bisect_left, bisect_right, insort
 from collections import deque
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from statistics import median
 from typing import Final
 
-from prophex_gateway.models.research import (
+from prophex_gateway.contracts.generated import (
     AnalogPresetId,
+)
+from prophex_gateway.localization import localize
+from prophex_gateway.models.research import (
     HistoricalAnalogMatch,
     HistoricalAnalogSummary,
+)
+from prophex_gateway.services.infra.price_metrics import wilder_rsi
+from prophex_gateway.services.infra.value_parsing import (
+    as_finite_float,
+    as_utc_datetime,
 )
 
 MIN_HISTORY_DAYS: Final[int] = 365
 MIN_SAMPLE_COUNT: Final[int] = 5
 _COOLDOWN_BARS: Final[int] = 20
-
-
-def _as_float(value: object) -> float | None:
-    if value is None:
-        return None
-    try:
-        num = float(str(value))
-    except ValueError:
-        return None
-    return num if math.isfinite(num) else None
-
-
-def _as_dt(value: object) -> datetime | None:
-    if isinstance(value, int):
-        return datetime.fromtimestamp(value / 1000, tz=UTC)
-    if isinstance(value, str) and value:
-        try:
-            dt = datetime.fromisoformat(value)
-            return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
-        except ValueError:
-            return None
-    return None
-
-
-def _wilder_rsi(closes: Sequence[float], period: int = 14) -> list[float | None]:
-    n = len(closes)
-    out: list[float | None] = [None] * n
-    if n <= period:
-        return out
-    gains: list[float] = []
-    losses: list[float] = []
-    for idx in range(1, period + 1):
-        diff = closes[idx] - closes[idx - 1]
-        gains.append(max(diff, 0.0))
-        losses.append(max(-diff, 0.0))
-    avg_gain = sum(gains) / period
-    avg_loss = sum(losses) / period
-    out[period] = 100.0 if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
-    for idx in range(period + 1, n):
-        diff = closes[idx] - closes[idx - 1]
-        gain = max(diff, 0.0)
-        loss = max(-diff, 0.0)
-        avg_gain = (avg_gain * (period - 1) + gain) / period
-        avg_loss = (avg_loss * (period - 1) + loss) / period
-        out[idx] = 100.0 if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
-    return out
 
 
 def _sma(values: Sequence[float], period: int) -> list[float | None]:
@@ -100,173 +62,203 @@ def _realized_vol_20d(closes: Sequence[float]) -> list[float | None]:
 
 
 def _rule_copy(preset: AnalogPresetId, *, threshold: float | None, language: str) -> str:
-    en = language == "en-US"
-    if preset == "extreme_oversold_volume":
-        rsi_t = int(threshold) if threshold is not None else 25
-        return (
-            f"Daily RSI14 <= {rsi_t} and 20D RVOL >= 1.5x"
-            if en
-            else f"日线 RSI14 ≤ {rsi_t} 且 20 日相对成交量 RVOL ≥ 1.5 倍"
+    if preset in {"extreme_oversold_volume", "extreme_overbought_volume"}:
+        raw_threshold = (
+            int(threshold)
+            if threshold is not None
+            else (25 if preset == "extreme_oversold_volume" else 75)
         )
-    if preset == "extreme_overbought_volume":
-        rsi_t = int(threshold) if threshold is not None else 75
-        return (
-            f"Daily RSI14 >= {rsi_t} and 20D RVOL >= 1.5x"
-            if en
-            else f"日线 RSI14 ≥ {rsi_t} 且 20 日相对成交量 RVOL ≥ 1.5 倍"
+        return localize(
+            f"research.facts.rule.{preset}",
+            language,
+            threshold=raw_threshold,
         )
     if preset == "deep_drawdown":
-        dd_t = int(threshold) if threshold is not None else 25
-        return (
-            f"Drawdown >= {dd_t}% from 180D rolling high"
-            if en
-            else f"距近 180 日滚动高点回撤 ≥ {dd_t}%"
+        return localize(
+            "research.facts.rule.deep_drawdown",
+            language,
+            threshold=int(threshold) if threshold is not None else 25,
         )
     if preset == "volatility_squeeze":
-        return (
-            "20D realized volatility in bottom 10% of 180D range"
-            if en
-            else "20 日实现波动率处于近 180 日最低 10% 分位"
-        )
-    return "First daily close breaking below 200D SMA" if en else "日线收盘首次有效跌破 200 日均线"
+        return localize("research.facts.rule.volatility_squeeze", language)
+    return localize("research.facts.rule.ma200_breakdown", language)
 
 
-def scan_historical_analogs(
+def _parse_daily_rows(
     daily_candles: Sequence[Mapping[str, object]],
-    *,
-    symbol: str,
-    preset: AnalogPresetId = "extreme_oversold_volume",
-    threshold: float | None = None,
-    language: str = "zh-CN",
-) -> HistoricalAnalogSummary:
-    """在本地全历史 1D 日线中检索客观同特征样本并输出分布与全部失效日期。"""
+) -> list[tuple[datetime, float, float, float, float]]:
     parsed: list[tuple[datetime, float, float, float, float]] = []
     for row in daily_candles:
-        dt = _as_dt(row.get("ts"))
-        hi = _as_float(row.get("high"))
-        lo = _as_float(row.get("low"))
-        cl = _as_float(row.get("close"))
-        vol = _as_float(row.get("volume"))
+        dt = as_utc_datetime(row.get("ts"))
+        hi = as_finite_float(row.get("high"))
+        lo = as_finite_float(row.get("low"))
+        cl = as_finite_float(row.get("close"))
+        vol = as_finite_float(row.get("volume"))
         if dt is None or hi is None or lo is None or cl is None or vol is None or cl <= 0:
             continue
         parsed.append((dt, hi, lo, cl, max(0.0, vol)))
     parsed.sort(key=lambda item: item[0])
+    return parsed
 
-    rule_desc = _rule_copy(preset, threshold=threshold, language=language)
-    if not parsed:
-        return HistoricalAnalogSummary(
-            symbol=symbol.upper(),
-            preset=preset,
-            rule_description=rule_desc,
-            status="no_data",
-            history_days_covered=0,
+
+def _rsi_volume_triggers(
+    rsi14: Sequence[float | None],
+    vols: Sequence[float],
+    vol_ma20: Sequence[float | None],
+    *,
+    limit: float,
+    oversold: bool,
+    scan_end: int,
+) -> list[int]:
+    triggers: list[int] = []
+    for idx in range(20, scan_end):
+        r_val = rsi14[idx]
+        v_avg = vol_ma20[idx]
+        if r_val is None or v_avg is None or v_avg <= 0:
+            continue
+        passed_rsi = r_val <= limit if oversold else r_val >= limit
+        if passed_rsi and (vols[idx] / v_avg) >= 1.5:
+            triggers.append(idx)
+    return triggers
+
+
+def _deep_drawdown_triggers(
+    highs: Sequence[float],
+    closes: Sequence[float],
+    *,
+    limit: float,
+    scan_end: int,
+) -> list[int]:
+    triggers: list[int] = []
+    dd_dq: deque[int] = deque()
+    for pre in range(min(20, scan_end)):
+        h = highs[pre]
+        while dd_dq and highs[dd_dq[-1]] <= h:
+            dd_dq.pop()
+        dd_dq.append(pre)
+    for idx in range(20, scan_end):
+        h = highs[idx]
+        while dd_dq and highs[dd_dq[-1]] <= h:
+            dd_dq.pop()
+        dd_dq.append(idx)
+        if dd_dq[0] < idx - 180:
+            dd_dq.popleft()
+        peak = highs[dd_dq[0]]
+        if peak > 0:
+            dd_pct = (peak - closes[idx]) / peak * 100.0
+            if dd_pct >= limit:
+                triggers.append(idx)
+    return triggers
+
+
+def _volatility_squeeze_triggers(
+    rv20: Sequence[float | None],
+    *,
+    scan_end: int,
+) -> list[int]:
+    triggers: list[int] = []
+    rv_sorted: list[float] = []
+    for pre in range(min(20, scan_end)):
+        val = rv20[pre]
+        if val is not None:
+            insort(rv_sorted, val)
+    for idx in range(20, scan_end):
+        cur_val = rv20[idx]
+        if cur_val is not None:
+            insort(rv_sorted, cur_val)
+        if idx >= 180:
+            old_val = rv20[idx - 180]
+            if old_val is not None:
+                pos = bisect_left(rv_sorted, old_val)
+                if pos < len(rv_sorted) and rv_sorted[pos] == old_val:
+                    rv_sorted.pop(pos)
+        cur_rv = rv20[idx]
+        if cur_rv is not None and idx >= 180 and len(rv_sorted) >= 90:
+            rank = bisect_right(rv_sorted, cur_rv) / len(rv_sorted)
+            if rank <= 0.10:
+                triggers.append(idx)
+    return triggers
+
+
+def _ma200_breakdown_triggers(
+    closes: Sequence[float],
+    sma200: Sequence[float | None],
+    *,
+    scan_end: int,
+) -> list[int]:
+    triggers: list[int] = []
+    for idx in range(20, scan_end):
+        ma_now = sma200[idx]
+        ma_prev = sma200[idx - 1]
+        if ma_now is not None and ma_prev is not None:
+            if closes[idx - 1] >= ma_prev and closes[idx] < ma_now:
+                triggers.append(idx)
+    return triggers
+
+
+def _apply_cooldown(candidates: Sequence[int]) -> list[int]:
+    triggers: list[int] = []
+    last_trigger = -_COOLDOWN_BARS - 1
+    for idx in candidates:
+        if idx - last_trigger < _COOLDOWN_BARS:
+            continue
+        triggers.append(idx)
+        last_trigger = idx
+    return triggers
+
+
+def _detect_triggers(
+    parsed: Sequence[tuple[datetime, float, float, float, float]],
+    preset: AnalogPresetId,
+    threshold: float | None,
+) -> list[int]:
+    highs = [item[1] for item in parsed]
+    closes = [item[3] for item in parsed]
+    vols = [item[4] for item in parsed]
+    # 预留最后 7 根避免当下正在发生的事件被误当成已完成样本
+    scan_end = max(0, len(parsed) - 7)
+    if preset == "extreme_oversold_volume":
+        rsi_lim = float(threshold) if threshold is not None else 25.0
+        candidates = _rsi_volume_triggers(
+            wilder_rsi(closes, 14),
+            vols,
+            _sma(vols, 20),
+            limit=rsi_lim,
+            oversold=True,
+            scan_end=scan_end,
         )
-
-    history_days = max(1, (parsed[-1][0] - parsed[0][0]).days + 1)
-    as_of = parsed[-1][0]
-    if len(parsed) < MIN_HISTORY_DAYS or history_days < MIN_HISTORY_DAYS:
-        return HistoricalAnalogSummary(
-            symbol=symbol.upper(),
-            preset=preset,
-            rule_description=rule_desc,
-            status="insufficient_history",
-            history_days_covered=min(len(parsed), history_days),
-            as_of=as_of,
+    elif preset == "extreme_overbought_volume":
+        rsi_lim = float(threshold) if threshold is not None else 75.0
+        candidates = _rsi_volume_triggers(
+            wilder_rsi(closes, 14),
+            vols,
+            _sma(vols, 20),
+            limit=rsi_lim,
+            oversold=False,
+            scan_end=scan_end,
         )
+    elif preset == "deep_drawdown":
+        dd_lim = float(threshold) if threshold is not None else 25.0
+        candidates = _deep_drawdown_triggers(highs, closes, limit=dd_lim, scan_end=scan_end)
+    elif preset == "volatility_squeeze":
+        candidates = _volatility_squeeze_triggers(_realized_vol_20d(closes), scan_end=scan_end)
+    elif preset == "ma200_breakdown":
+        candidates = _ma200_breakdown_triggers(closes, _sma(closes, 200), scan_end=scan_end)
+    else:
+        candidates = []
+    return _apply_cooldown(candidates)
 
+
+def _build_matches(
+    parsed: Sequence[tuple[datetime, float, float, float, float]],
+    trigger_indices: Sequence[int],
+    *,
+    is_bearish_event: bool,
+) -> list[HistoricalAnalogMatch]:
     highs = [item[1] for item in parsed]
     lows = [item[2] for item in parsed]
     closes = [item[3] for item in parsed]
-    vols = [item[4] for item in parsed]
-
-    rsi14 = (
-        _wilder_rsi(closes, 14)
-        if preset in {"extreme_oversold_volume", "extreme_overbought_volume"}
-        else []
-    )
-    vol_ma20 = (
-        _sma(vols, 20) if preset in {"extreme_oversold_volume", "extreme_overbought_volume"} else []
-    )
-    sma200 = _sma(closes, 200) if preset == "ma200_breakdown" else []
-    rv20 = _realized_vol_20d(closes) if preset == "volatility_squeeze" else []
-
-    trigger_indices: list[int] = []
-    last_trigger = -_COOLDOWN_BARS - 1
-
-    # 预留最后 7 根避免当下正在发生的事件被误当成已完成样本
-    scan_end = max(0, len(parsed) - 7)
-    dd_dq: deque[int] = deque()
-    rv_sorted: list[float] = []
-    if preset == "deep_drawdown":
-        for pre in range(min(20, scan_end)):
-            h = highs[pre]
-            while dd_dq and highs[dd_dq[-1]] <= h:
-                dd_dq.pop()
-            dd_dq.append(pre)
-    elif preset == "volatility_squeeze":
-        for pre in range(min(20, scan_end)):
-            val = rv20[pre]
-            if val is not None:
-                insort(rv_sorted, val)
-
-    for idx in range(20, scan_end):
-        if preset == "deep_drawdown":
-            h = highs[idx]
-            while dd_dq and highs[dd_dq[-1]] <= h:
-                dd_dq.pop()
-            dd_dq.append(idx)
-            if dd_dq[0] < idx - 180:
-                dd_dq.popleft()
-        elif preset == "volatility_squeeze":
-            cur_val = rv20[idx]
-            if cur_val is not None:
-                insort(rv_sorted, cur_val)
-            if idx >= 180:
-                old_val = rv20[idx - 180]
-                if old_val is not None:
-                    pos = bisect_left(rv_sorted, old_val)
-                    if pos < len(rv_sorted) and rv_sorted[pos] == old_val:
-                        rv_sorted.pop(pos)
-
-        if idx - last_trigger < _COOLDOWN_BARS:
-            continue
-        matched = False
-        if preset == "extreme_oversold_volume":
-            rsi_lim = float(threshold) if threshold is not None else 25.0
-            r_val = rsi14[idx]
-            v_avg = vol_ma20[idx]
-            if r_val is not None and v_avg and v_avg > 0:
-                matched = r_val <= rsi_lim and (vols[idx] / v_avg) >= 1.5
-        elif preset == "extreme_overbought_volume":
-            rsi_lim = float(threshold) if threshold is not None else 75.0
-            r_val = rsi14[idx]
-            v_avg = vol_ma20[idx]
-            if r_val is not None and v_avg and v_avg > 0:
-                matched = r_val >= rsi_lim and (vols[idx] / v_avg) >= 1.5
-        elif preset == "deep_drawdown":
-            dd_lim = float(threshold) if threshold is not None else 25.0
-            peak = highs[dd_dq[0]]
-            if peak > 0:
-                dd_pct = (peak - closes[idx]) / peak * 100.0
-                matched = dd_pct >= dd_lim
-        elif preset == "volatility_squeeze":
-            cur_rv = rv20[idx]
-            if cur_rv is not None and idx >= 180 and len(rv_sorted) >= 90:
-                rank = bisect_right(rv_sorted, cur_rv) / len(rv_sorted)
-                matched = rank <= 0.10
-        elif preset == "ma200_breakdown":
-            ma_now = sma200[idx]
-            ma_prev = sma200[idx - 1]
-            if ma_now is not None and ma_prev is not None:
-                matched = closes[idx - 1] >= ma_prev and closes[idx] < ma_now
-
-        if matched:
-            trigger_indices.append(idx)
-            last_trigger = idx
-
     matches: list[HistoricalAnalogMatch] = []
-    is_bearish_event = preset in {"extreme_overbought_volume", "ma200_breakdown"}
-
     for idx in trigger_indices:
         dt = parsed[idx][0]
         base_close = closes[idx]
@@ -323,32 +315,31 @@ def scan_historical_analogs(
                 failed_90d=failed_90d,
             )
         )
+    return matches
 
-    if len(matches) < MIN_SAMPLE_COUNT:
-        return HistoricalAnalogSummary(
-            symbol=symbol.upper(),
-            preset=preset,
-            rule_description=rule_desc,
-            status="insufficient_samples",
-            history_days_covered=history_days,
-            sample_count=len(matches),
-            matches=matches,
-            failed_sample_dates=[m.trigger_date for m in matches if m.failed_90d],
-            as_of=as_of,
-        )
 
+def _win_rate(vals: Sequence[float], *, is_bearish_event: bool) -> float | None:
+    if not vals:
+        return None
+    wins = sum(1 for v in vals if (v < 0 if is_bearish_event else v > 0))
+    return round(wins / len(vals) * 100.0, 1)
+
+
+def _ok_summary(
+    *,
+    symbol: str,
+    preset: AnalogPresetId,
+    rule_desc: str,
+    history_days: int,
+    as_of: datetime,
+    matches: list[HistoricalAnalogMatch],
+    is_bearish_event: bool,
+) -> HistoricalAnalogSummary:
     r30_vals = [m.return_30d_pct for m in matches if m.return_30d_pct is not None]
     r90_vals = [m.return_90d_pct for m in matches if m.return_90d_pct is not None]
     retest_vals = [m.retested_within_30d for m in matches if m.retested_within_30d is not None]
     mae_vals = [m.mae_30d_pct for m in matches if m.mae_30d_pct is not None]
     mfe_vals = [m.mfe_90d_pct for m in matches if m.mfe_90d_pct is not None]
-
-    def win_rate(vals: Sequence[float]) -> float | None:
-        if not vals:
-            return None
-        wins = sum(1 for v in vals if (v < 0 if is_bearish_event else v > 0))
-        return round(wins / len(vals) * 100.0, 1)
-
     return HistoricalAnalogSummary(
         symbol=symbol.upper(),
         preset=preset,
@@ -356,8 +347,8 @@ def scan_historical_analogs(
         status="ok",
         history_days_covered=history_days,
         sample_count=len(matches),
-        win_rate_30d_pct=win_rate(r30_vals),
-        win_rate_90d_pct=win_rate(r90_vals),
+        win_rate_30d_pct=_win_rate(r30_vals, is_bearish_event=is_bearish_event),
+        win_rate_90d_pct=_win_rate(r90_vals, is_bearish_event=is_bearish_event),
         median_return_30d_pct=round(median(r30_vals), 2) if r30_vals else None,
         median_return_90d_pct=round(median(r90_vals), 2) if r90_vals else None,
         retest_rate_30d_pct=(
@@ -370,4 +361,62 @@ def scan_historical_analogs(
         failed_sample_dates=[m.trigger_date for m in matches if m.failed_90d],
         matches=matches[-20:],
         as_of=as_of,
+    )
+
+
+def scan_historical_analogs(
+    daily_candles: Sequence[Mapping[str, object]],
+    *,
+    symbol: str,
+    preset: AnalogPresetId = "extreme_oversold_volume",
+    threshold: float | None = None,
+    language: str = "zh-CN",
+) -> HistoricalAnalogSummary:
+    """在本地全历史 1D 日线中检索客观同特征样本并输出分布与全部失效日期。"""
+    parsed = _parse_daily_rows(daily_candles)
+    rule_desc = _rule_copy(preset, threshold=threshold, language=language)
+    if not parsed:
+        return HistoricalAnalogSummary(
+            symbol=symbol.upper(),
+            preset=preset,
+            rule_description=rule_desc,
+            status="no_data",
+            history_days_covered=0,
+        )
+
+    history_days = max(1, (parsed[-1][0] - parsed[0][0]).days + 1)
+    as_of = parsed[-1][0]
+    if len(parsed) < MIN_HISTORY_DAYS or history_days < MIN_HISTORY_DAYS:
+        return HistoricalAnalogSummary(
+            symbol=symbol.upper(),
+            preset=preset,
+            rule_description=rule_desc,
+            status="insufficient_history",
+            history_days_covered=min(len(parsed), history_days),
+            as_of=as_of,
+        )
+
+    is_bearish_event = preset in {"extreme_overbought_volume", "ma200_breakdown"}
+    trigger_indices = _detect_triggers(parsed, preset, threshold)
+    matches = _build_matches(parsed, trigger_indices, is_bearish_event=is_bearish_event)
+    if len(matches) < MIN_SAMPLE_COUNT:
+        return HistoricalAnalogSummary(
+            symbol=symbol.upper(),
+            preset=preset,
+            rule_description=rule_desc,
+            status="insufficient_samples",
+            history_days_covered=history_days,
+            sample_count=len(matches),
+            matches=matches,
+            failed_sample_dates=[m.trigger_date for m in matches if m.failed_90d],
+            as_of=as_of,
+        )
+    return _ok_summary(
+        symbol=symbol,
+        preset=preset,
+        rule_desc=rule_desc,
+        history_days=history_days,
+        as_of=as_of,
+        matches=matches,
+        is_bearish_event=is_bearish_event,
     )

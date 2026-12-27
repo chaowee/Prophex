@@ -21,8 +21,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, Overflow
-from typing import Any, Final, Literal
+from typing import Any, Final
 
+from prophex_gateway.contracts.generated import TIMEFRAME_MS, PriceScale
 from prophex_gateway.models.chart_objects import REQUIRED_ASSET_ANCHOR_COUNTS
 from prophex_gateway.models.technical import (
     REQUIRED_ANALYSIS_BARS as ANALYSIS_WINDOW_BARS,
@@ -32,9 +33,7 @@ from prophex_gateway.models.technical import (
     MarketSnapshotCandle,
 )
 from prophex_gateway.services.infra.price_decimal import decimal_quantum, finite_decimal, pct_value
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
 
-PriceScale = Literal["linear", "log"]
 SLOPE_QUANTUM: Final = Decimal("0.00000001")
 #: 未来锚点最多投影一个分析窗口；再远就不是"把线画到右边"，而是另一个市场阶段。
 MAX_PROJECTION_BARS: Final = ANALYSIS_WINDOW_BARS

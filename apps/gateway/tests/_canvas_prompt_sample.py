@@ -13,10 +13,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
+from prophex_gateway.contracts.generated import (
+    ChartAssetKind,
+)
 from prophex_gateway.models.chart_objects import (
     ChartAnchor,
     ChartAssetCreateRequest,
-    ChartAssetKind,
     ChartAssetResponse,
 )
 from prophex_gateway.models.prompting import (

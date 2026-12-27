@@ -1,7 +1,15 @@
 import { useEffect, useRef } from "react";
 
+import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
 import { notifyDesktopIfPermitted, playAlertChime } from "@/ui/lib/alert-sound";
-import { loadPriceAlerts, subscribeLiveAlertTriggered } from "@/ui/lib/alerts-client";
+import {
+  getAlertStreamStatus,
+  loadPriceAlerts,
+  notifyLiveAlertTriggered,
+  subscribeAlertStreamOpened,
+  subscribeAlertStreamStatus,
+  subscribeLiveAlertTriggered,
+} from "@/ui/lib/alerts-client";
 import {
   isDesktopHost,
   notifyDesktopStateChanged,
@@ -10,20 +18,30 @@ import {
 } from "@/ui/lib/desktop-bridge";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { createLogger } from "@/ui/lib/logger";
+import type { AlertStreamStatus } from "@/ui/lib/market-contracts";
 import { writeUiPreferenceRaw } from "@/ui/lib/ui-preferences-store";
 import { useNotify } from "@/ui/notifications/notification-contract";
 
 const log = createLogger("alert-bridge");
 
+function isTriggeredAlert(item: PriceAlertItem): boolean {
+  return item.status === "triggered" || item.status === "triggered_offline";
+}
+
+function triggeredAlertSignature(item: PriceAlertItem): string {
+  return `${item.alert_id}:${item.status}:${item.updated_at}:${item.triggered_at ?? ""}`;
+}
+
 /**
  * 本机触价提醒通知桥：
  * - 网关就绪后拉取一次提醒快照，若存在停机期间越界的未读提醒（`triggered_offline`），如实弹出一次汇总提示；
- * - 实时流收到 `alert_triggered` 帧时，同步播双音提示音、可选桌面通知与应用内通知横幅。
+ * - 独立提醒事件通道收到 `alert_triggered` 帧时，同步播双音提示音、可选桌面通知与应用内通知横幅。
  */
 export function AlertNotificationBridge({ gatewayConnected }: { gatewayConnected: boolean | null }) {
   const t = useT();
   const notifications = useNotify();
   const offlineReportedRef = useRef(false);
+  const knownTriggeredRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!gatewayConnected) return;
@@ -31,6 +49,9 @@ export function AlertNotificationBridge({ gatewayConnected }: { gatewayConnected
     void loadPriceAlerts()
       .then((items) => {
         if (cancelled) return;
+        for (const item of items) {
+          if (isTriggeredAlert(item)) knownTriggeredRef.current.add(triggeredAlertSignature(item));
+        }
         notifications.dismissByKey("alerts-bootstrap-failed");
         if (offlineReportedRef.current) return;
         const offlineItems = items.filter((item) => item.status === "triggered_offline" && !item.acknowledged);
@@ -74,7 +95,45 @@ export function AlertNotificationBridge({ gatewayConnected }: { gatewayConnected
   }, []);
 
   useEffect(() => {
+    const applyStreamStatus = (status: AlertStreamStatus) => {
+      if (status === "auth_failed") {
+        notifications.error(t("提醒事件通道鉴权失败，触价提醒无法实时送达；请检查本机 token 后重开 Prophex。"), {
+          key: "alert-stream-failed",
+        });
+      } else if (status === "server_busy") {
+        notifications.error(t("提醒事件通道已满，触价提醒暂时无法实时送达；稍后会自动重连。"), {
+          key: "alert-stream-failed",
+        });
+      } else if (status === "connected") {
+        notifications.dismissByKey("alert-stream-failed");
+      }
+    };
+    applyStreamStatus(getAlertStreamStatus());
+    return subscribeAlertStreamStatus(applyStreamStatus);
+  }, [notifications, t]);
+
+  useEffect(() => {
+    return subscribeAlertStreamOpened((reconnected) => {
+      if (!reconnected) return;
+      void loadPriceAlerts()
+        .then((items) => {
+          for (const item of items) {
+            if (!isTriggeredAlert(item)) continue;
+            const signature = triggeredAlertSignature(item);
+            if (knownTriggeredRef.current.has(signature)) continue;
+            knownTriggeredRef.current.add(signature);
+            if (!item.acknowledged) notifyLiveAlertTriggered(item);
+          }
+        })
+        .catch((error: unknown) => {
+          log.debug("Alert stream reconnect reconciliation failed", { error: String(error) });
+        });
+    });
+  }, []);
+
+  useEffect(() => {
     return subscribeLiveAlertTriggered((alert) => {
+      if (isTriggeredAlert(alert)) knownTriggeredRef.current.add(triggeredAlertSignature(alert));
       const priceText = alert.triggered_price ?? alert.price_low;
       const body =
         alert.status === "triggered_offline"

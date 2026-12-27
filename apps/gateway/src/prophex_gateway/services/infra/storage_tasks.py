@@ -9,7 +9,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Sequence
 
-from prophex_gateway._utils import utc_now_iso
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 
 
 def upsert_runtime_task_in_conn(
@@ -20,6 +20,7 @@ def upsert_runtime_task_in_conn(
     task_json: str,
     session_json: str,
     queue_order: int,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> None:
     conn.execute(
         """
@@ -30,7 +31,7 @@ def upsert_runtime_task_in_conn(
             session_json=excluded.session_json, queue_order=excluded.queue_order,
             updated_at=excluded.updated_at
         """,
-        (task_id, request_json, task_json, session_json, queue_order, utc_now_iso()),
+        (task_id, request_json, task_json, session_json, queue_order, clock.now_iso()),
     )
 
 
@@ -88,9 +89,10 @@ def seed_watchlist_defaults_in_conn(
     *,
     marker_key: str,
     marker_payload: str,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> bool:
     """返回本次是否实际播种了默认自选行；无论表是否已有行，均写入初始化 marker。"""
-    now = utc_now_iso()
+    now = clock.now_iso()
     count = int(conn.execute("SELECT COUNT(*) FROM watchlist_symbols").fetchone()[0])
     if count == 0:
         conn.executemany(
@@ -115,9 +117,13 @@ def seed_watchlist_defaults_in_conn(
 
 
 def upsert_watchlist_symbol_in_conn(
-    conn: sqlite3.Connection, symbol: str, *, max_entries: int | None = None
+    conn: sqlite3.Connection,
+    symbol: str,
+    *,
+    max_entries: int | None = None,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> bool:
-    now = utc_now_iso()
+    now = clock.now_iso()
     row = conn.execute(
         "SELECT symbol FROM watchlist_symbols WHERE symbol = ?",
         (symbol,),
@@ -154,9 +160,14 @@ def delete_watchlist_symbol_in_conn(conn: sqlite3.Connection, symbol: str) -> No
     conn.execute("DELETE FROM watchlist_symbols WHERE symbol = ?", (symbol,))
 
 
-def reorder_watchlist_symbols_in_conn(conn: sqlite3.Connection, symbols: Sequence[str]) -> bool:
+def reorder_watchlist_symbols_in_conn(
+    conn: sqlite3.Connection,
+    symbols: Sequence[str],
+    *,
+    clock: Clock = SYSTEM_CLOCK,
+) -> bool:
     """按给定顺序重写 `sort_order`；顺序与当前列表不是同一组交易对时返回 False。"""
-    now = utc_now_iso()
+    now = clock.now_iso()
     current = {
         str(row["symbol"])
         for row in conn.execute("SELECT symbol FROM watchlist_symbols").fetchall()

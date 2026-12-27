@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import json
 
-from prophex_gateway._utils import utc_now_iso
 from prophex_gateway.models.ui_preferences import UiPreferenceRecord
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
-from prophex_gateway.services.infra.protocols import StorageBackend
+from prophex_gateway.services.infra.protocols import StorageConnections
 
 
 class UiPreferenceService:
@@ -16,8 +16,15 @@ class UiPreferenceService:
     与 settings 的“带不回来就不回写”同一条原则。
     """
 
-    def __init__(self, storage: StorageBackend, log_service: LogService | None = None) -> None:
+    def __init__(
+        self,
+        storage: StorageConnections,
+        log_service: LogService | None = None,
+        *,
+        clock: Clock = SYSTEM_CLOCK,
+    ) -> None:
         self._storage = storage
+        self._clock = clock
         self._log_service = log_service
 
     def list(self) -> list[UiPreferenceRecord]:
@@ -67,7 +74,7 @@ class UiPreferenceService:
             return None
 
     def save(self, key: str, payload: object) -> UiPreferenceRecord:
-        now = utc_now_iso()
+        now = self._clock.now_iso()
         encoded = json.dumps(payload, ensure_ascii=False)
         with self._storage.write_connection() as connection:
             connection.execute(

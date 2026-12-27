@@ -13,25 +13,27 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from prophex_gateway._utils import utc_now_iso
+from prophex_gateway.contracts.generated import (
+    ExecutionPlanGrade,
+    PlanSetup,
+)
 from prophex_gateway.models.reports import (
     AnalysisReport,
     ExecutionPlan,
-    ExecutionPlanGrade,
-    PlanSetup,
     ReportListItem,
 )
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.document_serial import allocate_document_no
 
 
-def decode_report_payload(payload: str) -> AnalysisReport:
+def decode_report_payload(payload: str, *, clock: Clock = SYSTEM_CLOCK) -> AnalysisReport:
     """按严格身份规则解码报告原文；缺身份或结构损坏一律抛异常。"""
     raw = json.loads(payload)
     if not isinstance(raw, dict):
         raise ValueError("report payload must be an object")
     if isinstance(raw.get("report"), dict):
         raw = raw["report"]
-    now = datetime.now(timezone.utc)
+    now = clock.now()
     for field in ("report_id", "task_id", "symbol", "status"):
         if field not in raw:
             raise ValueError(f"report payload is missing {field}")
@@ -91,10 +93,12 @@ def serialize_report_list_item(report: AnalysisReport) -> str:
     return json.dumps(build_report_list_item(report).model_dump(mode="json"), ensure_ascii=True)
 
 
-def project_report_row_columns(payload_json: str) -> tuple[str | None, str | None]:
+def project_report_row_columns(
+    payload_json: str, *, clock: Clock = SYSTEM_CLOCK
+) -> tuple[str | None, str | None]:
     """从 `payload_json` 提取 `(summary_json, reference_report_id)`；坏载荷返回 `(None, None)`。"""
     try:
-        report = decode_report_payload(payload_json)
+        report = decode_report_payload(payload_json, clock=clock)
     except (json.JSONDecodeError, TypeError, ValueError, ValidationError):
         return None, None
     ref_id = report.reference.report_id if report.reference is not None else None
@@ -159,8 +163,9 @@ def upsert_report_in_transaction(
     document_no: str | None = None,
     created_at_iso: str | None = None,
     updated_at_iso: str | None = None,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> None:
-    now = utc_now_iso()
+    now = clock.now_iso()
     created_iso = created_at_iso or now
     updated_iso = updated_at_iso or now
     has_doc_no = reports_table_has_document_no(conn)
@@ -172,12 +177,14 @@ def upsert_report_in_transaction(
         elif document_no:
             resolved_doc_no = document_no
         else:
-            resolved_doc_no = allocate_document_no(conn, doc_kind="TA", created_at_iso=created_iso)
+            resolved_doc_no = allocate_document_no(
+                conn, doc_kind="TA", created_at_iso=created_iso, clock=clock
+            )
         payload_json = _inject_document_no_into_payload(payload_json, resolved_doc_no)
         if summary_json is not None:
             summary_json = _inject_document_no_into_payload(summary_json, resolved_doc_no)
     if summary_json is None or reference_report_id is None:
-        projected_summary, projected_ref = project_report_row_columns(payload_json)
+        projected_summary, projected_ref = project_report_row_columns(payload_json, clock=clock)
         if summary_json is None:
             summary_json = projected_summary
         if reference_report_id is None:

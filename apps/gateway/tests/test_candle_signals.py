@@ -14,8 +14,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import get_args
 
-from prophex_gateway.models.technical import (
+from prophex_gateway.contracts.generated import (
     CandleSignalName,
+)
+from prophex_gateway.models.technical import (
     MarketAnalysisSnapshot,
     MarketSnapshotCandle,
 )

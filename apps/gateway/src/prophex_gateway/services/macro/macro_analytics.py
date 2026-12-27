@@ -7,37 +7,40 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from typing import Final
 
-from prophex_gateway.models.research import (
-    CrossAssetCorrelationItem,
-    MacroMetricReading,
+from prophex_gateway.contracts.generated import (
     MacroPressureLabel,
     MacroRegimeLabel,
 )
+from prophex_gateway.localization import localize
+from prophex_gateway.models.research import (
+    CrossAssetCorrelationItem,
+    MacroMetricReading,
+)
 
-FRED_SERIES_SPECS: Final[tuple[tuple[str, str, str, str], ...]] = (
-    ("DGS10", "美债 10Y 名义利率", "US 10Y Treasury", "%"),
-    ("DFII10", "美债 10Y 实际利率", "US 10Y TIPS Real Yield", "%"),
-    ("T10Y2Y", "美债 10Y-2Y 利差", "US 10Y-2Y Treasury Spread", "%"),
-    ("DTWEXBGS", "广义美元指数", "Broad USD Index", ""),
-    ("VIXCLS", "标普波动率 VIX", "CBOE VIX", ""),
-    ("BAMLH0A0HYM2", "高收益信用利差 OAS", "US High Yield OAS", "%"),
-    ("DEXJPUS", "美元/日元", "USD/JPY", ""),
-    ("DEXCHUS", "美元/人民币", "USD/CNY", ""),
+FRED_SERIES_SPECS: Final[tuple[tuple[str, str, str], ...]] = (
+    ("DGS10", "macro.fred.dgs10", "%"),
+    ("DFII10", "macro.fred.dfii10", "%"),
+    ("T10Y2Y", "macro.fred.t10y2y", "%"),
+    ("DTWEXBGS", "macro.fred.dtwrexbgs", ""),
+    ("VIXCLS", "macro.fred.vixcls", ""),
+    ("BAMLH0A0HYM2", "macro.fred.bamlh0a0hym2", "%"),
+    ("DEXJPUS", "macro.fred.dexjpus", ""),
+    ("DEXCHUS", "macro.fred.dexchus", ""),
 )
 
 # 美联储净流动性原始三件套：WALCL/WTREGEN 单位百万美元，RRPONTSYD 单位十亿美元。
 FRED_NET_LIQUIDITY_RAW: Final[tuple[str, ...]] = ("WALCL", "WTREGEN", "RRPONTSYD")
 
 # 跨资产日线（主源 Yahoo Finance Chart v8；美股核心指数支持 FRED 官方 CSV 冷备，其余支持 Stooq CSV 尽力冷备）。
-CROSS_ASSET_SPECS: Final[tuple[tuple[str, str, str, str | None, str], ...]] = (
-    ("^NDX", "纳斯达克 100", "Nasdaq 100", "NASDAQ100", "^ndx"),
-    ("^GSPC", "标普 500", "S&P 500", "SP500", "^spx"),
-    ("GC=F", "COMEX 黄金", "Gold Futures (COMEX)", None, "xauusd"),
-    ("SOXX", "半导体 ETF (SOXX)", "Semiconductors ETF (SOXX)", None, "soxx.us"),
-    ("XLU", "公用事业 ETF (XLU)", "US Utilities ETF (XLU)", None, "xlu.us"),
-    ("HYG", "高收益债 ETF (HYG)", "US High Yield ETF (HYG)", None, "hyg.us"),
-    ("IEF", "美债 7-10Y ETF (IEF)", "US 7-10Y Treasury ETF (IEF)", None, "ief.us"),
-    ("ASHR", "沪深 300 ETF (ASHR)", "China A-Shares ETF (ASHR)", None, "ashr.us"),
+CROSS_ASSET_SPECS: Final[tuple[tuple[str, str, str | None, str], ...]] = (
+    ("^NDX", "macro.cross.ndx", "NASDAQ100", "^ndx"),
+    ("^GSPC", "macro.cross.gspc", "SP500", "^spx"),
+    ("GC=F", "macro.cross.gcf", None, "xauusd"),
+    ("SOXX", "macro.cross.soxx", None, "soxx.us"),
+    ("XLU", "macro.cross.xlu", None, "xlu.us"),
+    ("HYG", "macro.cross.hyg", None, "hyg.us"),
+    ("IEF", "macro.cross.ief", None, "ief.us"),
+    ("ASHR", "macro.cross.ashr", None, "ashr.us"),
 )
 
 
@@ -217,33 +220,9 @@ def regime_summary_text(
     *,
     language: str,
 ) -> str:
-    en = language == "en-US"
-    if en:
-        r_map = {
-            "crypto_independent": "Crypto-native pricing",
-            "equity_risk_sync": "Equity risk-sync regime",
-            "gold_hedge_sync": "Gold/hedge sync regime",
-            "cross_asset_drain": "Cross-asset liquidity drain",
-            "insufficient": "Macro correlation cache pending",
-        }
-        p_map = {
-            "tailwind": "macro liquidity tailwind",
-            "tightening": "rates/volatility tightening",
-            "credit_stress": "credit spread stress warning",
-            "unknown": "macro rates uncached",
-        }
-        return f"{r_map[regime]}; {p_map[pressure]}."
-    r_zh = {
-        "crypto_independent": "加密内生定价",
-        "equity_risk_sync": "美股风险偏好同步",
-        "gold_hedge_sync": "黄金避险同步",
-        "cross_asset_drain": "跨资产流动性同步抽水",
-        "insufficient": "跨资产相关性待同步",
-    }
-    p_zh = {
-        "tailwind": "宏观风压温和顺风",
-        "tightening": "利率与波动率紧缩承压",
-        "credit_stress": "高收益信用利差预警",
-        "unknown": "宏观利率序列尚未缓存",
-    }
-    return f"{r_zh[regime]}；{p_zh[pressure]}。"
+    return localize(
+        "macro.summary",
+        language,
+        regime=localize(f"macro.regime.{regime}", language),
+        pressure=localize(f"macro.pressure.{pressure}", language),
+    )

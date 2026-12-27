@@ -2,7 +2,7 @@ import { rawDesignTokens } from "./raw";
 
 const semanticTokens = {
   // 颜色**不在这里列一份**：`semanticTheme.colors` 是唯一那份（它用连字符命名，因为那才是
-  // Tailwind 拿去拼工具类的那一层）。曾在这里再拼一遍驼峰名，等于给同一批值两个名字。
+  // Tailwind 拿去拼工具类的那一层）。这里再拼一遍驼峰名会给同一批值两个名字。
   radii: {
     card: rawDesignTokens.radius.card,
     // pill 必须桥进 Tailwind：`rounded-pill` 只被 Tailwind 认 `--radius-pill` 这个主题键，

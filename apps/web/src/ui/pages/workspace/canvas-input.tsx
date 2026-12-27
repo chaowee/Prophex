@@ -1,9 +1,9 @@
 import { joinList, translate, useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import type { OutputLanguage } from "@/generated/gateway-contracts";
 import { formatPersonaLabel } from "@/ui/lib/presentation";
-import { CHART_TOOL_LABELS } from "@/ui/patterns/chart-panel/chart-labels";
+import { CHART_TOOL_LABELS } from "@/ui/domains/workspace/chart-panel/chart-labels";
 
-import type { ReportCanvasEvidenceEntry } from "./report-client";
+import type { ReportCanvasEvidenceEntry } from "@/generated/gateway-response-contracts";
 import {
   CANVAS_CITATION_VIA_LABELS,
   CANVAS_READOUT_STATUS_LABELS,

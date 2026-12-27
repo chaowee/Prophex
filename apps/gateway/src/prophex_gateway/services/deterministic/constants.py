@@ -2,10 +2,6 @@ from __future__ import annotations
 
 GRADE_RANK = {"A": 0, "B": 1, "C": 2, "watch": 3}
 
-#: 这套分析认可的最低盈亏比。它同时是**仓位计算器**的默认门槛（`position_service` 的 `min_rr`
-#: 没有任何调用方覆盖它），所以两处共用一个数——分成两份字面量的表现是改一处、另一处仍然按旧门槛判。
-MIN_PLAN_RR = 1.2
-
 TECH_SOURCES_ALL = {"candles", "volume_profile", "trade_activity"}
 
 SENTIMENT_SOURCES_ALL = {
@@ -27,11 +23,6 @@ TAKER_FLOW_BARS = 20
 #: 最后一根已收盘行仍可能带着空的可选字段。缺 4 根以上就不给读数，因为缺的可能正是主动流最重
 #: 的那几根；16/20 起照常给，但覆盖度会随读数一起写出去。
 TAKER_FLOW_MIN_COVERAGE_BARS = 16
-
-# 「最近几个摆动点」是 `market_facts` 的**呈现**口径，不是结构算法的一部分：`pivots` 引擎给全量，
-# 两处消费者（`price_volume.find_swing_points` 与 `technical_analysis_service._window_swings`）
-# 各自截这一刀。把它写进算法就等于让每一次分析都悄悄看不到较早的结构。
-SWING_POINT_LIMIT = 5
 
 #: 一条背离读数要"还在当下"允许的最大年龄（根）。超过它的读数只是历史背景。
 #:

@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
 
 KLINE_MAX_ROWS = 5000
 KLINE_MAX_BYTES = 1_000_000

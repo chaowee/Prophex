@@ -11,9 +11,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
 from prophex_gateway.models.chart_objects import normalize_chart_symbol
 from prophex_gateway.models.chat import ChatToolOutcome
-from prophex_gateway.models.tasks import SYMBOL_PATTERN
 from prophex_gateway.services.chat.contracts import ChatKlineReader
 from prophex_gateway.services.chat.tool_limits import (
     KLINE_MAX_BYTES as _KLINE_MAX_BYTES,
@@ -21,8 +21,12 @@ from prophex_gateway.services.chat.tool_limits import (
 from prophex_gateway.services.chat.tool_limits import (
     KLINE_MAX_ROWS as _KLINE_MAX_ROWS,
 )
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS, closed_boundary
-from prophex_gateway.services.market_store.time_utils import epoch_ms_to_iso, iso_to_epoch_ms
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.coverage import closed_boundary
+from prophex_gateway.services.infra.time_utils import (
+    epoch_ms_to_iso,
+    iso_to_epoch_ms,
+)
 
 JsonDict = dict[str, Any]
 
@@ -35,10 +39,7 @@ def require_str(args: JsonDict, field: str) -> str:
 
 
 def require_valid_symbol(args: JsonDict, field: str = "symbol") -> str:
-    symbol = normalize_chart_symbol(require_str(args, field))
-    if not SYMBOL_PATTERN.fullmatch(symbol):
-        raise ValueError(f"交易对格式无效：{symbol}")
-    return symbol
+    return normalize_chart_symbol(require_str(args, field))
 
 
 def optional_strict_int(args: JsonDict, field: str, *, default: int | None = None) -> int | None:
@@ -69,13 +70,14 @@ def read_kline_range_outcome(
     args: JsonDict,
     *,
     ok_outcome: Callable[[JsonDict, JsonDict], ChatToolOutcome],
-    error_outcome: Callable[[str, str], ChatToolOutcome],
+    error_outcome: Callable[..., ChatToolOutcome],
+    clock: Clock = SYSTEM_CLOCK,
 ) -> ChatToolOutcome:
     symbol = require_valid_symbol(args)
     timeframe = require_str(args, "timeframe")
     if timeframe not in TIMEFRAME_MS:
         raise ValueError(f"不支持的周期：{timeframe}")
-    now_ms = int(datetime.now(tz=UTC).timestamp() * 1000)
+    now_ms = clock.now_ms()
     end_arg = parse_epoch_ms(args.get("end"), "end")
     end_ms = now_ms if end_arg is None else end_arg
     start_arg = parse_epoch_ms(args.get("start"), "start")
@@ -119,13 +121,11 @@ def read_kline_range_outcome(
     kept, truncated = _cap_kline_bytes(kept, truncated)
     if not kept:
         if closed_rows or forming_rows:
-            return error_outcome(
-                "payload_too_large",
-                "单根 K 线超过 1MB 上限，无法返回；请缩小到更小的时间粒度或区间。",
-            )
+            return error_outcome("payload_too_large", params={})
         return error_outcome(
             "no_data",
-            "本地行情库在该区间没有数据；需要更早的区间请先在行情页加载。",
+            params={},
+            message_key="chat.tool.outcome.no_data.kline_range",
         )
     next_end: str | None = None
     if truncated:

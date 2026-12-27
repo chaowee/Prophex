@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import re
 import threading
-import time
 from typing import Protocol
+
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 
 
 class RateLimitErrorView(Protocol):
@@ -28,8 +29,9 @@ class MarketRefreshBackoff:
     RATE_LIMIT_FALLBACK_SECONDS = 60
     MAX_RATE_LIMIT_SECONDS = 15 * 60
 
-    def __init__(self) -> None:
+    def __init__(self, *, clock: Clock = SYSTEM_CLOCK) -> None:
         self._lock = threading.Lock()
+        self._clock = clock
         self._until: float | None = None
         self._egress: str | None = None
 
@@ -43,7 +45,7 @@ class MarketRefreshBackoff:
         if egress != self._egress:
             self._until = None
             return False
-        if time.monotonic() >= self._until:
+        if self._clock.monotonic() >= self._until:
             self._until = None
             return False
         return True
@@ -59,11 +61,15 @@ class MarketRefreshBackoff:
         if match is not None:
             ban_until_seconds = int(match.group(1)) / 1000
             cooldown = max(
-                1, min(self.MAX_RATE_LIMIT_SECONDS, int(ban_until_seconds - time.time()))
+                1,
+                min(
+                    self.MAX_RATE_LIMIT_SECONDS,
+                    int(ban_until_seconds - self._clock.now().timestamp()),
+                ),
             )
         with self._lock:
             self._egress = error.egress_fingerprint
-            self._until = time.monotonic() + cooldown
+            self._until = self._clock.monotonic() + cooldown
         return f"binance_rate_limited_retry_after_{cooldown}s"
 
     def retry_after_seconds(self, egress: str) -> float | None:
@@ -71,7 +77,7 @@ class MarketRefreshBackoff:
         with self._lock:
             if not self._is_active_locked(egress) or self._until is None:
                 return None
-            return max(0.0, self._until - time.monotonic())
+            return max(0.0, self._until - self._clock.monotonic())
 
     def clear(self) -> None:
         with self._lock:

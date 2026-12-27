@@ -1,11 +1,11 @@
 import { tWarn } from "@/ui/lib/i18n/ui-language";
-import type { DiagnosticsSummaryResponse } from "@/ui/pages/settings/settings-client";
+import type { DiagnosticsSummaryResponse } from "@/ui/domains/settings/settings-client";
 import {
   diagnosticsModelCheck,
   modelRuntimeStateFromCheck,
   SIDEBAR_MODEL_RUNTIME_LABELS,
 } from "@/ui/pages/settings/settings-page-utils";
-import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
+import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
 
 /** 首次拿到诊断数据之前的占位：不冒充结论（"待配置"只是初值，不代表已探测）。 */
 export const PENDING_PROVIDER_RUNTIME_LABEL = SIDEBAR_MODEL_RUNTIME_LABELS.probing;

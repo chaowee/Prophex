@@ -48,8 +48,8 @@ interface MarketStreamContextValue {
 /**
  * 没有 Provider 时的替身。**注意它不诚实**：`disconnected` 按上面的口径仍然是一句关于**这条流**的话，
  * 而这里连流都没有——事实是"这一层没挂上"；`subscribeChart` 静默返回空操作同样会把订阅丢掉还不报错。
- * 让它改成"未挂载就抛错"是同批 `useTaskStatus` 的口径，但那要先给裸渲染的测试文件
- * （`WorkspacePage.test.tsx` / `useWorkspaceController.test.tsx`）补一个 Provider 替身。
+ * 裸渲染测试（`WorkspacePage.test.tsx` / `useWorkspaceController.test.tsx`）依赖这一替身，
+ * 生产路径必须由 `MarketStreamProvider` 提供真实值。
  */
 const fallbackValue: MarketStreamContextValue = {
   status: "disconnected",

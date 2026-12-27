@@ -10,10 +10,18 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Protocol
 
+from prophex_gateway.contracts.generated import (
+    AnalogPresetId,
+    IndicatorMode,
+    PositionActionKind,
+    PriceAlertStatus,
+    RecognitionScale,
+    TradeDirection,
+)
 from prophex_gateway.json_types import JSONObject
-from prophex_gateway.models.alerts import PriceAlertResponse, PriceAlertStatus
+from prophex_gateway.models.alerts import PriceAlertResponse
 from prophex_gateway.models.chart_objects import ChartAssetResponse
 from prophex_gateway.models.chat import (
     ChatCompactionSse,
@@ -21,17 +29,15 @@ from prophex_gateway.models.chat import (
     ChatToolCallPlan,
     ChatToolOutcome,
 )
-from prophex_gateway.models.recognition import RecognitionScale, RecognitionScanResponse
+from prophex_gateway.models.recognition import RecognitionScanResponse
 from prophex_gateway.models.report_inputs import ReportInputsResponse
 from prophex_gateway.models.report_outcome import ReportPlanOutcome
 from prophex_gateway.models.reports import AnalysisReport, PositionResult, ReportListItem
 from prophex_gateway.models.research import (
-    AnalogPresetId,
     DeribitOptionWallSnapshot,
     HistoricalAnalogSummary,
     MacroRegimeSnapshot,
     MarketBreadthSummary,
-    PositionActionKind,
     PositionActionSimulation,
     ReportOutcomeAggregate,
     ReportToNowDiff,
@@ -40,7 +46,6 @@ from prophex_gateway.models.research import (
     VolumeProfileSummary,
 )
 from prophex_gateway.models.technical import (
-    IndicatorMode,
     IndicatorSpec,
     MarketAnalysisSnapshot,
     MarketSnapshotCandle,
@@ -349,7 +354,7 @@ class ChatResearchFactsReader(Protocol):
         self,
         *,
         symbol: str,
-        direction: Literal["long", "short"],
+        direction: TradeDirection,
         action: PositionActionKind,
         entry_price: object,
         position_size: object,

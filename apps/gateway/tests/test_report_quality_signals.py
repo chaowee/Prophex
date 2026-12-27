@@ -2,8 +2,14 @@ from __future__ import annotations
 
 from _report_assembly_helpers import assemble_report, final_result
 
+from prophex_gateway.contracts.generated import (
+    TradeBias,
+)
 from prophex_gateway.models.prompting import DeterministicAnalysisBundle, TechnicalAssessmentBlock
-from prophex_gateway.models.reports import ExecutionPlans, StructuredLevels, TradeBias
+from prophex_gateway.models.reports import (
+    ExecutionPlans,
+    StructuredLevels,
+)
 from prophex_gateway.services.report.report_assembler_service import ReportAssemblerService
 
 

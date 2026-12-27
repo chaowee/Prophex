@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from prophex_gateway.contracts.generated import DIGEST_UNCOVERED_SENTINEL
 from prophex_gateway.json_types import JSONObject
 from prophex_gateway.models.prompting import (
     DeterministicAnalysisBundle,
@@ -29,7 +30,7 @@ from prophex_gateway.models.prompting import (
     SentimentAssessmentBlock,
     TechnicalAssessmentBlock,
 )
-from prophex_gateway.models.reports import DIGEST_UNCOVERED_SENTINEL, StructuredLevels
+from prophex_gateway.models.reports import StructuredLevels
 from prophex_gateway.models.tasks import TaskCreateRequest, WorkflowConfig
 from prophex_gateway.models.technical import (
     DerivativeMarketContext,

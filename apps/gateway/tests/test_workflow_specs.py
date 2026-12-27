@@ -3,7 +3,7 @@
 
 
 from prophex_gateway.models.tasks import TaskCreateRequest, WorkflowConfig
-from prophex_gateway.services.analysis.workflow_helpers import build_stage_specs
+from prophex_gateway.services.analysis.workflow_stages import build_stage_specs
 
 
 def test_reference_report_id_does_not_add_a_history_stage() -> None:

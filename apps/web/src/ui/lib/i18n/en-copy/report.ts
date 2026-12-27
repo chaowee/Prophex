@@ -204,4 +204,10 @@ export const EN_COPY_REPORT: Record<string, string> = {
   已下载到浏览器默认下载目录: "Downloaded to browser default Downloads folder",
   "导出失败：无法写入所选位置": "Export failed: unable to write to the selected location",
   "导出失败：桌面宿主不支持保存对话框": "Export failed: desktop host does not support native save dialogs",
+  "导出失败：导出内容超过桌面保存上限（{maxMb} MB）":
+    "Export failed: content exceeds the desktop save limit ({maxMb} MB)",
+  "导出失败：已有保存对话框正在打开，请先完成当前导出操作":
+    "Export failed: a save dialog is already open; finish the current export first",
+  "PDF 导出已取消：保存对话框打开期间页面已跳转":
+    "PDF export cancelled: the page navigated while the save dialog was open",
 };

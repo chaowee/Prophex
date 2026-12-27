@@ -7,8 +7,12 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from prophex_gateway._utils import safe_float
-from prophex_gateway.localization import OutputLanguage
-from prophex_gateway.models.recognition import RecognitionIntrabarStatus, RecognitionItem
+from prophex_gateway.contracts.generated import (
+    OutputLanguage,
+    RecognitionIntrabarStatus,
+)
+from prophex_gateway.localization import localize
+from prophex_gateway.models.recognition import RecognitionItem
 from prophex_gateway.services.infra.number_format import format_adaptive_number
 
 _INTRABAR_BUFFER_ATR = 0.35
@@ -167,10 +171,6 @@ def annotate_intrabar_status(
         )
         note: str | None = None
         if status == "breached":
-            note = (
-                f"盘中实时价 {live_str} 已越过该已收盘结构边界"
-                if language == "zh-CN"
-                else f"Live price {live_str} breached closed-bar boundary"
-            )
+            note = localize("recognition.intrabar.breached", language, price=live_str)
         annotated.append(item.model_copy(update={"intrabar_status": status, "intrabar_note": note}))
     return annotated

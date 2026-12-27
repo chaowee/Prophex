@@ -9,6 +9,7 @@ from _market_store_helpers import _kline
 
 from prophex_gateway.services.infra.retire_migrations import _apply_drop_empty_v3_archives
 from prophex_gateway.services.infra.storage import SQLiteStorage
+from prophex_gateway.services.infra.time_utils import epoch_ms_to_iso
 from prophex_gateway.services.market_store.candle_codec import (
     decode_candle_num,
     encode_candle_num,
@@ -17,7 +18,6 @@ from prophex_gateway.services.market_store.storage_tables import (
     MARKET_STORE_SCHEMA_VERSION,
     MarketStoreDatabase,
 )
-from prophex_gateway.services.market_store.time_utils import epoch_ms_to_iso
 
 
 def test_candle_codec_roundtrips_integers_floats_and_extreme_precision_losslessly() -> None:

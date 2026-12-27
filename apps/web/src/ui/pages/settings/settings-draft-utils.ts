@@ -13,7 +13,7 @@ import type {
   DiagnosticsSummaryResponse,
   SettingsDataResponse,
   SettingsUpdatePayload,
-} from "./settings-client";
+} from "@/ui/domains/settings/settings-client";
 import { diagnosticsModelCheck, modelPillFromCheck, modelProbeTimestamp, runtimePill } from "./settings-page-utils";
 
 export type NumericField = WorkflowTimeoutField | SystemIntervalField;

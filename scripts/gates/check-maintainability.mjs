@@ -1,6 +1,9 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { analyzeWebComplexity } from "./analyze-web-complexity.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 // sourceRoots 覆盖生产源码与脚本树（门禁脚本同样受预算与边界约束）；
@@ -13,7 +16,8 @@ const sourceRoots = [
   "apps/web/scripts",
   "scripts",
 ];
-const colocatedTestHelperPattern = /(?:^|\/)[^/]*-(?:test-helper|test-harness|test-utils|test-fixture)\.(?:ts|tsx)$/;
+const colocatedTestHelperPattern =
+  /(?:^|\/)[^/]*-(?:test-helper|test-harness|test-utils|test-fixture|test-wrapper)\.(?:ts|tsx)$/;
 
 function isTestFile(rel) {
   if (rel.startsWith("apps/gateway/tests/")) return true;
@@ -21,12 +25,30 @@ function isTestFile(rel) {
   if (/\.(?:test|spec)\.(?:ts|tsx)$/.test(rel) || /\.node-test\.mjs$/.test(rel)) return true;
   return colocatedTestHelperPattern.test(rel);
 }
-// .py 预算 750 按 `ruff format` 实测校准：它的重排是**机械换行**，同样的逻辑内容
-// 按官方风格展开后整体长约 20%（实测 93/135 个文件、净 +2675 行，语义未变——
-// 由 196 项测试与 mypy strict 佐证）。预算衡量的是复杂度，不是格式化膨胀。
+
+// 生成物按输入展开，行数取决于契约/词表规模而非手写复杂度，不纳入单文件行预算。
+const GENERATED_FILES = new Set([
+  "apps/gateway/src/prophex_gateway/contracts/generated.py",
+  "apps/gateway/src/prophex_gateway/contracts/desktop_copy_generated.py",
+  "apps/desktop/src-tauri/src/desktop_copy_generated.rs",
+  "apps/desktop/splash/copy.generated.js",
+]);
+
+function isGeneratedFile(rel) {
+  return GENERATED_FILES.has(rel) || rel.startsWith("apps/web/src/generated/");
+}
+// .py 预算 750 按 `ruff format` 展开后的机械换行校准，预算衡量复杂度而非格式化膨胀。
 // ⚠️ 改动本数值必须同步改
 // scripts/gates/gate-contract.node-test.mjs，否则门禁契约测试会失败。
 const defaultLimits = { ".py": 750, ".ts": 500, ".tsx": 500, ".css": 600, ".mjs": 500, ".rs": 650 };
+const COMPLEXITY_LIMITS = {
+  backendBranches: 35,
+  backendLines: 150,
+  webBranches: 35,
+  webHookLines: 200,
+};
+const complexityBaselinePath = path.join(repoRoot, "scripts", "gates", "complexity-baseline.json");
+const pythonComplexityAnalyzerPath = path.join(repoRoot, "scripts", "gates", "analyze_python_complexity.py");
 
 function walk(directory) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -48,6 +70,21 @@ function lineCount(contents) {
 const violations = [];
 const servicePackageEdges = new Map();
 const servicePackageImportPattern = /^\s*(?:from|import)\s+prophex_gateway\.services\.([a-z0-9_]+)\b/gm;
+const relativeServiceImportPattern = /^\s*from\s+(\.+)([A-Za-z0-9_.]*)\s+import\b/gm;
+const serviceMarker = "/prophex_gateway/services/";
+
+function relativeServiceTarget(file, dots, module) {
+  const markerIndex = file.indexOf(serviceMarker);
+  if (markerIndex < 0) return null;
+  const parts = file.slice(markerIndex + serviceMarker.length).split("/");
+  const baseParts = parts.slice(0, -1);
+  const levelsUp = dots.length - 1;
+  if (levelsUp > baseParts.length) return null;
+  const base = baseParts.slice(0, baseParts.length - levelsUp);
+  const moduleParts = module ? module.split(".").filter(Boolean) : [];
+  const target = [...base, ...moduleParts];
+  return target.length > 0 ? target[0] : null;
+}
 
 for (const root of sourceRoots) {
   for (const filePath of walk(path.join(repoRoot, root))) {
@@ -58,7 +95,7 @@ for (const root of sourceRoots) {
     const file = relative(filePath);
     const contents = fs.readFileSync(filePath, "utf8");
     const lines = lineCount(contents);
-    if (!isTestFile(file) && lines > defaultLimit) {
+    if (!isTestFile(file) && !isGeneratedFile(file) && lines > defaultLimit) {
       violations.push(`${file}: ${lines} lines exceeds its ${defaultLimit}-line budget`);
     }
 
@@ -69,13 +106,22 @@ for (const root of sourceRoots) {
         if (!servicePackageEdges.has(sourcePkg)) {
           servicePackageEdges.set(sourcePkg, new Map());
         }
-        for (const match of contents.matchAll(servicePackageImportPattern)) {
-          const targetPkg = match[1];
+        const targets = [...contents.matchAll(servicePackageImportPattern)].map((match) => match[1]);
+        for (const match of contents.matchAll(relativeServiceImportPattern)) {
+          const targetPkg = relativeServiceTarget(file, match[1], match[2]);
+          if (targetPkg) targets.push(targetPkg);
+        }
+        for (const targetPkg of targets) {
           if (targetPkg === sourcePkg) continue;
           const outMap = servicePackageEdges.get(sourcePkg);
           if (!outMap.has(targetPkg)) {
             outMap.set(targetPkg, file);
           }
+        }
+        if (sourcePkg !== "market" && sourcePkg !== "market_store" && targets.includes("market_store")) {
+          violations.push(
+            `${file}: only services/market may import services.market_store (storage implementation boundary)`,
+          );
         }
       }
       if (/from typing import[^\n]*\bTYPE_CHECKING\b|from typing import \([^)]*\bTYPE_CHECKING\b/m.test(contents)) {
@@ -100,6 +146,13 @@ for (const root of sourceRoots) {
 
     if (file.includes("/api/routers/") && extension === ".py" && /runtime\.storage\b/.test(contents)) {
       violations.push(`${file}: routers must not access runtime.storage directly`);
+    }
+    if (
+      file.includes("/api/routers/") &&
+      extension === ".py" &&
+      /^\s*(?:from|import)\s+prophex_gateway\.services\.(?:market_store|infra\.storage)\b/m.test(contents)
+    ) {
+      violations.push(`${file}: routers must not import storage implementations directly`);
     }
 
     if (
@@ -130,7 +183,8 @@ for (const root of sourceRoots) {
         file.endsWith("/services/infra/provider_registry_service.py") ||
         file.endsWith("/services/infra/protocols.py") ||
         file.endsWith("/services/analysis/orchestrator_types.py") ||
-        file.endsWith("/services/market/helpers.py") ||
+        file.endsWith("/services/market/market_formatting.py") ||
+        file.endsWith("/services/market/sentiment_snapshot.py") ||
         file.endsWith("/services/market/market_sentiment.py"))
     ) {
       if (/\bAny\b/.test(contents)) {
@@ -180,7 +234,6 @@ for (const pkg of [...servicePackageEdges.keys()].sort()) {
 const uiRoots = [path.join(repoRoot, "apps/web/src/ui"), path.join(repoRoot, "apps/web/src/app")];
 const uiLayerRanks = {
   tokens: 0,
-  utils: 0,
   lib: 1,
   primitives: 2,
   notifications: 2,
@@ -294,6 +347,150 @@ for (const node of [...uiRuntimeEdges.keys()].sort()) {
     detectUiCycles(node);
   }
 }
+
+// 页面目录之间不得互引：共享模块进 ui/domains 或 ui/lib，避免页面彼此绑死。
+const uiPagesRoot = path.join(repoRoot, "apps/web/src/ui/pages");
+const pageImportPattern = /(?:import|export)\s+[\s\S]*?from\s+["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)/g;
+
+function pageScopeOf(relPath) {
+  const match = relPath.match(/^apps\/web\/src\/ui\/pages\/([^/]+)(?:\/|$)/);
+  return match ? match[1] : null;
+}
+
+function resolvePageImportTarget(fromFile, specifier) {
+  if (specifier.startsWith("@/")) {
+    return path.resolve(repoRoot, "apps/web/src", specifier.slice(2));
+  }
+  if (specifier.startsWith(".")) {
+    return path.resolve(path.dirname(fromFile), specifier);
+  }
+  return null;
+}
+
+for (const filePath of walk(uiPagesRoot)) {
+  if (!/\.(?:ts|tsx)$/.test(filePath)) continue;
+  const relFrom = relative(filePath);
+  const fromPage = pageScopeOf(relFrom);
+  if (!fromPage) continue;
+  const contents = fs.readFileSync(filePath, "utf8");
+  for (const match of contents.matchAll(pageImportPattern)) {
+    const specifier = match[1] ?? match[2];
+    if (!specifier) continue;
+    const target = resolvePageImportTarget(filePath, specifier);
+    if (!target) continue;
+    const targetPage = pageScopeOf(relative(target));
+    if (targetPage && targetPage !== fromPage) {
+      violations.push(
+        `${relFrom}: ui/pages/${fromPage} must not import ui/pages/${targetPage} (${specifier}); extract the shared module to ui/domains or ui/lib`,
+      );
+    }
+  }
+}
+
+function pythonComplexityReport() {
+  const candidates = [
+    process.env.PROPHEX_PYTHON,
+    path.join(repoRoot, ".runtime", "python", "windows-x64", "venv", "Scripts", "python.exe"),
+    "python",
+  ].filter(Boolean);
+  const failures = [];
+  for (const candidate of candidates) {
+    const result = spawnSync(candidate, [pythonComplexityAnalyzerPath, repoRoot], {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (result.error || result.status !== 0) {
+      failures.push(`${candidate}: ${result.error?.message ?? result.stderr ?? `exit ${result.status}`}`);
+      continue;
+    }
+    try {
+      return JSON.parse(result.stdout);
+    } catch (error) {
+      failures.push(`${candidate}: invalid JSON (${error.message})`);
+    }
+  }
+  throw new Error(`Could not run Python complexity analyzer:\n- ${failures.join("\n- ")}`);
+}
+
+function complexityKey(entry) {
+  return `${entry.file}::${entry.name}`;
+}
+
+function checkComplexityGroup(label, actual, baseline, compare) {
+  const baselineByKey = new Map(baseline.map((entry) => [complexityKey(entry), entry]));
+  const actualByKey = new Map(actual.map((entry) => [complexityKey(entry), entry]));
+  for (const entry of actual) {
+    const allowed = baselineByKey.get(complexityKey(entry));
+    if (!allowed) {
+      violations.push(
+        `${entry.file}:${entry.line} ${entry.name} exceeds the ${label} budget and is absent from complexity-baseline.json`,
+      );
+      continue;
+    }
+    compare(entry, allowed);
+  }
+  for (const entry of baseline) {
+    if (!actualByKey.has(complexityKey(entry))) {
+      violations.push(
+        `${entry.file} ${entry.name} is listed in complexity-baseline.json but no longer exceeds the ${label} budget; remove the stale entry`,
+      );
+    }
+  }
+}
+
+const complexityBaseline = JSON.parse(fs.readFileSync(complexityBaselinePath, "utf8"));
+const pythonComplexity = pythonComplexityReport();
+for (const violation of pythonComplexity.lock_storage_violations ?? []) {
+  violations.push(`${violation.file}:${violation.line} storage call while holding a service lock: ${violation.call}`);
+}
+for (const violation of pythonComplexity.clock_bypass_violations ?? []) {
+  violations.push(
+    `${violation.file}:${violation.line} direct system-time call must use an injected Clock: ${violation.call}`,
+  );
+}
+checkComplexityGroup(
+  "backend function complexity",
+  pythonComplexity.offenders,
+  complexityBaseline.python ?? [],
+  (entry, allowed) => {
+    if (entry.branches > COMPLEXITY_LIMITS.backendBranches && entry.branches > allowed.branches) {
+      violations.push(
+        `${entry.file}:${entry.line} ${entry.name} branch count increased from baseline ${allowed.branches} to ${entry.branches}`,
+      );
+    }
+    if (entry.lines > COMPLEXITY_LIMITS.backendLines && entry.lines > allowed.lines) {
+      violations.push(
+        `${entry.file}:${entry.line} ${entry.name} line count increased from baseline ${allowed.lines} to ${entry.lines}`,
+      );
+    }
+  },
+);
+
+const webComplexity = analyzeWebComplexity(repoRoot);
+checkComplexityGroup(
+  "web function branch complexity",
+  webComplexity.offenders,
+  complexityBaseline.web ?? [],
+  (entry, allowed) => {
+    if (entry.branches > allowed.branches) {
+      violations.push(
+        `${entry.file}:${entry.line} ${entry.name} branch count increased from baseline ${allowed.branches} to ${entry.branches}`,
+      );
+    }
+  },
+);
+checkComplexityGroup(
+  "web hook length",
+  webComplexity.hookOffenders,
+  complexityBaseline.webHooks ?? [],
+  (entry, allowed) => {
+    if (entry.lines > allowed.lines) {
+      violations.push(
+        `${entry.file}:${entry.line} ${entry.name} line count increased from baseline ${allowed.lines} to ${entry.lines}`,
+      );
+    }
+  },
+);
 
 if (violations.length > 0) {
   throw new Error(`Maintainability check failed:\n${violations.join("\n")}`);

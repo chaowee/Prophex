@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.localization import localize
 from prophex_gateway.models.prompting import DeterministicAnalysisBundle, PersonaExecutionResult
 from prophex_gateway.models.reports import (
     TRADE_SIDES,
@@ -20,7 +20,6 @@ from prophex_gateway.services.deterministic.plans import (
     plan_structure_penalty_for,
 )
 from prophex_gateway.services.deterministic.values import to_float
-from prophex_gateway.services.report import report_copy
 from prophex_gateway.services.report.report_number_audit import audit_report_numbers
 
 
@@ -92,13 +91,11 @@ def _unsourced_number_issues(
         QualityIssue(
             type="unsourced_number",
             severity=finding.severity,
-            detail=(
-                report_copy.unsourced_number(finding.where, finding.number)
-                if normalize_output_language(language) == "en-US"
-                else (
-                    f"{finding.where}里出现 {finding.number}，但这次发给模型的输入里"
-                    "找不到这个数字。四舍五入不算新数；请核对它的来源。"
-                )
+            detail=localize(
+                "report.quality.unsourced_number",
+                language,
+                where=finding.where,
+                number=finding.number,
             ),
             location=finding.location,
         )
@@ -120,11 +117,7 @@ def _thesis_missing_issues(
         QualityIssue(
             type="report_thesis_missing",
             severity="info",
-            detail=(
-                report_copy.thesis_missing()
-                if normalize_output_language(language) == "en-US"
-                else "终稿没有给出核心结论句（report_summary_thesis）：「分析结论」那格只显示占位句。"
-            ),
+            detail=localize("report.quality.thesis_missing", language),
             location="summary",
         )
     ]
@@ -148,13 +141,11 @@ def _direction_conflict_issues(
         QualityIssue(
             type="direction_conflict",
             severity="warning",
-            detail=(
-                report_copy.direction_conflict(summary.direction, plan_direction)
-                if normalize_output_language(language) == "en-US"
-                else (
-                    f"模型结论方向是 {summary.direction}，而系统执行方案是 "
-                    f"{plan_direction}；两者不一致，请对照执行方案阅读。"
-                )
+            detail=localize(
+                "report.quality.direction_conflict",
+                language,
+                model_direction=summary.direction,
+                plan_direction=plan_direction,
             ),
             location="summary",
         )
@@ -167,16 +158,11 @@ def _dropped_levels_issues(
 ) -> list[QualityIssue]:
     if levels_drop is None:
         return []
-    english = normalize_output_language(language) == "en-US"
     return [
         QualityIssue(
             type="structured_levels_rejected",
             severity="warning",
-            detail=(
-                report_copy.dropped_levels(levels_drop)
-                if english
-                else f"关键价位结构不符合形状要求，已被系统丢弃：{levels_drop}。"
-            ),
+            detail=localize("report.quality.dropped_levels", language, reason=levels_drop),
             location="structured_levels",
         )
     ]
@@ -189,14 +175,7 @@ def _emphasis_issue(emphasis_exceeded: bool, language: str = "zh-CN") -> list[Qu
         QualityIssue(
             type="emphasis_budget_exceeded",
             severity="warning",
-            detail=(
-                report_copy.emphasis_exceeded()
-                if normalize_output_language(language) == "en-US"
-                else (
-                    "终稿的强调标记超出了预算（加粗全文 ≤6 且每章 ≤2，三种语义色各 ≤3），"
-                    "超限部分已剥掉标记、保留原文——正文因此比要求平淡一档。"
-                )
-            ),
+            detail=localize("report.quality.emphasis_exceeded", language),
             location="digest",
         )
     ]
@@ -208,19 +187,15 @@ def _digest_dropped_issues(
 ) -> list[QualityIssue]:
     if not digest_drops:
         return []
-    english = normalize_output_language(language) == "en-US"
+    separator = localize("format.sentence_separator", language)
     return [
         QualityIssue(
             type="digest_sections_dropped",
             severity="warning",
-            detail=(
-                report_copy.digest_dropped("; ".join(digest_drops))
-                if english
-                else (
-                    "报告正文有内容没能读进来："
-                    f"{'；'.join(digest_drops)}。其余各章照常显示——"
-                    "缺失的那章在这份报告里就是不存在的，不是空章。"
-                )
+            detail=localize(
+                "report.quality.digest_dropped",
+                language,
+                drops=separator.join(digest_drops),
             ),
             location="digest",
         )
@@ -266,24 +241,16 @@ def _deterministic_issues(
         QualityIssue(
             type="derived.trigger_breaks_grade",
             severity="warning",
-            detail=(
-                report_copy.trigger_breaks_grade(
-                    direction,
-                    plan.entry_price_hint or "",
-                    gap.reference_rr,
-                    gap.reference_grade,
-                    str(current_price),
-                    gap.trigger_rr,
-                    gap.trigger_grade,
-                )
-                if normalize_output_language(language) == "en-US"
-                else (
-                    f"{direction} 方案的评级是在参考价 {plan.entry_price_hint} 上算出来的"
-                    f"（盈亏比 {gap.reference_rr:.2f}，评级 {gap.reference_grade}），"
-                    f"而按下分析时的现价是 {current_price}；按现价成交时同一组止损与目标只有"
-                    f"盈亏比 {gap.trigger_rr:.2f}（评级 {gap.trigger_grade}）。"
-                    "也就是说这个评级建立在一个方案自己的确认规则并不保证你能成交的价位上。"
-                )
+            detail=localize(
+                "report.quality.trigger_breaks_grade",
+                language,
+                direction=direction,
+                reference_price=plan.entry_price_hint or "",
+                reference_rr=gap.reference_rr,
+                reference_grade=gap.reference_grade,
+                current_price=str(current_price),
+                trigger_rr=gap.trigger_rr,
+                trigger_grade=gap.trigger_grade,
             ),
             location=f"execution_plans.{direction}_plan.entry_price_hint",
         )

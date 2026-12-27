@@ -1,11 +1,12 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("./debug-client", () => ({
+vi.mock("@/ui/domains/workspace/debug-client", () => ({
   loadDebugIndicators: vi.fn(),
 }));
 
-import { loadDebugIndicators, type DebugIndicatorsResponse, type DebugIndicatorsResult } from "./debug-client";
+import { loadDebugIndicators, type DebugIndicatorsResult } from "@/ui/domains/workspace/debug-client";
+import type { DebugIndicatorsResponse } from "@/generated/gateway-response-contracts";
 import { CHECK_NOT_ENABLED_COPY, useIndicatorCheck } from "./use-indicator-check";
 
 function okResult(overrides: Partial<DebugIndicatorsResponse> = {}): DebugIndicatorsResult {
@@ -14,11 +15,13 @@ function okResult(overrides: Partial<DebugIndicatorsResponse> = {}): DebugIndica
     data: {
       symbol: "BTCUSDT",
       timeframe: "1h",
+      indicator_mode: "preset",
       candle_count: 600,
       last_bar_ts: "2026-07-19T04:00:00Z",
       ready_count: 26,
       warming_up_count: 0,
       indicators: {},
+      coverage: [],
       ...overrides,
     },
   };

@@ -7,22 +7,15 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any, Literal, cast
+from dataclasses import dataclass, field
+from typing import Any, cast
 
-from pydantic import ValidationError
-
-from prophex_gateway.localization import (
-    normalize_output_language,
-    resolve_error_message,
-    tool_outcome_message,
-)
+from prophex_gateway.localization import localize, resolve_error_message
 from prophex_gateway.models.chat import (
-    ChatAttachmentModel,
     ChatMessagesResponse,
     ChatToolTraceItem,
+    ChatTurnNoticeStatus,
     ChatUiAssistantMessage,
     ChatUiCompactionSeparator,
     ChatUiErrorItem,
@@ -39,7 +32,6 @@ from prophex_gateway.services.chat.event_view import (
     superseded_user_message_seqs,
 )
 from prophex_gateway.services.chat.formatting import (
-    _RESULT_PREVIEW_MAX_CHARS,
     TOOL_OUTCOME_UNKNOWN_CONTENT,
     as_int,
     as_str_list,
@@ -48,29 +40,201 @@ from prophex_gateway.services.chat.formatting import (
     format_summary_block,
     optional_str,
     summarize_arguments,
-    truncate,
+)
+from prophex_gateway.services.chat.projection_text import (
+    attachment_models,
+    insert_before_turn_errors,
+    join_non_empty,
+    tool_result_preview,
+    turn_end_message,
+    user_model_content,
 )
 from prophex_gateway.services.infra.protocols import ChatEventView
 
 
-def _join_non_empty(parts: Sequence[str]) -> str:
-    return "\n\n".join(part for part in parts if part)
+@dataclass
+class _UiProjectionState:
+    items: list[ChatUiItem] = field(default_factory=list)
+    referenced: dict[str, str] = field(default_factory=dict)
+    step_texts: list[str] = field(default_factory=list)
+    step_thinkings: list[str] = field(default_factory=list)
+    pending_thinking: str | None = None
+    pending_trace: list[ChatToolTraceItem] = field(default_factory=list)
+    turn_step_seq: int | None = None
+    open_turn: ChatEventView | None = None
+    current_turn_id: str = ""
+    last_turn_id: str | None = None
+    turn_had_assistant: bool = False
+    turn_error_seen: bool = False
 
+    def reset_step(self) -> None:
+        self.step_texts = []
+        self.step_thinkings = []
+        self.pending_thinking = None
+        self.pending_trace = []
+        self.turn_step_seq = None
 
-def _insert_before_turn_errors(
-    items: list[ChatUiItem], turn_id: str, assistant_item: ChatUiAssistantMessage
-) -> None:
-    if turn_id:
-        insert_at = len(items)
-        while insert_at > 0:
-            tail = items[insert_at - 1]
-            if isinstance(tail, ChatUiErrorItem) and tail.turn_id == turn_id:
-                insert_at -= 1
-            else:
-                break
-        items.insert(insert_at, assistant_item)
-        return
-    items.append(assistant_item)
+    def merged_text(self, message_text: str = "") -> str:
+        return join_non_empty([*self.step_texts, message_text])
+
+    def merged_thinking(self) -> str | None:
+        pending = [self.pending_thinking] if self.pending_thinking else []
+        return join_non_empty([*self.step_thinkings, *pending]) or None
+
+    def begin_turn(self, event: ChatEventView, payload: dict[str, object]) -> None:
+        self.current_turn_id = str(payload.get("turn_id") or "")
+        self.last_turn_id = self.current_turn_id or None
+        self.open_turn = event
+        self.turn_had_assistant = False
+        self.turn_error_seen = False
+        self.reset_step()
+
+    def append_user_message(self, event: ChatEventView, payload: dict[str, object]) -> None:
+        self.items.append(
+            ChatUiUserMessage(
+                seq=event.seq,
+                message_id=str(payload.get("message_id") or ""),
+                turn_id=self.current_turn_id,
+                content=str(payload.get("content") or ""),
+                referenced_report_ids=as_str_list(payload.get("referenced_report_ids")),
+                attachments=attachment_models(payload),
+                edited=bool(payload.get("supersedes_message_id")),
+            )
+        )
+
+    def append_reference_report(self, payload: dict[str, object], language: str | None) -> None:
+        report_id = str(payload.get("report_id") or "")
+        report = payload.get("report")
+        title = format_reference_report_title(report, language)
+        if report_id:
+            self.referenced[report_id] = title
+
+    def append_assistant_step(self, event: ChatEventView, payload: dict[str, object]) -> None:
+        s_text = str(payload.get("text") or "")
+        if s_text:
+            self.step_texts.append(s_text)
+        s_thinking = str(payload.get("thinking") or "")
+        if s_thinking:
+            self.step_thinkings.append(s_thinking)
+        self.turn_step_seq = event.seq
+
+    def append_tool_call(self, event: ChatEventView, payload: dict[str, object]) -> None:
+        self.pending_trace.append(
+            ChatToolTraceItem(
+                call_id=str(payload.get("call_id") or ""),
+                name=str(payload.get("name") or ""),
+                arguments_summary=summarize_arguments(str(payload.get("arguments") or "")),
+                is_error=False,
+            )
+        )
+        self.turn_step_seq = event.seq
+
+    def apply_tool_result(
+        self, event: ChatEventView, payload: dict[str, object], language: str | None
+    ) -> None:
+        call_id = str(payload.get("call_id") or "")
+        match = next((item for item in self.pending_trace if item.call_id == call_id), None)
+        if match is None:
+            return
+        match.is_error = bool(payload.get("is_error"))
+        match.as_of = optional_str(payload.get("as_of"))
+        match.source = optional_str(payload.get("source"))
+        match.truncated = bool(payload.get("truncated"))
+        match.result_preview = tool_result_preview(payload, language)
+        self.turn_step_seq = event.seq
+
+    def append_assistant_message(self, event: ChatEventView, payload: dict[str, object]) -> None:
+        self.turn_had_assistant = True
+        self.items.append(
+            ChatUiAssistantMessage(
+                seq=event.seq,
+                message_id=str(payload.get("message_id") or ""),
+                turn_id=self.current_turn_id,
+                text=self.merged_text(str(payload.get("text") or "")),
+                thinking=self.merged_thinking(),
+                tool_trace=self.pending_trace,
+                finish_reason=optional_str(payload.get("finish_reason")),
+                partial=bool(payload.get("partial")),
+            )
+        )
+        self.reset_step()
+
+    def append_compaction_summary(self, event: ChatEventView, payload: dict[str, object]) -> None:
+        shadowed = payload.get("shadowed_seqs")
+        self.items.append(
+            ChatUiCompactionSeparator(
+                seq=event.seq,
+                summary=str(payload.get("summary") or ""),
+                shadowed_count=len(shadowed) if isinstance(shadowed, list) else 0,
+            )
+        )
+
+    def append_session_error(
+        self, event: ChatEventView, payload: dict[str, object], language: str | None
+    ) -> None:
+        self.turn_error_seen = True
+        self.items.append(
+            ChatUiErrorItem(
+                seq=event.seq,
+                turn_id=self.current_turn_id or None,
+                code=str(payload.get("code") or ""),
+                message=session_error_message(payload, language),
+            )
+        )
+
+    def end_turn(
+        self,
+        event: ChatEventView,
+        payload: dict[str, object],
+        superseded: set[str],
+        language: str | None,
+    ) -> None:
+        self.open_turn = None
+        status = str(payload.get("status") or "")
+        turn_id = str(payload.get("turn_id") or self.current_turn_id)
+        if self.current_turn_id not in superseded:
+            if status in {"cancelled", "interrupted", "failed"} and not self.turn_had_assistant:
+                merged_text = self.merged_text()
+                merged_thinking = self.merged_thinking()
+                if merged_text or merged_thinking is not None or self.pending_trace:
+                    self.turn_had_assistant = True
+                    seq_anchor = self.turn_step_seq if self.turn_step_seq is not None else event.seq
+                    insert_before_turn_errors(
+                        self.items,
+                        turn_id,
+                        ChatUiAssistantMessage(
+                            seq=seq_anchor,
+                            message_id=f"msg_step_{turn_id or seq_anchor}",
+                            turn_id=turn_id,
+                            text=merged_text,
+                            thinking=merged_thinking,
+                            tool_trace=list(self.pending_trace),
+                            finish_reason=status,
+                            partial=True,
+                        ),
+                    )
+            if status == "failed" and not self.turn_error_seen:
+                self.items.append(
+                    ChatUiErrorItem(
+                        seq=event.seq,
+                        turn_id=turn_id or None,
+                        code="turn_failed",
+                        message=resolve_error_message("turn_failed_no_reason", language),
+                    )
+                )
+            elif status in {"cancelled", "interrupted"} and not self.turn_had_assistant:
+                error = payload.get("error")
+                message = turn_end_message(status, error, language)
+                self.items.append(
+                    ChatUiTurnNotice(
+                        seq=event.seq,
+                        turn_id=turn_id,
+                        # 上面的成员检查就是校验：status 只可能是这两个字面量之一。
+                        status=cast(ChatTurnNoticeStatus, status),
+                        message=message,
+                    )
+                )
+        self.reset_step()
 
 
 def build_ui_projection(
@@ -87,92 +251,18 @@ def build_ui_projection(
     投影，否则界面会同时摆着失败回答与重试后的新回答。"""
     superseded = superseded_turn_ids(events)
     superseded_users = superseded_user_message_seqs(events)
-    items: list[ChatUiItem] = []
-    referenced: dict[str, str] = {}
-    step_texts: list[str] = []
-    step_thinkings: list[str] = []
-    pending_thinking: str | None = None
-    pending_trace: list[ChatToolTraceItem] = []
-    turn_step_seq: int | None = None
-    open_turn: ChatEventView | None = None
-    current_turn_id = ""
-    last_turn_id: str | None = None
-    turn_had_assistant = False
-    turn_error_seen = False
+    state = _UiProjectionState()
     for event in events:
         if not event.payload_ok:
             continue
         payload = event.payload
         if event.type == "turn/start":
-            current_turn_id = str(payload.get("turn_id") or "")
-            last_turn_id = current_turn_id or None
-            open_turn = event
-            turn_had_assistant = False
-            turn_error_seen = False
-            step_texts = []
-            step_thinkings = []
-            pending_thinking = None
-            pending_trace = []
-            turn_step_seq = None
+            state.begin_turn(event, payload)
             continue
         if event.type == "turn/end":
-            open_turn = None
-            status = str(payload.get("status") or "")
-            turn_id = str(payload.get("turn_id") or current_turn_id)
-            if current_turn_id not in superseded:
-                if status in {"cancelled", "interrupted", "failed"} and not turn_had_assistant:
-                    merged_text = _join_non_empty(step_texts)
-                    merged_thinking = (
-                        _join_non_empty(
-                            [*step_thinkings, *([pending_thinking] if pending_thinking else [])]
-                        )
-                        or None
-                    )
-                    if merged_text or merged_thinking is not None or pending_trace:
-                        turn_had_assistant = True
-                        seq_anchor = turn_step_seq if turn_step_seq is not None else event.seq
-                        _insert_before_turn_errors(
-                            items,
-                            turn_id,
-                            ChatUiAssistantMessage(
-                                seq=seq_anchor,
-                                message_id=f"msg_step_{turn_id or seq_anchor}",
-                                turn_id=turn_id,
-                                text=merged_text,
-                                thinking=merged_thinking,
-                                tool_trace=list(pending_trace),
-                                finish_reason=status,
-                                partial=True,
-                            ),
-                        )
-                if status == "failed" and not turn_error_seen:
-                    items.append(
-                        ChatUiErrorItem(
-                            seq=event.seq,
-                            turn_id=turn_id or None,
-                            code="turn_failed",
-                            message=resolve_error_message("turn_failed_no_reason", language),
-                        )
-                    )
-                elif status in {"cancelled", "interrupted"} and not turn_had_assistant:
-                    error = payload.get("error")
-                    message = _turn_end_message(status, error, language)
-                    items.append(
-                        ChatUiTurnNotice(
-                            seq=event.seq,
-                            turn_id=turn_id,
-                            # 上面的成员检查就是校验：status 只可能是这两个字面量之一。
-                            status=cast(Literal["cancelled", "interrupted"], status),
-                            message=message,
-                        )
-                    )
-            step_texts = []
-            step_thinkings = []
-            pending_thinking = None
-            pending_trace = []
-            turn_step_seq = None
+            state.end_turn(event, payload, superseded, language)
             continue
-        if current_turn_id in superseded and event.type not in {
+        if state.current_turn_id in superseded and event.type not in {
             "user/message",
             "reference/report",
             "compaction/summary",
@@ -181,147 +271,45 @@ def build_ui_projection(
         if event.type == "user/message":
             if event.seq in superseded_users:
                 continue
-            items.append(
-                ChatUiUserMessage(
-                    seq=event.seq,
-                    message_id=str(payload.get("message_id") or ""),
-                    turn_id=current_turn_id,
-                    content=str(payload.get("content") or ""),
-                    referenced_report_ids=as_str_list(payload.get("referenced_report_ids")),
-                    attachments=_attachment_models(payload),
-                    edited=bool(payload.get("supersedes_message_id")),
-                )
-            )
+            state.append_user_message(event, payload)
         elif event.type == "reference/report":
-            report_id = str(payload.get("report_id") or "")
-            report = payload.get("report")
-            title = format_reference_report_title(report, language)
-            if report_id:
-                referenced[report_id] = title
+            state.append_reference_report(payload, language)
         elif event.type == "assistant/thinking":
-            pending_thinking = str(payload.get("text") or "")
-            turn_step_seq = event.seq
+            state.pending_thinking = str(payload.get("text") or "")
+            state.turn_step_seq = event.seq
         elif event.type == "assistant/step":
-            s_text = str(payload.get("text") or "")
-            if s_text:
-                step_texts.append(s_text)
-            s_thinking = str(payload.get("thinking") or "")
-            if s_thinking:
-                step_thinkings.append(s_thinking)
-            turn_step_seq = event.seq
+            state.append_assistant_step(event, payload)
         elif event.type == "tool/call":
-            pending_trace.append(
-                ChatToolTraceItem(
-                    call_id=str(payload.get("call_id") or ""),
-                    name=str(payload.get("name") or ""),
-                    arguments_summary=summarize_arguments(str(payload.get("arguments") or "")),
-                    is_error=False,
-                )
-            )
-            turn_step_seq = event.seq
+            state.append_tool_call(event, payload)
         elif event.type == "tool/result":
             # 结果按调用顺序回收；找不到配对调用的孤儿结果只可能来自坏日志，跳过
             # （渲染一个没有名字没有参数的"工具"是编造形状）。
-            call_id = str(payload.get("call_id") or "")
-            match = next((item for item in pending_trace if item.call_id == call_id), None)
-            if match is None:
-                continue
-            match.is_error = bool(payload.get("is_error"))
-            match.as_of = optional_str(payload.get("as_of"))
-            match.source = optional_str(payload.get("source"))
-            match.truncated = bool(payload.get("truncated"))
-            match.result_preview = _tool_result_preview(payload, language)
-            turn_step_seq = event.seq
+            state.apply_tool_result(event, payload, language)
         elif event.type == "assistant/message":
-            turn_had_assistant = True
-            msg_text = str(payload.get("text") or "")
-            merged_text = _join_non_empty([*step_texts, msg_text])
-            merged_thinking = (
-                _join_non_empty(
-                    [*step_thinkings, *([pending_thinking] if pending_thinking else [])]
-                )
-                or None
-            )
-            items.append(
-                ChatUiAssistantMessage(
-                    seq=event.seq,
-                    message_id=str(payload.get("message_id") or ""),
-                    turn_id=current_turn_id,
-                    text=merged_text,
-                    thinking=merged_thinking,
-                    tool_trace=pending_trace,
-                    finish_reason=optional_str(payload.get("finish_reason")),
-                    partial=bool(payload.get("partial")),
-                )
-            )
-            step_texts = []
-            step_thinkings = []
-            pending_thinking = None
-            pending_trace = []
-            turn_step_seq = None
+            state.append_assistant_message(event, payload)
         elif event.type == "compaction/summary":
-            shadowed = payload.get("shadowed_seqs")
-            items.append(
-                ChatUiCompactionSeparator(
-                    seq=event.seq,
-                    summary=str(payload.get("summary") or ""),
-                    shadowed_count=len(shadowed) if isinstance(shadowed, list) else 0,
-                )
-            )
+            state.append_compaction_summary(event, payload)
         elif event.type == "session/error":
-            turn_error_seen = True
-            items.append(
-                ChatUiErrorItem(
-                    seq=event.seq,
-                    turn_id=current_turn_id or None,
-                    code=str(payload.get("code") or ""),
-                    message=session_error_message(payload, language),
-                )
-            )
+            state.append_session_error(event, payload, language)
         # tool/result_pruned 只改模型历史（菜单读原文）。
-    if open_turn is not None:
-        items.append(
+    if state.open_turn is not None:
+        open_payload = state.open_turn.payload
+        state.items.append(
             ChatUiGenerating(
-                seq=open_turn.seq,
-                turn_id=str(open_turn.payload.get("turn_id") or ""),
-                model=optional_str(open_turn.payload.get("model")),
+                seq=state.open_turn.seq,
+                turn_id=str(open_payload.get("turn_id") or ""),
+                model=optional_str(open_payload.get("model")),
             )
         )
     retryable_turn_id = None
-    if open_turn is None and last_turn_id is not None:
-        if retry_source_from_events(events, last_turn_id) is not None:
-            retryable_turn_id = last_turn_id
+    if state.open_turn is None and state.last_turn_id is not None:
+        if retry_source_from_events(events, state.last_turn_id) is not None:
+            retryable_turn_id = state.last_turn_id
     return ChatMessagesResponse(
-        items=items,
-        referenced_reports=referenced,
+        items=state.items,
+        referenced_reports=state.referenced,
         retryable_turn_id=retryable_turn_id,
     )
-
-
-_TURN_END_INTERRUPTED_CODES = {
-    # 收口写入的语义码；旧日志只有 "interrupted"，两代收口文案都带着
-    # 「已流出的内容不会再补写」的承诺，归到 recovered 那一句。
-    "turn_interrupted_recovered": "turn_interrupted_recovered",
-    "turn_interrupted_process_exit": "turn_interrupted_process_exit",
-    "interrupted": "turn_interrupted_recovered",
-}
-
-
-def _turn_end_message(status: str, error: object, language: str | None) -> str:
-    """turn/end 终态提示：事件只存状态与语义码，句子在这里按当前语言取。
-
-    收口码按表映射；认不得的码若带 message 则照说（未知来源的原话不替它编），
-    否则按状态给通用句。"""
-    generic = "turn_cancelled_no_output" if status == "cancelled" else "turn_interrupted_generic"
-    message = resolve_error_message(generic, language)
-    if isinstance(error, dict):
-        code = error.get("code")
-        if isinstance(code, str) and code in _TURN_END_INTERRUPTED_CODES:
-            return resolve_error_message(_TURN_END_INTERRUPTED_CODES[code], language)
-        text = error.get("message")
-        if isinstance(text, str) and text:
-            return text
-    return message
 
 
 def session_error_message(payload: dict[str, object], language: str | None) -> str:
@@ -346,105 +334,222 @@ def session_error_message(payload: dict[str, object], language: str | None) -> s
     return message if isinstance(message, str) else ""
 
 
-def _error_code_and_message(content: str) -> tuple[str, str] | None:
-    """错误结果的语义码与原文：`{"code", "message"}`（工具面）或
-    `{"error": {"code", "message"}}`（悬空收尾）两种形状；读不出返回 None。"""
-    try:
-        parsed = json.loads(content)
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(parsed, dict):
-        return None
-    error = parsed.get("error")
-    if isinstance(error, dict) and isinstance(error.get("code"), str):
-        return error["code"], str(error.get("message") or "")
-    if isinstance(parsed.get("code"), str):
-        return parsed["code"], str(parsed.get("message") or "")
-    return None
+@dataclass(frozen=True)
+class _ModelProjectionEnv:
+    urls: Mapping[str, str]
+    supports_vision: bool
+    language: str | None
+    last_turn_id: str
+    superseded: set[str]
+    superseded_users: set[int]
+    pruned_content: dict[int, str]
 
 
-def _tool_result_preview(payload: dict[str, object], language: str | None) -> str:
-    """工具结果的 UI 预览。错误结果按码取当前语言文案再重排成同形 JSON
-    （zh 面即原文，形状不变）；成功结果是会话内容，原样截断。"""
-    content = str(payload.get("content") or "")
-    if not payload.get("is_error"):
-        return truncate(content, _RESULT_PREVIEW_MAX_CHARS)
-    parsed = _error_code_and_message(content)
-    if parsed is None:
-        meta = payload.get("meta")
-        code = str(meta.get("code")) if isinstance(meta, dict) and meta.get("code") else ""
-        if not code:
-            return truncate(content, _RESULT_PREVIEW_MAX_CHARS)
-        parsed = (code, "")
-    code, persisted = parsed
-    message = tool_outcome_message(code, persisted, language)
-    return truncate(
-        json.dumps({"code": code, "message": message}, ensure_ascii=False),
-        _RESULT_PREVIEW_MAX_CHARS,
-    )
-
-
-def _attachment_models(payload: dict[str, object]) -> list[ChatAttachmentModel]:
-    raw = payload.get("attachments")
-    if not isinstance(raw, list):
-        return []
-    models: list[ChatAttachmentModel] = []
-    for item in raw:
-        if not isinstance(item, dict):
-            continue
-        try:
-            models.append(ChatAttachmentModel.model_validate(item))
-        except ValidationError:
-            # 坏日志里的附件元数据不当成"一张图"；它与 payload 读不出来同一处理。
-            continue
-    return models
-
-
-def _user_model_content(
-    content: str,
-    attachments: list[ChatAttachmentModel],
+def _model_pre_scan(
+    events: Sequence[ChatEventView],
     *,
-    supports_vision: bool,
-    attachment_data_urls: Mapping[str, str],
-    language: str | None = None,
-) -> str | list[dict[str, object]]:
-    """`user/message` → provider content。
+    shadowed: set[int],
+    superseded: set[str],
+    superseded_users: set[int],
+) -> tuple[str, int, bool]:
+    last_turn_id = ""
+    last_user_seq = 0
+    scan_turn_id = ""
+    terminal_after_user_seq = 0
+    for event in events:
+        if not event.payload_ok:
+            continue
+        if event.type == "turn/start":
+            last_turn_id = str(event.payload.get("turn_id") or "")
+            scan_turn_id = last_turn_id
+            continue
+        if event.seq in shadowed:
+            continue
+        if event.type == "user/message" and event.seq not in superseded_users:
+            last_user_seq = event.seq
+            terminal_after_user_seq = 0
+        elif (
+            scan_turn_id not in superseded
+            and event.type in {"assistant/message", "turn/end"}
+            and event.seq > last_user_seq
+        ):
+            terminal_after_user_seq = event.seq
+    return last_turn_id, last_user_seq, terminal_after_user_seq == 0
 
-    视觉模型：text part + 每张图一个 `image_url`（`detail=high`，K 线文字/坐标轴要原分辨率）。
-    文本模型：明确说图片未随本轮发送，不删历史、也不假装模型看过。
-    """
-    if not attachments:
-        return content
-    english = normalize_output_language(language) == "en-US"
-    if not supports_vision:
-        note = (
-            f"[The user attached {len(attachments)} image(s); the current model does not support "
-            "vision, so the image(s) were not sent in this turn.]"
-            if english
-            else f"[用户发送了 {len(attachments)} 张图片；当前模型不支持读图，图片未随本轮发送。]"
+
+def _pruned_tool_content(events: Sequence[ChatEventView], shadowed: set[int]) -> dict[int, str]:
+    pruned: dict[int, str] = {}
+    for event in events:
+        if event.type != "tool/result_pruned":
+            continue
+        original_seq = as_int(event.payload.get("original_seq"))
+        if original_seq not in shadowed:
+            pruned[original_seq] = str(event.payload.get("content") or "")
+    return pruned
+
+
+@dataclass
+class _ModelProjectionState:
+    messages: list[dict[str, object]]
+    last_turn_id: str
+    last_user_seq: int
+    active_turn_open: bool
+    thinking_enabled: bool
+    pending_calls: list[_PendingCall] = field(default_factory=list)
+    emitted_order: list[_PendingCall] = field(default_factory=list)
+    answered_calls: set[str] = field(default_factory=set)
+    step_text: dict[tuple[str, int], str] = field(default_factory=dict)
+    step_thinking: dict[tuple[str, int], str] = field(default_factory=dict)
+    current_turn_id: str = ""
+
+    def emit_assistant_batch(self, batch: list[_PendingCall]) -> None:
+        in_active_turn = self.active_turn_open and bool(batch) and batch[0].seq > self.last_user_seq
+        self.messages.append(
+            _assistant_tool_calls_message(
+                batch,
+                self.step_text,
+                self.step_thinking,
+                in_active_turn=in_active_turn,
+                thinking_enabled=self.thinking_enabled,
+            )
         )
-        return f"{content}\n\n{note}" if content else note
-    parts: list[dict[str, object]] = []
-    if content:
-        parts.append({"type": "text", "text": content})
-    missing = 0
-    for attachment in attachments:
-        data_url = attachment_data_urls.get(attachment.attachment_id)
-        if data_url:
-            parts.append({"type": "image_url", "image_url": {"url": data_url, "detail": "high"}})
-        else:
-            missing += 1
-    if missing:
-        note = (
-            f"[{missing} image file(s) are missing and could not be sent in this turn.]"
-            if english
-            else f"[有 {missing} 张图片文件缺失，未能随本轮发送。]"
+
+    def flush_emitted_unanswered(self) -> None:
+        """已发出 `assistant(tool_calls)` 但结果缺失的调用，在下一条非兄弟消息前补齐 UNKNOWN。"""
+        for call in self.emitted_order:
+            if call.call_id not in self.answered_calls:
+                self.answered_calls.add(call.call_id)
+                self.messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.call_id,
+                        "content": TOOL_OUTCOME_UNKNOWN_CONTENT,
+                    }
+                )
+
+    def flush_boundary(self) -> None:
+        """边界（消息切换 / 投影结束）：
+        此刻之后不再有这些调用的结果事件，未答复的全部补 UNKNOWN。"""
+        self.flush_emitted_unanswered()
+        if not self.pending_calls:
+            return
+        batch = self.pending_calls[:]
+        self.pending_calls.clear()
+        self.emitted_order.extend(batch)
+        self.emit_assistant_batch(batch)
+        for call in batch:
+            self.answered_calls.add(call.call_id)
+            self.messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.call_id,
+                    "content": TOOL_OUTCOME_UNKNOWN_CONTENT,
+                }
+            )
+
+    def apply_event(self, event: ChatEventView, env: _ModelProjectionEnv) -> None:
+        payload = event.payload
+        if event.type == "turn/start":
+            self.current_turn_id = str(payload.get("turn_id") or "")
+            return
+        if self.current_turn_id in env.superseded and event.type not in {
+            "user/message",
+            "reference/report",
+            "compaction/summary",
+        }:
+            return
+        if event.type == "user/message":
+            self._append_user_message(event, payload, env)
+        elif event.type == "reference/report":
+            self.flush_boundary()
+            self.messages.append(
+                {
+                    "role": "user",
+                    "content": format_reference_context_block(payload, language=env.language),
+                }
+            )
+        elif event.type == "step/start":
+            self._append_loop_notice(payload, env)
+        elif event.type == "assistant/step":
+            self._record_assistant_step(payload)
+        elif event.type == "tool/call":
+            self.pending_calls.append(
+                _PendingCall(
+                    seq=event.seq,
+                    call_id=str(payload.get("call_id") or ""),
+                    name=str(payload.get("name") or ""),
+                    arguments=str(payload.get("arguments") or ""),
+                    step=as_int(payload.get("step")),
+                    turn_id=self.current_turn_id,
+                )
+            )
+        elif event.type == "tool/result":
+            self._apply_tool_result(event, payload, env)
+        elif event.type == "assistant/message":
+            self.flush_boundary()
+            self.messages.append({"role": "assistant", "content": str(payload.get("text") or "")})
+
+    def _append_user_message(
+        self, event: ChatEventView, payload: dict[str, object], env: _ModelProjectionEnv
+    ) -> None:
+        if event.seq in env.superseded_users:
+            return
+        self.flush_boundary()
+        self.messages.append(
+            {
+                "role": "user",
+                "content": user_model_content(
+                    str(payload.get("content") or ""),
+                    attachment_models(payload),
+                    supports_vision=env.supports_vision,
+                    attachment_data_urls=env.urls,
+                    language=env.language,
+                ),
+            }
         )
-        if parts and parts[0].get("type") == "text":
-            parts[0]["text"] = f"{parts[0]['text']}\n\n{note}"
-        else:
-            parts.insert(0, {"type": "text", "text": note})
-    return parts
+
+    def _append_loop_notice(self, payload: dict[str, object], env: _ModelProjectionEnv) -> None:
+        # 重复工具提醒是模型可见的，但不是一个用户消息；只进模型历史。
+        # 只保留最后一轮的提醒：旧轮次的提醒在它那一轮里已经生效过，
+        # 重放它们只会把陈旧的"第 N 次调用"累积成永久上下文。
+        if self.current_turn_id != env.last_turn_id:
+            return
+        notice = payload.get("loop_notice")
+        if isinstance(notice, str) and notice:
+            self.flush_boundary()
+            prefix = localize("chat.projection.system_notice_prefix", env.language)
+            self.messages.append({"role": "user", "content": f"{prefix} {notice}"})
+
+    def _record_assistant_step(self, payload: dict[str, object]) -> None:
+        step = as_int(payload.get("step"))
+        text = str(payload.get("text") or "")
+        if step and text:
+            self.step_text[(self.current_turn_id, step)] = text
+        if step and "thinking" in payload:
+            self.step_thinking[(self.current_turn_id, step)] = str(payload.get("thinking") or "")
+
+    def _apply_tool_result(
+        self, event: ChatEventView, payload: dict[str, object], env: _ModelProjectionEnv
+    ) -> None:
+        call_id = str(payload.get("call_id") or "")
+        content = env.pruned_content.get(event.seq, str(payload.get("content") or ""))
+        if any(call.call_id == call_id for call in self.emitted_order):
+            # 同批调用的后续结果：调用消息已合成过，直接补 tool 消息。
+            self.answered_calls.add(call_id)
+            self.messages.append({"role": "tool", "tool_call_id": call_id, "content": content})
+            return
+        if all(call.call_id != call_id for call in self.pending_calls):
+            return  # 孤儿结果（坏日志）：没有可配对的调用，不发进 provider。
+        # 正常流：本步的全部调用此刻都已可见（结果按序到达），成批合成
+        # 一条 assistant 消息（provider 真实发出时的形状），本结果随批补上；
+        # 兄弟结果到达时走上面的"后续结果"分支。
+        self.flush_emitted_unanswered()
+        batch = self.pending_calls[:]
+        self.pending_calls.clear()
+        self.emitted_order.extend(batch)
+        self.emit_assistant_batch(batch)
+        self.answered_calls.add(call_id)
+        self.messages.append({"role": "tool", "tool_call_id": call_id, "content": content})
 
 
 def build_model_projection(
@@ -476,192 +581,39 @@ def build_model_projection(
     shadowed = shadowed_event_seqs(events)
     superseded = superseded_turn_ids(events)
     superseded_users = superseded_user_message_seqs(events)
-    last_turn_id = ""
-    last_user_seq = 0
-    scan_turn_id = ""
-    terminal_after_user_seq = 0
-    for event in events:
-        if not event.payload_ok:
-            continue
-        if event.type == "turn/start":
-            last_turn_id = str(event.payload.get("turn_id") or "")
-            scan_turn_id = last_turn_id
-            continue
-        if event.seq in shadowed:
-            continue
-        if event.type == "user/message" and event.seq not in superseded_users:
-            last_user_seq = event.seq
-            terminal_after_user_seq = 0
-        elif (
-            scan_turn_id not in superseded
-            and event.type in {"assistant/message", "turn/end"}
-            and event.seq > last_user_seq
-        ):
-            terminal_after_user_seq = event.seq
-    active_turn_open = terminal_after_user_seq == 0
-    pruned_content: dict[int, str] = {}
-    for event in events:
-        if event.type != "tool/result_pruned":
-            continue
-        original_seq = as_int(event.payload.get("original_seq"))
-        if original_seq not in shadowed:
-            pruned_content[original_seq] = str(event.payload.get("content") or "")
+    last_turn_id, last_user_seq, active_turn_open = _model_pre_scan(
+        events,
+        shadowed=shadowed,
+        superseded=superseded,
+        superseded_users=superseded_users,
+    )
+    pruned_content = _pruned_tool_content(events, shadowed)
     messages: list[dict[str, object]] = [
         {"role": "user", "content": format_summary_block(summary.payload, language=language)}
         for summary in summaries
     ]
-    pending_calls: list[_PendingCall] = []
-    # 已合成进 assistant 消息的调用（按序）与已发出结果消息的调用：两者的差集
-    # 就是"兄弟调用还没等到结果"，流末尾统一补 UNKNOWN。
-    emitted_order: list[_PendingCall] = []
-    answered_calls: set[str] = set()
-    step_text: dict[tuple[str, int], str] = {}
-    step_thinking: dict[tuple[str, int], str] = {}
-    current_turn_id = ""
-
-    def emit_assistant_batch(batch: list[_PendingCall]) -> None:
-        in_active_turn = active_turn_open and bool(batch) and batch[0].seq > last_user_seq
-        messages.append(
-            _assistant_tool_calls_message(
-                batch,
-                step_text,
-                step_thinking,
-                in_active_turn=in_active_turn,
-                thinking_enabled=thinking_enabled,
-            )
-        )
-
-    def flush_emitted_unanswered() -> None:
-        """已发出 `assistant(tool_calls)` 但结果缺失的调用，在下一条非兄弟消息前补齐 UNKNOWN。"""
-        for call in emitted_order:
-            if call.call_id not in answered_calls:
-                answered_calls.add(call.call_id)
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": call.call_id,
-                        "content": TOOL_OUTCOME_UNKNOWN_CONTENT,
-                    }
-                )
-
-    def flush_boundary() -> None:
-        """边界（消息切换 / 投影结束）：
-        此刻之后不再有这些调用的结果事件，未答复的全部补 UNKNOWN。"""
-        flush_emitted_unanswered()
-        if not pending_calls:
-            return
-        batch = pending_calls[:]
-        pending_calls.clear()
-        emitted_order.extend(batch)
-        emit_assistant_batch(batch)
-        for call in batch:
-            answered_calls.add(call.call_id)
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": call.call_id,
-                    "content": TOOL_OUTCOME_UNKNOWN_CONTENT,
-                }
-            )
-
+    state = _ModelProjectionState(
+        messages=messages,
+        last_turn_id=last_turn_id,
+        last_user_seq=last_user_seq,
+        active_turn_open=active_turn_open,
+        thinking_enabled=thinking_enabled,
+    )
+    env = _ModelProjectionEnv(
+        urls=urls,
+        supports_vision=supports_vision,
+        language=language,
+        last_turn_id=last_turn_id,
+        superseded=superseded,
+        superseded_users=superseded_users,
+        pruned_content=pruned_content,
+    )
     for event in events:
         if event.seq in shadowed or not event.payload_ok:
             continue
-        payload = event.payload
-        if event.type == "turn/start":
-            current_turn_id = str(payload.get("turn_id") or "")
-            continue
-        if current_turn_id in superseded and event.type not in {
-            "user/message",
-            "reference/report",
-            "compaction/summary",
-        }:
-            continue
-        if event.type == "user/message":
-            if event.seq in superseded_users:
-                continue
-            flush_boundary()
-            messages.append(
-                {
-                    "role": "user",
-                    "content": _user_model_content(
-                        str(payload.get("content") or ""),
-                        _attachment_models(payload),
-                        supports_vision=supports_vision,
-                        attachment_data_urls=urls,
-                        language=language,
-                    ),
-                }
-            )
-        elif event.type == "reference/report":
-            flush_boundary()
-            messages.append(
-                {
-                    "role": "user",
-                    "content": format_reference_context_block(payload, language=language),
-                }
-            )
-        elif event.type == "step/start":
-            # 重复工具提醒是模型可见的，但不是一个用户消息；只进模型历史。
-            # 只保留最后一轮的提醒：旧轮次的提醒在它那一轮里已经生效过，
-            # 重放它们只会把陈旧的"第 N 次调用"累积成永久上下文。
-            if current_turn_id != last_turn_id:
-                continue
-            notice = payload.get("loop_notice")
-            if isinstance(notice, str) and notice:
-                flush_boundary()
-                prefix = (
-                    "[System notice]"
-                    if normalize_output_language(language) == "en-US"
-                    else "[系统提醒]"
-                )
-                messages.append({"role": "user", "content": f"{prefix} {notice}"})
-        elif event.type == "assistant/step":
-            step = as_int(payload.get("step"))
-            text = str(payload.get("text") or "")
-            if step and text:
-                step_text[(current_turn_id, step)] = text
-            if step and "thinking" in payload:
-                step_thinking[(current_turn_id, step)] = str(payload.get("thinking") or "")
-        elif event.type == "tool/call":
-            pending_calls.append(
-                _PendingCall(
-                    seq=event.seq,
-                    call_id=str(payload.get("call_id") or ""),
-                    name=str(payload.get("name") or ""),
-                    arguments=str(payload.get("arguments") or ""),
-                    step=as_int(payload.get("step")),
-                    turn_id=current_turn_id,
-                )
-            )
-        elif event.type == "tool/result":
-            call_id = str(payload.get("call_id") or "")
-            content = pruned_content.get(event.seq, str(payload.get("content") or ""))
-            if any(call.call_id == call_id for call in emitted_order):
-                # 同批调用的后续结果：调用消息已合成过，直接补 tool 消息。
-                answered_calls.add(call_id)
-                messages.append({"role": "tool", "tool_call_id": call_id, "content": content})
-                continue
-            if all(call.call_id != call_id for call in pending_calls):
-                continue  # 孤儿结果（坏日志）：没有可配对的调用，不发进 provider。
-            # 正常流：本步的全部调用此刻都已可见（结果按序到达），成批合成
-            # 一条 assistant 消息（provider 真实发出时的形状），本结果随批补上；
-            # 兄弟结果到达时走上面的"后续结果"分支。
-            flush_emitted_unanswered()
-            batch = pending_calls[:]
-            pending_calls.clear()
-            emitted_order.extend(batch)
-            emit_assistant_batch(batch)
-            answered_calls.add(call_id)
-            messages.append({"role": "tool", "tool_call_id": call_id, "content": content})
-        elif event.type == "assistant/message":
-            flush_boundary()
-            messages.append({"role": "assistant", "content": str(payload.get("text") or "")})
-        # compaction/summary（已在开头放出）、assistant/thinking、turn/*、
-        # assistant/step（只提供 tool_calls 消息的 content/reasoning_content）、
-        # session/error、tool/result_pruned：不单独成消息。
-    flush_boundary()
-    return messages
+        state.apply_event(event, env)
+    state.flush_boundary()
+    return state.messages
 
 
 @dataclass(frozen=True)

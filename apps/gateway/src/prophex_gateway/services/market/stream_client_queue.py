@@ -6,9 +6,10 @@ import asyncio
 import logging
 import queue
 import threading
-import time
 from collections import deque
 from collections.abc import Callable, Mapping
+
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 
 logger = logging.getLogger(__name__)
 
@@ -31,10 +32,11 @@ def _point_ts(event: StreamEvent) -> object:
 class StreamClientQueue:
     """单客户端有界队列：同标的未消费 ticker/未关盘 tick 就地合并，溢出优先保留关盘与控制帧。"""
 
-    def __init__(self, *, maxsize: int = 256) -> None:
+    def __init__(self, *, maxsize: int = 256, clock: Clock = SYSTEM_CLOCK) -> None:
         if maxsize < 1:
             raise ValueError("maxsize must be positive")
         self._maxsize = maxsize
+        self._clock = clock
         self._items: deque[StreamEvent] = deque()
         self._cond = threading.Condition()
         self._async_waiter: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
@@ -106,13 +108,13 @@ class StreamClientQueue:
     def get(self, block: bool = True, timeout: float | None = None) -> StreamEvent:
         if not block:
             return self.get_nowait()
-        deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
+        deadline = None if timeout is None else self._clock.monotonic() + max(0.0, timeout)
         with self._cond:
             while not self._items:
                 if deadline is None:
                     self._cond.wait()
                 else:
-                    remaining = deadline - time.monotonic()
+                    remaining = deadline - self._clock.monotonic()
                     if remaining <= 0:
                         raise queue.Empty
                     self._cond.wait(remaining)
@@ -215,6 +217,7 @@ class KlinePersistenceQueue:
                     timeframe,
                     exc,
                 )
+                continue
             if after_write is not None:
                 try:
                     after_write()

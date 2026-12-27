@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatReportNumber, formatReportRange } from "./report-numbers";
+import { formatReportNumber, formatReportRange } from "@/ui/domains/report/report-numbers";
 
 describe("formatReportNumber", () => {
   it("keeps two decimals for anything at or above 1 and groups thousands", () => {

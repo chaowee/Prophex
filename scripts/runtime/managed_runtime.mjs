@@ -34,7 +34,7 @@ const commandMap = {
   "gateway:lint": (args) => ["-m", "ruff", "check", "src", "tests", ...args],
   "gateway:format": (args) => ["-m", "ruff", "format", "--check", "src", "tests", ...args],
   "gateway:typecheck": (args) => ["-m", "mypy", "src", "tests", ...args],
-  "market:reconcile": (args) => ["-m", "prophex_gateway.services.market_store.reconcile", ...args],
+  "market:reconcile": (args) => ["-m", "prophex_gateway.market_reconcile_cli", ...args],
   "runtime:prepare": () => ["-c", "import prophex_gateway, fastapi, pydantic, httpx, cryptography, websockets"],
 };
 
@@ -378,9 +378,14 @@ function bootstrapManagedEnvironment(runtimeManifest, wheelhouseManifest, { need
 
 async function main() {
   const [, , commandName, ...args] = process.argv;
-  const nodeMajor = Number.parseInt(process.versions.node.split(".")[0] ?? "", 10);
-  if (!Number.isInteger(nodeMajor) || nodeMajor < 20) {
-    fail(`Node.js 20 or newer is required (detected ${process.versions.node}).`);
+  const [nodeMajor, nodeMinor] = process.versions.node.split(".").map((part) => Number.parseInt(part, 10));
+  if (
+    !Number.isInteger(nodeMajor) ||
+    !Number.isInteger(nodeMinor) ||
+    nodeMajor < 22 ||
+    (nodeMajor === 22 && nodeMinor < 12)
+  ) {
+    fail(`Node.js 22.12 or newer is required (detected ${process.versions.node}).`);
   }
   if (!commandName || !Object.hasOwn(commandMap, commandName)) {
     const supported = Object.keys(commandMap).join(", ");
@@ -403,7 +408,7 @@ async function main() {
   const forceVerify = commandName === "runtime:prepare" || process.env.PROPHEX_VERIFY_RUNTIME === "1";
 
   if (forceVerify || !isFastPathValid(runtimeManifest, wheelhouseManifest, readBootstrapState(), { needsDev })) {
-    verifyRuntime(runtimeManifest, { repoRoot, vendorPython, ensureFile });
+    verifyRuntime(runtimeManifest, { repoRoot, vendorPython, ensureFile, fail });
     verifyWheelhouse(wheelhouseManifest, { wheelhouseDir, gatewayRoot, ensureFile, fail });
     bootstrapManagedEnvironment(runtimeManifest, wheelhouseManifest, { needsDev });
   }

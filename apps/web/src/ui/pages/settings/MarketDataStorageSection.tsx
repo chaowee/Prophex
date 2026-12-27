@@ -5,7 +5,7 @@ import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button/Button";
 import { InlineConfirm } from "@/ui/primitives/confirm";
 
-import type { MarketStorageReportResponse } from "./market-data-client";
+import type { MarketStorageReportResponse } from "@/ui/domains/settings/market-data-client";
 import { formatBytes } from "./market-data-format";
 
 interface MarketDataStorageSectionProps {

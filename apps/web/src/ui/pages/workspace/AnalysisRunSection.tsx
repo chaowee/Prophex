@@ -5,14 +5,17 @@ import type { PositionGroup } from "@/ui/domains/trading-profile/trading-profile
 import {
   ANALYSIS_PRESET_OPTIONS,
   DEFAULT_ANALYSIS_CUSTOM_INDICATORS,
-} from "@/ui/patterns/chart-panel/analysis-indicator-preferences";
-import { formatIndicatorSpecLabel, type IndicatorSpecPayload } from "@/ui/patterns/chart-panel/chart-panel-runtime";
+} from "@/ui/domains/workspace/chart-panel/analysis-indicator-preferences";
+import {
+  formatIndicatorSpecLabel,
+  type IndicatorSpecPayload,
+} from "@/ui/domains/workspace/chart-panel/chart-panel-runtime";
 import { Button } from "@/ui/primitives/button/Button";
 import { SegmentedControl } from "@/ui/primitives/segmented-control/SegmentedControl";
 import { TextInput } from "@/ui/primitives/text-input/TextInput";
 
-import type { ReportRecordResponse } from "./report-client";
-import { stripEmphasis } from "./report-emphasis-parse";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
+import { stripEmphasis } from "@/ui/domains/report/report-emphasis-parse";
 import { formatReportCompactSummary } from "./report-row-meta";
 
 /**
@@ -63,12 +66,12 @@ export function AnalysisRunSection({
   const customPreview =
     customIndicators.slice(0, 5).map(formatIndicatorSpecLabel).join(" / ") +
     (customIndicators.length > 5 ? ` +${customIndicators.length - 5}` : "");
-  const indicatorSummary =
-    indicatorMode === "preset"
-      ? t(activePresetOption.summary)
-      : customIndicators.length === 0
-        ? t("0 项技术指标 · 本次按纯裸 K 结构与量价底座运行")
-        : t("已配置 {count} 项：{names}", { count: customIndicators.length, names: customPreview });
+  const presetSummary = t(activePresetOption.summary);
+  const customSummary =
+    customIndicators.length === 0
+      ? t("0 项技术指标 · 本次按纯裸 K 结构与量价底座运行")
+      : t("已配置 {count} 项：{names}", { count: customIndicators.length, names: customPreview });
+  const isPresetMode = indicatorMode === "preset";
 
   return (
     <section aria-label={t("本次分析")} className="analysis-toolbar__group analysis-run-section">
@@ -107,26 +110,47 @@ export function AnalysisRunSection({
           size="compact"
           value={indicatorMode}
         />
-        {indicatorMode === "preset" ? (
-          <div className="analysis-preset-grid" role="group" aria-label={t("流派预设")}>
-            {ANALYSIS_PRESET_OPTIONS.map((option) => (
-              <button
-                key={option.id}
-                aria-pressed={indicatorPreset === option.id}
-                className={`analysis-preset-option${indicatorPreset === option.id ? " is-active" : ""}`}
-                data-testid={`analysis-preset-${option.id}`}
-                disabled={disabled}
-                onClick={() => onIndicatorPresetChange?.(option.id)}
-                type="button"
-              >
-                {t(option.label)}
-              </button>
-            ))}
+        <div className="analysis-indicator-schemes">
+          <div
+            aria-hidden={isPresetMode ? undefined : true}
+            className={`analysis-indicator-scheme${isPresetMode ? " is-active" : ""}`}
+            inert={isPresetMode ? undefined : true}
+          >
+            <div className="analysis-preset-grid" role="group" aria-label={t("流派预设")}>
+              {ANALYSIS_PRESET_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  aria-pressed={indicatorPreset === option.id}
+                  className={`analysis-preset-option${indicatorPreset === option.id ? " is-active" : ""}`}
+                  data-testid={`analysis-preset-${option.id}`}
+                  disabled={disabled}
+                  onClick={() => onIndicatorPresetChange?.(option.id)}
+                  type="button"
+                >
+                  {t(option.label)}
+                </button>
+              ))}
+            </div>
+            <p
+              className="analysis-run-section__status type-body-xs"
+              data-testid={isPresetMode ? "analysis-indicator-summary" : undefined}
+            >
+              {presetSummary}
+            </p>
           </div>
-        ) : null}
-        <p className="analysis-run-section__status type-body-xs" data-testid="analysis-indicator-summary">
-          {indicatorSummary}
-        </p>
+          <div
+            aria-hidden={isPresetMode ? true : undefined}
+            className={`analysis-indicator-scheme${isPresetMode ? "" : " is-active"}`}
+            inert={isPresetMode ? true : undefined}
+          >
+            <p
+              className="analysis-run-section__status type-body-xs"
+              data-testid={isPresetMode ? undefined : "analysis-indicator-summary"}
+            >
+              {customSummary}
+            </p>
+          </div>
+        </div>
       </div>
 
       <div className="analysis-run-section__divider" />

@@ -1,14 +1,13 @@
 import { useEffect, useMemo, type ReactNode } from "react";
 
-import type { PriceAlertItem } from "@/generated/gateway-response-contracts";
 import { MarketStreamContext, type StreamStatus } from "./market-stream-context";
-import { useMarketStreamTransport, type MarketQuoteUpdate } from "./use-market-stream-transport";
+import type { MarketQuoteUpdate } from "./market-stream-transport-runtime";
+import { useMarketStreamTransport } from "./use-market-stream-transport";
 
 interface MarketStreamProviderProps {
   children: ReactNode;
   onQuotes: (events: MarketQuoteUpdate[]) => void;
   watchlistSymbols: string[];
-  onAlertTriggered?: (alert: PriceAlertItem) => void;
   onStatusChange?: (status: StreamStatus) => void;
 }
 
@@ -17,14 +16,9 @@ export function MarketStreamProvider({
   children,
   onQuotes,
   watchlistSymbols,
-  onAlertTriggered,
   onStatusChange,
 }: MarketStreamProviderProps) {
-  const { status, subscribeChart, resubscribe } = useMarketStreamTransport(
-    onQuotes,
-    watchlistSymbols,
-    onAlertTriggered,
-  );
+  const { status, subscribeChart, resubscribe } = useMarketStreamTransport(onQuotes, watchlistSymbols);
   useEffect(() => {
     onStatusChange?.(status);
   }, [onStatusChange, status]);

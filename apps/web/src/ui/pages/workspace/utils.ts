@@ -1,4 +1,4 @@
-import type { TaskResponse } from "./task-client";
+import type { TaskResponse } from "@/ui/domains/workspace/task-client";
 
 export function formatTaskElapsed(ms: number | null | undefined) {
   const seconds = Math.max(0, Math.floor((ms ?? 0) / 1000));

@@ -36,6 +36,9 @@ CHAT_EVENT_FORMAT_VERSION = 1
 
 #: turn 的终态（`turn/end.status`）。
 ChatTurnStatus = Literal["completed", "cancelled", "failed", "interrupted"]
+ChatCompactionKind = Literal["compaction"]
+ChatErrorKind = Literal["error"]
+ChatTurnNoticeStatus = Literal["cancelled", "interrupted"]
 
 
 def parse_turn_status(value: object) -> ChatTurnStatus:
@@ -66,7 +69,7 @@ class ChatSessionCreateRequest(BaseModel):
     """创建会话：服务端生成 ID，或由客户端预分配（草稿页签的首条消息）。
 
     `session_id` 与生成格式相同（`chat_` + 12 位 hex）；同一 ID 重复创建是幂等重试，
-    不新增行。`model` 可省略，服务端填 Chat 全局模型；不再有“跟随”语义。
+    不新增行。`model` 可省略，服务端填 Chat 全局模型；模型始终是具体值。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -90,7 +93,7 @@ class ChatSessionPatchRequest(BaseModel):
 class ChatSessionModel(BaseModel):
     session_id: str
     title: str
-    #: 具体模型；旧 NULL 会话已在一次性清理里删除，不再用 None 表示“跟随”。
+    #: 具体模型；省略时由服务端填 Chat 全局模型，库内不保留 None。
     model: str
     web_enabled: bool = False
     #: 进程内是否仍有进行中的 turn；由路由从 `ChatTurnRegistry` 实时注入。
@@ -188,7 +191,7 @@ class ChatStepNoticeSse(BaseModel):
 
 
 class ChatCompactionSse(BaseModel):
-    type: Literal["compaction"] = "compaction"
+    type: ChatCompactionKind = "compaction"
     summary_seq: int
     shadowed_count: int
 
@@ -200,7 +203,7 @@ class ChatTurnEndSse(BaseModel):
 
 
 class ChatErrorSse(BaseModel):
-    type: Literal["error"] = "error"
+    type: ChatErrorKind = "error"
     code: str
     message: str
     recoverable: bool
@@ -310,7 +313,7 @@ class ChatUiUserMessage(BaseModel):
     content: str
     referenced_report_ids: list[str] = Field(default_factory=list)
     attachments: list[ChatAttachmentModel] = Field(default_factory=list)
-    #: 这条消息是编辑重发产生的新版本（旧版本不再投影）。
+    #: 这条消息是编辑重发产生的新版本（仅当前版本投影，旧版本不进入上下文）。
     edited: bool = False
 
 
@@ -329,7 +332,7 @@ class ChatUiAssistantMessage(BaseModel):
 
 
 class ChatUiCompactionSeparator(BaseModel):
-    kind: Literal["compaction"] = "compaction"
+    kind: ChatCompactionKind = "compaction"
     seq: int
     summary: str
     shadowed_count: int
@@ -353,7 +356,7 @@ class ChatUiGenerating(BaseModel):
 
 
 class ChatUiErrorItem(BaseModel):
-    kind: Literal["error"] = "error"
+    kind: ChatErrorKind = "error"
     seq: int
     #: 产生该错误的 turn（旧事件没有这个字段）；重试成功后旧错误一并遮蔽。
     turn_id: str | None = None
@@ -367,7 +370,7 @@ class ChatUiTurnNotice(BaseModel):
     kind: Literal["turn_notice"] = "turn_notice"
     seq: int
     turn_id: str
-    status: Literal["cancelled", "interrupted"]
+    status: ChatTurnNoticeStatus
     message: str
 
 
@@ -382,6 +385,18 @@ ChatUiItem = Annotated[
     ],
     Field(discriminator="kind"),
 ]
+
+
+class ChatDeleteResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    deleted: bool
+
+
+class ChatStopResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    stopped: bool
 
 
 class ChatMessagesResponse(BaseModel):
@@ -417,7 +432,7 @@ class ChatToolOutcome(BaseModel):
 
 
 class ChatRunParams(BaseModel):
-    """一次 turn 用的全部 provider 参数（由设置源解析好，loop 不再读设置）。
+    """一次 turn 用的全部 provider 参数（由设置源解析好后传入，loop 不直接读设置）。
 
     `api_key` 只在网关进程内存在（进 Authorization 头），不进日志与任何事件载荷。
     温度/Top P 不发送；`max_tokens` 是固定 256000。"""

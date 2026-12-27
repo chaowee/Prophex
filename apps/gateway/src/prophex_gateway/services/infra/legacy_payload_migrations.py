@@ -11,7 +11,7 @@ import json
 import sqlite3
 from typing import Final
 
-from prophex_gateway._utils import utc_now_iso
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK
 
 RETIRED_WORKFLOW_KEYS: Final = ("analysis_profile", "include_synthesizer")
 RETIRED_TASK_KEYS: Final = ("error_code", "technical_options", "detection_options")
@@ -132,7 +132,7 @@ def _migrate_ui_preferences(connection: sqlite3.Connection) -> None:
         return
     connection.execute(
         "UPDATE ui_preferences SET payload_json = ?, updated_at = ? WHERE preference_key = ?",
-        (json.dumps("custom"), utc_now_iso(), "analysis_indicator_mode"),
+        (json.dumps("custom"), SYSTEM_CLOCK.now_iso(), "analysis_indicator_mode"),
     )
 
 

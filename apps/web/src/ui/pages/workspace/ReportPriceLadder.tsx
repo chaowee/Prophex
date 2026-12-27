@@ -1,7 +1,7 @@
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 
 import type { PriceLadderItemResponse } from "@/generated/gateway-response-contracts";
-import { formatReportNumber, formatReportRange } from "./report-numbers";
+import { formatReportNumber, formatReportRange } from "@/ui/domains/report/report-numbers";
 import { formatPriceLadderRole } from "./report-quality-labels";
 import { formatPriceLadderHint } from "./report-structure-labels";
 

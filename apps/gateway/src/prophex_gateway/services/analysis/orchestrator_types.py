@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field
-from typing import Literal
 
+from prophex_gateway.contracts.generated import (
+    DegradationKind,
+)
 from prophex_gateway.models.prompting import AnalysisExecutionContext, PersonaExecutionResult
 from prophex_gateway.models.tasks import TaskCreateRequest
 from prophex_gateway.services.infra.protocols import TaskServiceProtocol
 
-StageDegradationKind = Literal["input", "content"]
-StageDegradationRecord = tuple[StageDegradationKind, str | None]
+StageDegradationRecord = tuple[DegradationKind, str | None]
 
 
 @dataclass(frozen=True)

@@ -12,9 +12,9 @@ import { Button } from "@/ui/primitives/button";
 import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
 import { TextInput } from "@/ui/primitives/text-input/TextInput";
 
-import type { ReportRecordResponse } from "../report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 import { reportRowConclusionLabel, reportRowPlanLabel } from "../report-row-meta";
-import type { ChatReferenceCandidate } from "./chat-types";
+import type { ChatReferenceCandidate } from "@/ui/domains/chat/chat-types";
 
 export function ChatReferencePicker({
   isOpen,

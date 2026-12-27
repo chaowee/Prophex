@@ -18,16 +18,18 @@ from prophex_gateway.services.deterministic.assessments import (
     sentiment_assessment,
     technical_assessment,
 )
-from prophex_gateway.services.deterministic.helpers import (
-    build_market_regime_summary,
-    structured_levels,
-)
 from prophex_gateway.services.deterministic.plan_family import execution_plans
+from prophex_gateway.services.deterministic.plan_levels import structured_levels
 from prophex_gateway.services.deterministic.plan_map import attach_default_plan_map
 from prophex_gateway.services.deterministic.segment_context import build_segment_context
+from prophex_gateway.services.deterministic.trend_readings import build_market_regime_summary
+from prophex_gateway.services.infra.clock import Clock
 
 
 class DeterministicAnalysisService:
+    def __init__(self, *, clock: Clock | None = None) -> None:
+        self._clock = clock
+
     @staticmethod
     def build_market_regime_summary(analysis: DeterministicAnalysisBundle) -> dict[str, Any]:
         return build_market_regime_summary(analysis)
@@ -123,12 +125,13 @@ class DeterministicAnalysisService:
             technical_facts=technical_facts,
             reference_technical_facts=reference_technical_facts,
             reference_snapshots=reference_snapshots,
+            clock=self._clock,
         )
 
     def _sentiment_assessment(
         self, *, derivatives_context: DerivativeMarketContext
     ) -> SentimentAssessmentBlock:
-        return sentiment_assessment(derivatives_context=derivatives_context)
+        return sentiment_assessment(derivatives_context=derivatives_context, clock=self._clock)
 
     @staticmethod
     def _structured_levels(

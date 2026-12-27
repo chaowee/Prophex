@@ -9,9 +9,9 @@
 from __future__ import annotations
 
 from prophex_gateway.json_types import JSONObject
-from prophex_gateway.services.infra.provider_persona_stream import (
-    _finish_reason,
-    _token_usage,
+from prophex_gateway.services.infra.provider_protocol import (
+    finish_reason_of,
+    token_usage,
 )
 from prophex_gateway.services.infra.provider_registry_service import CompletionResult
 from prophex_gateway.services.prompt_builder.prompt_size import (
@@ -83,17 +83,17 @@ def test_the_budget_is_a_ceiling_that_only_goes_down() -> None:
 
 
 def test_finish_reason_and_usage_are_read_from_the_same_response() -> None:
-    assert _finish_reason({"finish_reason": "length"}) == "length"
-    assert _finish_reason({"finish_reason": ""}) is None
-    assert _finish_reason({}) is None
+    assert finish_reason_of({"finish_reason": "length"}) == "length"
+    assert finish_reason_of({"finish_reason": ""}) is None
+    assert finish_reason_of({}) is None
 
-    assert _token_usage({"prompt_tokens": 12, "completion_tokens": 34}) == {
+    assert token_usage({"prompt_tokens": 12, "completion_tokens": 34}) == {
         "prompt_tokens": 12,
         "completion_tokens": 34,
     }
     # 非整数与布尔值不进账：账本只收数得上来的数（`True` 是 `int` 的子类，得单独挡）。
-    assert _token_usage({"prompt_tokens": "12", "cached": True}) is None
-    assert _token_usage(None) is None
+    assert token_usage({"prompt_tokens": "12", "cached": True}) is None
+    assert token_usage(None) is None
 
 
 def test_a_completion_carries_all_three_pieces() -> None:

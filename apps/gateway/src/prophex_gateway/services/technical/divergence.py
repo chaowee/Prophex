@@ -1,9 +1,9 @@
-"""价格—指标背离（迭代 3.5 的第一块）：**相邻**两个同类摆动极值之间的相对关系。
+"""价格—指标背离：**相邻**两个同类摆动极值之间的相对关系。
 
 判据刻意窄，六条：
 
 1. 两端取自**同一条交替链**上相邻的两个同类极值（两个摆动低点、或两个摆动高点），由
-   `deterministic.pivots.alternating_chain` 给出——那是全仓"什么是摆动点"的唯一定义源（3.2）。
+   `infra.pivots.alternating_chain` 给出——那是全仓"什么是摆动点"的唯一定义源。
 2. **不跨点挑"最极端的那一对"**：事后选点的表现是任何序列都能找到一条背离，那是一条自信而不可
    复现的读数，而报告会引用它。相邻两个同类极值之间正好夹着一次完整的推进，那才是可对照的两端。
 3. 常规底背离：价格严格更低而指标严格更高 ⇒ `bullish_regular`；常规顶背离：价格严格更高而指标
@@ -28,12 +28,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Final
 
-from prophex_gateway.models.technical import (
+from prophex_gateway.contracts.generated import (
     DivergencePairingMode,
+)
+from prophex_gateway.models.technical import (
     DivergenceReading,
     MarketSnapshotCandle,
 )
-from prophex_gateway.services.deterministic.pivots import Pivot, alternating_chain
+from prophex_gateway.services.infra.pivots import Pivot, alternating_chain
 from prophex_gateway.services.technical.indicators import _format_number
 from prophex_gateway.services.technical.swing_window import DEFAULT_WINDOW
 

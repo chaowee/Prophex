@@ -23,19 +23,26 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from prophex_gateway.config import AppSettings
-from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.localization import (
+    current_output_language,
+    normalize_output_language,
+    resolve_error_message,
+)
 from prophex_gateway.models.common import ApiError
+from prophex_gateway.services.infra.loopback import LOOPBACK_HOSTS
 
 _INDEX_FILE: Final = "index.html"
 _ASSET_PREFIX: Final = "/assets/"
 _ROOT_STATIC_FILES: Final = frozenset({"/favicon.svg"})
 _RESERVED_SEGMENTS: Final = frozenset({"api", "health", "docs", "redoc", "openapi.json", "assets"})
 _RUNTIME_CONFIG_MARKER: Final = "data-prophex-runtime-config"
-_LOOPBACK_HOSTS: Final = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 def is_trusted_host_header(
-    host_header: str | None, *, configured_host: str, peer_host: str | None = None
+    host_header: str | None,
+    *,
+    configured_host: str,
+    allowed_hosts: frozenset[str] = frozenset(),
 ) -> bool:
     """回环监听下拒绝非回环 Host 头，阻断 DNS Rebinding 窃取 index.html 内嵌令牌或越权访问 API。"""
     if not host_header:
@@ -47,14 +54,14 @@ def is_trusted_host_header(
         return False
     if not hostname:
         return False
-    if hostname == "testserver" and peer_host == "testclient":
+    if hostname in allowed_hosts:
         return True
     normalized_configured = configured_host.lower()
-    if normalized_configured in _LOOPBACK_HOSTS:
-        return hostname in _LOOPBACK_HOSTS
+    if normalized_configured in LOOPBACK_HOSTS:
+        return hostname in LOOPBACK_HOSTS
     if normalized_configured in {"0.0.0.0", "::"}:
         return True
-    if hostname == configured_host.lower() or hostname in _LOOPBACK_HOSTS:
+    if hostname == configured_host.lower() or hostname in LOOPBACK_HOSTS:
         return True
     return False
 
@@ -62,9 +69,18 @@ def is_trusted_host_header(
 class LoopbackHostMiddleware:
     """最外层 ASGI Host 守门中间件：对回环绑定的网关强制校验 Host 头，拒绝 DNS Rebinding 请求。"""
 
-    def __init__(self, app: ASGIApp, *, configured_host: str) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        configured_host: str,
+        allowed_hosts: frozenset[str] = frozenset(),
+        language_provider: Callable[[], str] | None = None,
+    ) -> None:
         self.app = app
         self._configured_host = configured_host
+        self._allowed_hosts = allowed_hosts
+        self._language_provider = language_provider or current_output_language
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         scope_type = scope.get("type")
@@ -74,16 +90,19 @@ class LoopbackHostMiddleware:
                 if name == b"host":
                     host_header = value.decode("latin-1")
                     break
-            client = scope.get("client")
-            peer_host = client[0] if isinstance(client, tuple) and client else None
             if not is_trusted_host_header(
-                host_header, configured_host=self._configured_host, peer_host=peer_host
+                host_header,
+                configured_host=self._configured_host,
+                allowed_hosts=self._allowed_hosts,
             ):
                 if scope_type == "http":
                     response = JSONResponse(
                         status_code=421,
                         content=ApiError(
-                            error="invalid_host", message="Invalid Host header"
+                            error="invalid_host",
+                            message=resolve_error_message(
+                                "invalid_host", self._language_provider()
+                            ),
                         ).model_dump(),
                     )
                     await response(scope, receive, send)
@@ -93,10 +112,34 @@ class LoopbackHostMiddleware:
         await self.app(scope, receive, send)
 
 
-def ensure_loopback_host_guard(app: FastAPI, *, configured_host: str) -> None:
+_LOOPBACK_WS_SOURCES: Final = "ws://127.0.0.1:* ws://localhost:* ws://[::1]:*"
+
+
+def _websocket_connect_sources(configured_host: str) -> str:
+    normalized = configured_host.strip().lower()
+    if not normalized or normalized in LOOPBACK_HOSTS or normalized in {"0.0.0.0", "::"}:
+        return _LOOPBACK_WS_SOURCES
+    host_literal = (
+        f"[{normalized}]" if ":" in normalized and not normalized.startswith("[") else normalized
+    )
+    return f"{_LOOPBACK_WS_SOURCES} ws://{host_literal}:* wss://{host_literal}:*"
+
+
+def ensure_loopback_host_guard(
+    app: FastAPI,
+    *,
+    configured_host: str,
+    allowed_hosts: frozenset[str] = frozenset(),
+    language_provider: Callable[[], str] | None = None,
+) -> None:
     if getattr(app.state, "loopback_host_guard_installed", False):
         return
-    app.add_middleware(LoopbackHostMiddleware, configured_host=configured_host)
+    app.add_middleware(
+        LoopbackHostMiddleware,
+        configured_host=configured_host,
+        allowed_hosts=allowed_hosts,
+        language_provider=language_provider,
+    )
     app.state.loopback_host_guard_installed = True
 
 
@@ -172,8 +215,6 @@ def _injected_index(index_html: str, settings: AppSettings, language: str, nonce
         "logLevel": settings.web_log_level,
         "language": normalize_output_language(language),
     }
-    if settings.desktop_host:
-        payload["desktopHost"] = True
     config = json.dumps(
         payload,
         ensure_ascii=True,
@@ -217,11 +258,13 @@ def install_web_ui(
     settings: AppSettings,
     *,
     language_provider: Callable[[], str] | None = None,
+    allowed_hosts: frozenset[str] = frozenset(),
 ) -> None:
     """在 API 路由之后挂载前端；`serve_web` 为假时什么都不做。
 
     `language_provider` 让 index.html 注入当前 `system.language`：英文用户的首帧就是英文，
     不必等设置 GET 回来再整页切换。没注入时按 zh-CN（源码测试与独立 dist 的默认面）。
+    `allowed_hosts` 只供测试或受控部署显式扩展 Host 白名单；生产默认只信任回环 Host。
     """
     if not settings.serve_web:
         return
@@ -233,15 +276,21 @@ def install_web_ui(
         WebAssetsMiddleware,
         assets_app=CacheControlledStaticFiles(directory=dist_dir, check_dir=True),
     )
-    ensure_loopback_host_guard(app, configured_host=settings.host)
+    ensure_loopback_host_guard(
+        app,
+        configured_host=settings.host,
+        allowed_hosts=allowed_hosts,
+        language_provider=language_provider,
+    )
 
     @app.get("/", include_in_schema=False)
     def web_index() -> HTMLResponse:
         nonce = secrets.token_urlsafe(16)
+        ws_sources = _websocket_connect_sources(settings.host)
         connect_src = (
-            "connect-src 'self' ws: wss: ipc: http://ipc.localhost; "
+            f"connect-src 'self' {ws_sources} ipc: http://ipc.localhost; "
             if settings.desktop_host
-            else "connect-src 'self' ws: wss:; "
+            else f"connect-src 'self' {ws_sources}; "
         )
         csp = (
             "default-src 'self'; "
@@ -258,7 +307,7 @@ def install_web_ui(
             _read_index(
                 dist_dir,
                 settings,
-                language_provider() if language_provider is not None else "zh-CN",
+                language_provider() if language_provider is not None else current_output_language(),
                 nonce,
             ),
             headers={

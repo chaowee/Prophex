@@ -17,7 +17,7 @@ from prophex_gateway.models.reports import (
     ReportSummary,
 )
 from prophex_gateway.services.chat.tool_report_outcome import read_report_outcome_tool
-from prophex_gateway.services.market_store.time_utils import iso_to_epoch_ms
+from prophex_gateway.services.infra.time_utils import iso_to_epoch_ms
 from prophex_gateway.services.report.reference_card import build_reference_card
 from prophex_gateway.services.report.report_outcome_service import ReportOutcomeService
 
@@ -484,3 +484,19 @@ def test_outcome_cache_fingerprint_live_isolation_and_monotonic_targets() -> Non
     assert reordered.tp1_price == "110"
     assert reordered.tp2_price == "120"
     assert reordered.blended_realized_r == "3.00"
+
+
+def test_intrabar_stop_after_partial_tp_settles_at_reached_tp1() -> None:
+    outcome = _service(
+        [
+            _bar(0, "102", "103", "100", "101"),
+            _bar(1, "101", "112", "101", "111"),
+            _bar(2, "111", "121", "94", "95"),
+        ]
+    ).evaluate(_make_report())
+    assert outcome.status == "tp1_hit"
+    assert outcome.realized_r == "2.00"
+    assert outcome.note_code == "intrabar_stop_after_partial_tp"
+    assert outcome.resolved_at == _REPORT_TS + timedelta(hours=1)
+    assert outcome.bars_evaluated == 3
+    assert outcome.blended_realized_r is None

@@ -12,15 +12,15 @@ import { useT } from "@/ui/lib/i18n/ui-language";
 import { ChatAttachmentGallery } from "./ChatAttachmentGallery";
 import { ChatDisclosure } from "./ChatDisclosure";
 import { ChatMarkdown } from "./ChatMarkdown";
+import type { ChatUiItem } from "@/ui/domains/chat/chat-types";
 import type {
   ChatUiAssistantMessage,
   ChatUiCompactionSeparator,
   ChatUiErrorItem,
   ChatUiGenerating,
-  ChatUiItem,
   ChatUiTurnNotice,
   ChatUiUserMessage,
-} from "./chat-types";
+} from "@/generated/gateway-response-contracts";
 
 export const ChatMessageRow = memo(function ChatMessageRow({
   item,

@@ -4,7 +4,7 @@ import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { formatReportStatusLabel, formatTimestampOrDash } from "@/ui/lib/presentation";
 import { ConfirmDialog } from "@/ui/primitives/confirm";
 
-import type { ReportRecordResponse } from "./report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 
 type Props = {
   /** 待删的那一份；`null` = 框关着。 */

@@ -4,7 +4,7 @@ import { memo } from "react";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button";
 
-import type { RecognitionItemResponse } from "./recognition-client";
+import type { RecognitionItemResponse } from "@/ui/domains/workspace/recognition-client";
 
 interface RecognitionCardProps {
   item: RecognitionItemResponse;

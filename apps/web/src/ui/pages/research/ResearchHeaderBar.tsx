@@ -5,14 +5,10 @@ import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button";
 import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
 
-import {
-  RESEARCH_SOURCE_HEALTH_LABELS,
-  RESEARCH_SYNC_JOB_SOURCE_LABELS,
-  type MacroSourceStatusItem,
-  type ResearchSyncJob,
-} from "./research-types";
+import { RESEARCH_SOURCE_HEALTH_LABELS, RESEARCH_SYNC_JOB_SOURCE_LABELS } from "./research-types";
+import type { MacroSourceStatusItem, ResearchSyncJob } from "@/generated/gateway-response-contracts";
 
-export interface ResearchHeaderBarProps {
+interface ResearchHeaderBarProps {
   focusSymbol: string | null;
   onFocusSymbolChange: (symbol: string | null) => void;
   watchlistSymbols: string[];
@@ -115,6 +111,11 @@ export function ResearchHeaderBar({
       : (["fred", "yahoo", "deribit"] as const).map((source) => ({
           source,
           health: "never_synced",
+          last_success_at: null,
+          latest_data_date: null,
+          last_error_code: null,
+          last_error_detail: null,
+          cooldown_until: null,
         }));
 
   return (

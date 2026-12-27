@@ -21,9 +21,9 @@ from prophex_gateway.api.routers.tasks import create_task as create_task_route
 from prophex_gateway.config import AppSettings
 from prophex_gateway.models.settings import DeepSeekModelSettings, SettingsUpdateRequest
 from prophex_gateway.models.tasks import TaskCreateRequest, WorkflowConfig
-from prophex_gateway.runtime import GatewayRuntime
 from prophex_gateway.services.infra.event_bus import EventBus
 from prophex_gateway.services.infra.log_service import LogService
+from prophex_gateway.services.infra.protocols import TaskEventStorage
 from prophex_gateway.services.infra.provider_registry_service import (
     PROBE_TIMEOUT,
     DeepSeekProviderClient,
@@ -189,8 +189,8 @@ def test_non_model_settings_put_and_clear_key_do_not_trigger_network_probes(
         readiness = ReadinessService(app_settings, settings_service, provider, market, log_service)
         runtime = SimpleNamespace(
             settings=app_settings,
-            settings_service=settings_service,
-            readiness_service=readiness,
+            settings_service=cast(Any, settings_service),
+            readiness_service=cast(Any, readiness),
             provider_registry_service=SimpleNamespace(update_request_timeout=lambda _v: None),
             analysis_orchestrator_service=SimpleNamespace(set_global_timeout=lambda _v: None),
             task_service=SimpleNamespace(update_queue_timeout=lambda _v: None),
@@ -208,20 +208,36 @@ def test_non_model_settings_put_and_clear_key_do_not_trigger_network_probes(
             chat_model=current.chat_model,
         )
         saved = update_settings(
-            payload=payload, runtime=cast(GatewayRuntime, runtime), language="en-US"
+            payload=payload,
+            settings_service=cast(Any, settings_service),
+            readiness_service=cast(Any, readiness),
+            provider_registry_service=cast(Any, runtime.provider_registry_service),
+            analysis_orchestrator_service=cast(Any, runtime.analysis_orchestrator_service),
+            task_service=cast(Any, runtime.task_service),
+            language="en-US",
         )
         assert saved.data.system.language == "en-US"
         provider.list_models.assert_not_called()
         market.refresh_readiness.assert_not_called()
 
         # 清除密钥与重置设置：立即更新内存就绪态为未配置，不触发外部网络探测
-        cleared = clear_model_key(runtime=cast(GatewayRuntime, runtime), language="zh-CN")
+        cleared = clear_model_key(
+            settings_service=cast(Any, settings_service),
+            readiness_service=cast(Any, readiness),
+            language="zh-CN",
+        )
         assert cleared.runtime.runtime_status == "pending"
         assert cleared.runtime.error_message is None
         provider.list_models.assert_not_called()
         market.refresh_readiness.assert_not_called()
 
-        after_reset = reset_settings(runtime=cast(GatewayRuntime, runtime))
+        after_reset = reset_settings(
+            settings_service=cast(Any, settings_service),
+            readiness_service=cast(Any, readiness),
+            provider_registry_service=cast(Any, runtime.provider_registry_service),
+            analysis_orchestrator_service=cast(Any, runtime.analysis_orchestrator_service),
+            task_service=cast(Any, runtime.task_service),
+        )
         assert after_reset.data.model.api_key_present is False
         provider.list_models.assert_not_called()
         market.refresh_readiness.assert_not_called()
@@ -239,15 +255,22 @@ def test_create_task_preserves_specific_analysis_blocker_detail() -> None:
             "DeepSeek 连接不可用（http_402）。",
         )
     )
-    runtime = SimpleNamespace(
-        task_service=task_service,
-        readiness_service=readiness,
-        settings_service=None,
+    settings_service = SimpleNamespace(
+        get_model=lambda: SimpleNamespace(model="deepseek-flash"),
+        model_available=lambda _model: True,
     )
     payload = TaskCreateRequest(symbol="BTCUSDT", workflow=WorkflowConfig(core_steps=["technical"]))
 
     with pytest.raises(HTTPException) as exc_info:
-        create_task_route(payload, Mock(), cast(GatewayRuntime, runtime), language="zh-CN")
+        create_task_route(
+            payload,
+            Mock(),
+            task_service=task_service,
+            report_service=Mock(),
+            settings_service=cast(Any, settings_service),
+            readiness_service=cast(Any, readiness),
+            language="zh-CN",
+        )
 
     detail = cast(dict[str, Any], exc_info.value.detail)
     assert exc_info.value.status_code == 409
@@ -256,7 +279,7 @@ def test_create_task_preserves_specific_analysis_blocker_detail() -> None:
 
 
 def test_cancelled_task_ignores_late_stage_events_and_event_bus_writes_storage_first() -> None:
-    failing_storage = Mock(spec=SQLiteStorage)
+    failing_storage = Mock(spec=TaskEventStorage)
     failing_storage.list_runtime_task_events.return_value = []
     failing_storage.append_runtime_task_event.side_effect = sqlite3.OperationalError("disk full")
     bus_with_failing_storage = EventBus(storage=failing_storage)

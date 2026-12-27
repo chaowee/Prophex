@@ -7,7 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from prophex_gateway.models.reports import AnalysisReport, ReportStatus
+from prophex_gateway.contracts.generated import (
+    ReportStatus,
+)
+from prophex_gateway.models.reports import AnalysisReport
 from prophex_gateway.models.research import ResearchDocument
 from prophex_gateway.services.infra.storage import SQLiteStorage
 from prophex_gateway.services.infra.storage_research import ResearchRepository

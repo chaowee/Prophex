@@ -8,7 +8,7 @@ import {
   type SystemIntervalField,
   type WorkflowTimeoutField,
 } from "./constants";
-import type { SettingsDataResponse } from "./settings-client";
+import type { SettingsDataResponse } from "@/ui/domains/settings/settings-client";
 import type { PromptLanguage } from "./settings-page-utils";
 
 type NumericField = WorkflowTimeoutField | SystemIntervalField;

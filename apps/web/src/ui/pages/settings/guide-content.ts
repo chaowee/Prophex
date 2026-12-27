@@ -11,7 +11,7 @@ export type GuideNodeId =
 
 export type GuideScenarioId = "all" | "macro_first" | "trade_plan" | "manage_review" | "zero_token";
 
-export type GuideRailKind = "strategic" | "tactical";
+type GuideRailKind = "strategic" | "tactical";
 
 export type GuideHealthAxis = "market" | "model" | "none";
 
@@ -33,7 +33,7 @@ export interface GuideNodeDef {
   actions: readonly GuideNavTarget[];
 }
 
-export interface GuideScenarioDef {
+interface GuideScenarioDef {
   id: GuideScenarioId;
   label: string;
   summary: string;

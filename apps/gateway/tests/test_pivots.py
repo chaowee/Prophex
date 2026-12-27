@@ -1,4 +1,4 @@
-"""`deterministic/pivots.py`：仓里"什么算摆动点"的唯一一处定义（迭代 3.2）。
+"""`infra/pivots.py`：仓里"什么算摆动点"的唯一一处定义。
 
 样本全部**手写**，每个只承载一个语义点——金样本那份 61 根的序列在这里反而是负担：这里要钉的是
 "平台怎么标、相邻同向怎么折、边界在哪"，一根 K 线的粒度就够了。
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 
 import pytest
 
-from prophex_gateway.services.deterministic.constants import SWING_POINT_LIMIT
-from prophex_gateway.services.deterministic.pivots import (
+from prophex_gateway.services.infra.pivots import (
+    SWING_POINT_LIMIT,
     Pivot,
     alternating_chain,
     local_extremes,

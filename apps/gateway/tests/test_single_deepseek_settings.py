@@ -5,6 +5,7 @@ from typing import Any, cast
 
 import httpx
 import pytest
+from _route_helpers import iter_effective_routes
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
 
@@ -30,9 +31,9 @@ from prophex_gateway.services.infra.provider_registry_service import (
 from prophex_gateway.services.infra.storage import SQLiteStorage
 from prophex_gateway.services.prompt_builder.prompt_builder_service import PromptBuilderService
 from prophex_gateway.services.prompt_builder.zh_role_contracts import ZH_PERSONA_DESCRIPTIONS
-from prophex_gateway.services.settings.helpers import build_prompt_templates_from_specs
 from prophex_gateway.services.settings.prompt_templates import chat_prompt_template_specs
 from prophex_gateway.services.settings.prompt_templates_zh import PROMPT_TEMPLATE_SPECS_ZH
+from prophex_gateway.services.settings.settings_payload import build_prompt_templates_from_specs
 from prophex_gateway.services.settings.settings_service import (
     PromptTemplatesNotEditableError,
     SettingsService,
@@ -702,7 +703,7 @@ def test_the_indicator_check_endpoint_is_always_available(
     monkeypatch.setenv("PROPHEX_ENCRYPTION_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
     headers = {"X-Prophex-Token": "single-deepseek-test-token"}
 
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(), base_url="http://127.0.0.1:18432") as client:
         settings = client.get("/api/v1/settings", headers=headers)
         assert settings.status_code == 200
         capabilities = settings.json()["data"]["capabilities"]
@@ -722,6 +723,6 @@ def test_the_indicator_check_endpoint_is_always_available(
         assert "indicator_check_enabled" not in saved.json()["data"]["system"]
 
         assert any(
-            getattr(route, "path", "") == "/api/v1/debug/indicators/{symbol}"
-            for route in cast(Any, client.app).routes
+            path == "/api/v1/debug/indicators/{symbol}"
+            for _route, path in iter_effective_routes(cast(Any, client.app))
         )

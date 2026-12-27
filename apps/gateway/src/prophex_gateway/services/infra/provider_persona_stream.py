@@ -1,28 +1,25 @@
-"""分析角色（Persona）专用 SSE 流式推理读取器与即时断流器。
+"""分析角色（Persona）的流式适配层。
 
-为什么与 `chat/provider.py` 一样采用真流（`client.stream` + `stream=True`）：
-1. 阻塞式 `client.request("POST")` 必须等上游整份长推理（`thinking_level=high/max` 常达数十秒）全部
-   生成完毕才会返回首字节——期间用户点击「取消任务」只能让外层轮询先返回，工作线程仍死卡在连接上继续
-   消耗远端推理算力与工作池槽位。
-2. 改用 SSE 逐行消费并在每一行边界检查 `cancel_check()` 后，一旦任务取消或超时，立即退出
-   `with client.stream(...)` 关闭底层 TCP/TLS 流，当场终止远端生成计费并归还工作线程。
-3. 同时兼容返回 `application/json` 单包的 OpenAI 兼容服务端或测试桩，无需双套调用路径。
+SSE/JSON 解析、超时形状与错误分类由 `provider_client` / `provider_protocol` 统一承担；
+这里只保留 persona 侧既有错误码面、取消异常类型与空文本/流截断校验。
 """
 
 from __future__ import annotations
 
-import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 
-import httpx
+from prophex_gateway.json_types import JSONObject
+from prophex_gateway.services.infra.provider_client import ProviderClient
+from prophex_gateway.services.infra.provider_protocol import (
+    ParsedCompletion,
+    ProviderClientError,
+    ProviderStreamCancelled,
+    build_stream_timeout,
+    compact_provider_error,
+)
 
-from prophex_gateway.json_types import JSONObject, is_json_object
-from prophex_gateway.services.infra.proxy import redact_proxy_credentials
-
-_SSE_DONE = "[DONE]"
 _DEFAULT_CONNECT_TIMEOUT_SECONDS = 15.0
-_DEFAULT_WRITE_TIMEOUT_SECONDS = 30.0
 _DEFAULT_POOL_TIMEOUT_SECONDS = 15.0
 
 
@@ -37,167 +34,49 @@ class RawStreamCompletion:
     usage: JSONObject | None = None
 
 
-def _finish_reason(choice: JSONObject) -> str | None:
-    value = choice.get("finish_reason")
-    return value if isinstance(value, str) and value else None
-
-
-def _token_usage(value: object) -> JSONObject | None:
-    if not isinstance(value, dict):
-        return None
-    usage: JSONObject = {
-        key: item
-        for key, item in value.items()
-        if isinstance(key, str) and isinstance(item, int) and not isinstance(item, bool)
-    }
-    prompt_details = value.get("prompt_tokens_details")
-    if isinstance(prompt_details, dict):
-        cached = prompt_details.get("cached_tokens")
-        if (
-            isinstance(cached, int)
-            and not isinstance(cached, bool)
-            and "prompt_cache_hit_tokens" not in usage
-        ):
-            usage["prompt_cache_hit_tokens"] = cached
-    return usage or None
-
-
-def _parse_single_json_completion(
-    raw_text: str,
-    *,
-    error_factory: Callable[[str, str | None], Exception],
-) -> RawStreamCompletion:
-    try:
-        parsed = json.loads(raw_text)
-    except json.JSONDecodeError as exc:
-        raise error_factory("invalid_response_json", None) from exc
-    if not is_json_object(parsed):
-        raise error_factory("invalid_response_shape", None)
-    choices = parsed.get("choices")
-    if not isinstance(choices, list) or not choices or not is_json_object(choices[0]):
-        raise error_factory("invalid_completion_payload", None)
-    message = choices[0].get("message")
-    if not is_json_object(message):
-        raise error_factory("invalid_completion_payload", None)
-    content = message.get("content")
-    if not isinstance(content, str) or not content.strip():
-        raise error_factory("empty_completion_text", None)
-    return RawStreamCompletion(
-        content=content,
-        finish_reason=_finish_reason(choices[0]),
-        usage=_token_usage(parsed.get("usage")),
-    )
-
-
-def _consume_sse_lines(
-    lines: Iterator[str],
-    *,
-    cancel_check: Callable[[], bool] | None,
-    error_factory: Callable[[str, str | None], Exception],
-) -> RawStreamCompletion:
-    content_parts: list[str] = []
-    finish_reason: str | None = None
-    usage: JSONObject | None = None
-    saw_done = False
-    for raw_line in lines:
-        if cancel_check is not None and cancel_check():
-            raise PersonaStreamCancelled("cancelled")
-        line = raw_line.strip()
-        if not line or not line.startswith("data:"):
-            continue
-        data = line[len("data:") :].strip()
-        if data == _SSE_DONE:
-            saw_done = True
-            break
-        try:
-            chunk = json.loads(data)
-        except json.JSONDecodeError as exc:
-            raise error_factory("invalid_response_json", None) from exc
-        if not is_json_object(chunk):
-            raise error_factory("invalid_response_shape", None)
-        parsed_usage = _token_usage(chunk.get("usage"))
-        if parsed_usage is not None:
-            usage = parsed_usage
-        choices = chunk.get("choices")
-        if not isinstance(choices, list) or not choices or not is_json_object(choices[0]):
-            continue
-        choice = choices[0]
-        raw_finish = _finish_reason(choice)
-        if raw_finish is not None:
-            finish_reason = raw_finish
-        delta = choice.get("delta")
-        if is_json_object(delta):
-            piece = delta.get("content")
-            if isinstance(piece, str) and piece:
-                content_parts.append(piece)
-        else:
-            message = choice.get("message")
-            if is_json_object(message):
-                piece = message.get("content")
-                if isinstance(piece, str) and piece:
-                    content_parts.append(piece)
-    content = "".join(content_parts)
-    if not content.strip():
-        raise error_factory("empty_completion_text", None)
-    if not saw_done and finish_reason is None:
-        raise error_factory("network_error", "sse_stream_truncated_before_completion")
-    return RawStreamCompletion(content=content, finish_reason=finish_reason, usage=usage)
-
-
 def stream_persona_completion(
-    client: httpx.Client,
+    provider: ProviderClient,
     *,
-    url: str,
-    payload_bytes: bytes,
-    headers: dict[str, str],
+    base_url: str,
+    api_key: str | None,
+    payload: JSONObject,
     read_timeout_seconds: float,
     cancel_check: Callable[[], bool] | None,
     error_factory: Callable[[str, str | None], Exception],
 ) -> RawStreamCompletion:
-    """发起一次流式补全请求并在块边界响应 `cancel_check()`。"""
-    if cancel_check is not None and cancel_check():
-        raise PersonaStreamCancelled("cancelled")
-    timeout = httpx.Timeout(
-        connect=min(_DEFAULT_CONNECT_TIMEOUT_SECONDS, max(1.0, read_timeout_seconds)),
-        read=max(1.0, read_timeout_seconds),
-        write=_DEFAULT_WRITE_TIMEOUT_SECONDS,
-        pool=_DEFAULT_POOL_TIMEOUT_SECONDS,
+    """发起一次流式补全并在块边界响应 `cancel_check()`。"""
+    read_timeout = max(1.0, read_timeout_seconds)
+    timeout = build_stream_timeout(
+        read_timeout,
+        connect_timeout_seconds=min(_DEFAULT_CONNECT_TIMEOUT_SECONDS, read_timeout),
+        pool_timeout_seconds=_DEFAULT_POOL_TIMEOUT_SECONDS,
     )
     try:
-        with client.stream(
-            "POST",
-            url,
-            content=payload_bytes,
-            headers=headers,
+        parsed = provider.stream_completion(
+            base_url=base_url,
+            api_key=api_key,
+            payload=payload,
             timeout=timeout,
-        ) as response:
-            if not response.is_success:
-                response.read()
-                if response.status_code == 429:
-                    raise error_factory("http_429_rate_limited", None)
-                raise error_factory(f"http_{response.status_code}", None)
-            content_type = (response.headers.get("Content-Type") or "").lower()
-            if "text/event-stream" not in content_type:
-                raw_body = response.read().decode("utf-8", errors="replace")
-                if "data:" in raw_body and _SSE_DONE in raw_body:
-                    return _consume_sse_lines(
-                        iter(raw_body.splitlines()),
-                        cancel_check=cancel_check,
-                        error_factory=error_factory,
-                    )
-                return _parse_single_json_completion(raw_body, error_factory=error_factory)
-            return _consume_sse_lines(
-                response.iter_lines(),
-                cancel_check=cancel_check,
-                error_factory=error_factory,
-            )
-    except PersonaStreamCancelled:
-        raise
-    except httpx.ProxyError as exc:
-        raise error_factory("proxy_error", redact_proxy_credentials(str(exc))) from exc
-    except httpx.TimeoutException as exc:
-        raise error_factory("request_timeout", None) from exc
-    except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:
-        raise error_factory("network_error", None) from exc
-    except httpx.HTTPError as exc:
-        raise error_factory("network_error", redact_proxy_credentials(str(exc))) from exc
+            cancel_check=cancel_check,
+        )
+    except ProviderStreamCancelled:
+        raise PersonaStreamCancelled("cancelled") from None
+    except ProviderClientError as exc:
+        code, detail = compact_provider_error(exc)
+        raise error_factory(code, detail) from exc
+    return _validate_persona_completion(parsed, error_factory)
+
+
+def _validate_persona_completion(
+    parsed: ParsedCompletion,
+    error_factory: Callable[[str, str | None], Exception],
+) -> RawStreamCompletion:
+    if not parsed.text.strip():
+        raise error_factory("empty_completion_text", None)
+    if not parsed.saw_done and parsed.finish_reason is None:
+        raise error_factory("network_error", "sse_stream_truncated_before_completion")
+    return RawStreamCompletion(
+        content=parsed.text,
+        finish_reason=parsed.finish_reason,
+        usage=parsed.usage,
+    )

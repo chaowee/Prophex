@@ -1,7 +1,6 @@
 """执行方案族：从结构窗口建多/空方案、评级、结构扣分与触发价复核。
 
-这一族与 `helpers.py`（结构读数与情绪读取）分册：两者互不调用，而方案族的判据密度最高，
-单独一册才能让"改评级/改扣分"只动这一处。数值读法与印法住 `values.py`。
+方案判据与结构/情绪读数互不调用，集中在这一册；数值读法与印法在 `values.py`。
 """
 
 from __future__ import annotations
@@ -10,6 +9,13 @@ import logging
 from dataclasses import dataclass
 from typing import Sequence
 
+from prophex_gateway.contracts.generated import (
+    MIN_PLAN_RR,
+    ExecutionPlanGrade,
+    ExecutionPlanStatus,
+    PlanCurrentPricingState,
+    TradeDirection,
+)
 from prophex_gateway.models.prompting import (
     SentimentAssessmentBlock,
     TechnicalAssessmentBlock,
@@ -17,11 +23,7 @@ from prophex_gateway.models.prompting import (
 from prophex_gateway.models.reports import (
     CONDITIONAL_PLAN_SETUPS,
     ExecutionPlan,
-    ExecutionPlanGrade,
-    ExecutionPlanStatus,
-    PlanCurrentPricingState,
     PlanTargetRef,
-    TradeSide,
 )
 from prophex_gateway.models.technical import (
     MarketSnapshotCandle,
@@ -31,7 +33,6 @@ from prophex_gateway.models.technical import (
 from prophex_gateway.services.deterministic.constants import (
     GRADE_RANK,
     LIVE_STOP_MIN_ATR,
-    MIN_PLAN_RR,
 )
 from prophex_gateway.services.deterministic.plan_quality import (
     PlanStructurePenalty,
@@ -194,9 +195,45 @@ def apply_structure_penalty(plan: ExecutionPlan, penalty: PlanStructurePenalty) 
     return plan.model_copy(update={"grade": downgraded, "rationale": rationale})
 
 
+def _range_setup(
+    direction: TradeDirection,
+    primary: MultiWindowStructure,
+    entry_price: float,
+    buffer: float | None,
+) -> tuple[float | None, float | None, list[float], list[tuple[float, float]]]:
+    """按方向取止损、风险、结构目标与 RR 序列。"""
+    if direction == "long":
+        support_lower = to_float(primary.support_zone.lower)
+        stop = (
+            (support_lower - buffer) if (support_lower is not None and buffer is not None) else None
+        )
+        risk = entry_price - stop if stop is not None else None
+        structure_targets = targets_above(entry_price, primary)
+        rr_values = [
+            (target, (target - entry_price) / risk)
+            for target in structure_targets
+            if risk and risk > 0 and target > entry_price
+        ]
+        return stop, risk, structure_targets, rr_values
+    resistance_upper = to_float(primary.resistance_zone.upper)
+    stop = (
+        (resistance_upper + buffer)
+        if (resistance_upper is not None and buffer is not None)
+        else None
+    )
+    risk = stop - entry_price if stop is not None else None
+    structure_targets = targets_below(entry_price, primary)
+    rr_values = [
+        (target, (entry_price - target) / risk)
+        for target in structure_targets
+        if risk and risk > 0 and target < entry_price
+    ]
+    return stop, risk, structure_targets, rr_values
+
+
 def build_direction_plan(
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     technical_facts: TechnicalFacts,
     technical_assessment: TechnicalAssessmentBlock,
     sentiment_assessment: SentimentAssessmentBlock,
@@ -226,10 +263,8 @@ def build_direction_plan(
         if direction == "long"
         else f"{primary.resistance_zone.lower} - {primary.resistance_zone.upper}"
     )
-    support_lower = to_float(primary.support_zone.lower)
     support_upper = to_float(primary.support_zone.upper)
     resistance_lower = to_float(primary.resistance_zone.lower)
-    resistance_upper = to_float(primary.resistance_zone.upper)
     entry_price = entry_price_from_zone(
         direction=direction,
         support_upper=support_upper,
@@ -240,30 +275,7 @@ def build_direction_plan(
     # 它是同一个"编一个振幅基准"的第二个副本（另一处 0.005、基准还是现价）。没有 buffer
     # → 没有止损 → 方案退 watch（理由"invalid stop distance"），而不是给一个假距离。
     buffer = to_float(primary.volatility_buffer)
-    if direction == "long":
-        stop = (
-            (support_lower - buffer) if (support_lower is not None and buffer is not None) else None
-        )
-        risk = entry_price - stop if stop is not None else None
-        structure_targets = targets_above(entry_price, primary)
-        rr_values = [
-            (target, (target - entry_price) / risk)
-            for target in structure_targets
-            if risk and risk > 0 and target > entry_price
-        ]
-    else:
-        stop = (
-            (resistance_upper + buffer)
-            if (resistance_upper is not None and buffer is not None)
-            else None
-        )
-        risk = stop - entry_price if stop is not None else None
-        structure_targets = targets_below(entry_price, primary)
-        rr_values = [
-            (target, (entry_price - target) / risk)
-            for target in structure_targets
-            if risk and risk > 0 and target < entry_price
-        ]
+    stop, risk, structure_targets, rr_values = _range_setup(direction, primary, entry_price, buffer)
 
     if stop is None or risk is None or risk <= 0:
         return ExecutionPlan(
@@ -333,7 +345,7 @@ def build_direction_plan(
         grade=grade,
         status=status,
         watch_only_reason=None if status == "actionable" else "grade downgraded to watch",
-        # buffer 缺席（ATR 取不到）时那半句**不提**：不再印 "volatility buffer None"——
+        # buffer 缺席（ATR 取不到）时那半句**不提**：不输出 "volatility buffer None"——
         # 占位符不是读数，而这句话是给模型读的方案自述。
         rationale=(
             f"{direction} plan uses {primary.window}-bar structure"
@@ -360,7 +372,7 @@ def build_direction_plan(
 
 def _forming_bar_breached_stop(
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     stop: float,
     forming_bar: MarketSnapshotCandle | None,
 ) -> bool:
@@ -484,7 +496,7 @@ def _with_current_pricing(
 
 def entry_price_from_zone(
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     support_upper: float | None,
     resistance_lower: float | None,
     fallback_price: float,
@@ -524,7 +536,7 @@ def targets_below(entry_price: float, window: MultiWindowStructure) -> list[floa
 
 def plan_alignment_flags(
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     technical_assessment: TechnicalAssessmentBlock,
     sentiment_assessment: SentimentAssessmentBlock,
     windows: Sequence[MultiWindowStructure],
@@ -560,7 +572,7 @@ def plan_alignment_flags(
 
 def grade_plan(
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     rr: float,
     technical_assessment: TechnicalAssessmentBlock,
     sentiment_assessment: SentimentAssessmentBlock,
@@ -697,7 +709,7 @@ def execution_plan_trigger_gap(
 
 def _fill_risk_and_reward(
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     trigger: float,
     stop: float,
     target: float,

@@ -1,18 +1,31 @@
 import { describe, expect, it } from "vitest";
 
-import type { ReportExecutionPlan } from "./report-client";
+import type { ExecutionPlan } from "@/generated/gateway-response-contracts";
 import { planStopLevel } from "./report-plan-levels";
 
-function plan(overrides: Partial<ReportExecutionPlan> = {}): ReportExecutionPlan {
+function plan(overrides: Partial<ExecutionPlan> = {}): ExecutionPlan {
   return {
     direction: "long",
+    plan_id: null,
+    setup: null,
     entry_zone: "100 - 101",
     entry_price_hint: "101",
     stop_loss: "90",
     invalidation_level: "95",
     targets: ["120"],
+    target_refs: [],
+    selected_target: null,
+    rr: null,
     grade: "B",
     status: "actionable",
+    trigger_price: null,
+    trigger_state: null,
+    current_price: null,
+    current_rr: null,
+    current_grade: null,
+    current_pricing_state: null,
+    rationale: null,
+    watch_only_reason: null,
     ...overrides,
   };
 }

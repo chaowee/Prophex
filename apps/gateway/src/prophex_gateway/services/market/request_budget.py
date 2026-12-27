@@ -13,13 +13,14 @@ from __future__ import annotations
 
 import contextvars
 import threading
-import time
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timezone
 from email.utils import parsedate_to_datetime
+
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK
 
 FAPI_UPSTREAM_LIMIT_1M = 2400
 FUTURES_DATA_WINDOW_SECONDS = 300.0
@@ -79,8 +80,8 @@ class BinanceRequestBudget:
         *,
         per_minute: int,
         burst: int = 120,
-        clock: Callable[[], float] = time.monotonic,
-        sleeper: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = SYSTEM_CLOCK.monotonic,
+        sleeper: Callable[[float], None] = SYSTEM_CLOCK.sleep,
     ) -> None:
         self._per_minute = max(1, per_minute)
         self._capacity = min(self._per_minute, max(1, burst))
@@ -174,8 +175,8 @@ class FuturesDataWindowBudget:
         *,
         max_requests: int = FUTURES_DATA_BUDGET_5M,
         window_seconds: float = FUTURES_DATA_WINDOW_SECONDS,
-        clock: Callable[[], float] = time.monotonic,
-        sleeper: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = SYSTEM_CLOCK.monotonic,
+        sleeper: Callable[[float], None] = SYSTEM_CLOCK.sleep,
     ) -> None:
         self._max_requests = max(1, max_requests)
         self._window_seconds = max(1.0, window_seconds)

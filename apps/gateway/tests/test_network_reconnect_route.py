@@ -31,7 +31,7 @@ def _client() -> TestClient:
         GatewayRuntime,
         SimpleNamespace(
             settings=SimpleNamespace(token="local-token"),
-            reconnect_upstreams=lambda: _RESULT,
+            network_reconnect_service=SimpleNamespace(reconnect=lambda: _RESULT),
         ),
     )
     return TestClient(app)

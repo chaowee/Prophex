@@ -6,17 +6,17 @@ import logging
 import sys
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from threading import Semaphore
-from time import perf_counter, sleep
 from typing import Any, Callable
 
 import httpx
 
 from prophex_gateway.json_types import JSONObject, is_json_object
+from prophex_gateway.localization import output_language_context
 from prophex_gateway.models.prompting import PromptBuildResult
 from prophex_gateway.models.settings import DeepSeekModelSettings
 from prophex_gateway.services.infra.cache_utils import TTLLRUCache
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.provider_persona_stream import PersonaStreamCancelled
 from prophex_gateway.services.infra.provider_registry_service import (
@@ -138,18 +138,19 @@ class PersonaRunnerService:
         cache_ttl_seconds: float = 0.0,
         cache_max_entries: int = 1000,
         log_service: LogService | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
-        # 这四个旋钮的**唯一读者是 `AppSettings`**（`config.py` 的 `load` 里连 `1..64` 钳制一起做）。
-        # 这里过去又各自 `os.environ.get` 一遍：生产链路上永远取不到（`runtime.py` 把值全部传进来），
-        # 但它留下一条"绕过设置层的第二路"——同一个旋钮两种校验，是最难查的那种分家。
-        # 默认值取的就是文档承诺的那四个数，所以裸构造（测试里）行为与从前一致。
+        # 这四个旋钮的唯一读者是 `AppSettings`（`config.py` 的 `load` 里连 `1..64` 钳制一起做）；
+        # 运行期由 `runtime.py` 传入，裸构造仅用于测试并沿用与文档一致的默认值。
         workers = max(1, min(executor_max_workers, 64))
         self._executor = _BoundedThreadPoolExecutor(workers, max(1, queue_size))
         self._cache_ttl = cache_ttl_seconds
         self._cache = TTLLRUCache[PersonaExecutionPayload](
             max_size=cache_max_entries,
             ttl_seconds=cache_ttl_seconds or 1.0,
+            clock=clock,
         )
+        self._clock = clock
         self._settings_service: SettingsService | None = None
         self._provider_registry: DeepSeekProviderClient | None = None
         self._prompt_builder: PromptBuilderService | None = None
@@ -186,10 +187,10 @@ class PersonaRunnerService:
         if cancel_check is not None and cancel_check():
             return self._record_failure(prompt.persona, "cancelled_before_start")
 
-        started_at = perf_counter()
+        started_at = self._clock.monotonic()
         try:
             future = self._executor.submit(
-                self.run_with_artifact,
+                self._run_with_prompt_context,
                 prompt,
                 timeout_seconds=timeout_seconds,
                 cancel_check=cancel_check,
@@ -199,7 +200,7 @@ class PersonaRunnerService:
         except RuntimeError:
             return self._record_failure(prompt.persona, "runner_shutting_down")
 
-        deadline = None if timeout_seconds is None else perf_counter() + timeout_seconds
+        deadline = None if timeout_seconds is None else self._clock.monotonic() + timeout_seconds
         try:
             while True:
                 if cancel_check is not None and cancel_check():
@@ -207,7 +208,7 @@ class PersonaRunnerService:
                     return self._record_failure(prompt.persona, "cancelled")
                 wait_slice = 0.2
                 if deadline is not None:
-                    remaining = deadline - perf_counter()
+                    remaining = deadline - self._clock.monotonic()
                     if remaining <= 0:
                         raise TimeoutError()
                     wait_slice = min(wait_slice, remaining)
@@ -215,7 +216,7 @@ class PersonaRunnerService:
                     artifact = future.result(timeout=wait_slice)
                     break
                 except TimeoutError:
-                    if deadline is not None and perf_counter() >= deadline:
+                    if deadline is not None and self._clock.monotonic() >= deadline:
                         raise
                     continue
         except TimeoutError:
@@ -240,7 +241,7 @@ class PersonaRunnerService:
                 raw_output=exc.raw_output,
                 token_usage=exc.token_usage,
                 finish_reason=exc.finish_reason,
-                provider_elapsed_ms=max(int((perf_counter() - started_at) * 1000), 0),
+                provider_elapsed_ms=max(int((self._clock.monotonic() - started_at) * 1000), 0),
             )
         except (
             ProviderRegistryError,
@@ -263,9 +264,23 @@ class PersonaRunnerService:
             raw_output=artifact.raw_output,
             token_usage=artifact.token_usage,
             finish_reason=artifact.finish_reason,
-            provider_elapsed_ms=max(int((perf_counter() - started_at) * 1000), 0),
+            provider_elapsed_ms=max(int((self._clock.monotonic() - started_at) * 1000), 0),
         )
         return result
+
+    def _run_with_prompt_context(
+        self,
+        prompt: PromptBuildResult,
+        *,
+        timeout_seconds: float | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> PersonaExecutionPayload:
+        with output_language_context(prompt.output_language):
+            return self.run_with_artifact(
+                prompt,
+                timeout_seconds=timeout_seconds,
+                cancel_check=cancel_check,
+            )
 
     def run(self, prompt: PromptBuildResult) -> JSONObject:
         return self.run_with_artifact(prompt).data
@@ -297,19 +312,19 @@ class PersonaRunnerService:
                 return cached
 
         # 透传给流式传输的停止谓词包含用户取消与当前 persona 超时，确保任一条件触发即刻断流归还工作线程。
-        deadline_at = None if timeout_seconds is None else perf_counter() + timeout_seconds
+        deadline_at = None if timeout_seconds is None else self._clock.monotonic() + timeout_seconds
 
         def _should_abort_stream() -> bool:
             if cancel_check is not None and cancel_check():
                 return True
-            return deadline_at is not None and perf_counter() >= deadline_at
+            return deadline_at is not None and self._clock.monotonic() >= deadline_at
 
         has_abort_guard = cancel_check is not None or deadline_at is not None
         last_error: Exception | None = None
         for attempt in range(self._MAX_PROVIDER_RETRIES + 1):
             if cancel_check is not None and cancel_check():
                 raise PersonaStreamCancelled("cancelled")
-            if deadline_at is not None and perf_counter() >= deadline_at:
+            if deadline_at is not None and self._clock.monotonic() >= deadline_at:
                 raise TimeoutError()
             try:
                 if has_abort_guard:
@@ -330,7 +345,7 @@ class PersonaRunnerService:
             except PersonaStreamCancelled:
                 if (
                     deadline_at is not None
-                    and perf_counter() >= deadline_at
+                    and self._clock.monotonic() >= deadline_at
                     and not (cancel_check is not None and cancel_check())
                 ):
                     raise TimeoutError() from None
@@ -341,16 +356,20 @@ class PersonaRunnerService:
                     exc
                 ):
                     break
-                backoff_deadline = perf_counter() + float(2**attempt)
-                while perf_counter() < backoff_deadline:
+                backoff_deadline = self._clock.monotonic() + float(2**attempt)
+                while self._clock.monotonic() < backoff_deadline:
                     if cancel_check is not None and cancel_check():
                         raise PersonaStreamCancelled("cancelled") from exc
-                    if deadline_at is not None and perf_counter() >= deadline_at:
+                    if deadline_at is not None and self._clock.monotonic() >= deadline_at:
                         raise TimeoutError() from exc
-                    sleep(min(0.1, max(0.0, backoff_deadline - perf_counter())))
+                    self._clock.sleep(
+                        min(0.1, max(0.0, backoff_deadline - self._clock.monotonic()))
+                    )
                 continue
             try:
-                data = self._normalize_provider_output(prompt, completion.content)
+                data = self._normalize_provider_output(
+                    prompt, completion.content, clock=self._clock
+                )
             except (ValueError, json.JSONDecodeError) as exc:
                 # 解析失败**不进** provider 级重试：同样的输入重发大概率同样坏——
                 # 重试的决定权交给编排层（带提示换一次采样）。
@@ -442,7 +461,12 @@ class PersonaRunnerService:
         return False
 
     @staticmethod
-    def _normalize_provider_output(prompt: PromptBuildResult, raw_output: str) -> JSONObject:
+    def _normalize_provider_output(
+        prompt: PromptBuildResult,
+        raw_output: str,
+        *,
+        clock: Clock = SYSTEM_CLOCK,
+    ) -> JSONObject:
         parsed = PersonaRunnerService._parse_provider_output(raw_output)
         if PersonaRunnerService._contains_replacement_char(parsed.payload):
             raise ValueError("provider_text_corrupted_replacement_char")
@@ -455,7 +479,7 @@ class PersonaRunnerService:
             )
         payload = parsed.payload
         payload.setdefault("persona", prompt.persona)
-        payload.setdefault("generated_at", datetime.now(timezone.utc).isoformat())
+        payload.setdefault("generated_at", clock.now_iso())
         return payload
 
     @staticmethod

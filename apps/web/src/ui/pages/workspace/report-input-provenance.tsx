@@ -6,15 +6,15 @@ import {
   formatTimeframeLabel,
   formatTimestampOrDash,
 } from "@/ui/lib/presentation";
-import { formatAnalysisPresetLabel } from "@/ui/patterns/chart-panel/analysis-indicator-preferences";
+import { formatAnalysisPresetLabel } from "@/ui/domains/workspace/chart-panel/analysis-indicator-preferences";
 import { CanvasInputRows } from "./canvas-input";
 import { groupTechnicalInputs, TECHNICAL_INPUT_ITEMS, technicalInputAudienceCounts } from "./constants";
-import { formatReportNumber } from "./report-numbers";
+import { formatReportNumber } from "@/ui/domains/report/report-numbers";
 import { DEGRADATION_REASON_LABELS } from "./report-provenance-labels";
 import { formatIssueLocation } from "./report-quality-labels";
 import { MARKET_DATA_SOURCE_LABELS } from "./workspace-labels";
 import type { ReportBackgroundProvenance, ReportDegradation } from "@/generated/gateway-response-contracts";
-import type { ReportInputProvenance } from "./report-client";
+import type { ReportInputProvenance } from "@/generated/gateway-response-contracts";
 
 const ROLE_LABELS: Record<string, string> = {
   analysis_main: "主",

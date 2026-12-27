@@ -3,57 +3,44 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from prophex_gateway.localization import OutputLanguage
-
-ResearchLensId = Literal[
-    "panoramic_macro",
-    "macro_regime",
-    "structure_base_rate",
-    "market_rotation",
-    "report_review",
-    "custom_deep_dive",
-]
-ResearchDocumentStatus = Literal["draft", "finalized"]
-ResearchPulsePillar = Literal["macro", "structure", "analogs", "breadth"]
-StrategicGuardrailStatus = Literal[
-    "active",
-    "inactive",
-    "price_invalidated",
-    "macro_invalidated",
-    "expired",
-]
-ReportUserDecisionStatus = Literal["adopted", "adjusted", "skipped"]
-MacroRegimeLabel = Literal[
-    "crypto_independent",
-    "equity_risk_sync",
-    "gold_hedge_sync",
-    "cross_asset_drain",
-    "insufficient",
-]
-MacroPressureLabel = Literal["tailwind", "tightening", "credit_stress", "unknown"]
-ResearchUpstreamSource = Literal["binance", "deribit", "fred", "yahoo"]
-ResearchSourceHealth = Literal[
-    "ok",
-    "cached",
-    "region_restricted",
-    "rate_limited",
-    "error",
-    "never_synced",
-]
-AnalogPresetId = Literal[
-    "extreme_oversold_volume",
-    "extreme_overbought_volume",
-    "deep_drawdown",
-    "volatility_squeeze",
-    "ma200_breakdown",
-]
-PositionActionKind = Literal["move_stop", "partial_take_profit", "scale_in"]
-NarrativeVerificationStatus = Literal["confirmed", "divergent", "unverified"]
-EvidenceAlertSeverity = Literal["info", "warning", "alert"]
+from prophex_gateway.contracts.generated import (
+    AnalogPresetId,
+    DailyHistoryFillStatus,
+    DirectionalBias,
+    DominantFlowSide,
+    EvidenceAlertSeverity,
+    HistoricalAnalogStatus,
+    InvalidationDirection,
+    MacroPressureLabel,
+    MacroRegimeLabel,
+    MarketBreadthStatus,
+    MarketBreadthTag,
+    NarrativeVerificationStatus,
+    OutputLanguage,
+    PositionActionKind,
+    ReportUserDecisionStatus,
+    ResearchDocumentStatus,
+    ResearchEvidenceChartType,
+    ResearchEvidenceKind,
+    ResearchLensId,
+    ResearchProvenanceSourceKind,
+    ResearchPulsePillar,
+    ResearchRunStatus,
+    ResearchSourceHealth,
+    ResearchUpstreamSource,
+    SessionFlowStatus,
+    SessionName,
+    StrategicGuardrailStatus,
+    StrategicZoneRole,
+    TradeDirection,
+    VolumeBandKind,
+    VolumeProfileStatus,
+    VolumeProfileZoneKind,
+)
 
 
 class ReportUserDecision(BaseModel):
@@ -170,13 +157,13 @@ class VolumeProfileBucket(BaseModel):
     base_volume: float
     quote_volume: float
     share_pct: float
-    zone: Literal["poc", "hvn", "lvn", "normal"] = "normal"
+    zone: VolumeProfileZoneKind = "normal"
 
 
 class VolumeProfileZoneBand(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["hvn", "lvn"]
+    kind: VolumeBandKind
     price_low: float
     price_high: float
     volume_share_pct: float
@@ -188,7 +175,7 @@ class VolumeProfileSummary(BaseModel):
 
     symbol: str
     timeframe: str
-    status: Literal["ok", "no_data", "insufficient_bars"]
+    status: VolumeProfileStatus
     lookback_days: int
     bars_scanned: int
     start_at: datetime | None = None
@@ -206,7 +193,7 @@ class VolumeProfileSummary(BaseModel):
 class SessionFlowBucket(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    session: Literal["asia", "europe", "us", "transition"]
+    session: SessionName
     label: str
     utc_hours: str
     bars: int
@@ -222,14 +209,14 @@ class SessionFlowSummary(BaseModel):
 
     symbol: str
     timeframe: str
-    status: Literal["ok", "no_data", "missing_taker_volume"]
+    status: SessionFlowStatus
     lookback_days: int
     bars_scanned: int
     taker_coverage_pct: float = 0.0
     start_at: datetime | None = None
     end_at: datetime | None = None
     dominant_session: str | None = None
-    dominant_side: Literal["buy", "sell", "balanced"] = "balanced"
+    dominant_side: DominantFlowSide = "balanced"
     sessions: list[SessionFlowBucket] = Field(default_factory=list)
 
 
@@ -253,7 +240,7 @@ class HistoricalAnalogSummary(BaseModel):
     symbol: str
     preset: AnalogPresetId
     rule_description: str
-    status: Literal["ok", "no_data", "insufficient_history", "insufficient_samples"]
+    status: HistoricalAnalogStatus
     history_days_covered: int
     min_history_days_required: int = 365
     sample_count: int = 0
@@ -286,21 +273,13 @@ class MarketBreadthCandidate(BaseModel):
     above_ma50: bool | None = None
     divergence_note: str | None = None
     spot_perp_state: str | None = None
-    tag: Literal["leader", "resilient_divergence", "funding_squeeze", "watchlist_peer", "weak"] = (
-        "watchlist_peer"
-    )
+    tag: MarketBreadthTag = "watchlist_peer"
 
 
 class MarketBreadthSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    status: Literal[
-        "ok",
-        "not_scanned",
-        "upstream_unavailable",
-        "region_restricted",
-        "rate_limited",
-    ]
+    status: MarketBreadthStatus
     captured_at: datetime | None = None
     universe_size: int = 0
     advancing_pct: float | None = None
@@ -386,7 +365,7 @@ class PositionActionSimulation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     symbol: str
-    direction: Literal["long", "short"]
+    direction: TradeDirection
     action: PositionActionKind
     entry_price: str
     current_price: str
@@ -410,18 +389,7 @@ class ResearchEvidenceCard(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     card_id: str
-    kind: Literal[
-        "macro_regime",
-        "volume_profile",
-        "session_flow",
-        "historical_analogs",
-        "option_wall",
-        "market_breadth",
-        "report_review",
-        "report_diff",
-        "web_evidence",
-        "user_note",
-    ]
+    kind: ResearchEvidenceKind
     title: str
     summary: str
     severity: EvidenceAlertSeverity = "info"
@@ -429,15 +397,7 @@ class ResearchEvidenceCard(BaseModel):
     as_of: datetime | None = None
     source_label: str = ""
     facts: list[str] = Field(default_factory=list)
-    chart_type: Literal[
-        "none",
-        "volume_profile",
-        "session_flow",
-        "correlation_shift",
-        "option_wall",
-        "breadth_rank",
-        "review_comparison",
-    ] = "none"
+    chart_type: ResearchEvidenceChartType = "none"
     chart_data: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -454,7 +414,7 @@ class ResearchDrillBranch(BaseModel):
 class ResearchProvenanceEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    source_kind: Literal["local_operator", "macro_cache", "deribit", "web", "external_sota"]
+    source_kind: ResearchProvenanceSourceKind
     label: str
     url: str | None = None
     published_at: str | None = None
@@ -467,7 +427,7 @@ class ResearchProvenanceEntry(BaseModel):
 class StrategicZoneBand(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    role: Literal["support", "resistance", "accumulate", "no_chase_mid"]
+    role: StrategicZoneRole
     label: str
     price_low: str
     price_high: str
@@ -483,12 +443,12 @@ class StrategicAnchorCard(BaseModel):
     symbol: str | None = None
     title: str
     regime_label: str
-    strategic_bias: Literal["bullish", "bearish", "neutral"] = "neutral"
+    strategic_bias: DirectionalBias = "neutral"
     thesis: str
     key_zones: list[StrategicZoneBand] = Field(default_factory=list)
     upcoming_risk_events: list[str] = Field(default_factory=list)
     invalidation_price: str | None = None
-    invalidation_direction: Literal["below", "above"] | None = None
+    invalidation_direction: InvalidationDirection | None = None
     invalidation_macro_rule: str | None = None
     invalidation_summary: str = ""
     expires_at: datetime | None = None
@@ -502,11 +462,11 @@ class StrategicAnchorUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = Field(default=None, max_length=120)
-    strategic_bias: Literal["bullish", "bearish", "neutral"] | None = None
+    strategic_bias: DirectionalBias | None = None
     thesis: str | None = Field(default=None, max_length=1200)
     key_zones: list[StrategicZoneBand] | None = None
     invalidation_price: str | None = None
-    invalidation_direction: Literal["below", "above"] | None = None
+    invalidation_direction: InvalidationDirection | None = None
     invalidation_macro_rule: str | None = None
     invalidation_summary: str | None = None
     expires_at: datetime | None = None
@@ -651,7 +611,7 @@ class ResearchRunStatusResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     run_id: str
-    status: Literal["running", "completed", "failed", "cancelled"]
+    status: ResearchRunStatus
     stage: str
     detail: str | None = None
     research_id: str | None = None
@@ -664,7 +624,7 @@ class DailyHistoryFillResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     symbol: str
-    status: Literal["ok", "upstream_unavailable", "already_sufficient"]
+    status: DailyHistoryFillStatus
     bars_stored: int
     history_days_covered: int
     detail: str | None = None

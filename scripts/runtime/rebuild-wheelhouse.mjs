@@ -22,13 +22,14 @@ const manifestPath = path.join(wheelhouseDir, "manifest.json");
 
 const BUILD_DEPENDENCIES = [
   "setuptools==84.2.1",
-  "wheel==0.47.0",
-  "hatchling==1.29.0",
+  "wheel==0.48.0",
+  "hatchling==1.33.0",
   "editables==0.6",
-  "packaging==26.2",
+  "packaging==26.4",
   "pathspec==1.1.1",
-  "pluggy==1.6.0",
-  "trove-classifiers==2026.6.1.19",
+  "pluggy==1.7.0",
+  "tomlkit==0.15.3",
+  "trove-classifiers==2026.9.21.13",
 ];
 
 function fail(message) {
@@ -75,7 +76,7 @@ function findPipPython() {
 // every other section maps to runtimeDependencies.
 function parseLock() {
   const raw = fs.readFileSync(lockPath, "utf8");
-  const requirements = [];
+  const entries = [];
   let section = "runtime";
   for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -89,17 +90,19 @@ function parseLock() {
       }
       continue;
     }
-    const match = /^([A-Za-z0-9_.-]+)==([^\s]+)$/.exec(trimmed);
+    const match = /^([A-Za-z0-9_.-]+)==([^\s]+)\s+--hash=sha256:([0-9a-f]{64})$/.exec(trimmed);
     if (!match) {
-      fail(`Unsupported lock line: ${trimmed}`);
+      fail(`Unsupported lock line (expected name==version --hash=sha256:<64 hex>): ${trimmed}`);
     }
-    const name = match[1].toLowerCase().replaceAll("_", "-");
-    if (name === "wheel" || section === "build") {
-      continue; // owned by BUILD_DEPENDENCIES
-    }
-    requirements.push({ name, version: match[2], dev: section === "dev" });
+    entries.push({
+      name: match[1].toLowerCase().replaceAll("_", "-"),
+      version: match[2],
+      hash: match[3],
+      dev: section === "dev",
+      build: section === "build",
+    });
   }
-  return requirements;
+  return entries;
 }
 
 // Wheel filename -> { name, version }. Names normalize "_" to "-" and lowercase,
@@ -110,13 +113,7 @@ function parseWheelFileName(fileName) {
   if (parts.length < 5) {
     return null; // not a standard wheel filename (e.g. manifest.json itself)
   }
-  const version = parts[parts.length - 4];
-  const name = parts
-    .slice(0, parts.length - 4)
-    .join("-")
-    .toLowerCase()
-    .replaceAll("_", "-");
-  return { name, version };
+  return { name: parts[0].toLowerCase().replaceAll("_", "-"), version: parts[1] };
 }
 
 function sha256File(filePath) {
@@ -125,23 +122,21 @@ function sha256File(filePath) {
   return hash.digest("hex");
 }
 
-function downloadWheels(python, requirements) {
-  const pinned = requirements.map((r) => `${r.name.replaceAll("-", "_")}==${r.version}`);
+function downloadWheels(python, entries) {
   const args = [
     "-m",
     "pip",
     "download",
     "--only-binary=:all:",
+    "--require-hashes",
     "--index-url",
     process.env.PROPHEX_PIP_INDEX_URL || "https://pypi.org/simple",
     "--dest",
     wheelhouseDir,
-    ...BUILD_DEPENDENCIES,
-    ...pinned,
+    "-r",
+    lockPath,
   ];
-  console.log(
-    `[rebuild-wheelhouse] Downloading ${pinned.length} packages + ${BUILD_DEPENDENCIES.length} build deps...`,
-  );
+  console.log(`[rebuild-wheelhouse] Downloading ${entries.length} hashed packages from requirements-lock.txt...`);
   const result = spawnSync(python, args, { stdio: "inherit" });
   if (result.error) {
     fail(`pip download failed to start: ${result.error.message}`);
@@ -190,10 +185,34 @@ function pythonVersionOf(python) {
   return version;
 }
 
+function verifyLockHashes(entries) {
+  const wheels = new Map();
+  for (const fileName of fs.readdirSync(wheelhouseDir).filter((f) => f.endsWith(".whl"))) {
+    const parsed = parseWheelFileName(fileName);
+    if (parsed) {
+      wheels.set(`${parsed.name}==${parsed.version}`, fileName);
+    }
+  }
+  for (const entry of entries) {
+    const key = `${entry.name}==${entry.version}`;
+    const fileName = wheels.get(key);
+    if (!fileName) {
+      fail(`Locked wheel missing from wheelhouse: ${key}`);
+    }
+    const actual = sha256File(path.join(wheelhouseDir, fileName));
+    if (actual !== entry.hash) {
+      fail(`Locked wheel hash mismatch for ${key}: expected ${entry.hash}, got ${actual} (${fileName}).`);
+    }
+  }
+}
+
 function rebuildManifest(requirements, python) {
   const runtime = [];
   const dev = [];
   for (const req of requirements) {
+    if (req.build) {
+      continue;
+    }
     const pinned = `${req.name.replaceAll("_", "-")}==${req.version}`;
     (req.dev ? dev : runtime).push(pinned);
   }
@@ -239,11 +258,7 @@ function main() {
   fs.mkdirSync(wheelhouseDir, { recursive: true });
 
   const requirements = parseLock();
-  const expected = new Set(
-    requirements
-      .map((r) => `${r.name}==${r.version}`)
-      .concat(BUILD_DEPENDENCIES.map((d) => d.toLowerCase().replaceAll("_", "-"))),
-  );
+  const expected = new Set(requirements.map((r) => `${r.name}==${r.version}`));
   const existingKeys = new Set(
     fs
       .readdirSync(wheelhouseDir)
@@ -260,6 +275,7 @@ function main() {
     console.log(`[rebuild-wheelhouse] All ${expected.size} pinned wheels already present locally; skipping download.`);
   }
   pruneStaleWheels(expected);
+  verifyLockHashes(requirements);
   rebuildManifest(requirements, python);
   console.log("[rebuild-wheelhouse] Done.");
 }

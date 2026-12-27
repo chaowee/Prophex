@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { CanvasInputRows } from "./canvas-input";
-import type { ReportCanvasEvidenceEntry } from "./report-client";
+import type { ReportCanvasEvidenceEntry } from "@/generated/gateway-response-contracts";
 
 function entry(overrides: Partial<ReportCanvasEvidenceEntry>): ReportCanvasEvidenceEntry {
   return {
@@ -15,6 +15,8 @@ function entry(overrides: Partial<ReportCanvasEvidenceEntry>): ReportCanvasEvide
     time_span_collapsed: false,
     anchor_count: 2,
     note: null,
+    reference_price: null,
+    range_text: null,
     readout_summary: null,
     citations: [],
     ...overrides,

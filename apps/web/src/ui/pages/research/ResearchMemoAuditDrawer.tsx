@@ -1,10 +1,10 @@
 import { ChevronRight } from "lucide-react";
 
 import { useT } from "@/ui/lib/i18n/ui-language";
-import { EmphasisText } from "@/ui/pages/workspace/report-emphasis";
+import { EmphasisText } from "@/ui/domains/report/report-emphasis";
 
 import { PROVENANCE_SOURCE_LABELS } from "./research-labels";
-import type { ResearchDocument } from "./research-types";
+import type { ResearchDocument } from "@/generated/gateway-response-contracts";
 
 /** 战略研报底部反证与证据溯源抽屉；纸面打印时由外层打印生命周期临时收起并在打印后还原。 */
 export function ResearchMemoAuditDrawer({ doc }: { doc: ResearchDocument }) {

@@ -11,10 +11,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from datetime import datetime, timezone
+from datetime import datetime
 
-from prophex_gateway.localization import normalize_output_language, resolve_error_message
+from prophex_gateway.localization import localize, resolve_error_message
 from prophex_gateway.models.system import StreamDelivery
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.market.market_stream_protocol import subscribed_families
 
 #: "连着却没帧"判成异常的门槛（秒）。依据是上游的推送节奏：本服务订的两族都是秒级——
@@ -75,9 +76,9 @@ def build_stream_delivery(
     family_subscribed_at: Mapping[str, datetime] | None = None,
     language: str = "zh-CN",
     now: datetime | None = None,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> StreamDelivery:
     """把"最后一帧"翻译成诊断可用的结论；没有订阅时上游空闲是正常的。"""
-    english = normalize_output_language(language) == "en-US"
     stream_list = list(streams)
     families = subscribed_families(stream_list)
     last = last_frame_at
@@ -87,7 +88,7 @@ def build_stream_delivery(
             detail=resolve_error_message("stream_no_subscriptions", language),
             last_frame_at=last,
         )
-    current = now or datetime.now(timezone.utc)
+    current = now if now is not None else clock.now()
     silent: list[str] = []
     for family in sorted(families):
         at = family_frame_at.get(family)
@@ -113,7 +114,7 @@ def build_stream_delivery(
         head = resolve_error_message("stream_subscribed", language, count=len(stream_list))
         return StreamDelivery(
             ok=False,
-            detail=head + ("; " if english else "；").join(silent),
+            detail=head + localize("market.stream.separator", language).join(silent),
             last_frame_at=last,
         )
     if last is None:

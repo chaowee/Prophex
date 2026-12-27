@@ -7,7 +7,7 @@ const buttonVariants = cva(
   // hover 底色 120ms、按压 290ms 弹簧——时长也走令牌，别在调用点抄数值。
   // 文字档**只由 size 档点名**：基串不再带 type-control-*，否则基串与 dense 的两个控制类
   // 同特异性共存，谁赢取决于 typography.css 里的先后（dense 的字号就是这么被静默盖掉的）。
-  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-pill border [transition:background-color_var(--motion-duration-hover)_var(--motion-easing-hover),border-color_var(--motion-duration-hover)_var(--motion-easing-hover),color_var(--motion-duration-hover)_var(--motion-easing-hover),transform_var(--motion-duration-press)_var(--motion-easing-press)] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100",
+  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-pill border [transition:background-color_var(--motion-duration-hover)_var(--motion-easing-hover),border-color_var(--motion-duration-hover)_var(--motion-easing-hover),color_var(--motion-duration-hover)_var(--motion-easing-hover),scale_var(--motion-duration-press)_var(--motion-easing-press)] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100",
   {
     variants: {
       variant: {
@@ -20,11 +20,10 @@ const buttonVariants = cva(
           "border-transparent bg-transparent text-[var(--btn-danger-text)] hover:bg-[var(--btn-danger-bg)]",
       },
       // 高度只取 `--control-height-*` 档：dense 28、default/compact 同高 30（差别在
-      // 最小宽度）、wide 36（与输入同高的一条）。文字档对齐 DS-Bot 的按钮配方（bt-soft
-      // 36px→14px、bt-soft-sm 28px→12px，全控制件常规字重）：dense/compact 12、default 13、
-      // wide 14；内距随 DS-Bot（28px 档 12、36px 档 16）。胶囊形状按元素分配：按钮
-      // 一族 999（`rounded-pill` 的桥在 semantic.ts，缺键即直角——）；按压 290ms 弹簧
-      // hover 底色 120ms。
+      // 最小宽度）、wide 36（与输入同高的一条）。文字档按高度配方映射（全部常规字重）：
+      // dense/compact 12、default 13、wide 14；内距 28px 档 12、36px 档 16。胶囊形状按
+      // 元素分配：按钮一族 999（`rounded-pill` 的桥在 semantic.ts，缺键即直角——）；
+      // 按压 290ms 弹簧、hover 底色 120ms。
       size: {
         default: "h-[var(--control-height-base)] px-3 type-control-md",
         dense: "h-[var(--control-height-dense)] px-3 type-control-sm",

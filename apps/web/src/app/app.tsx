@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { logger } from "@/ui/lib/logger";
-import { notifyLiveAlertTriggered, requestOpenChartAlertsPopover } from "@/ui/lib/alerts-client";
+import { requestOpenChartAlertsPopover } from "@/ui/lib/alerts-client";
 import { isDesktopHost, isDesktopPdfExporting, subscribeDesktopFocusAlert } from "@/ui/lib/desktop-bridge";
 import { UiLanguageProvider } from "@/ui/lib/i18n/ui-language";
 import { getInitialUiLanguage } from "@/ui/lib/runtime-config";
 import { NotificationProvider } from "@/ui/notifications/notification-context";
 import { NotificationViewport } from "@/ui/notifications/NotificationViewport";
-import { loadSettings } from "@/ui/pages/settings/settings-client";
+import { loadSettings } from "@/ui/domains/settings/settings-client";
 import { useSelectedSymbolSeed } from "@/ui/pages/workspace/use-symbol-readiness";
 import { writeWorkspaceView } from "@/ui/pages/workspace/workspace-view";
 import type { WorkspaceTaskStatus } from "@/ui/streams/task-status-context";
@@ -17,6 +17,7 @@ import { TaskStatusContext } from "@/ui/streams/task-status-context";
 import type { SettingsSectionId } from "@/ui/lib/settings-sections";
 import type { AppMode } from "./app-mode";
 import { AlertNotificationBridge } from "./alert-notification-bridge";
+import { AlertStreamBridge } from "./alert-stream-bridge";
 import { AppShellView } from "./app-shell-view";
 import { DesktopHandoffVeil } from "./desktop-handoff-veil";
 import { LiveQuoteStoreContext } from "./live-quote-store";
@@ -238,10 +239,10 @@ function AppContent() {
       watchlistSymbols={watchlist.watchlistSymbols}
       onQuotes={watchlist.applyStreamQuotes}
       onStatusChange={watchlist.handleStreamStatusChange}
-      onAlertTriggered={notifyLiveAlertTriggered}
     >
       <TaskStatusContext.Provider value={taskStatusContextValue}>
         <DesktopHandoffVeil />
+        <AlertStreamBridge />
         <AlertNotificationBridge gatewayConnected={gateway.gatewayConnected} />
         <NotificationViewport />
         <SettingsLeaveDialog

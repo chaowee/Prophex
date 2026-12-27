@@ -14,12 +14,12 @@ const streamMock = vi.hoisted(() => ({
   useMarketStream: vi.fn(),
 }));
 
-vi.mock("./market-client", () => ({
+vi.mock("@/ui/domains/workspace/market-client", () => ({
   loadMarketChart: mocks.loadMarketChart,
   loadMarketDetail: mocks.loadMarketDetail,
 }));
 
-vi.mock("../settings/settings-client", () => ({
+vi.mock("@/ui/domains/settings/settings-client", () => ({
   loadSettings: mocks.loadSettings,
 }));
 

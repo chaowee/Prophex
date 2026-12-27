@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from prophex_gateway.local_runtime_permissions import ensure_owner_can_replace, restrict_to_owner
 from prophex_gateway.services.infra.log_service import LogService
-from prophex_gateway.services.infra.protocols import StorageBackend
+from prophex_gateway.services.infra.protocols import SettingsStorage
 
 ENCRYPTED_KEY_PREFIX = "enc:v1:"
 _AES_GCM_NONCE_BYTES = 12
@@ -83,7 +83,7 @@ def decrypt_api_key(encryption_key: bytes, value: str, log_service: LogService |
 
 
 def has_stored_deepseek_api_key(
-    storage: StorageBackend,
+    storage: SettingsStorage,
     settings_key: str,
     log_service: LogService | None,
 ) -> bool:
@@ -178,7 +178,7 @@ def load_encryption_key(state_dir: Path) -> bytes | None:
 
 def resolve_encryption_key(
     state_dir: Path,
-    storage: StorageBackend,
+    storage: SettingsStorage,
     settings_key: str,
     log_service: LogService | None,
 ) -> bytes:
@@ -190,9 +190,8 @@ def resolve_encryption_key(
     if loaded is not None:
         return loaded
 
-    # 原实现随机生成新密钥并写入文件，导致旧密文不可解密（静默数据丢失）。
-    # 改为 fail-fast：无 env/key file 时不生成新密钥，抛 RuntimeError 提示用户。
-    # 加密功能不向明文降级：无密钥时读写加密配置都会失败，而非静默回落。
+    # 无 env/key file 时不生成新密钥，直接抛 RuntimeError；加密功能不向明文降级，
+    # 无密钥时读写加密配置都会失败，避免静默丢失旧密文。
     if os.environ.get("PROPHEX_ENV", "development") == "development":
         # 仅当存储中不存在已加密的 API key 时，才允许生成新密钥（首次启动场景）。
         # 若存储中存在已加密的 API key 但 key 文件缺失，说明 key 被误删：

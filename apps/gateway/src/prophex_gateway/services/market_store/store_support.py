@@ -1,4 +1,4 @@
-"""`MarketDataStore` 的支撑类型与纯函数：上游协议、并发去重、页计数、错误与窗口端点。
+"""`MarketDataStore` 的支撑类型与纯函数：上游协议、页计数、热尾、错误与窗口端点。
 
 从 `store.py` 拆出：这些声明不持有库状态，也不参与读写编排；让 store 只留
 "读/写/补数"的职责，同时给行数预算留出余量。
@@ -10,17 +10,16 @@ import re
 import sqlite3
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
-from prophex_gateway.services.market_store.coverage import (
-    TIMEFRAME_MS,
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
+from prophex_gateway.services.infra.coverage import (
     closed_boundary,
     contiguous_epoch_spans,
     grid_floor,
 )
-from prophex_gateway.services.market_store.time_utils import (
+from prophex_gateway.services.infra.time_utils import (
     datetime_to_epoch_ms,
     iso_to_epoch_ms,
 )
@@ -45,26 +44,14 @@ class KlinesProvider(Protocol):
     ) -> list[dict[str, object]]: ...
 
 
-@dataclass
-class StoreFetchInFlight:
-    """同键并发取数的去重：属主去取，其余等它，并按它的结果/异常收场。"""
-
-    event: threading.Event = field(default_factory=threading.Event)
-    error: Exception | None = None
-    stopped: bool = False
-
-
 #: symbol 会被当作文件名用，所以它必须先被证明只含安全字符——路径穿越是真实风险，不只是洁癖。
 #:
-#: **它刻意是 `models.tasks.SYMBOL_PATTERN` 的超集，不是它的副本**：这里回答的问题是
-#: "这串字符能不能安全地当文件名"，与"它是不是一个合法的交易对"是两个问题。放宽一档
-#: （允许 `_`、放宽到 32 位）换来一条性质：**本层永远不会拒绝上游已接受的交易对**。
-#: 那条性质今天由四条调用链撑着：图表窗口与 `build_snapshot`（`MarketService`）、分析窗口补数
-#: （`services/market/analysis_window.py`）、自选显式下载（`MarketDownloadService`）、
-#: 实时流落库（`apply_realtime_kline` 经 `MarketStreamService` 的订阅）——它们都在更上游用规范
-#: 语法校验过，再把同一个字符串交给本层。一旦这里比规范语法更严，链路已放行的交易对会**在
-#: 存储层**被拒，而那不是边缘上一个干脆的 422：市场路由的 `except ValueError` 会把它收成
-#: 503 `market_live_unavailable`（见 `api/routers/market.py`）。所以有测试钉住
+#: **它刻意是 `models.symbols.SYMBOL_PATTERN` 的超集，不是它的副本**：这里回答的问题是
+#: "这串字符能不能安全地当文件名"，与"它是不是一个合法的新交易对"是两个问题。新请求统一由
+#: `models.symbols.parse_symbol` 校验；存储层保留允许 `_`、放宽到 32 位的文件名守卫，是为了
+#: 仍能读取旧数据目录里已经存在的合法文件，不代替业务层校验。若这里比规范语法更严，已经落盘
+#: 或上游已接受的交易对会在存储层被拒，而那不是边缘上一个干脆的 422：市场路由的
+#: `except ValueError` 会把它收成 503 `market_live_unavailable`。所以有测试钉住
 #: "规范正则能接受的，这里必须也接受"。
 SAFE_SYMBOL_PATTERN = re.compile(r"^[A-Z0-9_]{2,32}$")
 
@@ -75,7 +62,7 @@ def keep_closed(
     """只留下开盘时间不晚于 `coverage.closed_boundary` 的那些根（形成中的那一根出去）。
 
     逐行比对而不是"去掉最后一行"：一根没收盘的值有两条路进到结果里——`_merge_tail` 并进来的热尾，
-    以及 `_refresh_newest` 在 WS 断连时顺手落过库的那种历史形状。只盯最后一行会漏掉后者。
+    以及 `StoreGapFetcher.refresh_newest` 在 WS 断连时顺手落过库的那种历史形状。只盯最后一行会漏掉后者。
     """
     boundary = closed_boundary(timeframe, end_epoch, ends_now=ends_now)
     return [row for row in rows if iso_to_epoch_ms(str(row["ts"])) <= boundary]
@@ -88,45 +75,10 @@ class UpstreamPageCounter(threading.local):
     而进程级计数会把并发的另一个请求算进来。逐线程累加之后，同一个线程前后取差就是本次的量。
 
     计的是**发出去的请求**，不是取回的行数，也不含 `probe_earliest_known` 那一趟
-    （它不走 `_fetch_klines`，问的是另一件事：上游最早一根在哪）。
+    （它不走 `StoreGapFetcher._fetch_klines`，问的是另一件事：上游最早一根在哪）。
     """
 
     count = 0
-
-
-class InvalidSymbolError(ValueError):
-    """标的格式不合法。**它是调用方的问题（422），不是"行情不可用"（503）**。
-
-    仍然是 `ValueError` 子类：调用方原有的 `except ValueError` 兜底不会因此破裂，只是路由那一层
-    多了一条更精确的分支。
-    """
-
-
-class UnsupportedTimeframeError(ValueError):
-    """周期不在支持列表里。同上：调用方写错了参数，不是行情够不着。"""
-
-
-class UnknownStoreError(KeyError):
-    """本机没有这个交易对的任何库文件。
-
-    清理请求找不到对象（404）与"文件删不掉"是两件事：前者是这一次请求指错了地方，
-    后者是文件系统此刻不让删（见 `StoreFileBusyError`）。
-    """
-
-    def __init__(self, symbol: str) -> None:
-        self.symbol = symbol
-        super().__init__(symbol)
-
-
-class StoreFileBusyError(RuntimeError):
-    """操作系统拒绝删除（Windows 上文件仍被连接占用）。
-
-    调用方该做的是稍后再试，而不是把这次当作"库里没有数据"——文件还在，账也还在。
-    """
-
-    def __init__(self, symbol: str) -> None:
-        self.symbol = symbol
-        super().__init__(f"market store file is in use: {symbol}")
 
 
 class CorruptStoreError(sqlite3.DatabaseError, ValueError):

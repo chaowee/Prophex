@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import logging
-import time
 from collections.abc import Sequence
 from datetime import datetime, timezone
 
 from prophex_gateway._utils import safe_float
 from prophex_gateway.json_types import JSONObject, JSONValue, is_json_object
-from prophex_gateway.services.market.helpers import format_bps_change, format_pct_change
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.market.market_formatting import (
+    format_bps_change,
+    format_pct_change,
+)
 
 _PERIOD_MS: dict[str, int] = {
     "5m": 5 * 60 * 1000,
@@ -111,6 +114,7 @@ def append_derivative_windows(
     results: JSONObject,
     *,
     now_ms: int | None = None,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> None:
     """将 24h 费率/溢价、多周期 OI 与时间戳对齐价格变化写入扁平衍生品字典。"""
     funding = _json_rows(results.get("funding"))
@@ -150,7 +154,7 @@ def append_derivative_windows(
             if coin_cur is not None and coin_cur > 0 and coin_prev is not None and coin_prev > 0:
                 result[f"coin_oi_change_{period}"] = format_pct_change(coin_cur, coin_prev) or ""
 
-    effective_now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    effective_now_ms = clock.now_ms() if now_ms is None else now_ms
     for period, key in (
         ("5m", "price_klines_5m"),
         ("1h", "price_klines_1h"),

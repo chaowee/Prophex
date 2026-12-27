@@ -39,7 +39,7 @@ function isIgnored(element: Element, selectors: readonly string[]): boolean {
  * 收集 en-US 界面里仍露出的 CJK。扫 textContent 覆盖不到的属性名（title/aria-label 等）；
  * 模型正文等“内容不是 UI chrome”的子树用 `ignoreSelectors` 排除，不在测试里假装它是漏翻。
  */
-export function findCjkLeaks(root: ParentNode, options: CjkLeakOptions = {}): string[] {
+function findCjkLeaks(root: ParentNode, options: CjkLeakOptions = {}): string[] {
   const ignoreSelectors = options.ignoreSelectors ?? [];
   const leaks: string[] = [];
   const doc = root instanceof Document ? root : root.ownerDocument;

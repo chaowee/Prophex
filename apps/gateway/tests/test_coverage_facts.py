@@ -5,14 +5,14 @@ from pathlib import Path
 
 from _market_store_helpers import _kline, _window_ts
 
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
-from prophex_gateway.services.market_store.coverage_facts import CoverageFacts
-from prophex_gateway.services.market_store.reconcile import reconcile_market_coverage
-from prophex_gateway.services.market_store.store import MarketDataStore
-from prophex_gateway.services.market_store.time_utils import (
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
+from prophex_gateway.services.infra.time_utils import (
     datetime_to_epoch_ms,
     iso_to_epoch_ms,
 )
+from prophex_gateway.services.market_store.coverage_facts import CoverageFacts
+from prophex_gateway.services.market_store.reconcile import reconcile_market_coverage
+from prophex_gateway.services.market_store.store import MarketDataStore
 
 HOUR_MS = TIMEFRAME_MS["1h"]
 START = iso_to_epoch_ms("2026-01-01T00:00:00+00:00")

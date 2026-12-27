@@ -11,9 +11,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from prophex_gateway.api.routers.settings import _settings_service
 from prophex_gateway.models.common import ApiError
 from prophex_gateway.runtime import GatewayRuntime
+from prophex_gateway.services.settings.settings_service import SettingsService
 
 
 def test_unmatched_route_is_the_one_shape_without_the_envelope(client: TestClient) -> None:
@@ -58,7 +58,7 @@ def test_a_failed_connection_probe_does_not_report_ok(
     但它是**下一个读者**会信的那个字段。
     """
     runtime = cast(GatewayRuntime, cast(FastAPI, client.app).state.runtime)
-    service = _settings_service(runtime)
+    service = cast(SettingsService, runtime.settings_service)
     failed = service.get_model().model_copy(update={"runtime_status": "failed", "api_key": ""})
     if runtime.readiness_service is not None:
         monkeypatch.setattr(runtime.readiness_service, "probe_model", lambda _payload=None: failed)
@@ -86,7 +86,7 @@ def test_a_fallback_model_list_does_not_report_a_refresh(
     "另外三个端点做完即成"——一个数错、一个断言假，两处一起改。
     """
     runtime = cast(GatewayRuntime, cast(FastAPI, client.app).state.runtime)
-    service = _settings_service(runtime)
+    service = cast(SettingsService, runtime.settings_service)
     fell_back = service.get_model().model_copy(update={"error_message": "provider_unreachable"})
     if runtime.readiness_service is not None:
         monkeypatch.setattr(
@@ -110,7 +110,7 @@ def test_a_real_model_list_refresh_still_reports_ok(
     runtime = cast(GatewayRuntime, cast(FastAPI, client.app).state.runtime)
     if runtime.readiness_service is None:
         pytest.skip("该夹具没装配 readiness service，此路径在这里不可达")
-    service = _settings_service(runtime)
+    service = cast(SettingsService, runtime.settings_service)
     refreshed = service.get_model().model_copy(update={"error_message": None})
     monkeypatch.setattr(
         runtime.readiness_service, "refresh_model_models", lambda _payload=None: refreshed

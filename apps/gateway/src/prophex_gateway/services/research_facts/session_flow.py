@@ -2,46 +2,29 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Literal
 
+from prophex_gateway.contracts.generated import (
+    DominantFlowSide,
+    SessionName,
+)
+from prophex_gateway.localization import localize
 from prophex_gateway.models.research import SessionFlowBucket, SessionFlowSummary
+from prophex_gateway.services.infra.value_parsing import (
+    as_finite_float,
+    as_utc_datetime,
+)
 
-SessionKey = Literal["asia", "europe", "us", "transition"]
-
-_SESSION_META: dict[SessionKey, tuple[str, str, str]] = {
-    "asia": ("亚盘", "Asia", "00:00–08:00 UTC"),
-    "europe": ("欧盘", "Europe", "08:00–13:30 UTC"),
-    "us": ("美盘", "US", "13:30–21:00 UTC"),
-    "transition": ("尾盘过渡", "Post-US", "21:00–24:00 UTC"),
+_SESSION_HOURS: dict[SessionName, str] = {
+    "asia": "00:00–08:00 UTC",
+    "europe": "08:00–13:30 UTC",
+    "us": "13:30–21:00 UTC",
+    "transition": "21:00–24:00 UTC",
 }
 
 
-def _as_float(value: object) -> float | None:
-    if value is None:
-        return None
-    try:
-        num = float(str(value))
-    except ValueError:
-        return None
-    return num if math.isfinite(num) else None
-
-
-def _as_dt(value: object) -> datetime | None:
-    if isinstance(value, int):
-        return datetime.fromtimestamp(value / 1000, tz=UTC)
-    if isinstance(value, str) and value:
-        try:
-            dt = datetime.fromisoformat(value)
-            return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
-        except ValueError:
-            return None
-    return None
-
-
-def classify_utc_session(dt: datetime) -> SessionKey:
+def classify_utc_session(dt: datetime) -> SessionName:
     utc = dt.astimezone(UTC)
     minutes = utc.hour * 60 + utc.minute
     if minutes < 8 * 60:
@@ -71,7 +54,7 @@ def compute_session_flow(
             bars_scanned=0,
         )
 
-    acc: dict[SessionKey, list[float]] = {
+    acc: dict[SessionName, list[float]] = {
         "asia": [0.0, 0.0, 0.0, 0.0],  # [bars, buy_base, sell_base, net_quote]
         "europe": [0.0, 0.0, 0.0, 0.0],
         "us": [0.0, 0.0, 0.0, 0.0],
@@ -83,8 +66,8 @@ def compute_session_flow(
     last_dt: datetime | None = None
 
     for row in candles:
-        dt = _as_dt(row.get("ts"))
-        vol = _as_float(row.get("volume"))
+        dt = as_utc_datetime(row.get("ts"))
+        vol = as_finite_float(row.get("volume"))
         if dt is None or vol is None or vol < 0:
             continue
         valid_bars += 1
@@ -93,20 +76,20 @@ def compute_session_flow(
         if last_dt is None or dt > last_dt:
             last_dt = dt
 
-        taker_base = _as_float(row.get("taker_buy_base_volume"))
+        taker_base = as_finite_float(row.get("taker_buy_base_volume"))
         if taker_base is None or taker_base < 0:
             continue
         taker_bars += 1
         buy_base = min(taker_base, vol)
         sell_base = max(0.0, vol - buy_base)
 
-        qvol = _as_float(row.get("quote_volume"))
-        taker_quote = _as_float(row.get("taker_buy_quote_volume"))
+        qvol = as_finite_float(row.get("quote_volume"))
+        taker_quote = as_finite_float(row.get("taker_buy_quote_volume"))
         if qvol is not None and taker_quote is not None and qvol >= 0 and taker_quote >= 0:
             buy_q = min(taker_quote, qvol)
             net_q = buy_q - max(0.0, qvol - buy_q)
         else:
-            cl = _as_float(row.get("close")) or 0.0
+            cl = as_finite_float(row.get("close")) or 0.0
             net_q = (buy_base - sell_base) * cl
 
         key = classify_utc_session(dt)
@@ -138,16 +121,15 @@ def compute_session_flow(
             end_at=last_dt,
         )
 
-    english = language == "en-US"
     buckets: list[SessionFlowBucket] = []
     for key in ("asia", "europe", "us", "transition"):
-        zh_label, en_label, hours = _SESSION_META[key]
+        hours = _SESSION_HOURS[key]
         bars_n, buy_b, sell_b, net_q = acc[key]
         tot_b = buy_b + sell_b
         buckets.append(
             SessionFlowBucket(
                 session=key,
-                label=en_label if english else zh_label,
+                label=localize(f"research.facts.session.{key}", language),
                 utc_hours=hours,
                 bars=int(bars_n),
                 buy_base=round(buy_b, 4),
@@ -163,7 +145,7 @@ def compute_session_flow(
     total_sell = sum(item.sell_base for item in buckets)
     total_all = total_buy + total_sell
     overall_ratio = total_buy / total_all if total_all > 0 else 0.5
-    dominant_side: Literal["buy", "sell", "balanced"] = (
+    dominant_side: DominantFlowSide = (
         "buy" if overall_ratio >= 0.515 else "sell" if overall_ratio <= 0.485 else "balanced"
     )
     return SessionFlowSummary(

@@ -2,36 +2,12 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from prophex_gateway.contracts import SHARED_CONSTANTS
-from prophex_gateway.models.tasks import SYMBOL_PATTERN
-
-ChartAssetKind = Literal[
-    "horizontal_line",
-    "vertical_line",
-    "trend_line",
-    "ray",
-    "parallel_channel",
-    "anchored_vwap",
-    "rectangle",
-    "fibonacci_retracement",
-    "fibonacci_extension",
-    "text",
-    "arrow",
-    "marker",
-    "measure",
-    "risk_reward",
-    "harmonic",
-    "pattern_outline",
-    "gann_fan",
-    "fibonacci_fan",
-    "elliott_impulse",
-    "elliott_correction",
-]
-VisibilityMode = Literal["all", "timeframe_restricted"]
+from prophex_gateway.contracts.generated import ChartAssetKind, VisibilityMode
+from prophex_gateway.models.symbols import parse_symbol
 
 REQUIRED_ASSET_ANCHOR_COUNTS: dict[str, int] = dict(
     SHARED_CONSTANTS["chart_assets"]["required_anchor_counts"]
@@ -46,10 +22,10 @@ NO_BASIS_PRICE: str = "no_basis_price"
 
 
 def normalize_chart_symbol(value: str) -> str:
-    normalized = value.strip().upper()
-    if not SYMBOL_PATTERN.fullmatch(normalized):
-        raise ValueError("invalid_symbol")
-    return normalized
+    try:
+        return parse_symbol(value)
+    except ValueError as exc:
+        raise ValueError("invalid_symbol") from exc
 
 
 class ChartAnchor(BaseModel):

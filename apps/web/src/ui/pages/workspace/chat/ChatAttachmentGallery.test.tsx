@@ -2,16 +2,16 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ChatAttachmentGallery } from "./ChatAttachmentGallery";
-import type { ChatAttachment } from "./chat-types";
+import type { ChatAttachmentModel } from "@/generated/gateway-response-contracts";
 
 const loadUrl = vi.hoisted(() => vi.fn());
 
-vi.mock("./chat-attachment-client", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./chat-attachment-client")>();
+vi.mock("@/ui/domains/chat/chat-attachment-client", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/ui/domains/chat/chat-attachment-client")>();
   return { ...original, loadChatAttachmentUrl: loadUrl };
 });
 
-const ATTACHMENT: ChatAttachment = {
+const ATTACHMENT: ChatAttachmentModel = {
   attachment_id: "att_1",
   mime: "image/png",
   width: 640,

@@ -3,7 +3,7 @@
 缺 OHLC 的行在行情库里存的是字符串 `"0"`（`insert_candles` 只保证这一行能解析），
 而 `TechnicalAnalysisService.compute` 直接 `float(candle.close)`：占位根进序列，
 EMA/ATR 被 0 拉平、首末根算出的涨跌幅成了"有出处的假数"——比崩更难发现，
-因为它会以事实的身份进提示词。判据本身在 `market.helpers.ohlc_is_usable`（与
+因为它会以事实的身份进提示词。判据本身在 `market.market_formatting.ohlc_is_usable`（与
 `deterministic/price_volume` 同一份，NaN 照旧放行是既有决定）。
 """
 

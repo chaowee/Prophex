@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, t
 import { logger } from "@/ui/lib/logger";
 
 import { timeframeMs, type MarketTimeframe } from "./constants";
-import { loadMarketChart, type MarketChartResponse } from "./market-client";
+import { loadMarketChart, type MarketChartResponse } from "@/ui/domains/workspace/market-client";
 import { mergeWindow, type ChartWindow } from "./chart-window-coverage";
 import {
   CHART_DISPLAY_LIMIT,

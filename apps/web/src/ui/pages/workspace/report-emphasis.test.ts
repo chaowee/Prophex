@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseEmphasis, stripEmphasis } from "./report-emphasis-parse";
+import { parseEmphasis, stripEmphasis } from "@/ui/domains/report/report-emphasis-parse";
 
 describe("报告正文内联强调解析", () => {
   it("parses the four closed markers into their kinds", () => {

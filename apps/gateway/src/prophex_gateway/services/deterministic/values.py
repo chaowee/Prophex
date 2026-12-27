@@ -1,11 +1,11 @@
 """确定性层的数值读法与印法：字符串转浮点、价格与盈亏比的小数位。
 
-`plans.py` 与 `helpers.py` 都读这一份；放在任一册里都会让另一侧反向依赖，所以单独成册。
+`plans.py` 与结构/情绪读数共用这一份数值读法，避免任一模块反向依赖另一侧。
 """
 
 import math
 
-from prophex_gateway.services.deterministic.constants import MIN_PLAN_RR
+from prophex_gateway.contracts.generated import MIN_PLAN_RR
 from prophex_gateway.services.infra.number_format import format_adaptive_number
 
 

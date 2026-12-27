@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from prophex_gateway.models.tasks import TaskCreateRequest, TaskStatus, WorkflowConfig
+from prophex_gateway.contracts.generated import TaskStatus
+from prophex_gateway.models.tasks import TaskCreateRequest, WorkflowConfig
 from prophex_gateway.services.infra.event_bus import EventBus
 from prophex_gateway.services.infra.storage import SQLiteStorage
 from prophex_gateway.services.task.task_service import TaskService
@@ -47,7 +48,7 @@ def test_queued_task_is_auto_cancelled_after_queue_timeout() -> None:
         assert service.get_task(queued.task_id).status is TaskStatus.queued
 
         clock.advance(1.0)  # 超过 queue_timeout_seconds（留足余量避免 real-time 抖动）
-        service.check_queue_timeout()
+        service.queue.check_queue_timeout()
 
         cancelled = service.get_task(queued.task_id)
         assert cancelled.status is TaskStatus.cancelled, (
@@ -82,7 +83,7 @@ def test_tasks_expire_from_memory_and_storage_after_retention(tmp_path: Path) ->
 
         # 超过保留期后清理：保留期清理由监控线程周期触发；这里直接调公开入口把它跑出来
         clock.advance(1.0)
-        service.expire_old_tasks()
+        service.queue.expire_old_tasks()
 
         with pytest.raises(KeyError):
             service.get_task(task_id)

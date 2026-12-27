@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from prophex_gateway.models.tasks import validate_symbol_format
+from prophex_gateway.models.symbols import parse_symbol
 
 
 class WatchlistAddRequest(BaseModel):
@@ -13,7 +13,7 @@ class WatchlistAddRequest(BaseModel):
     @field_validator("symbol")
     @classmethod
     def _validate_symbol(cls, value: str) -> str:
-        return validate_symbol_format(value)
+        return parse_symbol(value)
 
 
 class WatchlistReorderRequest(BaseModel):
@@ -30,6 +30,4 @@ class WatchlistReorderRequest(BaseModel):
     @field_validator("symbols")
     @classmethod
     def _validate_symbols(cls, values: list[str]) -> list[str]:
-        for value in values:
-            validate_symbol_format(value)
-        return values
+        return [parse_symbol(value) for value in values]

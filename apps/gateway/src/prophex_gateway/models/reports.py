@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import contextlib
 from datetime import datetime, timezone
-from typing import Final, Literal, get_args
+from typing import Final, get_args
 
 from pydantic import (
     BaseModel,
@@ -12,30 +12,45 @@ from pydantic import (
     field_validator,
 )
 
-from prophex_gateway.localization import (
+from prophex_gateway.contracts.generated import (
+    AlignmentSide,
+    AlignmentVsMain,
+    CompletenessStatus,
+    DepartureRetest,
+    DirectionalBias,
+    EmaTopology,
+    ExecutionPlanGrade,
+    ExecutionPlanStatus,
     OutputLanguage,
-    normalize_output_language,
+    PartialReason,
+    PlanCurrentPricingState,
+    PlanMapAlignment,
+    PlanRulingState,
+    PlanSetup,
+    PlanTargetRole,
+    PlanTargetSource,
+    PlanTriggerState,
+    PriceLadderRole,
+    PricePositionSide,
+    ReferenceAlignment,
+    ReportContentScope,
+    ReportStatus,
+    ReportUserDecisionStatus,
+    SegmentLocation,
+    SignalCategory,
+    SignalStrength,
+    TradeBias,
+    TradeDirection,
 )
+from prophex_gateway.localization import localize
 from prophex_gateway.models._validators import output_language_validator
 from prophex_gateway.models.report_provenance import ReportInputProvenance
-from prophex_gateway.models.research import ReportUserDecision, ReportUserDecisionStatus
+from prophex_gateway.models.research import ReportUserDecision
 from prophex_gateway.models.technical import (
     DerivativeMarketContext,
     SentimentStates,
 )
 
-ReportStatus = Literal["completed", "partial", "cancelled"]
-
-#: 「部分结果」的原因。三个取值各自能说一句话：
-#: `stage_failed` 是流程中断（配 `failed_stage` 说哪个阶段）、
-#: `evaluator_not_passed` 是质量审计没有判定通过、`cancelled` 是这次分析被取消。
-#: 为 `None` 的两种情形都真实存在：载荷未记录原因，
-#: 以及流程中途保存的检查点（FinalReporter 之后先存一版 partial，稍后被终态覆盖）——
-#: 两种情形页面都只说「部分结果」，不许把"不知道"补成某个原因。
-PartialReason = Literal["stage_failed", "evaluator_not_passed", "cancelled"]
-#: 报告内容的来源边界：`current_only` = summary/thesis/digest 按 FinalReporter 契约
-#: 只写本次分析；`None` = 没有终稿，未知。它是契约标记，不是硬保证。
-ReportContentScope = Literal["current_only"]
 CURRENT_ONLY_CONTENT_SCOPE: Final[ReportContentScope] = "current_only"
 
 
@@ -68,74 +83,10 @@ class StructuredLevels(BaseModel):
 
 
 #: 可执行方向：方案只写多空两侧，"观望"不是可执行方向。
-TradeSide = Literal["long", "short"]
-#: 倾向/结论方向：多、空、中性。方案选择、头寸建议与角色结论共用这一组词。
-TradeBias = Literal["long", "short", "neutral"]
-TRADE_SIDES: Final[frozenset[str]] = frozenset(get_args(TradeSide))
+TRADE_SIDES: Final[frozenset[str]] = frozenset(get_args(TradeDirection))
 TRADE_BIASES: Final[frozenset[str]] = frozenset(get_args(TradeBias))
-
-ExecutionPlanStatus = Literal["actionable", "watch_only"]
-ExecutionPlanGrade = Literal["A", "B", "C", "watch"]
-#: 方案类型：区间回踩 / 趋势承接 / 突破回抽 / 失败反转 / 画布锚定。
-#: 它决定"目标取近端还是宽端"，也决定报告里这张单该叫什么。
-PlanSetup = Literal[
-    "range_reversion",
-    "trend_continuation",
-    "breakout_retest",
-    "failure_reversal",
-    "canvas_level",
-]
 #: 条件单：只有 triggered 才算确认成交；没有快照时 trigger_state=None 也算未触发。
 CONDITIONAL_PLAN_SETUPS: Final[frozenset[str]] = frozenset({"breakout_retest", "failure_reversal"})
-#: 条件单（突破回抽 / 失败反转）从最近 K 线读出的状态。
-#: `None` 不是这里的一档：它表示"这次没有评估"（没有快照），与"评估过、在等待"不是同一件事。
-PlanTriggerState = Literal["waiting", "triggered", "failed", "missed", "awaiting_retest"]
-#: 按分析开始时冻结现价与未收盘 K 线极值复核方案的状态（主观交易工作台风控护栏）。
-PlanCurrentPricingState = Literal[
-    "ok",
-    "outside_risk_band",
-    "target_reached",
-    "stop_breached",
-    "intrabar_stop_breached",
-    "stop_too_close",
-]
-#: 目标来源：宽结构 / 参考周期 / 箱体量度 / 整数关 / 区间结构 / 画布资产。
-#: `wide_targets.TargetSource` 是前四类；管理周期的结构目标（区间/趋势的 TP1、失败反转的
-#: 对侧边）用 `range_structure`，用户手绘资产给出的目标用 `canvas_asset`。
-PlanTargetSource = Literal[
-    "wide_structure",
-    "reference_timeframe",
-    "measured_move",
-    "recognized_structure",
-    "round_number",
-    "range_structure",
-    "canvas_asset",
-]
-#: 目标角色：第一止盈 / 第二止盈 / 延伸目标。角色由结构与目标周期确定，
-#: 不预设分批比例——每一档各自带自己的 RR，怎么分批由交易者决定。
-PlanTargetRole = Literal["tp1", "tp2", "runner"]
-#: 管理周期与目标周期的方向关系：一致 / 相反 / 未评估。
-#: 相反不是硬门槛：TP2 照给，报告标注冲突。
-PlanMapAlignment = Literal["aligned", "conflicted", "unknown"]
-#: 终审对执行方案的三态裁决：已选定可执行方案 / 右侧挂单观察预案 / 纯观望待命。
-PlanRulingState = Literal["actionable_selected", "resting_watch", "standby"]
-#: 空间价位尺的身份标签。同一价位可叠加多个身份（如识别支阻位与手绘水平线共振）。
-PriceLadderRole = Literal[
-    "live_price",
-    "plan_entry",
-    "plan_stop",
-    "plan_tp1",
-    "plan_tp2",
-    "plan_runner",
-    "observation_zone",
-    "invalidation",
-    "poc_wall",
-    "hvn_band",
-    "box_upper",
-    "box_lower",
-    "recognized_sr",
-    "canvas_level",
-]
 
 
 class PriceLadderItem(BaseModel):
@@ -148,7 +99,7 @@ class PriceLadderItem(BaseModel):
     roles: list[PriceLadderRole] = Field(min_length=1)
     label_hint: str | None = None
     distance_pct: float | None = None
-    side: Literal["above", "at", "below"] = "at"
+    side: PricePositionSide = "at"
 
 
 class PlanTargetRef(BaseModel):
@@ -165,7 +116,7 @@ class PlanTargetRef(BaseModel):
 class ExecutionPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    direction: TradeSide
+    direction: TradeDirection
     #: 稳定身份：Judge 从这里选方案，报告/测试按它引用；旧报告没有，默认 None。
     plan_id: str | None = None
     setup: PlanSetup | None = None
@@ -176,9 +127,8 @@ class ExecutionPlan(BaseModel):
     targets: list[str] = Field(default_factory=list)
     #: 与 `targets` 逐档对齐的来源；旧报告没有，默认为空。
     target_refs: list[PlanTargetRef] = Field(default_factory=list)
-    #: 系统按结构角色选定的执行目标（TP1）。Judge 不再选目标；这一格由
-    #: `plan_map.tp1` 写入，读取方仍按"执行目标"使用。旧报告里它可能来自旧版 Judge，
-    #: 形状不变，照常读得出来。
+    #: 系统按结构角色选定的执行目标（TP1），由 `plan_map.tp1` 写入，
+    #: 读取方按"执行目标"使用。旧报告里这一格可能来自旧版 Judge，形状不变，照常读得出来。
     selected_target: str | None = None
     rr: str | None = None
     grade: ExecutionPlanGrade = "watch"
@@ -227,7 +177,7 @@ class PlanMap(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plan_id: str
-    direction: TradeSide
+    direction: TradeDirection
     management_timeframe: str
     objective_timeframe: str | None = None
     entry_price: str | None = None
@@ -259,11 +209,7 @@ class ExecutionPlans(BaseModel):
     resting_plan_map: PlanMap | None = None
 
 
-ReferenceAlignment = Literal["aligned_bullish", "aligned_bearish", "mixed", "insufficient"]
 #: 参考周期相对分析周期的位置：更高档是背景，更低档是时机。
-AlignmentSide = Literal["higher", "lower"]
-EmaTopology = Literal["bullish", "bearish", "mixed"]
-AlignmentVsMain = Literal["aligned", "divergent", "neutral"]
 
 
 class AlignmentTimeframe(BaseModel):
@@ -304,10 +250,6 @@ class TimeframeAlignment(BaseModel):
     lower: AlignmentReading = Field(default_factory=AlignmentReading)
 
 
-SegmentLocation = Literal["inside", "at_upper_edge", "at_lower_edge", "above", "below", "unknown"]
-DepartureRetest = Literal["none", "held", "failed", "unknown"]
-
-
 class SegmentBox(BaseModel):
     """当前箱体（20/50 根结构窗口）：上下沿、宽度与触碰次数。"""
 
@@ -325,7 +267,7 @@ class SegmentDeparture(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    direction: TradeSide
+    direction: TradeDirection
     bars: int
     atr_multiple: str | None = None
     extreme: str | None = None
@@ -416,7 +358,6 @@ _REPORT_DIGEST_KEYS = frozenset(ReportDigest.model_fields)
 
 #: 正文某章"上游没有依据"的哨兵词：契约教模型写这一个词（两种语言同一份），
 #: 前端按它念人话（`report-page-sections.tsx` 的 `UNCOVERED` 常量）——跨端由 `gate:contract` 钉住。
-DIGEST_UNCOVERED_SENTINEL = "uncovered"
 
 
 def parse_report_digest(
@@ -425,16 +366,15 @@ def parse_report_digest(
     """把模型给的 `report_digest` 收敛成 `(digest | None, 丢弃理由)`——**绝不抛**。"""
     if value is None:
         return None, []
-    english = normalize_output_language(language) == "en-US"
     if not isinstance(value, dict):
-        return None, ["not an object"] if english else ["不是一个对象"]
+        return None, [localize("report.digest.not_object", language)]
     reasons: list[str] = []
     kept: dict[str, object] = {}
     for key, item in value.items():
         if key in _REPORT_DIGEST_KEYS:
             kept[key] = item
         else:
-            reasons.append(f"unrecognized extra key {key}" if english else f"多写的键 {key} 认不出")
+            reasons.append(localize("report.digest.extra_key", language, field=key))
     if not kept:
         return None, reasons
     with contextlib.suppress(ValidationError):
@@ -444,19 +384,12 @@ def parse_report_digest(
         try:
             ReportDigest.model_validate({key: item})
         except ValidationError:
-            reasons.append(
-                f"section {key} has an invalid shape" if english else f"第 {key} 节形状不合法"
-            )
+            reasons.append(localize("report.digest.invalid_section", language, field=key))
             continue
         salvaged[key] = item
     if not salvaged:
         return None, reasons
     return ReportDigest.model_validate(salvaged), reasons
-
-
-SignalCategory = Literal["trend", "momentum", "structure", "volume", "sentiment"]
-SignalDirection = Literal["bullish", "bearish", "neutral"]
-SignalStrength = Literal["strong", "moderate", "weak"]
 
 
 class SignalEvent(BaseModel):
@@ -466,9 +399,9 @@ class SignalEvent(BaseModel):
 
     indicator: str
     category: SignalCategory
-    direction: SignalDirection
-    # `None` = 这一维没有算过。**不给默认值语义**：这里曾默认 `"moderate"`，于是"没算过"和
-    # "算出来是中等"落成同一个结论（AGENTS §2 的占位值冒充结论）。
+    direction: DirectionalBias
+    # `None` = 这一维没有算过；不设 `"moderate"` 默认值，避免把"没算过"与"算出来是中等"混为一谈
+    # （占位值不得冒充结论）。
     strength: SignalStrength | None = None
     value: str | None = None
     basis: str
@@ -534,7 +467,7 @@ QUALITY_LOCATION_ROOTS: tuple[str, ...] = (
 class ReportDataQuality(BaseModel):
     """Public availability statement for the inputs used by a report."""
 
-    status: Literal["complete", "partial", "unavailable"] = "unavailable"
+    status: CompletenessStatus = "unavailable"
     completeness: float | None = None
     missing_sources: list[str] = Field(default_factory=list)
 
@@ -617,8 +550,8 @@ class AnalysisReport(BaseModel):
     data_quality: ReportDataQuality | None = None
     derivatives_context: DerivativeMarketContext | None = None
     reference: ReportReference | None = None
-    # `legacy` 已退役：它由读路径注入、前后端都没有读者——零消费者的字段
-    # 不再声明也不再生造。旧载荷带着这个键照旧读得出来（外层 `extra="ignore"`）。
+    # `legacy` 由读路径注入且前后端无读者，本模型不声明也不生成该键；
+    # 外层 `extra="ignore"` 让旧载荷带着这个键仍可读取。
     #: 「部分结果」的原因与失败阶段。两个字段都必须有默认值：旧载荷里没有它们，
     #: 而无默认值的必填字段会让那些报告整份读不出来（`report_service` 的校验会 404）。
     partial_reason: PartialReason | None = None
@@ -660,7 +593,7 @@ class ReportListItem(BaseModel):
     updated_at: datetime
     summary: ReportSummary | None = None
     data_quality: ReportDataQuality | None = None
-    # `legacy` 已退役：同上——列表项也不再生造这个键。
+    # `legacy` 不在当前输出中：列表项不声明该键，旧载荷仍由外层读路径兼容。
     #: 这份报告承接的是哪一份（`report.reference.report_id`）；没有引用就是 `None`。
     #: 列表只给 id 与"引自谁"这件事——被引用报告的时间/状态是**它的**事实，由它自己那份/列表里那一条说。
     reference_report_id: str | None = None

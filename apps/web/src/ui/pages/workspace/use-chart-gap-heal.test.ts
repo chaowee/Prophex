@@ -1,14 +1,14 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { MarketChartResponse } from "./market-client";
+import type { MarketChartResponse } from "@/ui/domains/workspace/market-client";
 import type { WindowCoverage } from "./chart-window-coverage";
 
 const mocks = vi.hoisted(() => ({
   loadMarketChart: vi.fn(),
 }));
 
-vi.mock("./market-client", () => ({
+vi.mock("@/ui/domains/workspace/market-client", () => ({
   loadMarketChart: mocks.loadMarketChart,
 }));
 
@@ -35,7 +35,10 @@ function response(): MarketChartResponse {
     data_source: "live",
     market_available: true,
     status_message: null,
+    status_code: null,
     snapshot_at: null,
+    refreshed_at: null,
+    coverage: null,
   };
 }
 

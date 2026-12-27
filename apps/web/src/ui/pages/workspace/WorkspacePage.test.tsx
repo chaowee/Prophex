@@ -7,16 +7,39 @@ import { factText } from "@/ui/testing/error-fact-assertions";
 
 import { WorkspacePage } from "./WorkspacePage";
 import { createWorkspacePageWrapper as createTaskStatusWrapper } from "./workspace-page-test-wrapper";
-import { settingsResponse } from "../settings/settings-response-test-helper";
+import { settingsResponse } from "@/ui/domains/settings/settings-response-test-helper";
 import { resolveWorkspaceRequests } from "./workspace-requests-test-helper";
 // 纯类型导入：给下面的 mock 借真实签名用。类型在编译期被擦除，所以不会把模块真的拉进来
 // （`vi.hoisted` 毕竟跑在 import 之前）——而这一点正是关键：**裸 `vi.fn()` 会让夹具逃过检查**。
-import type { LoadMarketChartOptions, MarketChartResponse, loadMarketChart, loadMarketDetail } from "./market-client";
-import type { deleteReport, loadReportDetail, loadReports } from "./report-client";
-import type { TaskResponse, cancelTask, createTask, loadActiveTask, loadTask, loadTaskEvents } from "./task-client";
-import type { loadSettings } from "../settings/settings-client";
+import type {
+  LoadMarketChartOptions,
+  MarketChartResponse,
+  loadMarketChart,
+  loadMarketDetail,
+} from "@/ui/domains/workspace/market-client";
+import type { deleteReport, loadReportDetail, loadReports } from "@/ui/domains/report/report-client";
+import type {
+  TaskResponse,
+  cancelTask,
+  createTask,
+  loadActiveTask,
+  loadTask,
+  loadTaskEvents,
+} from "@/ui/domains/workspace/task-client";
+import type { loadSettings } from "@/ui/domains/settings/settings-client";
 
-const LOADED_BAR = { ts: "2026-07-23T09:00:00Z", open: "100", high: "101", low: "99", close: "100", volume: "1" };
+const LOADED_BAR = {
+  ts: "2026-07-23T09:00:00Z",
+  open: "100",
+  high: "101",
+  low: "99",
+  close: "100",
+  volume: "1",
+  quote_volume: null,
+  trade_count: null,
+  taker_buy_base_volume: null,
+  taker_buy_quote_volume: null,
+};
 
 const captured = vi.hoisted(() => ({
   notice: "__none__" as MessageFact | null | undefined,
@@ -46,26 +69,26 @@ const mocks = vi.hoisted(() => ({
   loadOlderBars: null as (() => Promise<unknown>) | null,
 }));
 
-vi.mock("@/ui/patterns/chart-panel", () => ({
+vi.mock("@/ui/domains/workspace/chart-panel", () => ({
   ChartPanel: ({
-    symbol,
     data,
-    marketAvailable,
-    noticeMessage,
-    onLoadOlderBars,
+    interaction,
   }: {
-    symbol: string;
-    data: Array<{ close: string }>;
-    marketAvailable?: boolean | null;
-    noticeMessage?: MessageFact | null;
-    onLoadOlderBars?: () => Promise<unknown>;
+    data: {
+      symbol: string;
+      points: Array<{ close: string }>;
+      marketAvailable?: boolean | null;
+      noticeMessage?: MessageFact | null;
+    };
+    interaction?: { onLoadOlderBars?: () => Promise<unknown> };
   }) => {
-    mocks.loadOlderBars = onLoadOlderBars ?? null;
+    const { symbol, points, marketAvailable, noticeMessage } = data;
+    mocks.loadOlderBars = interaction?.onLoadOlderBars ?? null;
     captured.notice = noticeMessage;
     return (
       <>
         <div data-market-available={String(marketAvailable)} data-testid="chart-data">
-          {`${symbol}:${data[0]?.close ?? "--"}`}
+          {`${symbol}:${points[0]?.close ?? "--"}`}
         </div>
         {noticeMessage ? <span data-testid="chart-notice">{formatErrorFact(noticeMessage)}</span> : null}
       </>
@@ -73,18 +96,18 @@ vi.mock("@/ui/patterns/chart-panel", () => ({
   },
 }));
 
-vi.mock("./market-client", () => ({
+vi.mock("@/ui/domains/workspace/market-client", () => ({
   loadMarketChart: mocks.loadMarketChart,
   loadMarketDetail: mocks.loadMarketDetail,
 }));
 
-vi.mock("./report-client", () => ({
+vi.mock("@/ui/domains/report/report-client", () => ({
   loadReportDetail: mocks.loadReportDetail,
   loadReports: mocks.loadReports,
   deleteReport: mocks.deleteReport,
 }));
 
-vi.mock("./task-client", () => ({
+vi.mock("@/ui/domains/workspace/task-client", () => ({
   cancelTask: mocks.cancelTask,
   createTask: mocks.createTask,
   loadActiveTask: mocks.loadActiveTask,
@@ -92,18 +115,18 @@ vi.mock("./task-client", () => ({
   loadTaskEvents: mocks.loadTaskEvents,
 }));
 
-vi.mock("../settings/settings-client", () => ({
+vi.mock("@/ui/domains/settings/settings-client", () => ({
   loadSettings: mocks.loadSettings,
 }));
 
-vi.mock("./chart-objects-client", () => ({
+vi.mock("@/ui/domains/workspace/chart-objects-client", () => ({
   loadChartAssets: mocks.loadChartAssets,
   createChartAsset: vi.fn(),
   updateChartAsset: vi.fn(),
   deleteChartAsset: vi.fn(),
 }));
 
-vi.mock("./chart-workspace-client", () => ({
+vi.mock("@/ui/domains/workspace/chart-workspace-client", () => ({
   loadChartPreferences: mocks.loadChartPreferences,
   saveChartPreference: vi.fn(),
 }));
@@ -126,6 +149,7 @@ function setResolvedSnapshotRequests(
     snapshot_at: options.snapshotAt ?? null,
     refreshed_at: options.snapshotAt ?? null,
     coverage: { missing: [] },
+    status_code: null,
   });
 }
 
@@ -254,6 +278,8 @@ describe("WorkspacePage market refresh", () => {
         status_message: null,
         snapshot_at: null,
         coverage: { missing: [] },
+        status_code: null,
+        refreshed_at: null,
       });
       mocks.loadMarketDetail.mockResolvedValue({
         symbol: "BTCUSDT",
@@ -263,6 +289,8 @@ describe("WorkspacePage market refresh", () => {
         market_available: true,
         status_message: null,
         snapshot_at: null,
+        status_code: null,
+        refreshed_at: null,
       });
       mocks.loadReports.mockResolvedValue({ items: [], total: 0 });
 
@@ -306,6 +334,8 @@ describe("WorkspacePage market refresh", () => {
         status_message: null,
         snapshot_at: "2026-09-17T09:00:00Z",
         coverage: { missing: [] },
+        status_code: null,
+        refreshed_at: null,
       });
       mocks.loadMarketDetail.mockResolvedValue({
         symbol: "BTCUSDT",
@@ -315,6 +345,8 @@ describe("WorkspacePage market refresh", () => {
         market_available: true,
         status_message: null,
         snapshot_at: "2026-09-17T09:00:00Z",
+        status_code: null,
+        refreshed_at: null,
       });
       mocks.loadReports.mockResolvedValue({ items: [], total: 0 });
 
@@ -373,6 +405,9 @@ describe("WorkspacePage market refresh", () => {
         current_elapsed_ms: 0,
         completed_labels: [],
         degraded_labels: [],
+        active_labels: [],
+        current_started_at: null,
+        last_completed_label: null,
       },
       report_id: null,
       error: null,
@@ -386,6 +421,7 @@ describe("WorkspacePage market refresh", () => {
       queue_position: 1,
       queue_capacity: 1,
       estimated_wait_seconds: 0,
+      risk_per_trade: null,
     });
 
     render(<WorkspacePage selectedSymbolId="BTCUSDT" />, { wrapper: createTaskStatusWrapper() });
@@ -428,6 +464,9 @@ describe("WorkspacePage market refresh", () => {
         current_elapsed_ms: 0,
         completed_labels: [],
         degraded_labels: [],
+        active_labels: [],
+        current_started_at: null,
+        last_completed_label: null,
       },
       report_id: null,
       error: null,
@@ -441,6 +480,7 @@ describe("WorkspacePage market refresh", () => {
       queue_position: null,
       queue_capacity: 1,
       estimated_wait_seconds: null,
+      risk_per_trade: null,
     };
     mocks.loadActiveTask.mockResolvedValue(restoredTask);
     mocks.loadTask.mockResolvedValue(restoredTask);
@@ -859,6 +899,7 @@ describe("WorkspacePage proxy & Clash diagnostics over cached candles", () => {
       market_available: false,
       status_message: null,
       snapshot_at: null,
+      status_code: null,
       refreshed_at: "2026-09-17T09:00:00Z",
       coverage: { missing: [] },
     });
@@ -870,6 +911,8 @@ describe("WorkspacePage proxy & Clash diagnostics over cached candles", () => {
       market_available: false,
       status_message: null,
       snapshot_at: null,
+      status_code: null,
+      refreshed_at: null,
     });
   }
 
@@ -962,7 +1005,9 @@ describe("WorkspacePage request cancellation", () => {
       data_source: "live",
       market_available: true,
       status_message: null,
+      status_code: null,
       snapshot_at: null,
+      refreshed_at: null,
     }));
     mocks.loadReports.mockResolvedValue({ items: [], total: 0 });
     mocks.loadSettings.mockResolvedValue(settingsResponse());
@@ -996,6 +1041,10 @@ describe("WorkspacePage request cancellation", () => {
             low: "199",
             close: "200",
             volume: "1",
+            quote_volume: null,
+            trade_count: null,
+            taker_buy_base_volume: null,
+            taker_buy_quote_volume: null,
           },
         ],
         data_source: "live",
@@ -1003,6 +1052,8 @@ describe("WorkspacePage request cancellation", () => {
         status_message: null,
         snapshot_at: null,
         coverage: { missing: [] },
+        status_code: null,
+        refreshed_at: null,
       });
     });
     expect(screen.getByTestId("chart-data").textContent).toBe("ETHUSDT:200");
@@ -1019,6 +1070,10 @@ describe("WorkspacePage request cancellation", () => {
             low: "99",
             close: "100",
             volume: "1",
+            quote_volume: null,
+            trade_count: null,
+            taker_buy_base_volume: null,
+            taker_buy_quote_volume: null,
           },
         ],
         data_source: "live",
@@ -1026,6 +1081,8 @@ describe("WorkspacePage request cancellation", () => {
         status_message: null,
         snapshot_at: null,
         coverage: { missing: [] },
+        status_code: null,
+        refreshed_at: null,
       });
     });
     expect(screen.getByTestId("chart-data").textContent).toBe("ETHUSDT:200");
@@ -1040,12 +1097,27 @@ describe("WorkspacePage request cancellation", () => {
       mocks.chartRequests[1]!.resolve({
         symbol: "BTCUSDT",
         timeframe: "1h",
-        points: [{ ts: "2026-07-18T01:00:00Z", open: "100", high: "101", low: "99", close: "100", volume: "1" }],
+        points: [
+          {
+            ts: "2026-07-18T01:00:00Z",
+            open: "100",
+            high: "101",
+            low: "99",
+            close: "100",
+            volume: "1",
+            quote_volume: null,
+            trade_count: null,
+            taker_buy_base_volume: null,
+            taker_buy_quote_volume: null,
+          },
+        ],
         data_source: "live",
         market_available: true,
         status_message: null,
         snapshot_at: null,
         coverage: { missing: [] },
+        status_code: null,
+        refreshed_at: null,
       });
     });
 
@@ -1065,12 +1137,27 @@ describe("WorkspacePage request cancellation", () => {
       mocks.chartRequests[3]!.resolve({
         symbol: "BTCUSDT",
         timeframe: "4h",
-        points: [{ ts: "2026-07-18T04:00:00Z", open: "400", high: "401", low: "399", close: "400", volume: "1" }],
+        points: [
+          {
+            ts: "2026-07-18T04:00:00Z",
+            open: "400",
+            high: "401",
+            low: "399",
+            close: "400",
+            volume: "1",
+            quote_volume: null,
+            trade_count: null,
+            taker_buy_base_volume: null,
+            taker_buy_quote_volume: null,
+          },
+        ],
         data_source: "live",
         market_available: true,
         status_message: null,
         snapshot_at: null,
         coverage: { missing: [] },
+        status_code: null,
+        refreshed_at: null,
       });
     });
     expect(screen.getByTestId("chart-data").textContent).toBe("BTCUSDT:400");
@@ -1079,12 +1166,27 @@ describe("WorkspacePage request cancellation", () => {
       historyRequest.resolve({
         symbol: "BTCUSDT",
         timeframe: "1h",
-        points: [{ ts: "2026-07-18T00:00:00Z", open: "100", high: "101", low: "99", close: "100", volume: "1" }],
+        points: [
+          {
+            ts: "2026-07-18T00:00:00Z",
+            open: "100",
+            high: "101",
+            low: "99",
+            close: "100",
+            volume: "1",
+            quote_volume: null,
+            trade_count: null,
+            taker_buy_base_volume: null,
+            taker_buy_quote_volume: null,
+          },
+        ],
         data_source: "live",
         market_available: true,
         status_message: null,
         snapshot_at: null,
         coverage: { missing: [] },
+        status_code: null,
+        refreshed_at: null,
       });
     });
     expect(screen.getByTestId("chart-data").textContent).toBe("BTCUSDT:400");

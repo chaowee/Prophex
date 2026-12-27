@@ -5,7 +5,7 @@ import { Button } from "@/ui/primitives/button";
 import { Modal } from "@/ui/primitives/modal/Modal";
 import { Textarea } from "@/ui/primitives/textarea/Textarea";
 
-export interface ResearchExternalAiModalProps {
+interface ResearchExternalAiModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   importing: boolean;

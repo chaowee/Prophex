@@ -4,9 +4,15 @@ import re
 from decimal import ROUND_DOWN, Decimal, InvalidOperation, Overflow
 from typing import cast
 
-from prophex_gateway.localization import format_position_summary, normalize_output_language
-from prophex_gateway.models.reports import TRADE_SIDES, PositionResult, TradeBias
-from prophex_gateway.services.deterministic.constants import MIN_PLAN_RR
+from prophex_gateway.contracts.generated import (
+    MIN_PLAN_RR,
+    TradeBias,
+)
+from prophex_gateway.localization import format_position_summary, localize
+from prophex_gateway.models.reports import (
+    TRADE_SIDES,
+    PositionResult,
+)
 from prophex_gateway.services.infra.price_decimal import plain_decimal_str
 
 # 用正则提取数字部分，避免脆弱的链式 replace 误伤包含货币名的值
@@ -156,22 +162,33 @@ class PositionService:
             TradeBias,
             direction if direction in TRADE_SIDES else "neutral",
         )
-        direction_zh = {"long": "做多", "short": "做空", "neutral": "观望"}.get(
-            direction_bias, direction_bias
+        direction_text = localize(
+            f"position.direction.{direction_bias}",
+            output_language,
+            fallback=direction_bias,
         )
-        reason_zh_map = {
-            "no directional bias": "无方向偏向",
-            "invalid stop distance": "止损距离无效",
-            "stop/target on the wrong side of entry": "止损或目标位于入场价错误一侧",
-            "position size rounds down to zero": "折算数量不足最小精度",
+        reason_keys = {
+            "no directional bias": "no_directional_bias",
+            "invalid stop distance": "invalid_stop_distance",
+            "stop/target on the wrong side of entry": "wrong_side",
+            "position size rounds down to zero": "rounds_to_zero",
         }
-        reason_zh = reason_zh_map.get(reason, reason)
         if reason.startswith("RR below "):
-            reason_zh = f"盈亏比低于 {reason.removeprefix('RR below ')}"
-        summary = (
-            f"{symbol} {direction_bias} watch-only: {reason}."
-            if normalize_output_language(output_language) == "en-US"
-            else f"{symbol} {direction_zh}仅观察：{reason_zh}。"
+            reason_text = localize(
+                "position.watch.reason.rr_below",
+                output_language,
+                min_rr=reason.removeprefix("RR below "),
+            )
+        elif reason in reason_keys:
+            reason_text = localize(f"position.watch.reason.{reason_keys[reason]}", output_language)
+        else:
+            reason_text = reason
+        summary = localize(
+            "position.watch.summary",
+            output_language,
+            symbol=symbol,
+            direction=direction_text,
+            reason=reason_text,
         )
         return PositionResult(
             bias=direction_bias,

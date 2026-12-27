@@ -10,8 +10,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { GatewayRequestError } from "@/ui/lib/gateway-client";
 
-import { clearChatAttachmentUrls } from "./chat-attachment-client";
-import { stopChatTurn } from "./chat-client";
+import { clearChatAttachmentUrls } from "@/ui/domains/chat/chat-attachment-client";
+import { stopChatTurn } from "@/ui/domains/chat/chat-client";
 import { ChatComposer } from "./ChatComposer";
 import { ChatMessageList } from "./ChatMessageList";
 import { ChatPanelBanners } from "./ChatPanelBanners";
@@ -326,85 +326,92 @@ export function ChatPanel({
           />
           <ChatComposer
             key={chat.activeTabId ?? "none"}
-            availableModels={availableModels}
-            visionModels={visionModels}
-            disabled={composerDisabled}
-            isStreaming={chat.streaming !== null}
-            isStopping={chat.isStopping}
-            attachments={drafts.attachments}
-            attachmentError={attachmentPickerError}
-            attachmentHint={attachmentHint}
-            attachmentsEnabled={canAttach}
-            canRetryFailed={canRetryFailed}
-            context={chat.context}
-            pendingReferences={drafts.pendingReferences}
-            referenceButtonRef={referenceButtonRef}
-            referencePickerOpen={pickerOpen}
-            contextMeterCloseSignal={meterCloseSignal}
-            onContextMeterOpen={() => setPickerOpen(false)}
-            referencedReports={mergedReferencedReports}
-            reports={references.candidates}
-            workspaceSymbol={workspaceSymbol}
-            workspaceTimeframe={workspaceTimeframe}
-            sessionModel={composerModel}
-            sessionWebEnabled={composerWebEnabled}
-            value={drafts.draft}
-            onValueChange={drafts.setDraft}
-            onAddAttachments={handleAddFiles}
-            onRemoveAttachment={removeAttachment}
-            onRetryFailedAttachments={retryFailed}
-            onRemoveReference={drafts.removePendingReference}
-            onSessionModelChange={(model) => {
-              if (isDraft) {
-                chat.setDraftModel(model);
-                return;
-              }
-              if (chat.activeSessionId !== null) {
-                void chat.setSessionModel(chat.activeSessionId, model);
-              }
+            actions={{
+              onValueChange: drafts.setDraft,
+              onAddAttachments: handleAddFiles,
+              onRemoveAttachment: removeAttachment,
+              onRetryFailedAttachments: retryFailed,
+              onRemoveReference: drafts.removePendingReference,
+              onSessionModelChange: (model) => {
+                if (isDraft) {
+                  chat.setDraftModel(model);
+                  return;
+                }
+                if (chat.activeSessionId !== null) {
+                  void chat.setSessionModel(chat.activeSessionId, model);
+                }
+              },
+              onSessionWebEnabledChange: (webEnabled) => {
+                if (isDraft) {
+                  chat.setDraftWebEnabled(webEnabled);
+                  return;
+                }
+                if (chat.activeSessionId !== null) {
+                  void chat.setSessionWebEnabled(chat.activeSessionId, webEnabled);
+                }
+              },
+              onSend: async (content, referencedReportIds) => {
+                // 发送期间用户可能继续输入或切走：锁定发送页签、正文版本号及附件快照，避免误清等待期间新打的字。
+                const sendTabId = chat.activeTabId;
+                const sendDraftVersion = sendTabId !== null ? drafts.getDraftVersion(sendTabId) : 0;
+                const sendEntries = [...drafts.attachments];
+                const prepare =
+                  sendEntries.length > 0
+                    ? (sessionId: string) =>
+                        prepareAttachments(sessionId, {
+                          tabKey: sendTabId ?? undefined,
+                          entries: sendEntries,
+                        })
+                    : undefined;
+                await chat.send(content, referencedReportIds, prepare, { workspaceSymbol, workspaceTimeframe });
+                if (sendTabId !== null) {
+                  drafts.clearSentEntry(
+                    sendTabId,
+                    sendDraftVersion,
+                    referencedReportIds,
+                    sendEntries.map((entry) => entry.localId),
+                  );
+                }
+                setScrollToBottomToken((token) => token + 1);
+              },
+              onStop: () => {
+                void chat.stop();
+              },
+              onToggleReferencePicker: () =>
+                setPickerOpen((current) => {
+                  if (!current) setMeterCloseSignal((count) => count + 1);
+                  return !current;
+                }),
             }}
-            onSessionWebEnabledChange={(webEnabled) => {
-              if (isDraft) {
-                chat.setDraftWebEnabled(webEnabled);
-                return;
-              }
-              if (chat.activeSessionId !== null) {
-                void chat.setSessionWebEnabled(chat.activeSessionId, webEnabled);
-              }
+            draft={{
+              value: drafts.draft,
+              pendingReferences: drafts.pendingReferences,
+              attachments: drafts.attachments,
+              attachmentError: attachmentPickerError,
+              attachmentHint,
+              attachmentsEnabled: canAttach,
+              canRetryFailed,
+              context: chat.context,
+              contextMeterCloseSignal: meterCloseSignal,
+              onContextMeterOpen: () => setPickerOpen(false),
             }}
-            onSend={async (content, referencedReportIds) => {
-              // 发送期间用户可能继续输入或切走：锁定发送页签、正文版本号及附件快照，避免误清等待期间新打的字。
-              const sendTabId = chat.activeTabId;
-              const sendDraftVersion = sendTabId !== null ? drafts.getDraftVersion(sendTabId) : 0;
-              const sendEntries = [...drafts.attachments];
-              const prepare =
-                sendEntries.length > 0
-                  ? (sessionId: string) =>
-                      prepareAttachments(sessionId, {
-                        tabKey: sendTabId ?? undefined,
-                        entries: sendEntries,
-                      })
-                  : undefined;
-              await chat.send(content, referencedReportIds, prepare, { workspaceSymbol, workspaceTimeframe });
-              if (sendTabId !== null) {
-                drafts.clearSentEntry(
-                  sendTabId,
-                  sendDraftVersion,
-                  referencedReportIds,
-                  sendEntries.map((entry) => entry.localId),
-                );
-              }
-              setScrollToBottomToken((token) => token + 1);
+            session={{
+              availableModels,
+              visionModels,
+              sessionModel: composerModel,
+              sessionWebEnabled: composerWebEnabled,
+              reports: references.candidates,
+              referencedReports: mergedReferencedReports,
+              referencePickerOpen: pickerOpen,
+              referenceButtonRef,
+              workspaceSymbol,
+              workspaceTimeframe,
             }}
-            onStop={() => {
-              void chat.stop();
+            status={{
+              disabled: composerDisabled,
+              isStreaming: chat.streaming !== null,
+              isStopping: chat.isStopping,
             }}
-            onToggleReferencePicker={() =>
-              setPickerOpen((current) => {
-                if (!current) setMeterCloseSignal((count) => count + 1);
-                return !current;
-              })
-            }
           />
         </div>
       </div>

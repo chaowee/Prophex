@@ -34,8 +34,8 @@ from prophex_gateway.services.chat.session_store import ChatSessionStore
 from prophex_gateway.services.chat.turn_bus import RunningTurn
 from prophex_gateway.services.infra.proxy import ProxyResolver, ProxyRuntime
 from prophex_gateway.services.infra.storage import SQLiteStorage
+from prophex_gateway.services.infra.time_utils import iso_to_epoch_ms
 from prophex_gateway.services.market_store.store import MarketDataStore
-from prophex_gateway.services.market_store.time_utils import iso_to_epoch_ms
 from prophex_gateway.services.settings.chat_prompt import ChatPromptSource
 
 
@@ -451,7 +451,7 @@ async def test_sse_replay_tool_name_live_snapshot_and_no_dead_header(
     headers = {"X-Prophex-Token": "sse-test-token"}
     app = create_app()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1:18432") as client:
         runtime = cast(Any, client.app).state.runtime
         created = client.post("/api/v1/chat/sessions", headers=headers, json={}).json()["data"]
         sid = str(created["session_id"])
@@ -470,7 +470,9 @@ async def test_sse_replay_tool_name_live_snapshot_and_no_dead_header(
             "tool/result",
             {"call_id": "c_legacy", "content": "{}", "is_error": False},
         )
-        replayed = replay_items(runtime, sid, after_seq=call_seq)
+        replayed = replay_items(
+            runtime.chat_store, runtime.settings_service.output_language(), sid, after_seq=call_seq
+        )
         assert len(replayed) == 1
         assert replayed[0].event.type == "tool_result"
         assert replayed[0].event.name == "get_market_snapshot"
@@ -483,7 +485,10 @@ async def test_sse_replay_tool_name_live_snapshot_and_no_dead_header(
         subscriber = runtime.chat_event_broker.subscribe(sid)
         try:
             stream = replay_then_live_stream(
-                runtime,
+                runtime.chat_store,
+                runtime.chat_turn_registry,
+                runtime.chat_event_broker,
+                runtime.settings_service.output_language(),
                 sid,
                 subscriber,
                 after_seq=call_seq,

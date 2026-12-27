@@ -6,8 +6,9 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import cast
 
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
-from prophex_gateway.services.market.helpers import format_change_pct
+from prophex_gateway.services.market.market_formatting import format_change_pct
 from prophex_gateway.services.market.stream_client_queue import StreamEvent
 
 _KLINE_FIELD_KEYS = {"open": "o", "high": "h", "low": "l", "close": "c", "volume": "v"}
@@ -27,12 +28,14 @@ def as_stream_text(value: object) -> str | None:
     return str(value) if isinstance(value, (str, int, float)) else None
 
 
-def iso_utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def connection_event(status: str, *, clock: Clock = SYSTEM_CLOCK) -> StreamEvent:
+    return {"type": "connection", "status": status, "event_at": clock.now_iso()}
 
 
 def parse_ticker_frame(
     data: Mapping[str, object],
+    *,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> tuple[str, str, str, StreamEvent] | None:
     """解析 `24hrTicker` 帧，返回 `(symbol, price, raw_change, event)`。"""
     symbol = normalize_stream_symbol(data.get("s"))
@@ -45,7 +48,7 @@ def parse_ticker_frame(
         "symbol": symbol,
         "price": price,
         "change_24h": format_change_pct(raw_change),
-        "event_at": iso_utc_now(),
+        "event_at": clock.now_iso(),
     }
     return symbol, price, raw_change, event
 
@@ -54,6 +57,7 @@ def parse_kline_frame(
     data: Mapping[str, object],
     *,
     log_service: LogService | None = None,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> tuple[str, str, dict[str, object], bool, StreamEvent] | None:
     """解析 `kline` 帧；缺 OHLCV 核心字段时整帧丢弃并记日志，返回 `(symbol, tf, point, closed, event)`。"""
     kline = data.get("k")
@@ -92,6 +96,6 @@ def parse_kline_frame(
         "timeframe": timeframe,
         "point": point,
         "closed": closed,
-        "event_at": iso_utc_now(),
+        "event_at": clock.now_iso(),
     }
     return symbol, timeframe, point, closed, event

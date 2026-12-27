@@ -25,7 +25,7 @@ from prophex_gateway.services.deterministic.constants import (
     RETEST_RUNAWAY_ATR,
     RETEST_RUNAWAY_PCT,
 )
-from prophex_gateway.services.deterministic.helpers import (
+from prophex_gateway.services.deterministic.plan_levels import (
     selected_execution_plan,
     structured_levels,
     structured_levels_for_plan,

@@ -2,13 +2,27 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation, Overflow
-from typing import Literal
 
-from prophex_gateway.models.research import PositionActionKind, PositionActionSimulation
+from prophex_gateway.contracts.generated import (
+    PositionActionKind,
+    TradeDirection,
+)
+from prophex_gateway.localization import localize
+from prophex_gateway.models.research import PositionActionSimulation
 from prophex_gateway.services.infra.price_decimal import finite_decimal, plain_decimal_str
 
 _TWO = Decimal("0.01")
+
+
+@dataclass(frozen=True)
+class _PositionActionState:
+    realized_pnl: Decimal
+    remaining_size: Decimal
+    new_avg: Decimal
+    max_allowed_add: Decimal | None
+    notes: list[str]
 
 
 def _fmt_price(value: Decimal) -> str:
@@ -59,10 +73,97 @@ def _opt_pos_dec(raw: object, name: str) -> Decimal | None:
     return _req_pos_dec(raw, name)
 
 
+def _apply_action(
+    *,
+    action: PositionActionKind,
+    sign: Decimal,
+    language: str,
+    entry: Decimal,
+    size: Decimal,
+    cur: Decimal,
+    new_stop: Decimal,
+    reduce_pct: object,
+    reduce_price: object,
+    add_size: object,
+    add_price: object,
+    capital: Decimal | None,
+    max_risk: Decimal | None,
+) -> _PositionActionState:
+    notes: list[str] = []
+    realized_pnl = Decimal("0")
+    remaining_size = size
+    new_avg = entry
+    max_allowed_add: Decimal | None = None
+    if action == "partial_take_profit":
+        pct = _req_pos_dec(reduce_pct, "reduce_pct")
+        if pct >= Decimal("100"):
+            raise ValueError("reduce_pct 必须小于 100（全平无需剩余止损推演）")
+        exec_price = _opt_pos_dec(reduce_price, "reduce_price") or cur
+        closed_size = size * (pct / Decimal("100"))
+        remaining_size = size - closed_size
+        realized_pnl = (exec_price - entry) * sign * closed_size
+        notes.append(
+            localize(
+                "research.facts.sim.realized",
+                language,
+                price=plain_decimal_str(exec_price),
+                pct=plain_decimal_str(pct),
+                size=_fmt_size(closed_size),
+            )
+        )
+    elif action == "scale_in":
+        exec_add_price = _opt_pos_dec(add_price, "add_price") or cur
+        add_qty = _opt_pos_dec(add_size, "add_size")
+        if capital is not None and max_risk is not None:
+            if max_risk > Decimal("100"):
+                raise ValueError("max_risk_pct 必须在 (0, 100] 之间")
+            max_loss_budget = capital * (max_risk / Decimal("100"))
+            existing_pnl_at_stop = (new_stop - entry) * sign * size
+            add_risk_per_unit = (exec_add_price - new_stop) * sign
+            if add_risk_per_unit > 0:
+                rem_budget = max_loss_budget + existing_pnl_at_stop
+                max_allowed_add = max(Decimal("0"), rem_budget / add_risk_per_unit)
+                if add_qty is None:
+                    add_qty = max_allowed_add
+        if add_qty is None:
+            raise ValueError(
+                "scale_in 需要提供 add_size，或同时提供 account_capital 与 max_risk_pct 反推"
+            )
+        remaining_size = size + add_qty
+        if remaining_size <= 0:
+            raise ValueError("加仓后剩余仓位必须大于 0")
+        new_avg = (entry * size + exec_add_price * add_qty) / remaining_size
+        new_avg_str = _fmt_price(new_avg)
+        notes.append(
+            localize(
+                "research.facts.sim.added",
+                language,
+                price=plain_decimal_str(exec_add_price),
+                size=_fmt_size(add_qty),
+                avg=new_avg_str,
+            )
+        )
+    else:
+        notes.append(
+            localize(
+                "research.facts.sim.moved_stop",
+                language,
+                stop=plain_decimal_str(new_stop),
+            )
+        )
+    return _PositionActionState(
+        realized_pnl=realized_pnl,
+        remaining_size=remaining_size,
+        new_avg=new_avg,
+        max_allowed_add=max_allowed_add,
+        notes=notes,
+    )
+
+
 def simulate_position_action(
     *,
     symbol: str,
-    direction: Literal["long", "short"],
+    direction: TradeDirection,
     action: PositionActionKind,
     entry_price: object,
     position_size: object,
@@ -89,8 +190,6 @@ def simulate_position_action(
     max_risk = _opt_pos_dec(max_risk_pct, "max_risk_pct")
 
     sign = Decimal("1") if direction == "long" else Decimal("-1")
-    en = language == "en-US"
-    notes: list[str] = []
 
     # 原始 1R 基准（用于把锁利/剩余风险折算成 R 倍数）
     initial_r_amount: Decimal | None = None
@@ -99,58 +198,26 @@ def simulate_position_action(
         if init_risk_unit > 0:
             initial_r_amount = init_risk_unit * size
 
-    realized_pnl = Decimal("0")
-    remaining_size = size
-    new_avg = entry
-    max_allowed_add: Decimal | None = None
-
-    if action == "partial_take_profit":
-        pct = _req_pos_dec(reduce_pct, "reduce_pct")
-        if pct >= Decimal("100"):
-            raise ValueError("reduce_pct 必须小于 100（全平无需剩余止损推演）")
-        exec_price = _opt_pos_dec(reduce_price, "reduce_price") or cur
-        closed_size = size * (pct / Decimal("100"))
-        remaining_size = size - closed_size
-        realized_pnl = (exec_price - entry) * sign * closed_size
-        notes.append(
-            f"Realized {pct}% ({_fmt_size(closed_size)}) at {plain_decimal_str(exec_price)}."
-            if en
-            else f"按 {plain_decimal_str(exec_price)} 减仓 {plain_decimal_str(pct)}%（{_fmt_size(closed_size)}）。"
-        )
-    elif action == "scale_in":
-        exec_add_price = _opt_pos_dec(add_price, "add_price") or cur
-        add_qty = _opt_pos_dec(add_size, "add_size")
-        if capital is not None and max_risk is not None:
-            if max_risk > Decimal("100"):
-                raise ValueError("max_risk_pct 必须在 (0, 100] 之间")
-            max_loss_budget = capital * (max_risk / Decimal("100"))
-            existing_pnl_at_stop = (new_stop - entry) * sign * size
-            add_risk_per_unit = (exec_add_price - new_stop) * sign
-            if add_risk_per_unit > 0:
-                rem_budget = max_loss_budget + existing_pnl_at_stop
-                max_allowed_add = max(Decimal("0"), rem_budget / add_risk_per_unit)
-                if add_qty is None:
-                    add_qty = max_allowed_add
-        if add_qty is None:
-            raise ValueError(
-                "scale_in 需要提供 add_size，或同时提供 account_capital 与 max_risk_pct 反推"
-            )
-        remaining_size = size + add_qty
-        if remaining_size <= 0:
-            raise ValueError("加仓后剩余仓位必须大于 0")
-        new_avg = (entry * size + exec_add_price * add_qty) / remaining_size
-        new_avg_str = _fmt_price(new_avg)
-        notes.append(
-            f"Added {_fmt_size(add_qty)} at {plain_decimal_str(exec_add_price)}; new average {new_avg_str}."
-            if en
-            else f"按 {plain_decimal_str(exec_add_price)} 加仓 {_fmt_size(add_qty)}，合并均价 {new_avg_str}。"
-        )
-    else:
-        notes.append(
-            f"Moved stop loss to {plain_decimal_str(new_stop)}."
-            if en
-            else f"移动止损至 {plain_decimal_str(new_stop)}。"
-        )
+    action_state = _apply_action(
+        action=action,
+        sign=sign,
+        language=language,
+        entry=entry,
+        size=size,
+        cur=cur,
+        new_stop=new_stop,
+        reduce_pct=reduce_pct,
+        reduce_price=reduce_price,
+        add_size=add_size,
+        add_price=add_price,
+        capital=capital,
+        max_risk=max_risk,
+    )
+    realized_pnl = action_state.realized_pnl
+    remaining_size = action_state.remaining_size
+    new_avg = action_state.new_avg
+    max_allowed_add = action_state.max_allowed_add
+    notes = action_state.notes
 
     # 触发新止损时剩余仓位的盈亏（正数 = 已锁利，负数 = 仍暴露风险）
     locked_or_risk_pnl = (new_stop - new_avg) * sign * remaining_size
@@ -158,11 +225,7 @@ def simulate_position_action(
     stop_in_profit = locked_or_risk_pnl >= 0
 
     if (cur - new_stop) * sign <= 0:
-        notes.append(
-            "Warning: new stop is already crossed by current price."
-            if en
-            else "注意：新止损价已被当前价位穿刺，实际执行可能立即触发。"
-        )
+        notes.append(localize("research.facts.sim.stop_crossed_warning", language))
 
     locked_or_risk_r: str | None = None
     if initial_r_amount is not None and initial_r_amount > 0:
@@ -179,9 +242,11 @@ def simulate_position_action(
             marginal_rr = _fmt_money(rr_val)
             if rr_val < Decimal("1.0"):
                 notes.append(
-                    f"Marginal RR from current price to target has compressed to {marginal_rr}R."
-                    if en
-                    else f"从现价继续持有至目标的边际盈亏比已压缩至 {marginal_rr}R，需评估留仓性价比。"
+                    localize(
+                        "research.facts.sim.marginal_rr",
+                        language,
+                        rr=marginal_rr,
+                    )
                 )
 
     risk_pct_cap: str | None = None

@@ -12,7 +12,7 @@ import {
   formatReportConfidence,
   formatRrTag,
 } from "./report-structure-labels";
-import type { ReportExecutionPlans } from "./report-client";
+import type { ExecutionPlans } from "@/generated/gateway-response-contracts";
 
 describe("方案结构扣分解析与筹码分布读数", () => {
   it("formats all four deterministic structure downgrade tokens and preserves parameterized macd_histogram(12, 26, 9) without splitting on internal commas", () => {
@@ -52,7 +52,7 @@ describe("方案结构扣分解析与筹码分布读数", () => {
   });
 
   it("renders plan structure downgrade note and volume profile zones in ReportDataRail", () => {
-    const plans: ReportExecutionPlans = {
+    const plans: ExecutionPlans = {
       selected_direction: "long",
       long_plan: {
         direction: "long",
@@ -66,7 +66,25 @@ describe("方案结构扣分解析与筹码分布读数", () => {
         grade: "B",
         status: "actionable",
         rationale: "Range reversion. Structure downgrade A->B: plan.structure.target_crosses_poc:100400.0000.",
+        plan_id: null,
+        target_refs: [],
+        selected_target: null,
+        trigger_price: null,
+        trigger_state: null,
+        current_price: null,
+        current_rr: null,
+        current_grade: null,
+        current_pricing_state: null,
+        watch_only_reason: null,
       },
+      short_plan: null,
+      ruling_state: "actionable_selected",
+      candidates: [],
+      selected_plan: null,
+      plan_map: null,
+      resting_plan_id: null,
+      resting_plan: null,
+      resting_plan_map: null,
     };
 
     render(
@@ -79,10 +97,26 @@ describe("方案结构扣分解析与筹码分布读数", () => {
           timeframe: "4h",
           box: { window: 20, lower: "97500", upper: "103000", width_atr: "3.20", touches: 4 },
           location: "inside",
+          departure: null,
           reference_positions: [],
           poc_wall_price: "100400",
-          high_volume_zones: [{ range: "98000-99000", share_pct: 46.5 }],
-          low_volume_zones: [{ range: "99400-100100", density_ratio: 0.19 }],
+          vah_price: null,
+          val_price: null,
+          notes: [],
+          high_volume_zones: [
+            {
+              range: "98000-99000",
+              share_pct: 46.5,
+              density_ratio: null,
+            },
+          ],
+          low_volume_zones: [
+            {
+              range: "99400-100100",
+              density_ratio: 0.19,
+              share_pct: null,
+            },
+          ],
         }}
         signals={[]}
       />,
@@ -105,6 +139,14 @@ describe("方案结构扣分解析与筹码分布读数", () => {
       <PersonaViewsRail
         plans={{
           selected_direction: "long",
+          long_plan: null,
+          short_plan: null,
+          ruling_state: "actionable_selected",
+          selected_plan: null,
+          plan_map: null,
+          resting_plan_id: null,
+          resting_plan: null,
+          resting_plan_map: null,
           candidates: [
             {
               plan_id: "long_trend_1",
@@ -115,6 +157,19 @@ describe("方案结构扣分解析与筹码分布读数", () => {
               targets: ["102000"],
               grade: "B",
               status: "actionable",
+              stop_loss: null,
+              invalidation_level: null,
+              target_refs: [],
+              selected_target: null,
+              rr: null,
+              trigger_price: null,
+              trigger_state: null,
+              current_price: null,
+              current_rr: null,
+              current_grade: null,
+              current_pricing_state: null,
+              rationale: null,
+              watch_only_reason: null,
             },
           ],
         }}

@@ -6,85 +6,28 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::boot_state::BootStage;
+use crate::desktop_error::ErrorPayload;
 use crate::gateway_io::{
     find_available_port, read_log_tail, read_token_file, rotate_log_if_needed,
 };
+#[cfg(target_os = "windows")]
+use crate::gateway_job::JobObject;
+use crate::gateway_policy::{WatchdogAction, WatchdogPolicy, MAX_RESTARTS};
 use crate::paths::DesktopPaths;
 
 const DEFAULT_PORT: u16 = 18432;
 const MAX_PORT_CANDIDATES: u16 = 10;
-const MAX_RESTARTS: u8 = 3;
-const RESTART_BACKOFF_SECS: [u64; 3] = [2, 4, 8];
-const STABLE_UPTIME_SECS: u64 = 60;
 const READY_MARKER: &str = "PROPHEX_GATEWAY_READY";
+const READY_TIMEOUT_SECS: u64 = 45;
 
-pub type WatchdogExhaustedCallback = Arc<dyn Fn(String) + Send + Sync>;
+pub type WatchdogExhaustedCallback = Arc<dyn Fn(ErrorPayload) + Send + Sync>;
 
 #[derive(Clone, Debug)]
 pub struct GatewayConnection {
     pub port: u16,
     pub base_url: String,
     pub token: String,
-}
-
-#[cfg(target_os = "windows")]
-struct JobObject {
-    handle: windows_sys::Win32::Foundation::HANDLE,
-}
-
-#[cfg(target_os = "windows")]
-unsafe impl Send for JobObject {}
-#[cfg(target_os = "windows")]
-unsafe impl Sync for JobObject {}
-
-#[cfg(target_os = "windows")]
-impl JobObject {
-    fn create() -> Option<Self> {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        use windows_sys::Win32::System::JobObjects::{
-            CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        };
-        unsafe {
-            let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if handle.is_null() {
-                return None;
-            }
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let ok = SetInformationJobObject(
-                handle,
-                JobObjectExtendedLimitInformation,
-                &info as *const _ as *const std::ffi::c_void,
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            );
-            if ok == 0 {
-                CloseHandle(handle);
-                return None;
-            }
-            Some(Self { handle })
-        }
-    }
-
-    fn assign(&self, child: &Child) {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
-        unsafe {
-            let _ = AssignProcessToJobObject(self.handle, child.as_raw_handle());
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-impl Drop for JobObject {
-    fn drop(&mut self) {
-        use windows_sys::Win32::Foundation::CloseHandle;
-        unsafe {
-            if !self.handle.is_null() {
-                CloseHandle(self.handle);
-            }
-        }
-    }
 }
 
 struct ManagedChild {
@@ -145,110 +88,42 @@ impl GatewayManager {
         self: &Arc<Self>,
         mut on_stage: F,
         on_watchdog_exhausted: Option<WatchdogExhaustedCallback>,
-    ) -> Result<GatewayConnection, String>
+    ) -> Result<GatewayConnection, ErrorPayload>
     where
-        F: FnMut(&str),
+        F: FnMut(BootStage),
     {
         if self.shutting_down.load(Ordering::SeqCst) {
-            return Err("应用正在退出。".to_string());
+            return Err(ErrorPayload::new("error.app_exiting"));
         }
         let paths = self.current_paths();
         paths.ensure_ready()?;
 
-        on_stage("starting_gateway");
+        on_stage(BootStage::StartingGateway);
         let port = find_available_port(DEFAULT_PORT, MAX_PORT_CANDIDATES).ok_or_else(|| {
-            format!(
-                "端口 {DEFAULT_PORT} 及其后连续 {MAX_PORT_CANDIDATES} 个本地端口均被占用，无法启动 Prophex 网关。"
-            )
+            ErrorPayload::new("error.port_unavailable")
+                .with_text("base_port", DEFAULT_PORT.to_string())
+                .with_text("candidate_count", MAX_PORT_CANDIDATES.to_string())
         })?;
 
         let ready_rx = self.spawn_child(port)?;
-        on_stage("checking_storage");
+        on_stage(BootStage::CheckingStorage);
+        if let Err(error) = self.wait_until_healthy(port, ready_rx) {
+            self.kill_child_now();
+            return Err(error);
+        }
+
+        on_stage(BootStage::LoadingWorkspace);
+        if let Err(error) = self.wait_until_ui_ready(port) {
+            self.kill_child_now();
+            return Err(error);
+        }
 
         let base_url = format!("http://127.0.0.1:{port}");
-        let http = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(2))
-            .no_proxy()
-            .build()
-            .map_err(|e| format!("初始化本机探针客户端失败：{e}"))?;
-
-        // 优先等待 stdout 就绪标记避开 Windows 回环 SYN 重试停顿，同时给标记等待设上限以兜底进入 /health 探针。
-        let deadline = Instant::now() + Duration::from_secs(45);
-        let ready_deadline = Instant::now() + Duration::from_secs(12);
-        while Instant::now() < ready_deadline && Instant::now() < deadline {
-            if self.shutting_down.load(Ordering::SeqCst) {
-                self.kill_child_now();
-                return Err("应用正在退出。".to_string());
-            }
-            if let Some(exit_msg) = self.check_premature_exit() {
-                return Err(exit_msg);
-            }
-            match ready_rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
-                Err(RecvTimeoutError::Timeout) => {}
-            }
-        }
-
-        let mut health_ok = false;
-        while Instant::now() < deadline {
-            if self.shutting_down.load(Ordering::SeqCst) {
-                self.kill_child_now();
-                return Err("应用正在退出。".to_string());
-            }
-            if let Some(exit_msg) = self.check_premature_exit() {
-                return Err(exit_msg);
-            }
-            if let Ok(resp) = http.get(format!("{base_url}/health")).send() {
-                if resp.status().is_success() {
-                    health_ok = true;
-                    break;
-                }
-            }
-            std::thread::sleep(Duration::from_millis(120));
-        }
-
-        if !health_ok {
-            self.kill_child_now();
-            return Err(format!(
-                "本地网关在 45 秒内未就绪。请查看日志：{}",
-                paths.data_dir.join("gateway-stdout.log").display()
-            ));
-        }
-
-        on_stage("loading_workspace");
-        let ui_deadline = Instant::now() + Duration::from_secs(6);
-        let mut ui_ready = false;
-        while Instant::now() < ui_deadline {
-            if self.shutting_down.load(Ordering::SeqCst) {
-                self.kill_child_now();
-                return Err("应用正在退出。".to_string());
-            }
-            if let Some(exit_msg) = self.check_premature_exit() {
-                return Err(exit_msg);
-            }
-            if let Ok(resp) = http.get(format!("{base_url}/")).send() {
-                if resp.status().is_success() {
-                    if let Ok(body) = resp.text() {
-                        if body.contains("data-prophex-runtime-config") {
-                            ui_ready = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            std::thread::sleep(Duration::from_millis(120));
-        }
-
-        if !ui_ready {
-            self.kill_child_now();
-            return Err("本地网关已启动，但前端页面未能正常返回。请检查 app/web 资源完整性。".to_string());
-        }
-
         let token = match read_token_file(&paths.data_dir) {
             Ok(token) => token,
-            Err(err) => {
+            Err(error) => {
                 self.kill_child_now();
-                return Err(err);
+                return Err(error);
             }
         };
         let conn = GatewayConnection {
@@ -267,13 +142,92 @@ impl GatewayManager {
         Ok(conn)
     }
 
+    fn probe_client() -> Result<reqwest::blocking::Client, ErrorPayload> {
+        reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(2))
+            .no_proxy()
+            .build()
+            .map_err(|error| {
+                ErrorPayload::new("error.probe_client_init").with_text("error", error.to_string())
+            })
+    }
+
+    fn wait_until_healthy(&self, port: u16, ready_rx: Receiver<()>) -> Result<(), ErrorPayload> {
+        let base_url = format!("http://127.0.0.1:{port}");
+        let http = Self::probe_client()?;
+        let deadline = Instant::now() + Duration::from_secs(READY_TIMEOUT_SECS);
+        let ready_deadline = Instant::now() + Duration::from_secs(12);
+        while Instant::now() < ready_deadline && Instant::now() < deadline {
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return Err(ErrorPayload::new("error.app_exiting"));
+            }
+            if let Some(error) = self.check_premature_exit() {
+                return Err(error);
+            }
+            match ready_rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+
+        while Instant::now() < deadline {
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return Err(ErrorPayload::new("error.app_exiting"));
+            }
+            if let Some(error) = self.check_premature_exit() {
+                return Err(error);
+            }
+            if let Ok(resp) = http.get(format!("{base_url}/health")).send() {
+                if resp.status().is_success() {
+                    return Ok(());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(120));
+        }
+        Err(ErrorPayload::new("error.gateway_ready_timeout")
+            .with_text("seconds", READY_TIMEOUT_SECS.to_string())
+            .with_text(
+                "log_path",
+                self.current_paths()
+                    .data_dir
+                    .join("gateway-stdout.log")
+                    .display()
+                    .to_string(),
+            ))
+    }
+
+    fn wait_until_ui_ready(&self, port: u16) -> Result<(), ErrorPayload> {
+        let base_url = format!("http://127.0.0.1:{port}");
+        let http = Self::probe_client()?;
+        let ui_deadline = Instant::now() + Duration::from_secs(6);
+        while Instant::now() < ui_deadline {
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return Err(ErrorPayload::new("error.app_exiting"));
+            }
+            if let Some(error) = self.check_premature_exit() {
+                return Err(error);
+            }
+            if let Ok(resp) = http.get(format!("{base_url}/")).send() {
+                if resp.status().is_success() {
+                    if let Ok(body) = resp.text() {
+                        if body.contains("data-prophex-runtime-config") {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(120));
+        }
+        Err(ErrorPayload::new("error.frontend_not_ready"))
+    }
+
     fn take_exit_rx(&self) -> Option<Receiver<()>> {
         self.inner.lock().ok().and_then(|mut g| g.exit_rx.take())
     }
 
-    fn spawn_child(&self, port: u16) -> Result<Receiver<()>, String> {
+    fn spawn_child(&self, port: u16) -> Result<Receiver<()>, ErrorPayload> {
         if self.shutting_down.load(Ordering::SeqCst) {
-            return Err("应用正在退出。".to_string());
+            return Err(ErrorPayload::new("error.app_exiting"));
         }
         self.kill_child_now();
         let paths = self.current_paths();
@@ -283,10 +237,14 @@ impl GatewayManager {
             .create(true)
             .append(true)
             .open(&log_path)
-            .map_err(|e| format!("无法打开网关日志文件（{}）：{e}", log_path.display()))?;
-        let stderr_file = stdout_file
-            .try_clone()
-            .map_err(|e| format!("无法复制日志句柄：{e}"))?;
+            .map_err(|error| {
+                ErrorPayload::new("error.gateway_log_open")
+                    .with_text("path", log_path.display().to_string())
+                    .with_text("error", error.to_string())
+            })?;
+        let stderr_file = stdout_file.try_clone().map_err(|error| {
+            ErrorPayload::new("error.gateway_log_clone").with_text("error", error.to_string())
+        })?;
 
         let mut cmd = Command::new(&paths.python_exe);
         cmd.args([
@@ -328,11 +286,10 @@ impl GatewayManager {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let mut child = cmd.spawn().map_err(|e| {
-            format!(
-                "无法拉起内嵌 Python 网关（{}）：{e}",
-                paths.python_exe.display()
-            )
+        let mut child = cmd.spawn().map_err(|error| {
+            ErrorPayload::new("error.gateway_spawn")
+                .with_text("path", paths.python_exe.display().to_string())
+                .with_text("error", error.to_string())
         })?;
 
         let (ready_tx, ready_rx) = mpsc::channel::<()>();
@@ -365,12 +322,12 @@ impl GatewayManager {
         let mut guard = self
             .inner
             .lock()
-            .map_err(|_| "网关进程状态锁异常。".to_string())?;
+            .map_err(|_| ErrorPayload::new("error.gateway_state_lock"))?;
 
         if self.shutting_down.load(Ordering::SeqCst) {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("应用正在退出。".to_string());
+            return Err(ErrorPayload::new("error.app_exiting"));
         }
 
         #[cfg(target_os = "windows")]
@@ -389,17 +346,26 @@ impl GatewayManager {
         Ok(ready_rx)
     }
 
-    fn check_premature_exit(&self) -> Option<String> {
+    fn check_premature_exit(&self) -> Option<ErrorPayload> {
         let mut guard = self.inner.lock().ok()?;
         let child = guard.child.as_mut()?;
         match child.try_wait() {
             Ok(Some(status)) => {
-                let tail = read_log_tail(&self.current_paths().data_dir.join("gateway-stdout.log"), 6);
+                let tail =
+                    read_log_tail(&self.current_paths().data_dir.join("gateway-stdout.log"), 6);
                 guard.child = None;
+                let status_text = status.to_string();
                 if tail.is_empty() {
-                    Some(format!("本地网关异常退出（退出码：{status}）。"))
+                    Some(
+                        ErrorPayload::new("error.gateway_premature_exit")
+                            .with_text("status", status_text),
+                    )
                 } else {
-                    Some(format!("本地网关异常退出（{status}）：\n{tail}"))
+                    Some(
+                        ErrorPayload::new("error.gateway_premature_exit_log")
+                            .with_text("status", status_text)
+                            .with_text("tail", tail),
+                    )
                 }
             }
             _ => None,
@@ -412,117 +378,161 @@ impl GatewayManager {
         }
         let manager = Arc::clone(self);
         std::thread::spawn(move || {
-            let mut restarts: u8 = 0;
-            let mut started_at = Instant::now();
-            let mut needs_respawn = false;
-            let mut last_reason = String::new();
-            let mut exit_rx = manager.take_exit_rx();
-            loop {
-                let mut signalled = false;
-                if !needs_respawn {
-                    match exit_rx.as_ref() {
-                        Some(rx) => {
-                            signalled = rx.recv_timeout(Duration::from_secs(5)).is_ok();
-                        }
-                        None => std::thread::sleep(Duration::from_millis(500)),
-                    }
+            let exhausted_reason = manager.run_watchdog(port);
+            manager.watchdog_started.store(false, Ordering::SeqCst);
+            if let Some(reason) = exhausted_reason {
+                manager.notify_watchdog_exhausted(reason);
+            }
+        });
+    }
+
+    fn run_watchdog(&self, port: u16) -> Option<ErrorPayload> {
+        let mut policy = WatchdogPolicy::new();
+        let mut started_at = Instant::now();
+        let mut exit_rx = self.take_exit_rx();
+        loop {
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return None;
+            }
+            let mut signalled = false;
+            match exit_rx.as_ref() {
+                Some(rx) => {
+                    signalled = rx.recv_timeout(Duration::from_secs(5)).is_ok();
                 }
-                if manager.shutting_down.load(Ordering::SeqCst) {
+                None => std::thread::sleep(Duration::from_millis(500)),
+            }
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return None;
+            }
+
+            let attempts = if signalled { 12 } else { 1 };
+            let mut exited = None;
+            for attempt in 0..attempts {
+                if self.shutting_down.load(Ordering::SeqCst) {
+                    return None;
+                }
+                exited = {
+                    let mut guard = match self.inner.lock() {
+                        Ok(g) => g,
+                        Err(_) => break,
+                    };
+                    match guard.child.as_mut() {
+                        Some(child) => match child.try_wait() {
+                            Ok(Some(status)) => {
+                                guard.child = None;
+                                Some(status.code().unwrap_or(1))
+                            }
+                            _ => None,
+                        },
+                        None => None,
+                    }
+                };
+                if exited.is_some() || attempt + 1 >= attempts {
                     break;
                 }
-                if !needs_respawn {
-                    let attempts = if signalled { 12 } else { 1 };
-                    let mut exited = None;
-                    for attempt in 0..attempts {
-                        if manager.shutting_down.load(Ordering::SeqCst) {
-                            break;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            let Some(code) = exited else {
+                continue;
+            };
+
+            let mut action = policy.on_child_exit(code, started_at.elapsed().as_secs());
+            loop {
+                match action {
+                    WatchdogAction::Monitor => break,
+                    WatchdogAction::Exhausted { reason } => return Some(reason),
+                    WatchdogAction::RespawnAfter { delay_secs } => {
+                        if !self.wait_before_respawn(delay_secs) {
+                            return None;
                         }
-                        exited = {
-                            let mut guard = match manager.inner.lock() {
-                                Ok(g) => g,
-                                Err(_) => break,
-                            };
-                            match guard.child.as_mut() {
-                                Some(child) => match child.try_wait() {
-                                    Ok(Some(status)) => {
-                                        guard.child = None;
-                                        Some(status.code().unwrap_or(1))
+                        let next_action = match self.spawn_child(port) {
+                            Ok(ready_rx) => match self.wait_until_healthy(port, ready_rx) {
+                                Ok(()) => match self.refresh_connection_after_restart(port) {
+                                    Ok(()) => {
+                                        exit_rx = self.take_exit_rx();
+                                        started_at = Instant::now();
+                                        policy.on_restart_healthy()
                                     }
-                                    _ => None,
+                                    Err(err) => {
+                                        self.kill_child_now();
+                                        if self.shutting_down.load(Ordering::SeqCst) {
+                                            return None;
+                                        }
+                                        policy.on_restart_failed(err)
+                                    }
                                 },
-                                None => None,
+                                Err(err) => {
+                                    self.kill_child_now();
+                                    if self.shutting_down.load(Ordering::SeqCst) {
+                                        return None;
+                                    }
+                                    policy.on_restart_failed(err)
+                                }
+                            },
+                            Err(err) => {
+                                if self.shutting_down.load(Ordering::SeqCst) {
+                                    return None;
+                                }
+                                policy.on_restart_failed(err)
                             }
                         };
-                        if exited.is_some() || attempt + 1 >= attempts {
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(25));
-                    }
-                    if manager.shutting_down.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    let Some(code) = exited else {
-                        continue;
-                    };
-                    if started_at.elapsed() >= Duration::from_secs(STABLE_UPTIME_SECS) {
-                        restarts = 0;
-                    }
-                    last_reason = format!("退出码：{code}");
-                    needs_respawn = true;
-                }
-
-                if restarts >= MAX_RESTARTS {
-                    let log_path = manager.current_paths().data_dir.join("gateway-stdout.log");
-                    let tail = read_log_tail(&log_path, 6);
-                    let detail = if tail.is_empty() {
-                        format!(
-                            "本地网关在连续重启 {MAX_RESTARTS} 次后仍未恢复（{last_reason}）。"
-                        )
-                    } else {
-                        format!(
-                            "本地网关在连续重启 {MAX_RESTARTS} 次后仍未恢复（{last_reason}）：\n{tail}"
-                        )
-                    };
-                    if let Ok(mut conn_guard) = manager.connection.lock() {
-                        *conn_guard = None;
-                    }
-                    manager.watchdog_started.store(false, Ordering::SeqCst);
-                    let callback = manager
-                        .on_watchdog_exhausted
-                        .lock()
-                        .ok()
-                        .and_then(|g| g.clone());
-                    if let Some(cb) = callback {
-                        cb(detail);
-                    }
-                    return;
-                }
-                let delay = RESTART_BACKOFF_SECS[usize::from(restarts).min(RESTART_BACKOFF_SECS.len() - 1)];
-                let sleep_until = Instant::now() + Duration::from_secs(delay);
-                while Instant::now() < sleep_until {
-                    if manager.shutting_down.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-                if manager.shutting_down.load(Ordering::SeqCst) {
-                    break;
-                }
-                match manager.spawn_child(port) {
-                    Ok(_ready_rx) => {
-                        exit_rx = manager.take_exit_rx();
-                        started_at = Instant::now();
-                        restarts += 1;
-                        needs_respawn = false;
-                    }
-                    Err(err) => {
-                        restarts += 1;
-                        last_reason = err;
+                        action = next_action;
                     }
                 }
             }
-            manager.watchdog_started.store(false, Ordering::SeqCst);
-        });
+        }
+    }
+
+    fn refresh_connection_after_restart(&self, port: u16) -> Result<(), ErrorPayload> {
+        let token = read_token_file(&self.current_paths().data_dir)?;
+        let conn = GatewayConnection {
+            port,
+            base_url: format!("http://127.0.0.1:{port}"),
+            token,
+        };
+        if let Ok(mut guard) = self.connection.lock() {
+            *guard = Some(conn);
+            Ok(())
+        } else {
+            Err(ErrorPayload::new("error.gateway_state_lock"))
+        }
+    }
+
+    fn wait_before_respawn(&self, delay_secs: u64) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(delay_secs);
+        while Instant::now() < deadline {
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        !self.shutting_down.load(Ordering::SeqCst)
+    }
+
+    fn notify_watchdog_exhausted(&self, reason: ErrorPayload) {
+        let log_path = self.current_paths().data_dir.join("gateway-stdout.log");
+        let tail = read_log_tail(&log_path, 6);
+        let detail = if tail.is_empty() {
+            ErrorPayload::new("error.watchdog_exhausted")
+                .with_text("max_restarts", MAX_RESTARTS.to_string())
+                .with_error("reason", reason)
+        } else {
+            ErrorPayload::new("error.watchdog_exhausted_log")
+                .with_text("max_restarts", MAX_RESTARTS.to_string())
+                .with_error("reason", reason)
+                .with_text("tail", tail)
+        };
+        if let Ok(mut conn_guard) = self.connection.lock() {
+            *conn_guard = None;
+        }
+        let callback = self
+            .on_watchdog_exhausted
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+        if let Some(cb) = callback {
+            cb(detail);
+        }
     }
 
     pub fn shutdown_gracefully(&self) {

@@ -1,15 +1,18 @@
 """方案族选择：区间 + 趋势/突破回抽/失败反转 8 个候选与默认方向。
 
 住在 `plans.py` 之上：这一册同时依赖 `plans`（区间方案与评级）与 `wide_plans`（宽目标族），
-两边都不反向依赖它。原先 `plans.execution_plans` 在函数内延迟导入 `wide_plans`，模块级环
-只是被藏起来；拆到这里后依赖方向是单向的。
+两边都不反向依赖它，依赖方向保持单向。
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from prophex_gateway.contracts.generated import (
+    PlanSetup,
+    TradeBias,
+)
 from prophex_gateway.models.prompting import (
     SentimentAssessmentBlock,
     TechnicalAssessmentBlock,
@@ -17,8 +20,6 @@ from prophex_gateway.models.prompting import (
 from prophex_gateway.models.reports import (
     ExecutionPlan,
     ExecutionPlans,
-    PlanSetup,
-    TradeBias,
 )
 from prophex_gateway.models.technical import MarketAnalysisSnapshot, TechnicalFacts
 from prophex_gateway.services.deterministic.canvas_plans import build_canvas_plans
@@ -72,34 +73,19 @@ def execution_plans(
         if snapshot is not None
         else []
     )
-    long_range = _tag_plan(
-        build_direction_plan(
-            direction="long",
-            technical_facts=technical_facts,
-            technical_assessment=technical_assessment,
-            sentiment_assessment=sentiment_assessment,
-            current_price=current_price,
-            forming_bar=forming_bar,
-            output_language=output_language,
-        ),
-        "long_range",
-        "range_reversion",
+    long_range, short_range = _build_side_pair(
+        build_direction_plan,
+        technical_facts=technical_facts,
+        technical_assessment=technical_assessment,
+        sentiment_assessment=sentiment_assessment,
+        current_price=current_price,
+        forming_bar=forming_bar,
+        output_language=output_language,
     )
-    short_range = _tag_plan(
-        build_direction_plan(
-            direction="short",
-            technical_facts=technical_facts,
-            technical_assessment=technical_assessment,
-            sentiment_assessment=sentiment_assessment,
-            current_price=current_price,
-            forming_bar=forming_bar,
-            output_language=output_language,
-        ),
-        "short_range",
-        "range_reversion",
-    )
-    long_trend = build_trend_plan(
-        direction="long",
+    long_range = _tag_plan(long_range, "long_range", "range_reversion")
+    short_range = _tag_plan(short_range, "short_range", "range_reversion")
+    long_trend, short_trend = _build_side_pair(
+        build_trend_plan,
         technical_facts=technical_facts,
         technical_assessment=technical_assessment,
         sentiment_assessment=sentiment_assessment,
@@ -109,19 +95,8 @@ def execution_plans(
         forming_bar=forming_bar,
         output_language=output_language,
     )
-    short_trend = build_trend_plan(
-        direction="short",
-        technical_facts=technical_facts,
-        technical_assessment=technical_assessment,
-        sentiment_assessment=sentiment_assessment,
-        ladder=ladder,
-        atr=atr,
-        current_price=current_price,
-        forming_bar=forming_bar,
-        output_language=output_language,
-    )
-    long_breakout = build_breakout_retest_plan(
-        direction="long",
+    long_breakout, short_breakout = _build_side_pair(
+        build_breakout_retest_plan,
         technical_facts=technical_facts,
         technical_assessment=technical_assessment,
         sentiment_assessment=sentiment_assessment,
@@ -132,32 +107,8 @@ def execution_plans(
         forming_bar=forming_bar,
         output_language=output_language,
     )
-    short_breakout = build_breakout_retest_plan(
-        direction="short",
-        technical_facts=technical_facts,
-        technical_assessment=technical_assessment,
-        sentiment_assessment=sentiment_assessment,
-        ladder=ladder,
-        atr=atr,
-        snapshot=snapshot,
-        current_price=current_price,
-        forming_bar=forming_bar,
-        output_language=output_language,
-    )
-    long_failure = build_failure_reversal_plan(
-        direction="long",
-        technical_facts=technical_facts,
-        technical_assessment=technical_assessment,
-        sentiment_assessment=sentiment_assessment,
-        atr=atr,
-        ladder=ladder,
-        snapshot=snapshot,
-        current_price=current_price,
-        forming_bar=forming_bar,
-        output_language=output_language,
-    )
-    short_failure = build_failure_reversal_plan(
-        direction="short",
+    long_failure, short_failure = _build_side_pair(
+        build_failure_reversal_plan,
         technical_facts=technical_facts,
         technical_assessment=technical_assessment,
         sentiment_assessment=sentiment_assessment,
@@ -220,6 +171,12 @@ def execution_plans(
         ruling_state="actionable_selected" if selected_direction != "neutral" else "standby",
         candidates=candidates,
     )
+
+
+def _build_side_pair(
+    builder: Callable[..., ExecutionPlan], **kwargs: Any
+) -> tuple[ExecutionPlan, ExecutionPlan]:
+    return builder(direction="long", **kwargs), builder(direction="short", **kwargs)
 
 
 def _tag_plan(plan: ExecutionPlan, plan_id: str, setup: PlanSetup) -> ExecutionPlan:

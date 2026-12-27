@@ -11,7 +11,13 @@ describe("reportRowConclusionLabel", () => {
       reportRowConclusionLabel(
         {
           ...base,
-          summary: { direction: "long", confidence: "78%", thesis: "结构保持上行。" },
+          summary: {
+            direction: "long",
+            confidence: "78%",
+            thesis: "结构保持上行。",
+            primary_timeframe: null,
+            reference_timeframes: [],
+          },
         },
         "zh-CN",
       ),
@@ -27,7 +33,13 @@ describe("reportRowConclusionLabel", () => {
       reportRowConclusionLabel(
         {
           ...base,
-          summary: { direction: "short", confidence: "66%", thesis: "Structure is weak." },
+          summary: {
+            direction: "short",
+            confidence: "66%",
+            thesis: "Structure is weak.",
+            primary_timeframe: null,
+            reference_timeframes: [],
+          },
         },
         "en-US",
       ),
@@ -39,7 +51,13 @@ describe("reportRowConclusionLabel", () => {
       reportRowConclusionLabel(
         {
           status: "partial",
-          summary: { direction: "long", confidence: "72%", thesis: "中途保留。" },
+          summary: {
+            direction: "long",
+            confidence: "72%",
+            thesis: "中途保留。",
+            primary_timeframe: null,
+            reference_timeframes: [],
+          },
         },
         "zh-CN",
       ),
@@ -48,7 +66,13 @@ describe("reportRowConclusionLabel", () => {
       reportRowConclusionLabel(
         {
           status: "partial",
-          summary: { direction: "long", confidence: "72%", thesis: "Partial." },
+          summary: {
+            direction: "long",
+            confidence: "72%",
+            thesis: "Partial.",
+            primary_timeframe: null,
+            reference_timeframes: [],
+          },
         },
         "en-US",
       ),
@@ -78,8 +102,27 @@ describe("reportRowPlanLabel", () => {
                 targets: ["62000"],
                 grade: "C",
                 status: "actionable",
+                stop_loss: null,
+                invalidation_level: null,
+                target_refs: [],
+                selected_target: null,
+                rr: null,
+                trigger_price: null,
+                trigger_state: null,
+                current_price: null,
+                current_rr: null,
+                current_grade: null,
+                current_pricing_state: null,
+                rationale: null,
+                watch_only_reason: null,
               },
             ],
+            long_plan: null,
+            short_plan: null,
+            selected_plan: null,
+            plan_map: null,
+            resting_plan: null,
+            resting_plan_map: null,
           },
         },
         "zh-CN",

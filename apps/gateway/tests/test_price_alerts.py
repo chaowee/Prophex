@@ -11,6 +11,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from prophex_gateway.app import create_app
+from prophex_gateway.contracts.desktop_copy_generated import DESKTOP_COPY
 from prophex_gateway.models.alerts import PriceAlertCreateRequest, PriceAlertResponse
 from prophex_gateway.models.chart_objects import (
     ChartAnchor,
@@ -532,6 +534,67 @@ def test_system_tray_summary_aggregates_language_mute_and_alerts(
     assert body["latest_unread"]["symbol"] == "BTCUSDT"
     assert body["latest_unread"]["label"] == "突破 70000"
     assert body["latest_unread"]["price"] == "70500"
+    expected_copy = DESKTOP_COPY[body["language"]]
+    tray_copy = body["tray_copy"]
+    assert tray_copy["tooltip_starting"] == expected_copy["tray.tooltip.starting"]
+    assert tray_copy["tooltip_idle"] == expected_copy["tray.tooltip.idle"]
+    assert tray_copy["tooltip_unread"] == expected_copy["tray.tooltip.unread"]
+    assert tray_copy["tooltip_armed"] == expected_copy["tray.tooltip.armed"]
+    assert tray_copy["status_starting"] == expected_copy["tray.status.starting"]
+    assert tray_copy["status_unread"] == expected_copy["tray.status.unread"]
+    assert tray_copy["status_no_armed"] == expected_copy["tray.status.no_armed"]
+    assert tray_copy["status_monitoring"] == expected_copy["tray.status.monitoring"]
+    assert tray_copy["status_waiting"] == expected_copy["tray.status.waiting"]
+    assert tray_copy["menu"]["open"] == expected_copy["tray.menu.open"]
+    assert tray_copy["menu"]["sound_on"] == expected_copy["tray.menu.sound_on"]
+    assert tray_copy["menu"]["sound_off"] == expected_copy["tray.menu.sound_off"]
+    assert tray_copy["menu"]["open_data"] == expected_copy["tray.menu.open_data"]
+    assert tray_copy["menu"]["quit"] == expected_copy["tray.menu.quit"]
+    assert tray_copy["menu"]["latest"] == expected_copy["tray.menu.latest"]
+    assert tray_copy["menu"]["ack_all"] == expected_copy["tray.menu.ack_all"]
+    notifications = tray_copy["notifications"]
+    assert notifications["alert_title"] == expected_copy["notification.alert.title"]
+    assert notifications["alert_offline_title"] == expected_copy["notification.alert_offline.title"]
+    assert notifications["alert_body"] == expected_copy["notification.alert.body"]
+    assert notifications["offline_title"] == expected_copy["notification.offline.title"]
+    assert notifications["offline_body"] == expected_copy["notification.offline.body"]
+    assert notifications["tray_title"] == expected_copy["notification.tray.title"]
+    assert notifications["tray_body"] == expected_copy["notification.tray.body"]
+    assert notifications["watchdog_title"] == expected_copy["notification.watchdog.title"]
+    assert notifications["watchdog_body"] == expected_copy["notification.watchdog.body"]
+
+
+def test_system_tray_summary_copy_follows_saved_language(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PROPHEX_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("PROPHEX_LOCAL_TOKEN", "tray-copy-test-token")
+    headers = {"X-Prophex-Token": "tray-copy-test-token"}
+    with TestClient(create_app(), base_url="http://127.0.0.1:18432") as isolated:
+        settings_res = isolated.get("/api/v1/settings", headers=headers)
+        assert settings_res.status_code == 200
+        settings_data = settings_res.json()["data"]
+        update_payload = {
+            "model": settings_data["model"],
+            "system": {**settings_data["system"], "language": "en-US"},
+            "workflow_defaults": settings_data["workflow_defaults"],
+            "trading_profile": settings_data["trading_profile"],
+            "chat_model": settings_data["chat_model"],
+        }
+        saved_res = isolated.put("/api/v1/settings", headers=headers, json=update_payload)
+        assert saved_res.status_code == 200
+
+        summary_res = isolated.get("/api/v1/system/tray-summary", headers=headers)
+        assert summary_res.status_code == 200
+        body = summary_res.json()["data"]
+        assert body["language"] == "en-US"
+        expected_copy = DESKTOP_COPY["en-US"]
+        assert body["tray_copy"]["status_no_armed"] == expected_copy["tray.status.no_armed"]
+        assert body["tray_copy"]["menu"]["quit"] == expected_copy["tray.menu.quit"]
+        assert (
+            body["tray_copy"]["notifications"]["watchdog_title"]
+            == expected_copy["notification.watchdog.title"]
+        )
 
 
 def test_flush_seen_prices_updates_armed_cache_and_offline_touch_skips_pre_arming_wick(

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, cast
 
 from prophex_gateway.json_types import JSONValue
-from prophex_gateway.services.market.helpers import (
+from prophex_gateway.services.market.sentiment_snapshot import (
     compute_sentiment_window,
     format_sentiment_window,
 )

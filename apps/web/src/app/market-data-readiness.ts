@@ -4,7 +4,7 @@ import {
   isMarketDownloadFinished,
   type MarketDataCoverageResponse,
   type MarketDownloadJobResponse,
-} from "@/ui/pages/settings/market-data-client";
+} from "@/ui/domains/settings/market-data-client";
 
 const DAY_MS = 86_400_000;
 /** 1D 跨度低于 180 天（且尚未触达上游最早历史起点）即视为尚未完成长周期预热。 */

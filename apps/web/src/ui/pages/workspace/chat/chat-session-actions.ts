@@ -13,15 +13,15 @@ import type { RefObject } from "react";
 
 import { gatewayErrorFact, GatewayRequestError, type ErrorFact } from "@/ui/lib/gateway-client";
 
-import { createChatSession, deleteChatSession, patchChatSession } from "./chat-client";
-import type { ChatSession } from "./chat-types";
+import { createChatSession, deleteChatSession, patchChatSession } from "@/ui/domains/chat/chat-client";
+import type { ChatSessionModel } from "@/generated/gateway-response-contracts";
 
-interface ChatSessionActions {
+export interface ChatSessionActions {
   createSessionForDraft: (input: {
     sessionId: string;
     model: string | null;
     webEnabled: boolean;
-  }) => Promise<ChatSession>;
+  }) => Promise<ChatSessionModel>;
   deleteCreatedSession: (sessionId: string) => Promise<void>;
   renameSession: (sessionId: string, title: string) => Promise<void>;
   removeSession: (sessionId: string) => Promise<void>;
@@ -36,13 +36,13 @@ export function createChatSessionActions({
   setActionError,
   onRemoved,
 }: {
-  sessionsRef: RefObject<ChatSession[]>;
-  setSessions: (next: ChatSession[]) => void;
+  sessionsRef: RefObject<ChatSessionModel[]>;
+  setSessions: (next: ChatSessionModel[]) => void;
   adjustSessionTotal: (delta: number) => void;
   setActionError: (fact: ErrorFact | null) => void;
   onRemoved: (sessionId: string) => void;
 }): ChatSessionActions {
-  const replace = (sessionId: string, updated: ChatSession) => {
+  const replace = (sessionId: string, updated: ChatSessionModel) => {
     setSessions(sessionsRef.current.map((item) => (item.session_id === sessionId ? updated : item)));
   };
 
@@ -50,7 +50,7 @@ export function createChatSessionActions({
     sessionId: string;
     model: string | null;
     webEnabled: boolean;
-  }): Promise<ChatSession> => {
+  }): Promise<ChatSessionModel> => {
     try {
       const session = await createChatSession({
         sessionId: input.sessionId,

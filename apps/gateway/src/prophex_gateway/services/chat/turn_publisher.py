@@ -25,13 +25,21 @@ from prophex_gateway.services.chat.session_store import ChatSessionStore
 from prophex_gateway.services.chat.turn_budget import TurnBudgetExceeded
 from prophex_gateway.services.chat.turn_bus import ChatEventBroker, ChatSseItem
 from prophex_gateway.services.chat.turn_writes import persist_error, persist_turn_end
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
 
 
 class ChatTurnPublisher:
-    def __init__(self, broker: ChatEventBroker, store: ChatSessionStore) -> None:
+    def __init__(
+        self,
+        broker: ChatEventBroker,
+        store: ChatSessionStore,
+        *,
+        clock: Clock = SYSTEM_CLOCK,
+    ) -> None:
         self._broker = broker
         self._store = store
+        self._clock = clock
 
     def live(self, session_id: str, frames: list[ChatLiveFrame]) -> None:
         for frame in frames:
@@ -55,7 +63,7 @@ class ChatTurnPublisher:
         error: Mapping[str, object] | None,
         live: ChatLiveAttempt,
     ) -> None:
-        seq = persist_turn_end(self._store, session_id, turn_id, status, error)
+        seq = persist_turn_end(self._store, session_id, turn_id, status, error, clock=self._clock)
         self.control(session_id, seq, ChatTurnEndSse(turn_id=turn_id, status=status), live)
 
     def fail(

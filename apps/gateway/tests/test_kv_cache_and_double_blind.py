@@ -25,12 +25,12 @@ from prophex_gateway.services.analysis.deterministic_analysis_service import (
 )
 from prophex_gateway.services.analysis.plan_selection import sync_judge_plan_selection
 from prophex_gateway.services.analysis.pop_validator_service import PopValidatorService
-from prophex_gateway.services.analysis.workflow_helpers import (
+from prophex_gateway.services.analysis.workflow_stages import (
     build_persona_plan,
     group_persona_waves,
 )
-from prophex_gateway.services.infra.provider_persona_stream import _token_usage
-from prophex_gateway.services.prompt_builder.payloads import build_shared_inputs
+from prophex_gateway.services.evidence.payloads import build_shared_inputs
+from prophex_gateway.services.infra.provider_protocol import token_usage
 from prophex_gateway.services.prompt_builder.prompt_builder_service import PromptBuilderService
 from prophex_gateway.services.technical.technical_analysis_service import TechnicalAnalysisService
 
@@ -237,7 +237,7 @@ def test_kv_cache_shared_prefix_stays_byte_identical_across_roles_and_post_judge
 
 
 def test_token_usage_maps_prompt_tokens_details_cached_tokens() -> None:
-    parsed = _token_usage(
+    parsed = token_usage(
         {
             "prompt_tokens": 5000,
             "completion_tokens": 300,

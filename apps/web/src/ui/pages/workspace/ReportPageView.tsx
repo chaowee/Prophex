@@ -1,29 +1,21 @@
 import { memo, useCallback, useEffect, useState } from "react";
 
 import { formatErrorFact, gatewayErrorFact, GatewayRequestError, type ErrorFact } from "@/ui/lib/gateway-client";
-import { joinList, useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
-import { formatDataQualityLabel, formatDirectionLabel, formatTimeframeLabel } from "@/ui/lib/presentation";
+import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button/Button";
 
-import { HeroCoordinateStrip, ReportMasthead } from "./ReportMasthead";
-import { ReportDecisionStamp } from "./ReportDecisionStamp";
+import { ReportMasthead } from "./ReportMasthead";
+import { ReportHeroTicket, ReportHeroVerdict } from "./ReportHeroView";
+import { ReportDataGapNote, ReportHistoryNote, type ReportReferenceNote } from "./ReportPageNotes";
 import { ReportNarrative } from "./report-page-sections";
-import { ReportOutcomeSection, type OutcomeLoadState } from "./ReportOutcomeSection";
-import { SelectedPlanBlock } from "./report-plan-block";
+import type { OutcomeLoadState } from "./ReportOutcomeSection";
 import { resolveExecutionRulingState } from "./report-plan-box";
-import { ReportPositionSection } from "./report-position-section";
-import { formatPlanRulingState } from "./report-quality-labels";
 import { hasReportDataRailContent, hasReportNarrativeContent } from "./report-rail-model";
-import { KeyLevelsFallback, ReportDataRail } from "./report-rail-sections";
+import { ReportDataRail } from "./report-rail-sections";
 import { ReportBackground } from "./report-background";
 import { ReportDetails } from "./ReportDetails";
-import { EmphasisText } from "./report-emphasis";
-import { loadReportDetail, loadReportOutcome, type ReportRecordResponse } from "./report-client";
-import {
-  formatDegradedStagesNotice,
-  formatMissingSourceLabel,
-  formatReportConfidence,
-} from "./report-structure-labels";
+import { loadReportDetail, loadReportOutcome, type ReportRecordResponse } from "@/ui/domains/report/report-client";
+import { formatDegradedStagesNotice } from "./report-structure-labels";
 
 /**
  * 买方战术作战单整页视图（1260px 三层架构）：
@@ -37,8 +29,6 @@ type DetailState =
   | { kind: "missing" }
   | { kind: "error"; message: ErrorFact }
   | { kind: "ready"; report: ReportRecordResponse };
-
-type ReferenceNote = "updated" | "deleted" | "unreadable" | null;
 
 export const ReportPageView = memo(function ReportPageView({
   reportId,
@@ -56,7 +46,7 @@ export const ReportPageView = memo(function ReportPageView({
   const t = useT();
   const [state, setState] = useState<DetailState>({ kind: "loading" });
   const [outcomeState, setOutcomeState] = useState<OutcomeLoadState>({ kind: "idle" });
-  const [referenceNote, setReferenceNote] = useState<ReferenceNote>(null);
+  const [referenceNote, setReferenceNote] = useState<ReportReferenceNote>(null);
   const [revision, setRevision] = useState(0);
   const [outcomeRevision, setOutcomeRevision] = useState(0);
 
@@ -176,17 +166,6 @@ export const ReportPageView = memo(function ReportPageView({
   );
 });
 
-function directionStampClass(direction: string | null | undefined): string {
-  const normalized = (direction ?? "").toLowerCase();
-  if (normalized === "long" || normalized === "bullish") {
-    return "report-page__dir-stamp report-page__dir-stamp--bull";
-  }
-  if (normalized === "short" || normalized === "bearish") {
-    return "report-page__dir-stamp report-page__dir-stamp--bear";
-  }
-  return "report-page__dir-stamp report-page__dir-stamp--neutral";
-}
-
 function ReportBody({
   report,
   outcomeState,
@@ -196,7 +175,7 @@ function ReportBody({
 }: {
   report: ReportRecordResponse;
   outcomeState: OutcomeLoadState;
-  referenceNote: ReferenceNote;
+  referenceNote: ReportReferenceNote;
   onOpenReport: (reportId: string) => void;
   onRetryOutcome: () => void;
 }) {
@@ -214,39 +193,10 @@ function ReportBody({
   const degradedCopy = formatDegradedStagesNotice(report, language);
   const hasTicket = hasPlans || hasLevels || Boolean(report.position_result);
 
-  const dataGapNode = dataGap ? (
-    <p className="report-page__gap">
-      {report.data_quality?.missing_sources.length
-        ? t("缺少：{list}", {
-            list: joinList(
-              language,
-              report.data_quality.missing_sources.map((src) => formatMissingSourceLabel(src, language)),
-            ),
-          })
-        : formatDataQualityLabel(report.data_quality?.status, language)}
-    </p>
-  ) : null;
-
-  const historyNode = report.reference ? (
-    <p className="report-rail__reference">
-      {referenceNote === "deleted" ? (
-        <span className="report-rail__reference-text">{t("被引用报告")}</span>
-      ) : (
-        <button
-          className="report-rail__reference-link"
-          onClick={() => onOpenReport(report.reference?.report_id ?? "")}
-          type="button"
-        >
-          {t("查看被引用报告")}
-        </button>
-      )}
-      {referenceNote === "updated" ? <span className="report-rail__reference-note">{t("（此后已更新）")}</span> : null}
-      {referenceNote === "deleted" ? <span className="report-rail__reference-note">{t("（已被删除）")}</span> : null}
-      {referenceNote === "unreadable" ? (
-        <span className="report-rail__reference-note">{t("（它现在的状态这次没读到）")}</span>
-      ) : null}
-    </p>
-  ) : null;
+  const dataGapNode = <ReportDataGapNote dataQuality={report.data_quality} />;
+  const historyNode = (
+    <ReportHistoryNote reference={report.reference} referenceNote={referenceNote} onOpenReport={onOpenReport} />
+  );
 
   const hasBackground = Boolean(report.derivatives_context);
   const hasReference = Boolean(report.reference);
@@ -273,99 +223,21 @@ function ReportBody({
   return (
     <div className="report-page__sheet" data-testid="report-sheet">
       <div className={hasTicket ? "report-page__hero" : "report-page__hero report-page__hero--single"}>
-        <section className="report-page__hero-verdict" aria-label={t("分析结论")}>
-          <div className="report-page__hero-head">
-            <h3>{t("分析结论")}</h3>
-            {rulingState ? (
-              <span className="report-page__ruling-stamp">{formatPlanRulingState(rulingState, language)}</span>
-            ) : null}
-          </div>
-          {report.summary || primaryTimeframe ? (
-            <dl className="report-rail__facts report-page__stance-strip">
-              {report.summary ? (
-                <>
-                  <div>
-                    <dt>{t("方向")}</dt>
-                    <dd>
-                      <span className={directionStampClass(report.summary.direction)}>
-                        <span aria-hidden="true" className="report-page__dir-dot" />
-                        {formatDirectionLabel(report.summary.direction, language)}
-                      </span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{t("置信度")}</dt>
-                    <dd>{formatReportConfidence(report.summary.confidence, language)}</dd>
-                  </div>
-                </>
-              ) : null}
-              {primaryTimeframe ? (
-                <div>
-                  <dt>{t("分析周期")}</dt>
-                  <dd>{formatTimeframeLabel(primaryTimeframe, language)}</dd>
-                </div>
-              ) : null}
-            </dl>
-          ) : null}
-          <p
-            className="report-rail__thesis"
-            data-testid="report-thesis"
-            lang={report.summary?.thesis?.trim() ? report.output_language : undefined}
-          >
-            <EmphasisText text={report.summary?.thesis?.trim() ? report.summary.thesis : t("报告尚未生成核心结论。")} />
-          </p>
-          <div className="report-page__hero-bottom">
-            <HeroCoordinateStrip report={report} />
-            {degradedCopy ? (
-              <p className="report-page__degraded" data-testid="report-degraded">
-                {degradedCopy}
-              </p>
-            ) : null}
-            {report.strategic_tension ? (
-              <p className="report-page__strategic-tension" data-testid="report-strategic-tension">
-                {report.strategic_tension}
-              </p>
-            ) : null}
-            <div className="report-page__verdict-footer">
-              <ReportOutcomeSection onRetry={onRetryOutcome} state={outcomeState} variant="inline" />
-              <ReportDecisionStamp reportId={report.report_id} initialDecision={report.user_decision} />
-              {report.summary ? (
-                <p className="report-page__note">
-                  {t("置信度是模型自评的把握度，不是概率；与「数据明细」里各方的自评不可横向比较。")}
-                </p>
-              ) : null}
-            </div>
-          </div>
-        </section>
-
+        <ReportHeroVerdict
+          degradedCopy={degradedCopy}
+          onRetryOutcome={onRetryOutcome}
+          outcomeState={outcomeState}
+          primaryTimeframe={primaryTimeframe}
+          report={report}
+          rulingState={rulingState}
+        />
         {hasTicket ? (
-          <section
-            className="report-page__hero-ticket"
-            aria-label={hasPlans ? t("执行方案") : hasLevels ? t("关键价位") : t("仓位换算")}
-          >
-            <div className="report-page__hero-head">
-              <h3 className="report-page__ticket-title">
-                {hasPlans ? t("执行方案") : hasLevels ? t("关键价位") : t("仓位换算")}
-              </h3>
-            </div>
-            {hasPlans && plans ? (
-              <SelectedPlanBlock
-                levels={report.structured_levels}
-                livePrice={report.live_price}
-                livePriceAt={report.live_price_at}
-                plans={plans}
-                position={report.position_result}
-                reportId={report.report_id}
-                symbol={report.symbol}
-                timeframe={primaryTimeframe}
-              />
-            ) : (
-              <>
-                {hasLevels ? <KeyLevelsFallback levels={report.structured_levels} /> : null}
-                {report.position_result ? <ReportPositionSection position={report.position_result} /> : null}
-              </>
-            )}
-          </section>
+          <ReportHeroTicket
+            hasLevels={hasLevels}
+            hasPlans={hasPlans}
+            primaryTimeframe={primaryTimeframe}
+            report={report}
+          />
         ) : null}
       </div>
 

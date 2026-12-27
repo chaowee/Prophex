@@ -12,8 +12,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from prophex_gateway._utils import utc_now_iso
 from prophex_gateway.json_types import JSONObject
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.store_errors import InvalidSymbolError
 from prophex_gateway.services.market_store.derivative_tables import (
     read_derivative_snapshot,
     read_derivative_tail,
@@ -21,17 +22,15 @@ from prophex_gateway.services.market_store.derivative_tables import (
     upsert_derivative_snapshot,
 )
 from prophex_gateway.services.market_store.storage_tables import MarketStoreDatabase
-from prophex_gateway.services.market_store.store_support import (
-    SAFE_SYMBOL_PATTERN,
-    InvalidSymbolError,
-)
+from prophex_gateway.services.market_store.store_support import SAFE_SYMBOL_PATTERN
 
 
 class DerivativeDataStore:
     """`<database_dir>/<symbol>.db` 内衍生品序列与最新采集快照的本地存储门面。"""
 
-    def __init__(self, database: MarketStoreDatabase) -> None:
+    def __init__(self, database: MarketStoreDatabase, *, clock: Clock = SYSTEM_CLOCK) -> None:
         self._database = database
+        self._clock = clock
 
     def upsert_series_points(
         self,
@@ -43,7 +42,7 @@ class DerivativeDataStore:
         self._validate_symbol(symbol)
         if not points:
             return
-        updated_at = utc_now_iso()
+        updated_at = self._clock.now_iso()
         with self._database.write_session(symbol) as connection:
             upsert_derivative_points(connection, symbol, series, period, points, updated_at)
 
@@ -69,7 +68,7 @@ class DerivativeDataStore:
         collected_at: str,
     ) -> None:
         self._validate_symbol(symbol)
-        updated_at = utc_now_iso()
+        updated_at = self._clock.now_iso()
         with self._database.write_session(symbol) as connection:
             upsert_derivative_snapshot(connection, symbol, payload, collected_at, updated_at)
 

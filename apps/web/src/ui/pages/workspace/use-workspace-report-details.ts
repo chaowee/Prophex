@@ -2,14 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { logger } from "@/ui/lib/logger";
-import { loadReportDetail, type ReportRecordResponse } from "./report-client";
+import { loadReportDetail, type ReportRecordResponse } from "@/ui/domains/report/report-client";
 import { shouldLoadReportDetail } from "./workspace-controller-utils";
 
 /**
  * 报告详情那一份缓存：状态、在飞的复读、代际门，以及"选中项没有详情就补读一次"的效应。
  *
- * 从 `useWorkspaceController` 拆出来沿用的是 `use-task-events` 那次的做法：控制器顶在 500 行预算上，
- * 而这一族与其余状态之间只有"读它的缓存 / 命令它作废"两种接触面。
+ * 这一族与其余状态之间只有"读它的缓存 / 命令它作废"两种接触面，因此独立成 hook，
+ * 让工作台控制器只负责页面编排。
  * `reports` 进复读效应的依赖是有意的——任务落地会原地更新报告，而列表刷新就是那次作废的信号。
  */
 

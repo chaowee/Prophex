@@ -1,12 +1,4 @@
 /**
- * 交易偏好只剩**单笔风险的默认值**：判断侧三项（设置类型 / 入场触发 / 背离处置）
- * 只进提示词、不参与任何确定性判断，已从设置与界面退役。
- */
-export interface TradingProfileResponse {
-  risk_per_trade_percent: string;
-}
-
-/**
  * 单笔风险的界。**与网关同源**：`TradingProfileSettings` 的校验器要求 `(0, 100]`。
  * 界面允许提交的区间必须是后端接受区间的子集；空串/越界值在失焦与保存时夹取。
  */

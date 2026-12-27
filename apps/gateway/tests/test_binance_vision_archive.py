@@ -11,6 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
 from prophex_gateway.models.market import MarketSymbolListItem
 from prophex_gateway.models.market_data import MarketDataDepth
 from prophex_gateway.services.market.binance_vision_archive import (
@@ -18,7 +19,6 @@ from prophex_gateway.services.market.binance_vision_archive import (
     parse_vision_kline_zip,
 )
 from prophex_gateway.services.market.market_download_service import MarketDownloadService
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
 from prophex_gateway.services.market_store.store import MarketDataStore
 
 _HOUR_MS = TIMEFRAME_MS["1h"]

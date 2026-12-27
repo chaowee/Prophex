@@ -4,7 +4,7 @@ import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { applyUiPreferencesSnapshot } from "@/ui/lib/ui-preferences-store";
-import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
+import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
 
 import type { AppMode } from "./app-mode";
 
@@ -19,14 +19,14 @@ const marketMocks = vi.hoisted(() => ({
   loadMarketSymbols: vi.fn(),
 }));
 
-vi.mock("@/ui/pages/workspace/watchlist-client", () => ({
+vi.mock("@/ui/domains/workspace/watchlist-client", () => ({
   loadWatchlist: mocks.loadWatchlist,
   addWatchlistSymbol: mocks.addWatchlistSymbol,
   removeWatchlistSymbol: mocks.removeWatchlistSymbol,
   reorderWatchlistSymbols: mocks.reorderWatchlistSymbols,
 }));
 
-vi.mock("@/ui/pages/workspace/market-client", () => ({
+vi.mock("@/ui/domains/workspace/market-client", () => ({
   loadMarketSymbols: marketMocks.loadMarketSymbols,
 }));
 
@@ -43,6 +43,7 @@ function symbolItem(symbol: string): MarketSymbolsResponseItem {
     data_source: "unavailable",
     market_available: false,
     status_message: null,
+    status_code: null,
   };
 }
 

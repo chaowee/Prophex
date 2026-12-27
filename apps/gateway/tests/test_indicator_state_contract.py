@@ -4,19 +4,21 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from prophex_gateway.models.prompting import TechnicalAssessmentBlock
-from prophex_gateway.models.technical import (
+from prophex_gateway.contracts.generated import (
     AdxStrength,
     BollingerBandwidthState,
+    RsiZone,
+    StructureState,
+)
+from prophex_gateway.models.prompting import TechnicalAssessmentBlock
+from prophex_gateway.models.technical import (
     IndicatorLineReading,
     IndicatorReading,
     MarketAnalysisSnapshot,
     MarketSnapshotCandle,
     NumericIndicator,
     RangeZone,
-    RsiZone,
     StructureContext,
-    StructureState,
     TechnicalFacts,
 )
 from prophex_gateway.services.deterministic.assessments import technical_assessment
@@ -178,7 +180,6 @@ def test_breakout_validity_follows_the_state_code_not_the_display() -> None:
     assessment = _assessment(_facts(state_code="breakout_attempt"))
 
     assert assessment.breakout_validity in {"attempt_only", "confirmed_breakout"}
-    assert assessment.breakout_validity != "unclear"
 
 
 def test_a_ranging_market_is_now_range_bound_rather_than_unclear() -> None:

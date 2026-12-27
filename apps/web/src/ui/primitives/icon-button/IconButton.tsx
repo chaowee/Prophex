@@ -11,7 +11,7 @@ import { cn } from "@/ui/utils";
 
 const iconButtonVariants = cva(
   // 时长走令牌：hover 120ms、按压 290ms 弹簧。
-  "inline-flex shrink-0 items-center justify-center border [transition:background-color_var(--motion-duration-hover)_var(--motion-easing-hover),border-color_var(--motion-duration-hover)_var(--motion-easing-hover),color_var(--motion-duration-hover)_var(--motion-easing-hover),transform_var(--motion-duration-press)_var(--motion-easing-press)] active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100",
+  "inline-flex shrink-0 items-center justify-center border [transition:background-color_var(--motion-duration-hover)_var(--motion-easing-hover),border-color_var(--motion-duration-hover)_var(--motion-easing-hover),color_var(--motion-duration-hover)_var(--motion-easing-hover),scale_var(--motion-duration-press)_var(--motion-easing-press)] active:scale-[0.94] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-primary)] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100",
   {
     variants: {
       // 圆形一族（图标按钮按元素取 999）：chip/dense/default/control/modal 全圆——

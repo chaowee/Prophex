@@ -8,8 +8,8 @@ import { useMigrationsStatus } from "./use-migrations-status";
 /**
  * 诊断页的「数据架构与迁移」：只列两件不在诊断摘要里的事实。
  *
- * 迁移**状态**已经由诊断摘要的「数据库迁移」检查项承担，这里不再重复一遍——同一件事
- * 在同一个页面上说两遍，改一处就会漂一处。
+ * 迁移**状态**由诊断摘要的「数据库迁移」检查项承担；这里只列另外两件事实，
+ * 避免同一件事在同一个页面上说两遍。
  */
 export function SettingsVersionSection() {
   const { migrations, loading, error, reload } = useMigrationsStatus();

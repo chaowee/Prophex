@@ -2,9 +2,10 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { ReportDataRail } from "./report-rail-sections";
-import type { ReportExecutionPlans, ReportRecordResponse } from "./report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
+import type { ExecutionPlans } from "@/generated/gateway-response-contracts";
 
-const plans: ReportExecutionPlans = {
+const plans: ExecutionPlans = {
   selected_direction: "long",
   long_plan: {
     direction: "long",
@@ -19,6 +20,15 @@ const plans: ReportExecutionPlans = {
     current_price: "82078.00",
     current_rr: "0.01",
     current_grade: "watch",
+    plan_id: null,
+    setup: null,
+    target_refs: [],
+    selected_target: null,
+    trigger_price: null,
+    trigger_state: null,
+    current_pricing_state: null,
+    rationale: null,
+    watch_only_reason: null,
   },
   short_plan: {
     direction: "short",
@@ -33,7 +43,23 @@ const plans: ReportExecutionPlans = {
     current_price: "82078.00",
     current_rr: "1.00",
     current_grade: "C",
+    plan_id: null,
+    setup: null,
+    target_refs: [],
+    selected_target: null,
+    trigger_price: null,
+    trigger_state: null,
+    current_pricing_state: null,
+    rationale: null,
+    watch_only_reason: null,
   },
+  ruling_state: "actionable_selected",
+  candidates: [],
+  selected_plan: null,
+  plan_map: null,
+  resting_plan_id: null,
+  resting_plan: null,
+  resting_plan_map: null,
 };
 
 const signals: ReportRecordResponse["signal_events"] = [
@@ -115,7 +141,20 @@ describe("ReportDataRail", () => {
     render(
       <ReportDataRail
         issues={[]}
-        levels={{ observation_zone: "76015 - 77720", invalidation_level: "55905.83" }}
+        levels={{
+          observation_zone: "76015 - 77720",
+          invalidation_level: "55905.83",
+          target_level: null,
+          entry_hint: null,
+          observation_zone_basis: null,
+          observation_zone_role: null,
+          invalidation_level_basis: null,
+          invalidation_level_role: null,
+          target_level_basis: null,
+          target_level_role: null,
+          entry_hint_basis: null,
+          entry_hint_role: null,
+        }}
         plans={plans}
         quality={null}
         signals={[]}
@@ -138,6 +177,14 @@ describe("ReportDataRail", () => {
           invalidation_level: "55905.83",
           observation_zone_basis: "execution_plan.entry_zone",
           invalidation_level_basis: "execution_plan.invalidation_level",
+          target_level: null,
+          entry_hint: null,
+          observation_zone_role: null,
+          invalidation_level_role: null,
+          target_level_basis: null,
+          target_level_role: null,
+          entry_hint_basis: null,
+          entry_hint_role: null,
         }}
         plans={plans}
         quality={null}
@@ -152,7 +199,7 @@ describe("ReportDataRail", () => {
   });
 
   it("names the selected plan setup, the watch reason and the wide ladder without inventing a conditional rr", () => {
-    const conditional: ReportExecutionPlans = {
+    const conditional: ExecutionPlans = {
       selected_direction: "long",
       long_plan: {
         direction: "long",
@@ -165,14 +212,40 @@ describe("ReportDataRail", () => {
         targets: ["99860.80", "97932.10", "84875.20"],
         target_refs: [
           { price: "99860.80", source: "measured_move", timeframe: "1d", note: "50-bar box" },
-          { price: "97932.10", source: "wide_structure", timeframe: "1d" },
-          { price: "84875.20", source: "range_structure", timeframe: "1d" },
+          {
+            price: "97932.10",
+            source: "wide_structure",
+            timeframe: "1d",
+            note: null,
+          },
+          {
+            price: "84875.20",
+            source: "range_structure",
+            timeframe: "1d",
+            note: null,
+          },
         ],
         rr: null,
         grade: "watch",
         status: "watch_only",
         watch_only_reason: "await_breakout_retest",
+        selected_target: null,
+        trigger_price: null,
+        trigger_state: null,
+        current_price: null,
+        current_rr: null,
+        current_grade: null,
+        current_pricing_state: null,
+        rationale: null,
       },
+      short_plan: null,
+      ruling_state: "actionable_selected",
+      candidates: [],
+      selected_plan: null,
+      plan_map: null,
+      resting_plan_id: null,
+      resting_plan: null,
+      resting_plan_map: null,
     };
 
     render(<ReportDataRail issues={[]} levels={null} plans={conditional} quality={null} signals={[]} />);
@@ -191,7 +264,7 @@ describe("ReportDataRail", () => {
   });
 
   it("shows an untriggered conditional as observation and provisional invalidation without target RR", () => {
-    const conditionalMap: ReportExecutionPlans = {
+    const conditionalMap: ExecutionPlans = {
       selected_direction: "short",
       selected_plan: "short_breakout_retest",
       short_plan: {
@@ -210,6 +283,12 @@ describe("ReportDataRail", () => {
         trigger_price: "70383.2476",
         trigger_state: "waiting",
         watch_only_reason: "await_breakout_retest",
+        target_refs: [],
+        current_price: null,
+        current_rr: null,
+        current_grade: null,
+        current_pricing_state: null,
+        rationale: null,
       },
       plan_map: {
         plan_id: "short_breakout_retest",
@@ -218,10 +297,25 @@ describe("ReportDataRail", () => {
         objective_timeframe: "1w",
         entry_price: "71082.0000",
         stop_loss: "82652.4524",
-        targets: [{ role: "tp1", price: "66000.0000", source: "round_number", timeframe: "1d", rr: "0.44" }],
+        targets: [
+          {
+            role: "tp1",
+            price: "66000.0000",
+            source: "round_number",
+            timeframe: "1d",
+            rr: "0.44",
+            note: null,
+          },
+        ],
         alignment: "conflicted",
         notes: ["conditional_not_triggered", "objective_opposes_plan_direction"],
       },
+      long_plan: null,
+      ruling_state: "actionable_selected",
+      candidates: [],
+      resting_plan_id: null,
+      resting_plan: null,
+      resting_plan_map: null,
     };
 
     render(<ReportDataRail issues={[]} levels={null} plans={conditionalMap} quality={null} signals={[]} />);
@@ -237,7 +331,7 @@ describe("ReportDataRail", () => {
   });
 
   it("renders TP1/TP2/runner with their own RRs and the objective conflict, without a blended weight", () => {
-    const withMap: ReportExecutionPlans = {
+    const withMap: ExecutionPlans = {
       selected_direction: "long",
       selected_plan: "long_trend",
       long_plan: {
@@ -252,6 +346,16 @@ describe("ReportDataRail", () => {
         rr: "24.38",
         grade: "A",
         status: "actionable",
+        target_refs: [],
+        selected_target: null,
+        trigger_price: null,
+        trigger_state: null,
+        current_price: null,
+        current_rr: null,
+        current_grade: null,
+        current_pricing_state: null,
+        rationale: null,
+        watch_only_reason: null,
       },
       plan_map: {
         plan_id: "long_trend",
@@ -261,13 +365,40 @@ describe("ReportDataRail", () => {
         entry_price: "101.0000",
         stop_loss: "99.4000",
         targets: [
-          { role: "tp1", price: "110.0000", source: "range_structure", timeframe: "4h", rr: "5.00" },
-          { role: "tp2", price: "120.0000", source: "reference_timeframe", timeframe: "1d", rr: "11.88" },
-          { role: "runner", price: "140.0000", source: "wide_structure", timeframe: "4h", rr: "24.38" },
+          {
+            role: "tp1",
+            price: "110.0000",
+            source: "range_structure",
+            timeframe: "4h",
+            rr: "5.00",
+            note: null,
+          },
+          {
+            role: "tp2",
+            price: "120.0000",
+            source: "reference_timeframe",
+            timeframe: "1d",
+            rr: "11.88",
+            note: null,
+          },
+          {
+            role: "runner",
+            price: "140.0000",
+            source: "wide_structure",
+            timeframe: "4h",
+            rr: "24.38",
+            note: null,
+          },
         ],
         alignment: "conflicted",
         notes: ["objective_opposes_plan_direction"],
       },
+      short_plan: null,
+      ruling_state: "actionable_selected",
+      candidates: [],
+      resting_plan_id: null,
+      resting_plan: null,
+      resting_plan_map: null,
     };
 
     render(<ReportDataRail issues={[]} levels={null} plans={withMap} quality={null} signals={[]} />);
@@ -306,6 +437,11 @@ describe("ReportDataRail", () => {
             retest_bars: 0,
           },
           reference_positions: [{ timeframe: "1w", location: "above" }],
+          poc_wall_price: null,
+          vah_price: null,
+          val_price: null,
+          high_volume_zones: [],
+          low_volume_zones: [],
           notes: [],
         }}
         signals={[]}
@@ -372,7 +508,7 @@ describe("ReportDataRail", () => {
   });
 
   it("marks the exactly selected plan in the candidate menu and keeps the selected target", () => {
-    const withMenu: ReportExecutionPlans = {
+    const withMenu: ExecutionPlans = {
       selected_direction: "long",
       selected_plan: "long_breakout_retest",
       long_plan: {
@@ -390,6 +526,13 @@ describe("ReportDataRail", () => {
         status: "watch_only",
         trigger_price: "88282.80",
         trigger_state: "waiting",
+        target_refs: [],
+        current_price: null,
+        current_rr: null,
+        current_grade: null,
+        current_pricing_state: null,
+        rationale: null,
+        watch_only_reason: null,
       },
       candidates: [
         {
@@ -404,6 +547,16 @@ describe("ReportDataRail", () => {
           rr: "1.45",
           grade: "B",
           status: "actionable",
+          target_refs: [],
+          selected_target: null,
+          trigger_price: null,
+          trigger_state: null,
+          current_price: null,
+          current_rr: null,
+          current_grade: null,
+          current_pricing_state: null,
+          rationale: null,
+          watch_only_reason: null,
         },
         {
           direction: "long",
@@ -418,8 +571,23 @@ describe("ReportDataRail", () => {
           grade: "watch",
           status: "watch_only",
           trigger_state: "waiting",
+          target_refs: [],
+          selected_target: null,
+          trigger_price: null,
+          current_price: null,
+          current_rr: null,
+          current_grade: null,
+          current_pricing_state: null,
+          rationale: null,
+          watch_only_reason: null,
         },
       ],
+      short_plan: null,
+      ruling_state: "actionable_selected",
+      plan_map: null,
+      resting_plan_id: null,
+      resting_plan: null,
+      resting_plan_map: null,
     };
 
     render(<ReportDataRail issues={[]} levels={null} plans={withMenu} quality={null} signals={[]} />);

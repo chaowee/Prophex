@@ -6,6 +6,8 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Literal
 
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+
 DocSerialKind = Literal["TA", "SR"]
 
 DOCUMENT_SERIAL_PREFIX = "PX"
@@ -31,13 +33,13 @@ def date_key_from_datetime(value: datetime) -> str:
     return normalized.strftime("%Y%m%d")
 
 
-def date_key_from_iso(iso_text: str) -> str:
-    """从 ISO 时间戳提取 UTC YYYYMMDD；若历史脏时间无法解析则回落当日 UTC。"""
+def date_key_from_iso(iso_text: str, *, clock: Clock = SYSTEM_CLOCK) -> str:
+    """从 ISO 时间戳提取 UTC YYYYMMDD；若历史脏时间无法解析则回落当前 UTC 自然日。"""
     try:
         parsed = datetime.fromisoformat(iso_text.replace("Z", "+00:00"))
         return date_key_from_datetime(parsed)
     except ValueError:
-        return datetime.now(UTC).strftime("%Y%m%d")
+        return date_key_from_datetime(clock.now())
 
 
 def format_document_no(doc_kind: DocSerialKind, date_key: str, seq: int) -> str:
@@ -50,9 +52,10 @@ def allocate_document_no(
     *,
     doc_kind: DocSerialKind,
     created_at_iso: str,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> str:
     """在调用方已有写事务内原子分配下一编号；删除原文档不回退计数器。"""
-    date_key = date_key_from_iso(created_at_iso)
+    date_key = date_key_from_iso(created_at_iso, clock=clock)
     row = conn.execute(
         """
         INSERT INTO document_serial_counters (doc_kind, date_key, last_seq)

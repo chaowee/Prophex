@@ -5,17 +5,19 @@ from __future__ import annotations
 import math
 import re
 
-from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.report_provenance import (
     ReportCanvasEvidenceEntry,
     ReportInputProvenance,
+    ReportRecognizedStructureEntry,
 )
 from prophex_gateway.models.reports import (
     REPORT_DIGEST_CHAPTER_KEYS,
     AnalysisReport,
     PersonaView,
     PriceLadderItem,
+    QualityIssue,
     ReportDigest,
+    ReportSummary,
 )
 from prophex_gateway.services.deterministic.values import fmt_price, to_float
 from prophex_gateway.services.technical.indicator_names import (
@@ -50,14 +52,14 @@ def _heal_canvas_summary_side(summary: str | None) -> str | None:
 
 
 def _heal_canvas_entry(
-    entry: ReportCanvasEvidenceEntry, *, english: bool = False
+    entry: ReportCanvasEvidenceEntry, *, language: str = "zh-CN"
 ) -> tuple[ReportCanvasEvidenceEntry, bool]:
     changed = False
     ref_price = entry.reference_price
     range_text = entry.range_text
     summary = entry.readout_summary
     note = entry.note
-    healed_note = heal_raw_indicator_tokens(note, english=english)
+    healed_note = heal_raw_indicator_tokens(note, language=language)
     if healed_note != note:
         note = healed_note
         changed = True
@@ -165,104 +167,184 @@ def _sanitize_persona_view(view: PersonaView) -> tuple[PersonaView, bool]:
     return (view.model_copy(update=view_updates), True) if changed else (view, False)
 
 
+def _sanitize_summary(
+    summary: ReportSummary | None,
+) -> tuple[ReportSummary | None, bool]:
+    if summary is None or "\ufffd" not in summary.thesis:
+        return summary, False
+    return (
+        summary.model_copy(update={"thesis": _strip_replacement(summary.thesis) or ""}),
+        True,
+    )
+
+
+def _sanitize_digest(
+    digest: ReportDigest,
+    *,
+    has_reference: bool,
+) -> tuple[ReportDigest, bool]:
+    digest_updates: dict[str, object] = {}
+    for key in REPORT_DIGEST_CHAPTER_KEYS:
+        lines = getattr(digest, key)
+        if isinstance(lines, list) and any("\ufffd" in line for line in lines):
+            digest_updates[key] = [_strip_replacement(line) or "" for line in lines]
+    comparison = digest.historical_comparison_summary
+    if not has_reference and comparison is not None:
+        digest_updates["historical_comparison_summary"] = None
+    elif comparison is not None and "\ufffd" in comparison:
+        digest_updates["historical_comparison_summary"] = _strip_replacement(comparison)
+    if not digest_updates:
+        return digest, False
+    return cast_digest(digest, digest_updates), True
+
+
+def _sanitize_quality_issues(
+    issues: list[QualityIssue],
+) -> tuple[list[QualityIssue], bool]:
+    if not issues or not any("\ufffd" in item.detail for item in issues):
+        return issues, False
+    return (
+        [
+            item.model_copy(update={"detail": _strip_replacement(item.detail) or ""})
+            if "\ufffd" in item.detail
+            else item
+            for item in issues
+        ],
+        True,
+    )
+
+
+def _sanitize_persona_views(
+    views: list[PersonaView],
+) -> tuple[list[PersonaView], bool]:
+    if not views:
+        return views, False
+    sanitized_views: list[PersonaView] = []
+    views_changed = False
+    for view in views:
+        healed_view, view_changed = _sanitize_persona_view(view)
+        sanitized_views.append(healed_view)
+        views_changed = views_changed or view_changed
+    return sanitized_views, views_changed
+
+
+def _sanitize_canvas_entries(
+    provenance: ReportInputProvenance,
+    *,
+    language: str,
+) -> tuple[ReportInputProvenance, bool]:
+    if not provenance.canvas_evidence.entries:
+        return provenance, False
+    healed_entries: list[ReportCanvasEvidenceEntry] = []
+    prov_changed = False
+    for entry in provenance.canvas_evidence.entries:
+        healed, entry_changed = _heal_canvas_entry(entry, language=language)
+        healed_entries.append(healed)
+        prov_changed = prov_changed or entry_changed
+    if not prov_changed:
+        return provenance, False
+    return (
+        provenance.model_copy(
+            update={
+                "canvas_evidence": provenance.canvas_evidence.model_copy(
+                    update={"entries": healed_entries}
+                )
+            }
+        ),
+        True,
+    )
+
+
+def _sanitize_recognized_structures(
+    provenance: ReportInputProvenance,
+    *,
+    language: str,
+) -> tuple[ReportInputProvenance, bool]:
+    if not provenance.recognized_structures:
+        return provenance, False
+    rec_changed = False
+    healed_recs: list[ReportRecognizedStructureEntry] = []
+    for item in provenance.recognized_structures:
+        healed_title = heal_raw_indicator_tokens(item.title, language=language) or item.title
+        if healed_title != item.title:
+            healed_recs.append(item.model_copy(update={"title": healed_title}))
+            rec_changed = True
+        else:
+            healed_recs.append(item)
+    if not rec_changed:
+        return provenance, False
+    return provenance.model_copy(update={"recognized_structures": healed_recs}), True
+
+
+def _sanitize_provenance(
+    provenance: ReportInputProvenance | None,
+    *,
+    language: str,
+) -> tuple[ReportInputProvenance | None, bool]:
+    if provenance is None:
+        return None, False
+    provenance, canvas_changed = _sanitize_canvas_entries(provenance, language=language)
+    provenance, rec_changed = _sanitize_recognized_structures(provenance, language=language)
+    return provenance, canvas_changed or rec_changed
+
+
+def _sanitize_price_ladder(
+    ladder_items: list[PriceLadderItem],
+    live_price: str | None,
+    *,
+    language: str,
+) -> tuple[list[PriceLadderItem], bool]:
+    ladder = list(ladder_items)
+    ladder_changed = False
+    if any(_corrupt_canvas_range_values(item) is not None for item in ladder):
+        # 只修误解析的那一格：取区间里真正的价位，重算距离；其余档位和已落库的 ATR 容差不动。
+        ladder = [_repair_canvas_ladder_item(item, live_price) for item in ladder]
+        ladder_changed = True
+    if any(item.label_hint and has_raw_indicator_token(item.label_hint) for item in ladder):
+        ladder = [
+            item.model_copy(
+                update={"label_hint": heal_raw_indicator_tokens(item.label_hint, language=language)}
+            )
+            if item.label_hint and has_raw_indicator_token(item.label_hint)
+            else item
+            for item in ladder
+        ]
+        ladder_changed = True
+    return ladder, ladder_changed
+
+
 def sanitize_loaded_report(report: AnalysisReport) -> AnalysisReport:
     """读取存量报告时进行纯内存兼容净化，不改动底层数据库记录。"""
     updates: dict[str, object] = {}
 
-    if report.summary is not None and "\ufffd" in report.summary.thesis:
-        updates["summary"] = report.summary.model_copy(
-            update={"thesis": _strip_replacement(report.summary.thesis) or ""}
-        )
+    summary, summary_changed = _sanitize_summary(report.summary)
+    if summary_changed:
+        updates["summary"] = summary
 
     if report.digest is not None:
-        digest = report.digest
-        digest_updates: dict[str, object] = {}
-        for key in REPORT_DIGEST_CHAPTER_KEYS:
-            lines = getattr(digest, key)
-            if isinstance(lines, list) and any("\ufffd" in line for line in lines):
-                digest_updates[key] = [_strip_replacement(line) or "" for line in lines]
-        if report.reference is None and digest.historical_comparison_summary is not None:
-            digest_updates["historical_comparison_summary"] = None
-        elif (
-            digest.historical_comparison_summary is not None
-            and "\ufffd" in digest.historical_comparison_summary
-        ):
-            digest_updates["historical_comparison_summary"] = _strip_replacement(
-                digest.historical_comparison_summary
-            )
-        if digest_updates:
-            updates["digest"] = cast_digest(digest, digest_updates)
+        digest, digest_changed = _sanitize_digest(
+            report.digest, has_reference=report.reference is not None
+        )
+        if digest_changed:
+            updates["digest"] = digest
 
-    if report.quality_issues and any("\ufffd" in item.detail for item in report.quality_issues):
-        updates["quality_issues"] = [
-            item.model_copy(update={"detail": _strip_replacement(item.detail) or ""})
-            if "\ufffd" in item.detail
-            else item
-            for item in report.quality_issues
-        ]
+    quality_issues, issues_changed = _sanitize_quality_issues(report.quality_issues)
+    if issues_changed:
+        updates["quality_issues"] = quality_issues
 
-    if report.persona_views:
-        sanitized_views: list[PersonaView] = []
-        views_changed = False
-        for view in report.persona_views:
-            healed_view, view_changed = _sanitize_persona_view(view)
-            sanitized_views.append(healed_view)
-            views_changed = views_changed or view_changed
-        if views_changed:
-            updates["persona_views"] = sanitized_views
+    views, views_changed = _sanitize_persona_views(report.persona_views)
+    if views_changed:
+        updates["persona_views"] = views
 
-    is_english = normalize_output_language(report.output_language) == "en-US"
-    provenance: ReportInputProvenance | None = report.provenance
-    prov_changed = False
-    if provenance is not None and provenance.canvas_evidence.entries:
-        healed_entries: list[ReportCanvasEvidenceEntry] = []
-        for entry in provenance.canvas_evidence.entries:
-            healed, entry_changed = _heal_canvas_entry(entry, english=is_english)
-            healed_entries.append(healed)
-            prov_changed = prov_changed or entry_changed
-        if prov_changed:
-            provenance = provenance.model_copy(
-                update={
-                    "canvas_evidence": provenance.canvas_evidence.model_copy(
-                        update={"entries": healed_entries}
-                    )
-                }
-            )
-            updates["provenance"] = provenance
-
-    if provenance is not None and provenance.recognized_structures:
-        rec_changed = False
-        healed_recs = []
-        for item in provenance.recognized_structures:
-            healed_title = heal_raw_indicator_tokens(item.title, english=is_english) or item.title
-            if healed_title != item.title:
-                healed_recs.append(item.model_copy(update={"title": healed_title}))
-                rec_changed = True
-            else:
-                healed_recs.append(item)
-        if rec_changed:
-            provenance = provenance.model_copy(update={"recognized_structures": healed_recs})
-            updates["provenance"] = provenance
+    language = report.output_language
+    provenance, provenance_changed = _sanitize_provenance(report.provenance, language=language)
+    if provenance_changed:
+        updates["provenance"] = provenance
 
     if report.price_ladder:
-        ladder = list(report.price_ladder)
-        ladder_changed = False
-        if any(_corrupt_canvas_range_values(item) is not None for item in ladder):
-            # 只修误解析的那一格：取区间里真正的价位，重算距离；其余档位和已落库的 ATR 容差不动。
-            ladder = [_repair_canvas_ladder_item(item, report.live_price) for item in ladder]
-            ladder_changed = True
-        if any(item.label_hint and has_raw_indicator_token(item.label_hint) for item in ladder):
-            ladder = [
-                item.model_copy(
-                    update={
-                        "label_hint": heal_raw_indicator_tokens(item.label_hint, english=is_english)
-                    }
-                )
-                if item.label_hint and has_raw_indicator_token(item.label_hint)
-                else item
-                for item in ladder
-            ]
-            ladder_changed = True
+        ladder, ladder_changed = _sanitize_price_ladder(
+            report.price_ladder, report.live_price, language=language
+        )
         if ladder_changed:
             updates["price_ladder"] = ladder
 

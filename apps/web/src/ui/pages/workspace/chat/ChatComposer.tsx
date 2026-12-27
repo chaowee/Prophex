@@ -24,52 +24,18 @@ import { Button } from "@/ui/primitives/button";
 import { Select } from "@/ui/primitives/select/Select";
 import { Textarea } from "@/ui/primitives/textarea/Textarea";
 
-import type { ReportRecordResponse } from "../report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 import { formatReportCompactSummary } from "../report-row-meta";
 import { CHAT_ATTACHMENT_MIME_TYPES, MAX_CHAT_ATTACHMENTS } from "./chat-attachment-files";
-import type { ChatReferenceCandidate } from "./chat-types";
-import type { ChatContextUsage } from "./chat-context-types";
+import type { ChatReferenceCandidate } from "@/ui/domains/chat/chat-types";
+import type { ChatContextUsage } from "@/ui/domains/chat/chat-context-types";
 import { ChatContextMeter } from "./ChatContextMeter";
-import type { ChatDraftAttachment } from "./use-chat-drafts";
+import type { ChatDraftAttachment } from "./chat-draft-types";
 
-export function ChatComposer({
-  availableModels,
-  visionModels,
-  attachments,
-  attachmentError,
-  attachmentHint,
-  attachmentsEnabled,
-  canRetryFailed,
-  context,
-  disabled,
-  isStreaming,
-  isStopping,
-  pendingReferences,
-  referencedReports,
-  sessionModel,
-  sessionWebEnabled,
-  value,
-  onValueChange,
-  onAddAttachments,
-  onRemoveAttachment,
-  onRetryFailedAttachments,
-  onRemoveReference,
-  onSend,
-  onSessionModelChange,
-  onSessionWebEnabledChange,
-  onStop,
-  onToggleReferencePicker,
-  reports,
-  referencePickerOpen,
-  referenceButtonRef,
-  contextMeterCloseSignal = 0,
-  onContextMeterOpen,
-  workspaceSymbol,
-  workspaceTimeframe,
-}: {
-  availableModels: string[];
-  /** 能读图的模型 id；空清单表示网关没报告，不把任何模型标成「仅文本」。 */
-  visionModels: string[];
+interface ChatComposerDraftProps {
+  /** 草稿由会话面板按页签保存；这里只受控显示并上报。 */
+  value: string;
+  pendingReferences: string[];
   attachments: ChatDraftAttachment[];
   attachmentError: string | null;
   /** 当前模型/网关不能附图时的原因；有值时附件入口禁用。 */
@@ -78,19 +44,25 @@ export function ChatComposer({
   /** 有会话可承接重试时才显示「重试」；草稿页签只能说「再次发送时会重试」。 */
   canRetryFailed: boolean;
   context: ChatContextUsage | null;
-  disabled: boolean;
-  isStreaming: boolean;
-  isStopping: boolean;
-  pendingReferences: string[];
-  referencedReports: Record<string, string>;
-  sessionModel: string;
-  sessionWebEnabled: boolean;
-  referencePickerOpen: boolean;
-  referenceButtonRef?: RefObject<HTMLButtonElement | null>;
   contextMeterCloseSignal?: number;
   onContextMeterOpen?: () => void;
-  /** 草稿由会话面板按页签保存；这里只受控显示并上报。 */
-  value: string;
+}
+
+interface ChatComposerSessionProps {
+  availableModels: string[];
+  /** 能读图的模型 id；空清单表示网关没报告，不把任何模型标成「仅文本」。 */
+  visionModels: string[];
+  sessionModel: string;
+  sessionWebEnabled: boolean;
+  reports: ChatReferenceCandidate[];
+  referencedReports: Record<string, string>;
+  referencePickerOpen: boolean;
+  referenceButtonRef?: RefObject<HTMLButtonElement | null>;
+  workspaceSymbol?: string | null;
+  workspaceTimeframe?: string | null;
+}
+
+interface ChatComposerActionsProps {
   onValueChange: (value: string) => void;
   onAddAttachments: (files: File[]) => void;
   onRemoveAttachment: (localId: string) => void;
@@ -101,10 +73,59 @@ export function ChatComposer({
   onSessionWebEnabledChange: (webEnabled: boolean) => void;
   onStop: () => void;
   onToggleReferencePicker: () => void;
-  reports: ChatReferenceCandidate[];
-  workspaceSymbol?: string | null;
-  workspaceTimeframe?: string | null;
-}) {
+}
+
+interface ChatComposerStatusProps {
+  disabled: boolean;
+  isStreaming: boolean;
+  isStopping: boolean;
+}
+
+interface ChatComposerProps {
+  draft: ChatComposerDraftProps;
+  session: ChatComposerSessionProps;
+  actions: ChatComposerActionsProps;
+  status: ChatComposerStatusProps;
+}
+
+export function ChatComposer({ draft, session, actions, status }: ChatComposerProps) {
+  const {
+    value,
+    pendingReferences,
+    attachments,
+    attachmentError,
+    attachmentHint,
+    attachmentsEnabled,
+    canRetryFailed,
+    context,
+    contextMeterCloseSignal = 0,
+    onContextMeterOpen,
+  } = draft;
+  const {
+    availableModels,
+    visionModels,
+    sessionModel,
+    sessionWebEnabled,
+    reports,
+    referencedReports,
+    referencePickerOpen,
+    referenceButtonRef,
+    workspaceSymbol,
+    workspaceTimeframe,
+  } = session;
+  const {
+    onValueChange,
+    onAddAttachments,
+    onRemoveAttachment,
+    onRetryFailedAttachments,
+    onRemoveReference,
+    onSend,
+    onSessionModelChange,
+    onSessionWebEnabledChange,
+    onStop,
+    onToggleReferencePicker,
+  } = actions;
+  const { disabled, isStreaming, isStopping } = status;
   const t = useT();
   const language = useUiLanguage();
   const [sending, setSending] = useState(false);

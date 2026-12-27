@@ -17,17 +17,18 @@ from typing import Final
 
 import httpx
 
-from prophex_gateway.services.infra.http_client_pool import HttpClientPool
-from prophex_gateway.services.infra.log_service import LogService
-from prophex_gateway.services.infra.protocols import ArchivePrefetchStoreBackend
-from prophex_gateway.services.infra.proxy import ProxyRuntime, redact_proxy_credentials
-from prophex_gateway.services.market_store.coverage import (
-    TIMEFRAME_MS,
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.coverage import (
     count_bars,
     downloadable_ranges,
     grid_floor,
     last_closed_epoch,
 )
+from prophex_gateway.services.infra.http_client_pool import HttpClientPool, build_pooled_client
+from prophex_gateway.services.infra.log_service import LogService
+from prophex_gateway.services.infra.protocols import ArchivePrefetchStoreBackend
+from prophex_gateway.services.infra.proxy import ProxyRuntime, redact_proxy_credentials
 from prophex_gateway.services.market_store.fetch import MAX_PAGE_SIZE
 
 DEFAULT_ARCHIVE_BASE_URL: Final[str] = "https://data.binance.vision"
@@ -154,23 +155,22 @@ class BinanceVisionArchiveClient:
         client_factory: Callable[[], httpx.Client] | None = None,
         log_service: LogService | None = None,
         now_ms: Callable[[], int] | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._store = store
         self._base_url = base_url.rstrip("/")
         self._proxy_runtime = proxy_runtime or ProxyRuntime()
         self._client_factory = client_factory
         self._log_service = log_service
-        self._now_ms = now_ms or (lambda: int(datetime.now(UTC).timestamp() * 1000))
+        self._now_ms = now_ms or clock.now_ms
         self._pool = HttpClientPool(
-            self._build_client, generation=lambda: self._proxy_runtime.generation
-        )
-
-    def _build_client(self) -> httpx.Client:
-        if self._client_factory is not None:
-            return self._client_factory()
-        return self._proxy_runtime.build_client(
-            timeout=httpx.Timeout(_CONNECT_TIMEOUT, read=_READ_TIMEOUT),
-            target_url=self._base_url,
+            lambda: build_pooled_client(
+                client_factory=self._client_factory,
+                proxy_runtime=self._proxy_runtime,
+                timeout=httpx.Timeout(_CONNECT_TIMEOUT, read=_READ_TIMEOUT),
+                target_url=self._base_url,
+            ),
+            generation=lambda: self._proxy_runtime.generation,
         )
 
     def shutdown(self) -> None:

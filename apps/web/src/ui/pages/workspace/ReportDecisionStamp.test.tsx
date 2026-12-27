@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import * as reportClient from "./report-client";
+import * as reportClient from "@/ui/domains/report/report-client";
 import { ReportDecisionStamp } from "./ReportDecisionStamp";
 
 describe("ReportDecisionStamp", () => {

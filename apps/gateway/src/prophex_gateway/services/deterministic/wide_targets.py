@@ -18,6 +18,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from prophex_gateway.contracts.generated import (
+    TradeDirection,
+)
 from prophex_gateway.models.technical import MarketAnalysisSnapshot, MultiWindowStructure
 from prophex_gateway.services.deterministic.constants import (
     MAJOR_SWING_LIMIT,
@@ -27,8 +30,8 @@ from prophex_gateway.services.deterministic.constants import (
     WIDE_TARGET_ATR_MULTIPLE,
     WIDE_TARGET_DISTANCE_MULTIPLE,
 )
-from prophex_gateway.services.deterministic.pivots import local_extremes
 from prophex_gateway.services.deterministic.values import to_float
+from prophex_gateway.services.infra.pivots import local_extremes
 
 TargetSource = Literal[
     "wide_structure",
@@ -232,7 +235,7 @@ def build_target_ladder(
 def wide_targets(
     ladder: Sequence[TargetCandidate],
     *,
-    direction: Literal["long", "short"],
+    direction: TradeDirection,
     entry: float,
     atr: float | None,
     near_distance: float | None,
@@ -257,7 +260,7 @@ def wide_targets(
 def invalidation_candidates(
     ladder: Sequence[TargetCandidate],
     *,
-    direction: Literal["long", "short"],
+    direction: TradeDirection,
     entry: float,
     atr: float | None,
     buffer: float | None,
@@ -312,9 +315,7 @@ def _wide_threshold(*, atr: float | None, near_distance: float | None) -> float:
     return max(atr_part, near_part)
 
 
-def _is_target_side(
-    item: TargetCandidate, direction: Literal["long", "short"], entry: float
-) -> bool:
+def _is_target_side(item: TargetCandidate, direction: TradeDirection, entry: float) -> bool:
     if direction == "long":
         return item.kind in {"high", "level"} and item.price > entry
     return item.kind in {"low", "level"} and item.price < entry

@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import contextvars
 import logging
-import threading
-import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -12,37 +10,41 @@ from typing import Callable, Literal, cast, get_args
 from pydantic import ValidationError
 
 from prophex_gateway._utils import safe_float
-from prophex_gateway.json_types import JSONObject, JSONValue, is_json_object, is_json_value
-from prophex_gateway.models.technical import (
+from prophex_gateway.contracts.generated import (
+    CompletenessStatus,
     CrowdingState,
     CrowdingVolatilityRegime,
-    DerivativeMarketContext,
+    DirectionalBias,
     IndicatorDirection,
     PercentileBasis,
+)
+from prophex_gateway.json_types import JSONObject, JSONValue, is_json_object, is_json_value
+from prophex_gateway.models.technical import (
+    DerivativeMarketContext,
     PremiumIndexTrend,
-    SentimentCollectionStatus,
-    SentimentDirection,
     SpotPerpFlowContext,
 )
 from prophex_gateway.services.infra.cache_utils import TTLLRUCache
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import (
     DerivativeStoreBackend,
     MarketDataStoreBackend,
 )
+from prophex_gateway.services.infra.single_flight import ResolvedValue, SingleFlightGate
 from prophex_gateway.services.market.binance_client import BinanceClient, BinanceClientError
 from prophex_gateway.services.market.constants import (
     SENTIMENT_CACHE_TTL_SECONDS,
     SENTIMENT_MAX_CONCURRENCY,
 )
-from prophex_gateway.services.market.helpers import (
-    compute_sentiment_window,
-    format_sentiment_window,
-    validate_symbol,
-)
+from prophex_gateway.services.market.market_formatting import validate_symbol
 from prophex_gateway.services.market.market_sentiment import _extract_debug_map, _split_pipe_list
 from prophex_gateway.services.market.request_budget import current_pacing_policy
 from prophex_gateway.services.market.sentiment_delta_fetcher import SentimentDeltaFetcher
+from prophex_gateway.services.market.sentiment_snapshot import (
+    compute_sentiment_window,
+    format_sentiment_window,
+)
 from prophex_gateway.services.market.sentiment_windows import append_derivative_windows
 from prophex_gateway.services.market.spot_perp_flow import SpotPerpFlowCollector
 
@@ -105,7 +107,7 @@ class SentimentValues:
     open_interest_window_mean: str | None = None
     global_long_short_ratio_window_mean: str | None = None
     taker_buy_sell_ratio_window_mean: str | None = None
-    sentiment_direction: SentimentDirection = "neutral"
+    sentiment_direction: DirectionalBias = "neutral"
     sentiment_direction_capped: bool = False
     realized_vol_percentile: str | None = None
     crowding_volatility_regime: CrowdingVolatilityRegime | None = None
@@ -199,8 +201,8 @@ class SentimentValues:
             global_long_short_ratio_window_mean=_opt_str("global_long_short_ratio_window_mean"),
             taker_buy_sell_ratio_window_mean=_opt_str("taker_buy_sell_ratio_window_mean"),
             sentiment_direction=cast(
-                SentimentDirection,
-                _enum("sentiment_direction", get_args(SentimentDirection), "neutral"),
+                DirectionalBias,
+                _enum("sentiment_direction", get_args(DirectionalBias), "neutral"),
             ),
             sentiment_direction_capped=_opt_str("sentiment_direction_capped") == "true",
             # 格式化层为了 `dict[str, str]` 的类型，把缺失写成空串；这里统一还原成 `None`
@@ -237,12 +239,7 @@ class SentimentCollectionResult:
     status: str
     missing_sources: list[str]
     wait_ms: int
-    collected_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
-
-
-@dataclass
-class SentimentFetchInFlight:
-    event: threading.Event
+    collected_at: datetime = field(default_factory=SYSTEM_CLOCK.now)
 
 
 class MarketSentimentCollector:
@@ -286,18 +283,21 @@ class MarketSentimentCollector:
         market_data_store: MarketDataStoreBackend | None = None,
         derivative_store: DerivativeStoreBackend | None = None,
         now_ms: Callable[[], int] | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._binance_client = binance_client
         self._log_service = log_service
         self._market_data_store = market_data_store
         self._derivative_store = derivative_store
-        self._now_ms: Callable[[], int] = now_ms or (lambda: int(time.time() * 1000))
+        self._clock = clock
+        self._now_ms: Callable[[], int] = now_ms or clock.now_ms
         self._delta_fetcher = (
             SentimentDeltaFetcher(
                 binance_client=binance_client,
                 market_data_store=market_data_store,
                 derivative_store=derivative_store,
                 now_ms=self._now_ms,
+                clock=clock,
             )
             if binance_client is not None
             else None
@@ -306,62 +306,50 @@ class MarketSentimentCollector:
             binance_client=binance_client,
             market_data_store=market_data_store,
             now_ms=self._now_ms,
+            clock=clock,
         )
         self._source_defaults = self.SENTIMENT_SOURCE_DEFAULTS
         self._collection_timeout_seconds = self.SENTIMENT_COLLECTION_TIMEOUT_SECONDS
         self._cache = TTLLRUCache[dict[str, object]](
             max_size=100,
             ttl_seconds=SENTIMENT_CACHE_TTL_SECONDS,
+            clock=clock,
         )
-        self._fetch_lock = threading.Lock()
-        self._fetches: dict[str, SentimentFetchInFlight] = {}
+        self._flights = SingleFlightGate[SentimentCollectionResult]()
+
+    def _unavailable_result(self) -> SentimentCollectionResult:
+        return SentimentCollectionResult(
+            values=SentimentValues(),
+            status="unavailable",
+            missing_sources=list(self._source_defaults),
+            wait_ms=0,
+            collected_at=self._clock.now(),
+        )
 
     def live_sentiment_window(
         self, symbol: str, *, include_spot_comparison: bool = False
     ) -> SentimentCollectionResult:
-        validate_symbol(symbol)
+        symbol = validate_symbol(symbol)
         if self._binance_client is None:
-            return SentimentCollectionResult(
-                values=SentimentValues(),
-                status="unavailable",
-                missing_sources=list(self._source_defaults),
-                wait_ms=0,
-            )
+            return self._unavailable_result()
         # 短 TTL 缓存，避免 build_snapshot 内 get_symbol_detail→_live_badges 和
         # build_snapshot 自身两次调用产生的 14 次冗余网络请求。
         cached = self._cached_result(symbol)
         if cached is not None:
             return self._maybe_attach_spot_perp(symbol, cached, include_spot_comparison)
-        with self._fetch_lock:
-            cached = self._cached_result(symbol)
-            if cached is not None:
-                owns_fetch = False
-                inflight = None
-            else:
-                inflight = self._fetches.get(symbol)
-                if inflight is None:
-                    inflight = SentimentFetchInFlight(event=threading.Event())
-                    self._fetches[symbol] = inflight
-                    owns_fetch = True
-                else:
-                    owns_fetch = False
-        if not owns_fetch:
-            if inflight is not None:
-                inflight.event.wait(self._collection_timeout_seconds)
-            resolved = self._cached_result(symbol) or SentimentCollectionResult(
-                values=SentimentValues(),
-                status="unavailable",
-                missing_sources=list(self._source_defaults),
-                wait_ms=0,
-            )
+        acquired = self._flights.acquire(symbol, resolve=lambda: self._cached_result(symbol))
+        if isinstance(acquired, ResolvedValue):
+            resolved = self._cached_result(symbol) or self._unavailable_result()
+            return self._maybe_attach_spot_perp(symbol, resolved, include_spot_comparison)
+        flight = acquired.flight
+        if not acquired.leader:
+            flight.wait(self._collection_timeout_seconds)
+            resolved = self._cached_result(symbol) or self._unavailable_result()
             return self._maybe_attach_spot_perp(symbol, resolved, include_spot_comparison)
         try:
             collected = self._collect_and_cache(symbol)
         finally:
-            with self._fetch_lock:
-                self._fetches.pop(symbol, None)
-                if inflight is not None:
-                    inflight.event.set()
+            self._flights.release(acquired)
         return self._maybe_attach_spot_perp(symbol, collected, include_spot_comparison)
 
     def _maybe_attach_spot_perp(
@@ -453,6 +441,14 @@ class MarketSentimentCollector:
             return None
         return DerivativesSnapshot(context=context, data_source="market_store")
 
+    def cached_derivatives_context(self, symbol: str) -> DerivativesSnapshot | None:
+        """只读衍生品上下文入口：先归一化交易对，再读取缓存或本地快照。"""
+        return self.cached_derivatives_snapshot(validate_symbol(symbol))
+
+    def warm_derivatives(self, symbol: str) -> str:
+        """主动预热单个交易对的 20 天衍生品底仓与最新快照，返回采集状态。"""
+        return self.live_sentiment_window(symbol).status
+
     def _collect_and_cache(self, symbol: str) -> SentimentCollectionResult:
         results, missing_sources, wait_ms = self._collect_sources(symbol)
         computed = self._compute_window(results)
@@ -514,7 +510,7 @@ class MarketSentimentCollector:
         return fetcher.source_tasks(symbol, self._source_defaults)
 
     def _collect_sources(self, symbol: str) -> tuple[JSONObject, list[str], int]:
-        started_at = time.monotonic()
+        started_at = self._clock.monotonic()
         if self._binance_client is None:
             return {}, list(self._source_defaults), 0
 
@@ -580,7 +576,7 @@ class MarketSentimentCollector:
                     )
         finally:
             sentiment_executor.shutdown(wait=False, cancel_futures=True)
-        wait_ms = max(int((time.monotonic() - started_at) * 1000), 0)
+        wait_ms = max(int((self._clock.monotonic() - started_at) * 1000), 0)
         return results, sorted(missing_sources), wait_ms
 
     def _compute_window(self, results: JSONObject) -> JSONObject:
@@ -657,7 +653,7 @@ def build_derivatives_context(
         crowding_sample_size=values.crowding_sample_size,
         price_change_horizons=dict(values.price_change_horizons),
         sentiment_data_completeness=safe_float(values.sentiment_data_completeness),
-        sentiment_collection_status=cast(SentimentCollectionStatus, sentiment_result.status),
+        sentiment_collection_status=cast(CompletenessStatus, sentiment_result.status),
         sentiment_missing_sources=sentiment_result.missing_sources,
         sentiment_wait_ms=sentiment_result.wait_ms,
         sentiment_evidence=values.sentiment_evidence,

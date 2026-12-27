@@ -6,7 +6,6 @@ import { quotedNames, read } from "./gate-contract-support.mjs";
 
 const GENERATED = "apps/web/src/generated/gateway-contracts.ts";
 const SHARED = "apps/gateway/src/prophex_gateway/contracts/shared_constants.json";
-const GATEWAY_TASKS = "apps/gateway/src/prophex_gateway/models/tasks.py";
 
 const parseObjectiveMap = (source, label) => {
   const block = new RegExp(`${label}[^=]*=\\s*\\{([\\s\\S]*?)\\n\\}`).exec(source);
@@ -27,12 +26,12 @@ test("the default objective-timeframe table is the same table on both sides", ()
 });
 
 test("the timeframe order behind objective level is the same on both ends", () => {
-  const gateway = quotedNames(
-    read(GATEWAY_TASKS),
-    /AnalysisTimeframe = Literal\[([^\]]*)\]/,
-    "models/tasks.py 的 AnalysisTimeframe",
-  );
   const shared = JSON.parse(read(SHARED));
+  const gateway = quotedNames(
+    read("apps/gateway/src/prophex_gateway/contracts/generated.py"),
+    /AnalysisTimeframe = Literal\[([\s\S]*?)\n\]/,
+    "generated.py 的 AnalysisTimeframe",
+  );
   const generated = quotedNames(
     read(GENERATED),
     /ANALYSIS_TIMEFRAMES\s*=\s*\[([^\]]*)\] as const;/,

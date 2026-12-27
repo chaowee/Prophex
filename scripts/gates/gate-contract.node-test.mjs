@@ -24,6 +24,12 @@ const EXPECTED_COLOR_BUDGETS = { css: 0, ts: 1 };
 // .py 的 750 按 ruff format 实测校准（其重排是机械换行，同样的逻辑内容长约 20%）。
 // 放宽必须是有意识的动作——改这里才能改它。
 const EXPECTED_LINE_BUDGETS = { py: 750, ts: 500, tsx: 500, css: 600, mjs: 500, rs: 650 };
+const EXPECTED_COMPLEXITY_LIMITS = {
+  backendBranches: 35,
+  backendLines: 150,
+  webBranches: 35,
+  webHookLines: 200,
+};
 
 test("the structural colour budgets stay at their audited values", async () => {
   const styleCheck = await import(new URL("../../apps/web/scripts/check-style-usage.mjs", import.meta.url).href);
@@ -44,6 +50,42 @@ test("the per-extension line budgets stay at their audited values", () => {
     [...match[1].matchAll(/"(\.[a-z]+)":\s*(\d+)/g)].map(([, extension, value]) => [extension.slice(1), Number(value)]),
   );
   assert.deepEqual(limits, EXPECTED_LINE_BUDGETS, "行数预算被改动：放宽它必须是一次有意识的决定，并同步更新本测试。");
+});
+
+test("the per-function complexity budgets stay pinned and baseline entries only shrink", () => {
+  const source = read("scripts/gates/check-maintainability.mjs");
+  const match = /const COMPLEXITY_LIMITS = \{([^}]*)\}/.exec(source);
+  assert.ok(match, "未能在 check-maintainability.mjs 中定位 COMPLEXITY_LIMITS");
+  const limits = Object.fromEntries(
+    [...match[1].matchAll(/([A-Za-z]+):\s*(\d+)/g)].map(([, key, value]) => [key, Number(value)]),
+  );
+  assert.deepEqual(limits, EXPECTED_COMPLEXITY_LIMITS, "函数复杂度预算被改动：必须同步本测试。");
+
+  const pythonAnalyzer = read("scripts/gates/analyze_python_complexity.py");
+  const branchLimit = /^BRANCH_LIMIT = (\d+)$/m.exec(pythonAnalyzer);
+  const lineLimit = /^LINE_LIMIT = (\d+)$/m.exec(pythonAnalyzer);
+  assert.ok(branchLimit && lineLimit, "未能在 analyze_python_complexity.py 中定位复杂度预算");
+  assert.equal(Number(branchLimit[1]), EXPECTED_COMPLEXITY_LIMITS.backendBranches);
+  assert.equal(Number(lineLimit[1]), EXPECTED_COMPLEXITY_LIMITS.backendLines);
+
+  const baseline = JSON.parse(read("scripts/gates/complexity-baseline.json"));
+  for (const [group, entries] of Object.entries(baseline)) {
+    assert.ok(Array.isArray(entries), `complexity-baseline.json 的 ${group} 必须是数组`);
+    const keys = entries.map((entry) => `${entry.file}::${entry.name}`);
+    assert.equal(new Set(keys).size, keys.length, `complexity-baseline.json 的 ${group} 有重复条目`);
+    for (const entry of entries) {
+      assert.ok(entry.branches >= 1 && entry.lines >= 1, `${entry.file} ${entry.name} 的基线数值必须为正`);
+    }
+  }
+});
+
+test("the maintainability gate reports direct system-time bypasses in gateway services", () => {
+  const analyzer = read("scripts/gates/analyze_python_complexity.py");
+  const gate = read("scripts/gates/check-maintainability.mjs");
+  assert.match(analyzer, /CLOCK_BYPASS_SCOPE\s*=\s*"apps\/gateway\/src\/prophex_gateway\/services\/"/);
+  assert.match(analyzer, /def collect_clock_bypass_violations\(/);
+  assert.match(analyzer, /"clock_bypass_violations": clock_bypass_violations/);
+  assert.match(gate, /pythonComplexity\.clock_bypass_violations/);
 });
 
 test("the chart request cap stays in step with the gateway route's own bound", () => {
@@ -113,7 +155,7 @@ test("the fan level tables stay in step across the two languages", () => {
 });
 
 test("the required anchor counts stay the same table on both sides", () => {
-  const toolMetaSource = read("apps/web/src/ui/patterns/chart-panel/chart-tool-meta.ts");
+  const toolMetaSource = read("apps/web/src/ui/domains/workspace/chart-panel/chart-tool-meta.ts");
   const shared = JSON.parse(read(SHARED_CONSTANTS));
   const gatewayCounts = shared.chart_assets.required_anchor_counts;
   const referenced = Object.fromEntries(
@@ -133,19 +175,14 @@ test("the required anchor counts stay the same table on both sides", () => {
   }
 });
 
-test("the candlestick pattern vocabulary is the same list on both sides", () => {
-  const models = read("apps/gateway/src/prophex_gateway/models/technical.py");
-  const gatewayBlock = /CandleSignalName = Literal\[([\s\S]*?)\n\]/.exec(models);
-  assert.ok(gatewayBlock, "未能在 models/technical.py 中定位 CandleSignalName");
-  const gateway = [...gatewayBlock[1].matchAll(/"([a-z_]+)"/g)].map(([, name]) => name);
-
+test("the candlestick pattern vocabulary is generated from shared_constants.json", () => {
+  const shared = JSON.parse(read(SHARED_CONSTANTS));
   const generated = read(GENERATED_CONTRACTS);
   const frontendBlock = /CANDLE_SIGNAL_NAMES\s*=\s*\[([\s\S]*?)\n\] as const;/.exec(generated);
   assert.ok(frontendBlock, "未能在 gateway-contracts.ts 中定位 CANDLE_SIGNAL_NAMES");
-  const frontend = [...frontendBlock[1].matchAll(/"([a-z_]+)"/g)].map(([, name]) => name);
-
-  assert.ok(gateway.length > 0 && frontend.length > 0, "任一侧解析出空清单 = 正则跟不上写法了");
-  assert.deepEqual(frontend, gateway, "末根形态词表两侧不一致（含顺序）。");
+  const frontend = [...frontendBlock[1].matchAll(/"([a-z_]+)"/g)].map((item) => item[1]);
+  assert.deepEqual(frontend, shared.vocabularies.CandleSignalName);
+  assert.match(read("apps/gateway/src/prophex_gateway/contracts/generated.py"), /CandleSignalName = Literal\[/);
 });
 
 test("the settings page never offers a timeout value the gateway would reject", () => {
@@ -197,25 +234,25 @@ test("the default reference-timeframe table is the same table on both sides", ()
   assert.deepEqual(frontend, shared.timeframes.reference_map, "默认参考周期与 shared_constants.json 不一致。");
 });
 
-test("the market-stream connection reasons are one vocabulary shared by both ends", () => {
+test("the market-stream connection reasons come from shared_constants.json on both ends", () => {
+  const shared = JSON.parse(read(SHARED_CONSTANTS));
   const router = read("apps/gateway/src/prophex_gateway/api/routers/market_stream.py");
+  const auth = read("apps/gateway/src/prophex_gateway/api/routers/_websocket_auth.py");
+  const websocketSources = `${router}
+${auth}`;
   const generated = read(GENERATED_CONTRACTS);
   const client = read("apps/web/src/ui/lib/market-contracts.ts");
-
-  const sent = [...router.matchAll(/"reason":\s*"([a-z_]+)"/g)].map((match) => match[1]);
-  assert.ok(sent.length >= 3, "网关那侧解析出的 reason 数不对。");
-  assert.ok(!/"type":\s*"(?!connection")/.test(router), "行情流只能发 `connection` 家族的事件。");
-  assert.match(
-    client,
-    /reason\?:\s*MarketStreamConnectionReason;/,
-    "market-contracts.ts 必须引用 MarketStreamConnectionReason。",
-  );
-
+  const reasons = shared.market_stream_connection_reasons;
+  assert.ok(reasons.length >= 3, "行情流 reason 词表不完整。");
+  assert.match(websocketSources, /STREAM_REASON_INVALID_SUBSCRIPTION/);
+  assert.match(websocketSources, /STREAM_REASON_AUTH_FAILED/);
+  assert.match(websocketSources, /STREAM_REASON_SERVER_BUSY/);
+  assert.ok(!/"type":\s*"(?!connection")/.test(websocketSources), "行情流只能发 `connection` 家族的事件。");
+  assert.match(client, /reason\?:\s*MarketStreamConnectionReason;/);
   const knownDeclaration = /MARKET_STREAM_CONNECTION_REASONS\s*=\s*\[([^\]]*)\] as const;/.exec(generated);
   assert.ok(knownDeclaration, "未能在 gateway-contracts.ts 中定位 MARKET_STREAM_CONNECTION_REASONS");
-  const known = [...knownDeclaration[1].matchAll(/"([a-z_]+)"/g)].map((match) => match[1]);
-  const unknown = sent.filter((reason) => !known.includes(reason));
-  assert.deepEqual(unknown, [], `网关会发、前端不认的 connection reason：${unknown.join(", ")}`);
+  const known = [...knownDeclaration[1].matchAll(/"([a-z_]+)"/g)].map((item) => item[1]);
+  assert.deepEqual(known, reasons);
 });
 
 test("the rate-limit reason is one string on both ends", () => {
@@ -241,60 +278,45 @@ test("the rate-limit reason is one string on both ends", () => {
   }
 });
 
-test("the provider base URL default is the catalog's own value", () => {
-  // 模型字段的默认值与 `provider_catalog.DEEPSEEK_BASE_URL`（归一化与校验用的权威值）分两处写：
-  // 换端点时只改一处，则回落默认值那条路径会带着旧 URL 进 `_persist`，再被
-  // `normalize_base_url` 静默改写——表现是"检测 pending / 测试连接失败"而查不到根因。
-  const catalog = read("apps/gateway/src/prophex_gateway/services/infra/provider_catalog.py");
+test("the provider base URL has one generated source", () => {
   const settingsModel = read("apps/gateway/src/prophex_gateway/models/settings.py");
-  const authority = /^\s*DEEPSEEK_BASE_URL = "([^"]+)"/m.exec(catalog);
-  assert.ok(authority, "未能在 provider_catalog.py 中定位 DEEPSEEK_BASE_URL");
-  const fieldDefault = /base_url: str = "([^"]+)"/.exec(settingsModel);
-  assert.ok(fieldDefault, "未能在 models/settings.py 中定位 base_url 的默认值");
-  assert.equal(fieldDefault[1], authority[1], "字段默认值与权威端点不是同一个串：改一端必须改另一端。");
+  const catalog = read("apps/gateway/src/prophex_gateway/services/infra/provider_catalog.py");
+  const shared = JSON.parse(read(SHARED_CONSTANTS));
+  assert.equal(typeof shared.provider.deepseek_base_url, "string");
+  assert.match(settingsModel, /DEEPSEEK_BASE_URL/);
+  assert.match(settingsModel, /from prophex_gateway\.contracts\.generated import/);
+  assert.doesNotMatch(settingsModel, /base_url: str = "/, "设置模型不得手写端点字面量");
+  assert.match(catalog, /from prophex_gateway\.contracts\.generated import DEEPSEEK_BASE_URL/);
+  assert.doesNotMatch(catalog, /^DEEPSEEK_BASE_URL = "/m, "供应商目录不得手写端点字面量");
 });
 
-test("the watchlist cap is one number across the two enforcing layers", () => {
-  // 自选上限写了两处**真在执行**的地方（服务层写入时拒、请求模型按 `max_length` 拒）。
-  // 两个界一旦分家，"加不进第 N+1 只"与"下载请求 422"就会各自指向不同的规模，
-  // 而两侧的用例各核各的，全都绿。
+test("the watchlist cap comes from the generated shared constant", () => {
+  const shared = JSON.parse(read(SHARED_CONSTANTS));
+  const generated = read(GENERATED_CONTRACTS);
   const service = read("apps/gateway/src/prophex_gateway/services/trading/watchlist_service.py");
   const request = read("apps/gateway/src/prophex_gateway/models/market_data.py");
-  const serviceCap = /^\s*_MAX_SYMBOLS = (\d+)/m.exec(service);
-  assert.ok(serviceCap, "未能在 watchlist_service.py 中定位 _MAX_SYMBOLS");
-  const requestCap = /symbols: list\[str\] = Field\(min_length=1, max_length=(\d+)\)/.exec(request);
-  assert.ok(requestCap, "未能在 market_data.py 中定位 MarketDownloadRequest.symbols 的 max_length");
-  assert.equal(
-    Number(requestCap[1]),
-    Number(serviceCap[1]),
-    "自选上限在服务层与请求模型上不是同一个数：改一端必须改另一端。",
-  );
-  // 第三个数：流订阅那一侧的同一件事（超了整条订阅被判无效），必须与另两处对着账——
-  // 三处一致才谈得上"同一件事一个数"。
   const stream = read("apps/gateway/src/prophex_gateway/services/market/market_stream_service.py");
-  const streamCap = /^\s*MAX_STREAM_WATCHLIST_SYMBOLS = (\d+)/m.exec(stream);
-  assert.ok(streamCap, "未能在 market_stream_service.py 中定位 MAX_STREAM_WATCHLIST_SYMBOLS");
-  assert.equal(
-    Number(streamCap[1]),
-    Number(serviceCap[1]),
-    "自选上限在「流订阅」这一侧与另两处不是同一个数：改一端必须改另一端。",
-  );
+  const router = read("apps/gateway/src/prophex_gateway/api/routers/market_stream.py");
+  assert.match(request, /symbols: list\[str\] = Field\(min_length=1, max_length=WATCHLIST_MAX_SYMBOLS\)/);
+  assert.match(service, /max_entries=WATCHLIST_MAX_SYMBOLS/);
+  assert.match(stream, /WATCHLIST_MAX_SYMBOLS/);
+  assert.match(router, /WATCHLIST_MAX_SYMBOLS/);
+  const frontend = /WATCHLIST_MAX_SYMBOLS\s*=\s*(\d+)/.exec(generated);
+  assert.ok(frontend, "未能在 gateway-contracts.ts 中定位 WATCHLIST_MAX_SYMBOLS");
+  assert.equal(Number(frontend[1]), shared.watchlist.max_symbols);
+  assert.match(read("apps/gateway/src/prophex_gateway/contracts/generated.py"), /WATCHLIST_MAX_SYMBOLS: Final\[int\]/);
 });
 
-test("every connection reason the gateway can send has a status of its own on the client", () => {
-  // 词表对账（上面那条）只保证"前端认得这个词"；这一条问的是"认得了之后有没有出口"——
-  // 词表里收下却没有专属状态的 reason，界面只能说「REST 补洞」。
-  const router = read("apps/gateway/src/prophex_gateway/api/routers/market_stream.py");
+test("every connection reason has a status of its own on the client", () => {
+  const shared = JSON.parse(read(SHARED_CONSTANTS));
   const context = read("apps/web/src/ui/streams/market-stream-context.ts");
-  const sent = [...router.matchAll(/"reason":\s*"([a-z_]+)"/g)].map((match) => match[1]);
   const mapper = /export function streamStatusForConnection[\s\S]*?\n}/.exec(context);
   assert.ok(mapper, "未能在 market-stream-context.ts 中定位 streamStatusForConnection：这条对账会静默放行。");
-  const missing = sent.filter((reason) => !mapper[0].includes(`"${reason}"`));
+  const missing = shared.market_stream_connection_reasons.filter((reason) => !mapper[0].includes(`"${reason}"`));
   assert.deepEqual(
     missing,
     [],
-    `网关会发、而 streamStatusForConnection 没有为它产出专属状态的 reason：${missing.join(", ")}——` +
-      "那些事件会在界面里塌成一句「断开了」，理由被丢掉。",
+    `网关会发、而 streamStatusForConnection 没有为它产出专属状态的 reason：${missing.join(", ")}`,
   );
 });
 
@@ -321,7 +343,7 @@ test("the check chain keeps every stage it is supposed to run", () => {
   assert.deepEqual(stages, expectedStages, "门禁链被改动：少一段就是防线变弱，多一段请同步本测试。");
 });
 
-test("production source trees stay budgeted while test files are exempt from line caps", () => {
+test("production source trees stay budgeted while test files and generated contracts are exempt", () => {
   const source = read("scripts/gates/check-maintainability.mjs");
   for (const prodRoot of [
     "apps/desktop/src-tauri/src",
@@ -334,9 +356,19 @@ test("production source trees stay budgeted while test files are exempt from lin
   }
   assert.match(
     source,
-    /!isTestFile\(file\)\s*&&\s*lines > defaultLimit/,
+    /!isTestFile\(file\)\s*&&\s*!isGeneratedFile\(file\)\s*&&\s*lines > defaultLimit/,
     "测试文件应通过 isTestFile 明确豁免行数上限。",
   );
+});
+
+test("the maintainability gate forbids one page directory from importing another", () => {
+  const source = read("scripts/gates/check-maintainability.mjs");
+  assert.match(
+    source,
+    /ui\/pages\/\$\{fromPage\} must not import ui\/pages\/\$\{targetPage\}/,
+    "页面目录互引检查缺失：共享模块必须沉到 ui/domains 或 ui/lib。",
+  );
+  assert.match(source, /apps\/web\/src\/ui\/pages/, "页面目录互引检查必须扫描 ui/pages。");
 });
 
 test("the summariser cannot read ruff's failing line as a pass", async () => {

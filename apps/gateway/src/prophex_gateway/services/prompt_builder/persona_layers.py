@@ -25,6 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final, Mapping, cast, get_args
 
+from prophex_gateway.contracts.generated import TECHNICAL_INPUT_AUDIENCE
 from prophex_gateway.models.prompting import (
     _VISIBLE_PRIOR_PERSONAS,
     FINAL_REPORT_PERSONAS,
@@ -37,7 +38,7 @@ ALL_PERSONAS: Final[frozenset[PersonaType]] = frozenset(
 
 _PRIOR_SUMMARY_AUDIENCE: Final[frozenset[str]] = frozenset({"Evaluator"}) | frozenset(
     # **从可见性那张表派生**：`models.prompting._VISIBLE_PRIOR_PERSONAS` 是"谁能看到谁的摘要"
-    # 的唯一来源（`orchestrator.helpers.filter_prior_summaries` 按它过滤），而 Evaluator
+    # 的唯一来源（`workflow_stages.filter_prior_summaries` 按它过滤），而 Evaluator
     # 在那里是特例（看全部）。空集（Sentiment / Technical）意味着那一层根本不会出现——
     # 在这里再抄一遍就会多出一份"谁看得见摘要"的声明。
     persona
@@ -65,6 +66,12 @@ def _everyone() -> frozenset[str]:
     return ALL_PERSONAS
 
 
+def _technical_section_audience(section: str) -> frozenset[str]:
+    if TECHNICAL_INPUT_AUDIENCE[section] == "technical":
+        return frozenset({"Technical"})
+    return _everyone()
+
+
 _NON_SENTIMENT: Final[frozenset[str]] = ALL_PERSONAS - frozenset({"Sentiment"})
 _PLAN_AUDIENCE: Final[frozenset[str]] = ALL_PERSONAS - frozenset({"Sentiment", "Technical"})
 
@@ -87,7 +94,7 @@ _LAYERS: Final[tuple[PromptLayer, ...]] = (
     # —— 数据层
     PromptLayer(
         "market_facts",
-        _everyone(),
+        _technical_section_audience("market_facts"),
         ("backgrounds", "recognized_structures", "forming_bar_context", "intrabar_regime_shock"),
     ),
     PromptLayer(
@@ -162,7 +169,7 @@ _LAYERS: Final[tuple[PromptLayer, ...]] = (
     ),
     PromptLayer(
         "technical_appendix",
-        frozenset({"Technical"}),
+        _technical_section_audience("technical_appendix"),
         (
             "price_structure",
             "multi_window_structure",

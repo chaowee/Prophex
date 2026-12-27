@@ -7,7 +7,7 @@
 // 钉两件事：
 // ① 网关产出的每个 `watch_only_reason`，前端 `WATCH_REASON_LABELS` 都念得出——认不出就原样
 //    漏英文短语上屏（方案卡）；反向也钉：前端多出来的键是死键。
-// ② 结构价位与选定方案同源的 basis 哨兵：网关侧是 `helpers.py` 的两个常量（单源声明），
+// ② 结构价位与选定方案同源的 basis 哨兵：网关侧由 `contracts/generated.py` 从共享常量生成，
 // 前端 `report-plan-block.tsx` 按串相等做去重——改名不同步的表现是报告悄悄多出
 //    重复行，不撒谎但难读。
 import assert from "node:assert/strict";
@@ -37,6 +37,9 @@ test("every plan watch reason stays renderable on the frontend", () => {
     for (const match of source.matchAll(/(?:watch_only_reason|reason)\s*=\s*\(?(?:None[^,]*?else\s+)?f?"([^"]+)"/g)) {
       shapeOne.push(match[1]);
     }
+    for (const match of source.matchAll(/_(?:breakout|failure)_watch_plan\([^)]*?"([^"]+)"/gs)) {
+      shapeOne.push(match[1]);
+    }
   }
   // 形状二：两个 trigger 映射函数的**值侧**。按字典字面量 `键: "值"` 逐行锚定——
   // 裸 `"…"` 会吃进函数 docstring 里的引号（那里的中文解释带 ASCII 引号）；
@@ -44,7 +47,7 @@ test("every plan watch reason stays renderable on the frontend", () => {
   // 键侧的闭集已由 `CROSS_END_VOCABULARY_MIRRORS` 的 PlanTriggerState 行钉住。
   const shapeTwo = [];
   for (const source of gwSources) {
-    for (const block of source.matchAll(/def _(?:breakout|failure)_watch_reason\([\s\S]*?\}\[state\]/g)) {
+    for (const block of source.matchAll(/def _(?:breakout|failure)_watch_reason\([\s\S]*?\}\s*\[state\]/g)) {
       for (const entry of block[0].matchAll(/^\s*(?:"[A-Za-z_]+"|[A-Za-z_]+|None):\s*"([^"]+)"/gm)) {
         shapeTwo.push(entry[1]);
       }
@@ -90,28 +93,20 @@ test("every plan watch reason stays renderable on the frontend", () => {
   );
 });
 
-test("the structured-level dedup sentinels are spelled in one place and mirrored", () => {
-  // 结构价位与**选定方案同源**时，前端按 basis **串相等**隐藏与方案块重复的行。
-  // 哨兵的单源声明在 helpers.py 的两个模块常量里，前端那份字面量只是镜像。
-  const helpers = read("apps/gateway/src/prophex_gateway/services/deterministic/helpers.py");
-  for (const [constant, sentinel] of [
-    ["OBSERVATION_ZONE_PLAN_BASIS", "execution_plan.entry_zone"],
-    ["INVALIDATION_LEVEL_PLAN_BASIS", "execution_plan.invalidation_level"],
-  ]) {
-    assert.ok(
-      helpers.includes(`${constant} = "${sentinel}"`),
-      `helpers.py 里找不到 ${constant} = "${sentinel}" 的单源声明。`,
-    );
-    assert.equal(
-      helpers.split(`"${sentinel}"`).length - 1,
-      1,
-      `"${sentinel}" 在 helpers.py 里出现了不止一次：哨兵又被抄成了第二份字面量，改回引用常量。`,
-    );
-  }
+test("the structured-level dedup sentinels have one shared source and are mirrored on the frontend", () => {
+  const shared = JSON.parse(read("apps/gateway/src/prophex_gateway/contracts/shared_constants.json"));
   const generated = read("apps/web/src/generated/gateway-contracts.ts");
-  assert.ok(generated.includes('export const OBSERVATION_ZONE_PLAN_BASIS = "execution_plan.entry_zone";'));
-  assert.ok(generated.includes('export const INVALIDATION_LEVEL_PLAN_BASIS = "execution_plan.invalidation_level";'));
+  const generatedPy = read("apps/gateway/src/prophex_gateway/contracts/generated.py");
   const planBlock = read("apps/web/src/ui/pages/workspace/report-plan-block.tsx");
+  for (const [constant, jsonKey] of [
+    ["OBSERVATION_ZONE_PLAN_BASIS", "observation_zone_plan_basis"],
+    ["INVALIDATION_LEVEL_PLAN_BASIS", "invalidation_level_plan_basis"],
+  ]) {
+    const sentinel = shared.sentinels[jsonKey];
+    assert.ok(typeof sentinel === "string" && sentinel.length > 0, `shared_constants.json 缺少 ${jsonKey}`);
+    assert.ok(generated.includes(`export const ${constant} = ${JSON.stringify(sentinel)};`));
+    assert.ok(generatedPy.includes(`${constant}: Final[str] = ${JSON.stringify(sentinel)}`));
+  }
   assert.ok(
     planBlock.includes("observation_zone_basis !== OBSERVATION_ZONE_PLAN_BASIS"),
     "前端不再按 OBSERVATION_ZONE_PLAN_BASIS 做方案派生去重。",

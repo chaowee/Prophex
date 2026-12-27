@@ -10,12 +10,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from prophex_gateway.contracts import SHARED_CONSTANTS
+from prophex_gateway.contracts.generated import (
+    IndicatorId,
+)
 from prophex_gateway.models.tasks import TaskCreateRequest, WorkflowConfig
 from prophex_gateway.models.technical import (
     PRESET_INDICATOR_SPECS,
     PRESET_SPECS_BY_ID,
     DerivativeMarketContext,
-    IndicatorId,
     IndicatorSpec,
     MarketAnalysisSnapshot,
     MarketSnapshotCandle,
@@ -159,11 +161,11 @@ def test_create_task_route_accepts_custom_mode_with_null_indicator_preset(
         assert "indicator_preset" not in resp.text
 
 
-def test_runtime_resolves_chat_indicators_across_school_presets_custom_and_naked_k(
+def test_runtime_exposes_chat_indicator_resolver_across_school_presets_custom_and_naked_k(
     client: TestClient, auth_headers: dict[str, str]
 ) -> None:
     runtime = cast(GatewayRuntime, cast(FastAPI, client.app).state.runtime)
-    mode_default, specs_default = runtime._resolve_chat_indicators()
+    mode_default, specs_default = runtime.chat_indicator_resolver()
     assert mode_default == "preset"
     assert specs_default == list(PRESET_INDICATOR_SPECS)
 
@@ -173,7 +175,7 @@ def test_runtime_resolves_chat_indicators_across_school_presets_custom_and_naked
         json={"payload": "range_reversion"},
     )
     assert resp_preset.status_code == 200
-    mode_preset, specs_preset = runtime._resolve_chat_indicators()
+    mode_preset, specs_preset = runtime.chat_indicator_resolver()
     assert mode_preset == "preset"
     assert specs_preset == list(PRESET_SPECS_BY_ID["range_reversion"])
 
@@ -194,7 +196,7 @@ def test_runtime_resolves_chat_indicators_across_school_presets_custom_and_naked
         },
     )
     assert resp_custom.status_code == 200
-    mode_custom, specs_custom = runtime._resolve_chat_indicators()
+    mode_custom, specs_custom = runtime.chat_indicator_resolver()
     assert mode_custom == "custom"
     assert specs_custom == [
         IndicatorSpec(type="kc", params=[20, 1.5]),
@@ -207,7 +209,7 @@ def test_runtime_resolves_chat_indicators_across_school_presets_custom_and_naked
         headers=auth_headers,
         json={"payload": []},
     )
-    mode_naked, specs_naked = runtime._resolve_chat_indicators()
+    mode_naked, specs_naked = runtime.chat_indicator_resolver()
     assert mode_naked == "custom"
     assert specs_naked == []
 

@@ -8,6 +8,7 @@ from _canvas_prompt_sample import _derivatives, _deterministic, _snapshot, _tech
 from _golden_candles import golden_candles
 from test_plan_candidates import _assessments, _facts
 
+from prophex_gateway.contracts.generated import MIN_PLAN_RR
 from prophex_gateway.models.reports import ExecutionPlan, ExecutionPlans
 from prophex_gateway.models.technical import (
     DerivativeMarketContext,
@@ -22,9 +23,8 @@ from prophex_gateway.models.technical import (
     SwingPoint,
 )
 from prophex_gateway.services.deterministic import assessments
-from prophex_gateway.services.deterministic.constants import MIN_PLAN_RR
 from prophex_gateway.services.deterministic.data_profile import list_available_sentiment_sources
-from prophex_gateway.services.deterministic.helpers import structured_levels
+from prophex_gateway.services.deterministic.plan_levels import structured_levels
 from prophex_gateway.services.deterministic.plan_map import attach_default_plan_map, build_plan_map
 from prophex_gateway.services.deterministic.plan_target import with_execution_target
 from prophex_gateway.services.deterministic.plan_triggers import (

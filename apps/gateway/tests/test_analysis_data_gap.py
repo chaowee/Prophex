@@ -30,8 +30,11 @@ from unittest.mock import Mock
 import pytest
 from _market_store_helpers import _kline, _window_ts
 
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
+from prophex_gateway.services.infra.coverage import grid_floor
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import SymbolStatusProvider
+from prophex_gateway.services.infra.time_utils import datetime_to_epoch_ms
 from prophex_gateway.services.market.analysis_window import (
     ANALYSIS_WINDOW_BARS,
     AnalysisWindowBackfill,
@@ -39,9 +42,7 @@ from prophex_gateway.services.market.analysis_window import (
 )
 from prophex_gateway.services.market.binance_client import BinanceClient, BinanceClientError
 from prophex_gateway.services.market.market_service import MarketService
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS, grid_floor
 from prophex_gateway.services.market_store.store import MarketDataStore
-from prophex_gateway.services.market_store.time_utils import datetime_to_epoch_ms
 
 HOUR_MS = TIMEFRAME_MS["1h"]
 

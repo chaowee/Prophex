@@ -5,22 +5,27 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Literal, Protocol
+from typing import Protocol
 
+from prophex_gateway.contracts.generated import (
+    TIMEFRAME_MS,
+    AnalogPresetId,
+    PositionActionKind,
+    RecognitionScale,
+    TradeDirection,
+)
 from prophex_gateway.models.alerts import PriceAlertResponse
 from prophex_gateway.models.chart_objects import ChartAssetResponse
 from prophex_gateway.models.recognition import RecognitionScanResponse
 from prophex_gateway.models.report_outcome import ReportPlanOutcome
 from prophex_gateway.models.reports import AnalysisReport
 from prophex_gateway.models.research import (
-    AnalogPresetId,
     CyclePositionSummary,
     DailyHistoryFillResponse,
     DeribitOptionWallSnapshot,
     HistoricalAnalogSummary,
     MacroRegimeSnapshot,
     MarketBreadthSummary,
-    PositionActionKind,
     PositionActionSimulation,
     ReportOutcomeAggregate,
     ReportToNowDiff,
@@ -29,9 +34,10 @@ from prophex_gateway.models.research import (
     VolumeProfileSummary,
 )
 from prophex_gateway.models.technical import DerivativeMarketContext, MarketSnapshotCandle
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.coverage import last_closed_epoch
 from prophex_gateway.services.infra.price_decimal import finite_decimal
 from prophex_gateway.services.market.binance_client import BinanceClientError
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS, last_closed_epoch
 from prophex_gateway.services.research_facts.historical_analogs import (
     MIN_HISTORY_DAYS,
     scan_historical_analogs,
@@ -150,7 +156,7 @@ class FactsRecognitionReader(Protocol):
         symbol: str,
         timeframe: str,
         candles: list[MarketSnapshotCandle],
-        scale: Literal["standard", "macro"] = "standard",
+        scale: RecognitionScale = "standard",
         language: str = "zh-CN",
         live_price: float | None = None,
     ) -> RecognitionScanResponse: ...
@@ -214,6 +220,7 @@ class ResearchFactsService:
         alert_service: FactsAlertReader | None = None,
         recognition_service: FactsRecognitionReader | None = None,
         now_fn: Callable[[], datetime] | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._kline_store = kline_store
         self._market = market_service
@@ -221,12 +228,12 @@ class ResearchFactsService:
         self._outcomes = outcome_service
         self._decisions = decision_reader
         self._macro = macro_service
-        self._breadth = MarketBreadthScanner(breadth_client, now_fn=now_fn)
+        self._breadth = MarketBreadthScanner(breadth_client, now_fn=now_fn, clock=clock)
         self._watchlist = watchlist_service
         self._assets = chart_asset_service
         self._alerts = alert_service
         self._recognition = recognition_service
-        self._now_fn = now_fn or (lambda: datetime.now(UTC))
+        self._now_fn = now_fn or clock.now
 
     def _now_ms(self) -> int:
         return int(self._now_fn().astimezone(UTC).timestamp() * 1000)
@@ -530,7 +537,7 @@ class ResearchFactsService:
         self,
         *,
         symbol: str,
-        direction: Literal["long", "short"],
+        direction: TradeDirection,
         action: PositionActionKind,
         entry_price: object,
         position_size: object,

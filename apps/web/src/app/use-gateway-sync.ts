@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef } from "react";
 
 import { initializeUiPreferences } from "@/ui/lib/ui-preferences-bootstrap";
-import { loadDiagnosticsSummary, type DiagnosticsSummaryResponse } from "@/ui/pages/settings/settings-client";
-import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
-import { loadWatchlist } from "@/ui/pages/workspace/watchlist-client";
+import { loadDiagnosticsSummary, type DiagnosticsSummaryResponse } from "@/ui/domains/settings/settings-client";
+import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
+import { loadWatchlist } from "@/ui/domains/workspace/watchlist-client";
 
 interface ActiveGatewaySync {
   controller: AbortController;

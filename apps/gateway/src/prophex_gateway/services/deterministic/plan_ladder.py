@@ -13,7 +13,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from prophex_gateway.models.reports import PlanTargetRef, PlanTargetSource, TradeSide
+from prophex_gateway.contracts.generated import (
+    PlanTargetSource,
+    TradeDirection,
+)
+from prophex_gateway.models.reports import PlanTargetRef
 from prophex_gateway.models.technical import MultiWindowStructure
 from prophex_gateway.services.deterministic.constants import WIDE_TARGET_LADDER_LIMIT
 from prophex_gateway.services.deterministic.values import fmt_price, to_float
@@ -82,7 +86,7 @@ def target_refs(entries: Sequence[LadderEntry]) -> list[PlanTargetRef]:
 
 def failure_reversal_entries(
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     edge: float,
     primary: MultiWindowStructure,
     prior_lower: float | None,

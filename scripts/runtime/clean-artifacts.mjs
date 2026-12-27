@@ -123,7 +123,7 @@ const runtimeLogsRemoved = removeRuntimeRootLogs();
 if (runtimeLogsRemoved > 0) console.log(`deleted ${runtimeLogsRemoved} .runtime/*.log files`.padEnd(60));
 
 /**
- * `.runtime/local-state/` 下的轮转备份日志（`gateway.log.1`、`gateway-stdout.log.1`、旧版 `gateway.1`、`ui-start.log`）
+ * `.runtime/local-state/` 下的轮转备份日志（`gateway.log.1`、`gateway-stdout.log.1`、历史轮转日志名 `gateway.1`、`ui-start.log`）
  * 与 0 字节历史空壳文件（`gateway.db`）：永不触碰 `prophex.db`、`.bak-*`、`market-data`、`.token`、`encryption.key`。
  */
 function removeLocalStateArtifacts() {

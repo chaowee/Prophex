@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GatewayRequestError } from "@/ui/lib/gateway-client";
 
-import * as researchClient from "./research-client";
-import type { ResearchCockpitResponse, ResearchSyncJob } from "./research-types";
+import * as researchClient from "@/ui/domains/research/research-client";
+import type { ResearchCockpitResponse, ResearchSyncJob } from "@/generated/gateway-response-contracts";
 import { useResearchController } from "./use-research-controller";
 import { useResearchRunPolling } from "./use-research-run-polling";
 import { useResearchSyncJob } from "./use-research-sync-job";
@@ -20,10 +20,28 @@ function makeJob(overrides: Partial<ResearchSyncJob> = {}): ResearchSyncJob {
     detail: "FRED 1/11",
     progress: { done: 0, total: 3 },
     sources: [
-      { source: "fred", status: "running", detail: "FRED 1/11" },
-      { source: "yahoo", status: "pending" },
-      { source: "deribit", status: "pending" },
+      {
+        source: "fred",
+        status: "running",
+        detail: "FRED 1/11",
+        error_code: null,
+      },
+      {
+        source: "yahoo",
+        status: "pending",
+        detail: null,
+        error_code: null,
+      },
+      {
+        source: "deribit",
+        status: "pending",
+        detail: null,
+        error_code: null,
+      },
     ],
+    result: null,
+    error_code: null,
+    error_detail: null,
     started_at: "2026-06-01T12:00:00Z",
     updated_at: "2026-06-01T12:00:00Z",
     ...overrides,
@@ -153,6 +171,8 @@ describe("useResearchRunPolling", () => {
       detail: "正在综合研报",
       started_at: "2026-06-01T12:00:00Z",
       updated_at: "2026-06-01T12:00:00Z",
+      research_id: null,
+      error: null,
     });
     vi.spyOn(researchClient, "pollResearchRun")
       .mockRejectedValueOnce(new Error("temporary network drop"))
@@ -222,6 +242,12 @@ describe("useResearchController refresh race guard", () => {
         hvn_bands: [],
         lvn_bands: [],
         buckets: [],
+        start_at: null,
+        end_at: null,
+        current_price: null,
+        poc_price: null,
+        vah_price: null,
+        val_price: null,
       },
       session_flow: {
         symbol,
@@ -232,6 +258,9 @@ describe("useResearchController refresh race guard", () => {
         status: "no_data",
         dominant_side: "balanced",
         sessions: [],
+        start_at: null,
+        end_at: null,
+        dominant_session: null,
       },
       historical_analogs: {
         symbol,
@@ -243,6 +272,15 @@ describe("useResearchController refresh race guard", () => {
         sample_count: 0,
         min_samples_required: 5,
         failed_sample_dates: [],
+        win_rate_30d_pct: null,
+        win_rate_90d_pct: null,
+        median_return_30d_pct: null,
+        median_return_90d_pct: null,
+        retest_rate_30d_pct: null,
+        median_mae_30d_pct: null,
+        median_mfe_90d_pct: null,
+        matches: [],
+        as_of: null,
       },
       option_wall: {
         currency: "BTC",
@@ -252,9 +290,31 @@ describe("useResearchController refresh race guard", () => {
         top_call_strikes: [],
         top_put_strikes: [],
         major_expiries: [],
+        captured_at: null,
+        underlying_price: null,
+        put_call_ratio: null,
+        avg_mark_iv: null,
+        strike_distribution: [],
+        error_detail: null,
       },
-      market_breadth: { status: "not_scanned", universe_size: 0, candidates: [] },
+      market_breadth: {
+        status: "not_scanned",
+        universe_size: 0,
+        candidates: [],
+        captured_at: null,
+        advancing_pct: null,
+        median_change_24h_pct: null,
+        median_funding_rate: null,
+        btc_volume_share_pct: null,
+        above_ma20_pct: null,
+        regime_note: null,
+        error_detail: null,
+      },
       suggested_topics: [],
+      cycle_position: null,
+      report_review: null,
+      active_anchor: null,
+      tripped_anchor_notice: null,
     });
 
     vi.spyOn(researchClient, "loadResearchCockpit")

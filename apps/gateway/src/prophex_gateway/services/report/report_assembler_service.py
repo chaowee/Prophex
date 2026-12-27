@@ -3,13 +3,17 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, cast
 from uuid import uuid4
 
 from pydantic import ValidationError
 
-from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.contracts.generated import (
+    PartialReason,
+    ReportStatus,
+)
+from prophex_gateway.localization import is_english_output, localize, normalize_output_language
 from prophex_gateway.models.prompting import DeterministicAnalysisBundle, PersonaExecutionResult
 from prophex_gateway.models.report_provenance import ReportInputProvenance
 from prophex_gateway.models.reports import (
@@ -17,7 +21,6 @@ from prophex_gateway.models.reports import (
     PERSONA_VIEW_ORDER,
     REPORT_DIGEST_CHAPTER_KEYS,
     AnalysisReport,
-    PartialReason,
     PersonaView,
     PersonaViewPoint,
     PositionResult,
@@ -25,7 +28,6 @@ from prophex_gateway.models.reports import (
     ReportDataQuality,
     ReportDigest,
     ReportReference,
-    ReportStatus,
     ReportSummary,
     SignalEvent,
     StructuredLevels,
@@ -37,9 +39,9 @@ from prophex_gateway.models.technical import (
     SentimentStates,
     TechnicalFacts,
 )
-from prophex_gateway.services.prompt_builder.payloads import sentiment_evidence_lines
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.evidence_text import sentiment_evidence_lines
 from prophex_gateway.services.prompt_builder.pop_normalizer import enforce_final_report_emphasis
-from prophex_gateway.services.report import report_copy
 from prophex_gateway.services.report.price_ladder import build_price_ladder
 from prophex_gateway.services.report.report_quality_issues import build_quality_issues
 
@@ -70,22 +72,17 @@ def _sanitize_prose_uuids(
     cleaned = _REPLACEMENT_CHAR_PATTERN.sub("", text) if "\ufffd" in text else text
     if "-" not in cleaned:
         return cleaned.strip()
-    english = normalize_output_language(language) == "en-US"
 
     def _replace(match: re.Match[str]) -> str:
         raw_uuid = match.group(0)
         note = note_by_asset_id.get(raw_uuid) or note_by_asset_id.get(raw_uuid.lower())
         if note and note not in cleaned:
-            return f"({note})" if english else f"（{note}）"
+            return localize("report.asset_note_parentheses", language, note=note)
         return ""
 
     cleaned = _UUID_PATTERN.sub(_replace, cleaned)
     cleaned = _MULTI_SPACE_PATTERN.sub(" ", cleaned)
-    cleaned = re.sub(
-        r" (?=[,.;:!?)）\]])" if english else r" (?=[，。；：！？、）)])",
-        "",
-        cleaned,
-    )
+    cleaned = re.sub(localize("validation.trailing_punctuation_regex", language), "", cleaned)
     return cleaned.strip()
 
 
@@ -101,6 +98,9 @@ def _build_asset_note_map(provenance: ReportInputProvenance | None) -> dict[str,
 
 
 class ReportAssemblerService:
+    def __init__(self, *, clock: Clock = SYSTEM_CLOCK) -> None:
+        self._clock = clock
+
     def assemble(
         self,
         *,
@@ -128,23 +128,8 @@ class ReportAssemblerService:
         strategic_anchor: StrategicAnchorCard | None = None,
         strategic_anchor_invalidated_reason: str | None = None,
     ) -> AnalysisReport:
-        now = datetime.now(timezone.utc)
-        final = next(
-            (item for item in reversed(persona_results) if item.persona == "FinalReporter"), None
-        )
-        evaluator = next(
-            (item for item in reversed(persona_results) if item.persona == "Evaluator"), None
-        )
-        payload = final.normalized_payload if final is not None else {}
-        emphasis_exceeded = False
-        if final is not None:
-            payload = dict(payload)
-            cleaned_thesis, cleaned_digest, emphasis_exceeded = enforce_final_report_emphasis(
-                payload.get("report_summary_thesis"), payload.get("report_digest")
-            )
-            payload["report_summary_thesis"] = cleaned_thesis
-            payload["report_digest"] = cleaned_digest
-
+        now = self._clock.now()
+        final, evaluator, payload, emphasis_exceeded = self._prepare_payload(persona_results)
         asset_notes = _build_asset_note_map(provenance)
         summary = self._summary(
             payload,
@@ -200,17 +185,7 @@ class ReportAssemblerService:
             tactical_direction=summary.direction if summary is not None else "neutral",
             language=normalized_lang,
         )
-        localized_derivatives = (
-            derivatives_context.model_copy(
-                update={
-                    "sentiment_evidence": sentiment_evidence_lines(
-                        derivatives_context, normalized_lang
-                    )
-                }
-            )
-            if derivatives_context is not None and normalized_lang == "en-US"
-            else derivatives_context
-        )
+        localized_derivatives = self._localized_derivatives(derivatives_context, normalized_lang)
         return AnalysisReport(
             report_id=report_id or f"rpt_{uuid4().hex[:12]}",
             task_id=task_id,
@@ -255,6 +230,45 @@ class ReportAssemblerService:
         )
 
     @staticmethod
+    def _prepare_payload(
+        persona_results: list[PersonaExecutionResult],
+    ) -> tuple[
+        PersonaExecutionResult | None,
+        PersonaExecutionResult | None,
+        dict[str, Any],
+        bool,
+    ]:
+        final = next(
+            (item for item in reversed(persona_results) if item.persona == "FinalReporter"), None
+        )
+        evaluator = next(
+            (item for item in reversed(persona_results) if item.persona == "Evaluator"), None
+        )
+        payload = final.normalized_payload if final is not None else {}
+        emphasis_exceeded = False
+        if final is not None:
+            payload = dict(payload)
+            cleaned_thesis, cleaned_digest, emphasis_exceeded = enforce_final_report_emphasis(
+                payload.get("report_summary_thesis"), payload.get("report_digest")
+            )
+            payload["report_summary_thesis"] = cleaned_thesis
+            payload["report_digest"] = cleaned_digest
+        return final, evaluator, payload, emphasis_exceeded
+
+    @staticmethod
+    def _localized_derivatives(
+        derivatives_context: DerivativeMarketContext | None,
+        normalized_lang: str,
+    ) -> DerivativeMarketContext | None:
+        if derivatives_context is None or not is_english_output(normalized_lang):
+            return derivatives_context
+        return derivatives_context.model_copy(
+            update={
+                "sentiment_evidence": sentiment_evidence_lines(derivatives_context, normalized_lang)
+            }
+        )
+
+    @staticmethod
     def _summary(
         payload: dict[str, Any],
         deterministic: DeterministicAnalysisBundle | None,
@@ -281,11 +295,7 @@ class ReportAssemblerService:
         confidence = (
             f"{final_analysis.confidence * 100:.0f}%"
             if final_analysis is not None and not invalid_confidence
-            else (
-                report_copy.confidence_unassessed()
-                if normalize_output_language(language) == "en-US"
-                else "未评估"
-            )
+            else localize("report.confidence_unassessed", language)
         )
         return ReportSummary(
             direction=direction,
@@ -332,9 +342,8 @@ class ReportAssemblerService:
         value = payload.get("report_structured_levels")
         if value is None:
             return None, None
-        english = normalize_output_language(language) == "en-US"
         if not isinstance(value, dict):
-            reason = "not an object" if english else "不是一个对象"
+            reason = localize("report.digest.not_object", language)
             logger.warning("Ignoring report_structured_levels: %s", reason)
             return None, reason
         try:
@@ -432,7 +441,7 @@ class ReportAssemblerService:
         comparison = (
             payload_comparison.strip()
             if isinstance(payload_comparison, str) and payload_comparison.strip()
-            else report_copy.reference_missing(language)
+            else localize("report.reference_missing", language)
         )
         return ReportReference(report_id=reference_id, comparison_summary=comparison)
 
@@ -474,48 +483,29 @@ class ReportAssemblerService:
         tactical_direction: str,
         language: str,
     ) -> str | None:
-        english = normalize_output_language(language) == "en-US"
         if strategic_anchor is None:
             if invalidated_reason:
-                return (
-                    f"Strategic anchor auto-invalidated before this run ({invalidated_reason}); "
-                    "tactical analysis proceeded purely on chart structure."
-                    if english
-                    else f"生效中的战略基线卡在本次分析启动时已触线自动停用（{invalidated_reason}），"
-                    "本次战术分析已完全按纯盘面独立完成。"
+                return localize(
+                    "report.strategic_tension.invalidated", language, reason=invalidated_reason
                 )
             return None
         bias = strategic_anchor.strategic_bias
         tactical = tactical_direction.lower()
-        bias_zh = {"bullish": "偏多", "bearish": "偏空", "neutral": "中性"}.get(bias, bias)
-        tactical_zh = {"long": "偏多", "short": "偏空", "neutral": "观察"}.get(tactical, tactical)
+        bias_label = localize(f"report.strategic_bias.{bias}", language, fallback=bias)
+        tactical_label = localize(f"report.tactical_bias.{tactical}", language, fallback=tactical)
         opposing = (bias == "bullish" and tactical == "short") or (
             bias == "bearish" and tactical == "long"
         )
         aligned = (bias == "bullish" and tactical == "long") or (
             bias == "bearish" and tactical == "short"
         )
+        params = {
+            "title": strategic_anchor.title,
+            "bias": bias_label,
+            "tactical": tactical_label,
+        }
         if opposing:
-            return (
-                f"Strategic-tactical conflict: active anchor「{strategic_anchor.title}」is {bias}, "
-                f"whereas tactical chart verdict is {tactical}. Treat as counter-trend tactical play "
-                "with tighter sizing and strict invalidation."
-                if english
-                else f"战略-战术方向冲突：当前生效战略基线卡「{strategic_anchor.title}」偏置为"
-                f"「{bias_zh}」，而本次战术盘面裁决为「{tactical_zh}」；请按逆大周期战术博弈处理，严格收紧仓位与止损。"
-            )
+            return localize("report.strategic_tension.conflict", language, **params)
         if aligned:
-            return (
-                f"Strategic-tactical alignment: tactical {tactical} aligns with active anchor "
-                f"「{strategic_anchor.title}」({bias})."
-                if english
-                else f"战略-战术同向共振：本次战术方向「{tactical_zh}」与生效战略基线卡"
-                f"「{strategic_anchor.title}」（{bias_zh}）保持一致。"
-            )
-        return (
-            f"Active strategic anchor「{strategic_anchor.title}」({bias}) was referenced while "
-            f"tactical ruling is {tactical}."
-            if english
-            else f"本次分析参考了生效战略基线卡「{strategic_anchor.title}」（{bias_zh}），"
-            f"当前战术裁决为「{tactical_zh}」。"
-        )
+            return localize("report.strategic_tension.aligned", language, **params)
+        return localize("report.strategic_tension.referenced", language, **params)

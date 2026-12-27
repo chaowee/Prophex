@@ -1,5 +1,5 @@
 import { useT } from "@/ui/lib/i18n/ui-language";
-import type { MarketLevel } from "@/ui/patterns/chart-panel/chart-types";
+import type { MarketLevel } from "@/ui/domains/workspace/chart-panel/chart-types";
 import { MARKET_LEVEL_LABELS } from "./workspace-labels";
 
 /**

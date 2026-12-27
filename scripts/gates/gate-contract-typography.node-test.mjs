@@ -32,7 +32,7 @@ test("numeric values carry one numeric recipe", () => {
   // 面板的机器原话那一处）。tabular 被删掉，各处数值就悄悄回到比例数字（列与列对不齐）；
   // 谁在数值上再写一次 font-family，就把"数字换脸"的旧病带回来。
   const css = read("apps/web/src/app/styles/typography.css");
-  for (const selector of [".type-data-xs", ".type-data-md"]) {
+  for (const selector of ["@utility type-data-xs", "@utility type-data-md"]) {
     const block = styleBlock(css, selector);
     assert.match(block, /font-variant-numeric:\s*tabular-nums/, `${selector} 掉了等宽数字：数值列会跳。`);
     assert.doesNotMatch(block, /font-family/, `${selector} 里又出现了 font-family：字体族全栈只有一份，数值档不另选。`);

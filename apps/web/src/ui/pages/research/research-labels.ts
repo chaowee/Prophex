@@ -1,5 +1,5 @@
 import type { MacroPressureLabel, ResearchLensId, StrategicGuardrailStatus } from "@/generated/gateway-contracts";
-import { formatReportNumber } from "@/ui/pages/workspace/report-numbers";
+import { formatReportNumber } from "@/ui/domains/report/report-numbers";
 
 import type {
   MarketBreadthCandidate,
@@ -7,7 +7,7 @@ import type {
   ResearchProvenanceEntry,
   StrategicAnchorCard,
   StrategicZoneBand,
-} from "./research-types";
+} from "@/generated/gateway-response-contracts";
 
 export const RESEARCH_LENS_LABELS: Record<ResearchLensId, string> = {
   panoramic_macro: "全维战略研报",
@@ -79,14 +79,12 @@ export function macroPressureTone(pressure: MacroPressureLabel | undefined): Sem
   return "neutral";
 }
 
-export interface ResearchSectionPoint {
+interface ResearchSectionPoint {
   lead?: string;
   text: string;
 }
 
-export type ResearchSectionBlock =
-  | { kind: "paragraph"; text: string }
-  | { kind: "points"; items: ResearchSectionPoint[] };
+type ResearchSectionBlock = { kind: "paragraph"; text: string } | { kind: "points"; items: ResearchSectionPoint[] };
 
 const CIRCLED_NUMERAL_SPLIT = /(?=[①②③④⑤⑥⑦⑧⑨⑩])/;
 const LEADING_BULLET_PATTERN = /^(?:[-•*]\s+|\d+[.)、]\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/;
@@ -196,7 +194,7 @@ export function strategicZoneTone(role: StrategicZoneBand["role"]): SemanticTone
   return "warn";
 }
 
-export interface StrategicCoordinateItem {
+interface StrategicCoordinateItem {
   label: string;
   value: string;
 }

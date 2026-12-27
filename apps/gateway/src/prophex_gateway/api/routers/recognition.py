@@ -2,16 +2,29 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
 
-from prophex_gateway.api.deps import get_output_language, get_runtime, require_local_token
+from prophex_gateway.api.deps import (
+    get_chat_indicator_resolver,
+    get_market_service,
+    get_output_language,
+    get_recognition_service,
+    require_local_token,
+)
 from prophex_gateway.api.routers._shared import raise_api_error
-from prophex_gateway.localization import OutputLanguage
+from prophex_gateway.contracts.generated import (
+    OutputLanguage,
+    RecognitionScale,
+)
+from prophex_gateway.localization import localize
 from prophex_gateway.models.chart_objects import (
     VALID_VISIBILITY_TIMEFRAMES,
     normalize_chart_symbol,
 )
 from prophex_gateway.models.common import DataEnvelope
-from prophex_gateway.models.recognition import RecognitionScale, RecognitionScanResponse
-from prophex_gateway.runtime import GatewayRuntime
+from prophex_gateway.models.recognition import RecognitionScanResponse
+from prophex_gateway.services.chat.indicator_preferences import ChatIndicatorResolver
+from prophex_gateway.services.market.market_service import MarketService
+from prophex_gateway.services.recognition.market_scan import scan_local_market
+from prophex_gateway.services.recognition.recognition_service import RecognitionService
 
 router = APIRouter(
     prefix="/api/v1/recognition",
@@ -25,7 +38,9 @@ def scan_recognition(
     symbol: str = Query(..., min_length=2, max_length=20),
     timeframe: str = Query(default="4h", min_length=2, max_length=8),
     scale: RecognitionScale = Query(default="standard"),
-    runtime: GatewayRuntime = Depends(get_runtime),
+    market_service: MarketService = Depends(get_market_service),
+    recognition_service: RecognitionService = Depends(get_recognition_service),
+    indicator_resolver: ChatIndicatorResolver = Depends(get_chat_indicator_resolver),
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[RecognitionScanResponse]:
     try:
@@ -34,7 +49,7 @@ def scan_recognition(
         raise_api_error(
             422,
             "invalid_symbol",
-            "Invalid symbol." if language == "en-US" else "交易对代码无效。",
+            localize("recognition.invalid_symbol", language),
             cause=exc,
         )
     normalized_tf = timeframe.strip()
@@ -42,9 +57,12 @@ def scan_recognition(
         raise_api_error(
             422,
             "invalid_timeframe",
-            "Unsupported timeframe." if language == "en-US" else "不支持的 K 线周期。",
+            localize("recognition.invalid_timeframe", language),
         )
-    result = runtime.scan_recognition(
+    result = scan_local_market(
+        market_service=market_service,
+        recognition_service=recognition_service,
+        indicator_resolver=indicator_resolver,
         symbol=normalized_symbol,
         timeframe=normalized_tf,
         scale=scale,

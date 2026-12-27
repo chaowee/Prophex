@@ -1,12 +1,12 @@
-import type { ChartGapRun } from "@/ui/patterns/chart-panel";
+import type { ChartGapRun } from "@/ui/domains/workspace/chart-panel";
 import {
   clipDeclaredToPoints,
   runEnd,
   runsFromPoints,
   type DeclaredGapRun,
-} from "@/ui/patterns/chart-panel/chart-gap-runs";
+} from "@/ui/domains/workspace/chart-panel/chart-gap-runs";
 import { timeframeMs } from "./constants";
-import type { MarketChartResponse } from "./market-client";
+import type { MarketChartResponse } from "@/ui/domains/workspace/market-client";
 import { mergeChartResponses, trimChartPoints, windowHoles } from "./workspace-controller-utils";
 
 /**

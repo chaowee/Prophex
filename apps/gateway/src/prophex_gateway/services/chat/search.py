@@ -17,13 +17,17 @@ import ipaddress
 import json
 import socket
 import urllib.parse
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 
 import httpx
 
 from prophex_gateway.json_types import JSONObject, is_json_object
-from prophex_gateway.services.infra.http_client_pool import HttpClientPool
+from prophex_gateway.services.infra.http_client_pool import (
+    HttpClientPool,
+    build_pooled_client,
+    lease_client_for_url,
+)
+from prophex_gateway.services.infra.loopback import LOOPBACK_HOSTS
 from prophex_gateway.services.infra.proxy import ProxyRuntime, redact_proxy_credentials
 
 _ORI_QUESTION_MAX_CHARS = 128
@@ -49,7 +53,6 @@ _REBINDING_DOMAINS = (
     "vcap.me",
 )
 _TRUSTED_UPSTREAM_HOSTS = {"api.deepseek.com"}
-_EXPLICIT_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 class WebSearchError(RuntimeError):
@@ -134,7 +137,7 @@ def _verify_custom_endpoint_dns(base_url: str) -> None:
     """对非官方自定义 HTTPS 端点校验 DNS 解析结果不含内网/保留 IP，防御 DNS Rebinding SSRF。"""
     parsed = urllib.parse.urlparse(base_url)
     host = (parsed.hostname or "").strip("[]").lower().rstrip(".")
-    if not host or host in _TRUSTED_UPSTREAM_HOSTS or host in _EXPLICIT_LOOPBACK_HOSTS:
+    if not host or host in _TRUSTED_UPSTREAM_HOSTS or host in LOOPBACK_HOSTS:
         return
     if _is_local_or_private_host(host):
         raise WebSearchError("invalid_url", "目标端点不接受内网或保留地址")
@@ -170,7 +173,7 @@ def _verify_connected_endpoint(base_url: str, response: httpx.Response, *, is_di
     """响应头就绪后复核自定义端点的真实连接对端 IP（直连读底层套接字，走代理时复验 DNS）。"""
     parsed = urllib.parse.urlparse(base_url)
     host = (parsed.hostname or "").strip("[]").lower().rstrip(".")
-    if not host or host in _TRUSTED_UPSTREAM_HOSTS or host in _EXPLICIT_LOOPBACK_HOSTS:
+    if not host or host in _TRUSTED_UPSTREAM_HOSTS or host in LOOPBACK_HOSTS:
         return
     if _is_local_or_private_host(host):
         raise WebSearchError("invalid_url", "目标端点不接受内网或保留地址")
@@ -224,33 +227,13 @@ class DeepSeekWebClient:
         self._proxy_runtime = proxy_runtime or ProxyRuntime()
         self._client_factory = client_factory
         self._pool = HttpClientPool(
-            self._build_client, generation=lambda: self._proxy_runtime.generation
+            lambda: build_pooled_client(
+                client_factory=self._client_factory,
+                proxy_runtime=self._proxy_runtime,
+                transport=self._transport,
+            ),
+            generation=lambda: self._proxy_runtime.generation,
         )
-
-    def _build_client(self) -> httpx.Client:
-        if self._client_factory is not None:
-            return self._client_factory()
-        if self._transport is not None:
-            return httpx.Client(transport=self._transport)
-        return self._proxy_runtime.build_client()
-
-    @contextmanager
-    def _lease_for_url(self, target_url: str) -> Iterator[tuple[httpx.Client, bool]]:
-        if self._client_factory is not None or self._transport is not None:
-            with self._pool.lease() as pooled:
-                yield pooled, True
-            return
-        default_plan = self._proxy_runtime.current()
-        target_plan = self._proxy_runtime.current_for(target_url)
-        if target_plan.egress_fingerprint != default_plan.egress_fingerprint:
-            direct_client = self._proxy_runtime.build_client(target_url=target_url)
-            try:
-                yield direct_client, target_plan.is_direct
-            finally:
-                direct_client.close()
-            return
-        with self._pool.lease() as pooled:
-            yield pooled, target_plan.is_direct
 
     def search(
         self,
@@ -299,7 +282,12 @@ class DeepSeekWebClient:
             _verify_custom_endpoint_dns(base_url)
         endpoint = f"{base_url.rstrip('/')}/v1/tools{path}"
         try:
-            with self._lease_for_url(endpoint) as (client, is_direct):
+            with lease_client_for_url(
+                self._pool,
+                self._proxy_runtime,
+                endpoint,
+                force_pool=self._client_factory is not None or self._transport is not None,
+            ) as (client, is_direct):
                 with client.stream(
                     "POST",
                     endpoint,

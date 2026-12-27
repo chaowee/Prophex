@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { ChartIndicatorInstance } from "@/ui/patterns/chart-panel";
+import type { ChartIndicatorInstance } from "@/ui/domains/workspace/chart-panel";
 
 import type { MarketStreamEvent } from "@/ui/lib/market-contracts";
 
@@ -26,13 +26,37 @@ const baseChart = {
   symbol: "BTCUSDT",
   timeframe: "1h",
   points: [
-    { ts: "2026-07-23T09:00:00Z", open: "100", high: "102", low: "99", close: "101", volume: "10" },
-    { ts: "2026-07-23T10:00:00Z", open: "101", high: "103", low: "100", close: "102", volume: "12" },
+    {
+      ts: "2026-07-23T09:00:00Z",
+      open: "100",
+      high: "102",
+      low: "99",
+      close: "101",
+      volume: "10",
+      quote_volume: null,
+      trade_count: null,
+      taker_buy_base_volume: null,
+      taker_buy_quote_volume: null,
+    },
+    {
+      ts: "2026-07-23T10:00:00Z",
+      open: "101",
+      high: "103",
+      low: "100",
+      close: "102",
+      volume: "12",
+      quote_volume: null,
+      trade_count: null,
+      taker_buy_base_volume: null,
+      taker_buy_quote_volume: null,
+    },
   ],
   data_source: "live" as const,
   market_available: true,
   status_message: null,
+  status_code: null,
   snapshot_at: null,
+  refreshed_at: null,
   // 完整性声明是必填的：这些用例关心的是合并/裁切，按"完整"给。
   coverage: { complete: true, missing: [] },
 };
@@ -55,7 +79,18 @@ describe("mergeRealtimeChartPoint", () => {
     const appended = mergeRealtimeChartPoint(baseChart, {
       symbol: "BTCUSDT",
       timeframe: "1h",
-      point: { ts: "2026-07-23T11:00:00Z", open: "102", high: "104", low: "101", close: "103", volume: "13" },
+      point: {
+        ts: "2026-07-23T11:00:00Z",
+        open: "102",
+        high: "104",
+        low: "101",
+        close: "103",
+        volume: "13",
+        quote_volume: null,
+        trade_count: null,
+        taker_buy_base_volume: null,
+        taker_buy_quote_volume: null,
+      },
       snapshotAt: "2026-07-23T11:00:00Z",
     });
     const ignored = mergeRealtimeChartPoint(baseChart, {
@@ -78,6 +113,10 @@ describe("normalizePointTs", () => {
     low: "99",
     close,
     volume: "10",
+    quote_volume: null,
+    trade_count: null,
+    taker_buy_base_volume: null,
+    taker_buy_quote_volume: null,
   });
 
   it("rewrites the stream format into the REST serialization, and is idempotent", () => {
@@ -110,16 +149,60 @@ describe("mergeChartResponses", () => {
     const older = {
       ...baseChart,
       points: [
-        { ts: "2026-07-23T07:00:00Z", open: "98", high: "99", low: "97", close: "98", volume: "8" },
-        { ts: "2026-07-23T08:00:00Z", open: "98", high: "100", low: "97", close: "99", volume: "9" },
+        {
+          ts: "2026-07-23T07:00:00Z",
+          open: "98",
+          high: "99",
+          low: "97",
+          close: "98",
+          volume: "8",
+          quote_volume: null,
+          trade_count: null,
+          taker_buy_base_volume: null,
+          taker_buy_quote_volume: null,
+        },
+        {
+          ts: "2026-07-23T08:00:00Z",
+          open: "98",
+          high: "100",
+          low: "97",
+          close: "99",
+          volume: "9",
+          quote_volume: null,
+          trade_count: null,
+          taker_buy_base_volume: null,
+          taker_buy_quote_volume: null,
+        },
       ],
     };
     const revised = {
       ...baseChart,
       points: [
-        { ts: "2026-07-23T09:00:00Z", open: "100", high: "102", low: "99", close: "101", volume: "10" },
+        {
+          ts: "2026-07-23T09:00:00Z",
+          open: "100",
+          high: "102",
+          low: "99",
+          close: "101",
+          volume: "10",
+          quote_volume: null,
+          trade_count: null,
+          taker_buy_base_volume: null,
+          taker_buy_quote_volume: null,
+        },
         // 同 ts 修订：incoming 覆盖
-        { ts: "2026-07-23T10:00:00Z", open: "101", high: "103", low: "100", close: "102.9", volume: "12" },
+        {
+          ts: "2026-07-23T10:00:00Z",
+          open: "101",
+          high: "103",
+          low: "100",
+          close: "102.9",
+          volume: "12",
+          quote_volume: null,
+          trade_count: null,
+          taker_buy_base_volume: null,
+          taker_buy_quote_volume: null,
+        },
       ],
     };
     const merged = mergeChartResponses(older, revised);
@@ -143,7 +226,20 @@ describe("mergeChartResponses", () => {
     const current = { ...baseChart, snapshot_at: "2026-07-23T10:05:00Z" };
     const olderBatch = {
       ...baseChart,
-      points: [{ ts: "2026-07-23T07:00:00Z", open: "98", high: "99", low: "97", close: "98", volume: "8" }],
+      points: [
+        {
+          ts: "2026-07-23T07:00:00Z",
+          open: "98",
+          high: "99",
+          low: "97",
+          close: "98",
+          volume: "8",
+          quote_volume: null,
+          trade_count: null,
+          taker_buy_base_volume: null,
+          taker_buy_quote_volume: null,
+        },
+      ],
       snapshot_at: "2026-07-23T07:00:00Z",
     };
 
@@ -169,6 +265,10 @@ const bars = (count: number) =>
     low: "1",
     close: "1",
     volume: "1",
+    quote_volume: null,
+    trade_count: null,
+    taker_buy_base_volume: null,
+    taker_buy_quote_volume: null,
   }));
 
 describe("chartWindowBars", () => {
@@ -265,6 +365,9 @@ describe("task cancellation state", () => {
       current_elapsed_ms: 0,
       completed_labels: [],
       degraded_labels: [],
+      active_labels: [],
+      current_started_at: null,
+      last_completed_label: null,
     },
     report_id: null,
     error: null,
@@ -278,12 +381,19 @@ describe("task cancellation state", () => {
     queue_position: null,
     queue_capacity: 1,
     estimated_wait_seconds: null,
+    risk_per_trade: null,
   };
 
   it("keeps an unfinished cancellation active until its terminal record is saved", () => {
     expect(isActiveTask(cancellingTask)).toBe(true);
     expect(toWorkspaceTaskStatus(cancellingTask)).toBe("cancelling");
-    expect(isActiveTask({ ...cancellingTask, finished_at: "2026-08-04T00:01:01Z" })).toBe(false);
+    expect(
+      isActiveTask({
+        ...cancellingTask,
+        finished_at: "2026-08-04T00:01:01Z",
+        risk_per_trade: null,
+      }),
+    ).toBe(false);
   });
 });
 

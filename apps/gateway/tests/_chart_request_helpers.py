@@ -12,11 +12,12 @@ from typing import Any, cast
 
 from _market_store_helpers import _kline
 
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.coverage import grid_floor
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import SymbolStatusProvider
 from prophex_gateway.services.market.binance_client import BinanceClient, BinanceClientError
 from prophex_gateway.services.market.market_service import MarketService
-from prophex_gateway.services.market_store.coverage import grid_floor
 from prophex_gateway.services.market_store.store import TIMEFRAME_MS, MarketDataStore
 
 HOUR_MS = TIMEFRAME_MS["1h"]
@@ -115,12 +116,14 @@ def service_for(
     *,
     log_service: _RecordingLog | None = None,
     store: MarketDataStore | None = None,
+    clock: Clock = SYSTEM_CLOCK,
 ) -> MarketService:
     return MarketService(
         task_service=cast(SymbolStatusProvider, _Tasks()),
         log_service=None if log_service is None else cast(LogService, log_service),
         binance_client=cast(BinanceClient, upstream),
         market_data_store=store,
+        clock=clock,
     )
 
 

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { ReportRecordResponse } from "../report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 import { HistoryReferenceModal } from "./HistoryReferenceModal";
 
 function report(overrides: Partial<ReportRecordResponse> = {}): ReportRecordResponse {
@@ -13,6 +13,37 @@ function report(overrides: Partial<ReportRecordResponse> = {}): ReportRecordResp
     output_language: "zh-CN",
     created_at: "2026-09-13T00:00:00Z",
     updated_at: "2026-09-13T00:00:00Z",
+    document_no: null,
+    content_scope: null,
+    summary: null,
+    digest: null,
+    structured_levels: null,
+    price_ladder: [],
+    signal_events: [],
+    persona_views: [],
+    sentiment_states: null,
+    execution_plans: null,
+    segment_context: null,
+    timeframe_alignment: null,
+    position_result: null,
+    quality_score: null,
+    quality_issues: [],
+    data_quality: null,
+    derivatives_context: null,
+    reference: null,
+    partial_reason: null,
+    failed_stage: null,
+    degraded_stages: [],
+    provenance: null,
+    live_price: null,
+    live_price_at: null,
+    older_report_id: null,
+    newer_report_id: null,
+    strategic_anchor_id: null,
+    strategic_anchor_title: null,
+    strategic_anchor_bias: null,
+    strategic_tension: null,
+    user_decision: null,
     ...overrides,
   };
 }
@@ -70,7 +101,17 @@ describe("HistoryReferenceModal", () => {
 
   it("shows direction · confidence without putting the thesis in the list", () => {
     renderModal({
-      reports: [report({ summary: { direction: "long", confidence: "78%", thesis: "结构保持上行。" } })],
+      reports: [
+        report({
+          summary: {
+            direction: "long",
+            confidence: "78%",
+            thesis: "结构保持上行。",
+            primary_timeframe: null,
+            reference_timeframes: [],
+          },
+        }),
+      ],
     });
 
     expect(screen.getByText("偏多 · 78%")).toBeTruthy();
@@ -80,7 +121,16 @@ describe("HistoryReferenceModal", () => {
   it("marks the selected row the same way as the report list", () => {
     renderModal({
       reports: [
-        report({ report_id: "rpt_1", summary: { direction: "long", confidence: "78%", thesis: "结构保持上行。" } }),
+        report({
+          report_id: "rpt_1",
+          summary: {
+            direction: "long",
+            confidence: "78%",
+            thesis: "结构保持上行。",
+            primary_timeframe: null,
+            reference_timeframes: [],
+          },
+        }),
       ],
       selectedReportId: "rpt_1",
     });
@@ -100,7 +150,13 @@ describe("HistoryReferenceModal", () => {
         report({
           report_id: "rpt_tf",
           status: "partial",
-          summary: { direction: "short", confidence: "65%", thesis: "偏空。", primary_timeframe: "4h" },
+          summary: {
+            direction: "short",
+            confidence: "65%",
+            thesis: "偏空。",
+            primary_timeframe: "4h",
+            reference_timeframes: [],
+          },
         }),
       ],
     });
@@ -115,7 +171,13 @@ describe("HistoryReferenceModal", () => {
         report({
           report_id: "rpt_resting",
           ruling_state: "resting_watch",
-          summary: { direction: "neutral", confidence: "50%", thesis: "观察。", primary_timeframe: "1d" },
+          summary: {
+            direction: "neutral",
+            confidence: "50%",
+            thesis: "观察。",
+            primary_timeframe: "1d",
+            reference_timeframes: [],
+          },
           execution_plans: {
             selected_direction: "neutral",
             ruling_state: "resting_watch",
@@ -130,8 +192,27 @@ describe("HistoryReferenceModal", () => {
                 status: "watch_only",
                 grade: "C",
                 targets: ["61956.30"],
+                stop_loss: null,
+                invalidation_level: null,
+                target_refs: [],
+                selected_target: null,
+                rr: null,
+                trigger_price: null,
+                trigger_state: null,
+                current_price: null,
+                current_rr: null,
+                current_grade: null,
+                current_pricing_state: null,
+                rationale: null,
+                watch_only_reason: null,
               },
             ],
+            long_plan: null,
+            short_plan: null,
+            selected_plan: null,
+            plan_map: null,
+            resting_plan: null,
+            resting_plan_map: null,
           },
         }),
       ],

@@ -6,83 +6,82 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 from fastapi import WebSocket
 
+from prophex_gateway.api.routers._websocket_auth import is_allowed_origin
 from prophex_gateway.api.routers.market_stream import (
     _invalid_subscription_event,
-    _is_allowed_origin,
     _subscribe_payload,
 )
-from prophex_gateway.runtime import GatewayRuntime
 
 
 def test_market_stream_accepts_same_origin_and_configured_cross_origin() -> None:
-    runtime = SimpleNamespace(
-        settings=SimpleNamespace(web_allowed_origins=["http://127.0.0.1:5174"])
+    settings = SimpleNamespace(
+        web_allowed_origins=["http://127.0.0.1:5174"], host="127.0.0.1", token="tok"
     )
 
-    assert _is_allowed_origin(
+    assert is_allowed_origin(
         cast(
             WebSocket,
             SimpleNamespace(headers={"origin": "http://127.0.0.1:5174", "host": "127.0.0.1:18432"}),
         ),
-        cast(GatewayRuntime, runtime),
+        cast(Any, settings),
     )
-    assert _is_allowed_origin(
+    assert is_allowed_origin(
         cast(
             WebSocket,
             SimpleNamespace(
                 headers={"origin": "http://127.0.0.1:18432", "host": "127.0.0.1:18432"}
             ),
         ),
-        cast(GatewayRuntime, runtime),
+        cast(Any, settings),
     )
-    assert _is_allowed_origin(
+    assert is_allowed_origin(
         cast(
             WebSocket,
             SimpleNamespace(
                 headers={"origin": "http://localhost:18432", "host": "localhost:18432"}
             ),
         ),
-        cast(GatewayRuntime, runtime),
+        cast(Any, settings),
     )
-    assert _is_allowed_origin(
+    assert is_allowed_origin(
         cast(
             WebSocket,
             SimpleNamespace(headers={"origin": "http://[::1]:18432", "host": "[::1]:18432"}),
         ),
-        cast(GatewayRuntime, runtime),
+        cast(Any, settings),
     )
-    assert not _is_allowed_origin(
+    assert not is_allowed_origin(
         cast(
             WebSocket,
             SimpleNamespace(
                 headers={"origin": "http://untrusted.example", "host": "127.0.0.1:18432"}
             ),
         ),
-        cast(GatewayRuntime, runtime),
+        cast(Any, settings),
     )
-    assert not _is_allowed_origin(
+    assert not is_allowed_origin(
         cast(WebSocket, SimpleNamespace(headers={"host": "127.0.0.1:18432"})),
-        cast(GatewayRuntime, runtime),
+        cast(Any, settings),
     )
-    assert not _is_allowed_origin(
+    assert not is_allowed_origin(
         cast(
             WebSocket,
             SimpleNamespace(headers={"origin": "http://127.0.0.1:5174", "host": "127.0.0.1:18432"}),
         ),
-        cast(GatewayRuntime, SimpleNamespace(settings=SimpleNamespace(web_allowed_origins=[]))),
+        cast(Any, SimpleNamespace(web_allowed_origins=[], host="127.0.0.1", token="tok")),
     )
-    assert _is_allowed_origin(
+    assert is_allowed_origin(
         cast(
             WebSocket,
             SimpleNamespace(
                 headers={"origin": "http://127.0.0.1:18432", "host": "127.0.0.1:18432"}
             ),
         ),
-        cast(GatewayRuntime, SimpleNamespace(settings=SimpleNamespace(web_allowed_origins=[]))),
+        cast(Any, SimpleNamespace(web_allowed_origins=[], host="127.0.0.1", token="tok")),
     )
 
 
@@ -95,9 +94,9 @@ def test_market_stream_invalid_subscription_stays_within_connection_contract() -
 
 
 def test_market_stream_auth_failure_sends_contract_event() -> None:
-    from prophex_gateway.api.routers.market_stream import _auth_failed_event
+    from prophex_gateway.api.routers._websocket_auth import auth_failed_event
 
-    assert _auth_failed_event() == {
+    assert auth_failed_event() == {
         "type": "connection",
         "status": "disconnected",
         "reason": "auth_failed",
@@ -111,9 +110,9 @@ def test_market_stream_busy_refusal_stays_within_connection_contract() -> None:
     **有理由的拒绝**表现成无限重连。家族与 reason 词表这一头由 `gate:contract` 与
     前端那张联合类型对账。
     """
-    from prophex_gateway.api.routers.market_stream import _server_busy_event
+    from prophex_gateway.api.routers._websocket_auth import server_busy_event
 
-    assert _server_busy_event() == {
+    assert server_busy_event() == {
         "type": "connection",
         "status": "disconnected",
         "reason": "server_busy",

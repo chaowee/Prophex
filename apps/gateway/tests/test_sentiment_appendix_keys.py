@@ -12,8 +12,8 @@ from datetime import datetime, timezone
 
 from prophex_gateway.models.prompting import PromptBuildRequest, SentimentFactsPlaceholder
 from prophex_gateway.models.technical import DerivativeMarketContext, MarketAnalysisSnapshot
+from prophex_gateway.services.evidence import payloads
 from prophex_gateway.services.market.market_sentiment_collector import SentimentValues
-from prophex_gateway.services.prompt_builder import payloads
 from prophex_gateway.services.prompt_builder.persona_layers import receives
 from prophex_gateway.services.prompt_builder.sections import format_sentiment_appendix_note
 

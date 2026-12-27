@@ -44,7 +44,7 @@ React 19 + KLineCharts 画布（`apps/web`）+ 本地 FastAPI/SQLite 网关（`a
 |---|---|---|
 | 1 | `security:exceptions` | 无输出即通过（校验例外台账，不是 CVE 扫描） |
 | 2 | `maintainability` | `Maintainability check passed.` |
-| 3 | `dependencies:consistency` | 无输出即通过（依赖声明 + 八处版本一致，含关于页版本说明） |
+| 3 | `dependencies:consistency` | 无输出即通过（依赖声明 + 11 处版本一致，含关于页版本说明） |
 | 4 | `gate:contract` | `fail 0`（`pass N` 会随断言增加，别把 N 当契约） |
 | 5 | `gateway:lint` | `All checks passed!` |
 | 6 | `gateway:typecheck` | `Success: no issues found in N source files` |
@@ -88,6 +88,7 @@ apps/gateway             FastAPI 网关
       infra/             存储、归档编号计数、加密、日志、provider、代理解析、协议
       chat/              会话、工具、流、投影
       deterministic/     确定性分析内核
+      evidence/          提示词共享输入与证据载荷构造
       geometry_readout/  几何读数（箱体/扇形/线/形态）
       prompt_builder/    提示词构造
       settings/          应用设置校验与读写
@@ -95,7 +96,7 @@ scripts/
   contracts/             OpenAPI + 共享常量前端契约生成（contracts:generate）
   gates/                 15 段门禁与契约测试
   runtime/               受管运行时、bundle 获取、便携版打包与图标生成、清理、wheelhouse
-  licenses/              npm 许可扫描
+  licenses/              npm / Python / Rust 许可扫描
 vendor/                  运行时落点（仅 README 入库；内容由 runtime:fetch 下载）
 notices/                 第三方许可全文
 ```

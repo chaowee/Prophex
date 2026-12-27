@@ -50,7 +50,7 @@ function importedStyles(entryFile, seen = new Set(), issues = []) {
 
   seen.add(entryFile);
   const source = read(entryFile);
-  for (const match of source.matchAll(/@import\s+["']([^"']+\.css)["'];/g)) {
+  for (const match of source.matchAll(/@import\s+["'](\.{1,2}\/[^"']+\.css)["'];/g)) {
     importedStyles(resolveImport(entryFile, match[1]), seen, issues);
   }
   return { seen, issues };

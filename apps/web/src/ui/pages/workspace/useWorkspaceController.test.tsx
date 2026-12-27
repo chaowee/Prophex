@@ -24,22 +24,22 @@ const mocks = vi.hoisted(() => ({
   saveChartPreference: vi.fn(),
 }));
 
-vi.mock("./market-client", () => ({
+vi.mock("@/ui/domains/workspace/market-client", () => ({
   loadMarketChart: mocks.loadMarketChart,
   loadMarketDetail: mocks.loadMarketDetail,
 }));
 
-vi.mock("../settings/settings-client", () => ({
+vi.mock("@/ui/domains/settings/settings-client", () => ({
   loadSettings: mocks.loadSettings,
 }));
 
-vi.mock("./report-client", () => ({
+vi.mock("@/ui/domains/report/report-client", () => ({
   loadReports: mocks.loadReports,
   loadReportDetail: mocks.loadReportDetail,
   deleteReport: mocks.deleteReport,
 }));
 
-vi.mock("./task-client", () => ({
+vi.mock("@/ui/domains/workspace/task-client", () => ({
   createTask: mocks.createTask,
   cancelTask: mocks.cancelTask,
   loadActiveTask: mocks.loadActiveTask,
@@ -47,14 +47,14 @@ vi.mock("./task-client", () => ({
   loadTaskEvents: mocks.loadTaskEvents,
 }));
 
-vi.mock("./chart-objects-client", () => ({
+vi.mock("@/ui/domains/workspace/chart-objects-client", () => ({
   createChartAsset: mocks.createChartAsset,
   deleteChartAsset: mocks.deleteChartAsset,
   loadChartAssets: mocks.loadChartAssets,
   updateChartAsset: mocks.updateChartAsset,
 }));
 
-vi.mock("./chart-workspace-client", () => ({
+vi.mock("@/ui/domains/workspace/chart-workspace-client", () => ({
   loadChartPreferences: mocks.loadChartPreferences,
   saveChartPreference: mocks.saveChartPreference,
 }));

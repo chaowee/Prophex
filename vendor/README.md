@@ -7,17 +7,17 @@
 
 ## 获取
 
-首次 `pnpm local:start`（或任意 `pnpm gateway:*` 命令）会自动下载并校验 bundle；也可以手动执行：
+首次运行前执行 `pnpm runtime:fetch` 下载并校验 bundle（`pnpm gateway:*` 命令也会在缺少时自动准备运行时）：
 
 ```powershell
 pnpm runtime:fetch
 ```
 
-下载地址、SHA256 与体积记录在 `scripts/runtime/runtime-bundle.json`。bundle 是 v0.1.0 Release 的附件；**不要删除仍被该清单引用的 Release 附件**。离线环境可先在有网机器上执行 `pnpm runtime:fetch`，再把整个 `vendor/` 目录复制过去。
+下载地址、SHA256 与体积记录在 `scripts/runtime/runtime-bundle.json`；来源是与应用版本无关的固定 Release 位置，`sources` 按顺序回退。**不要删除仍被该清单引用的 Release 附件**。离线环境可先在有网机器上执行 `pnpm runtime:fetch`，再把整个 `vendor/` 目录复制过去。
 
 ## 完整性
 
-`runtime:fetch` 先校验整个 zip 的 SHA256，再解压；`python/windows-x64/manifest.json` 与 `wheels/windows-x64/manifest.json` 分别记录运行时指纹与每个 wheel 的哈希，`pnpm local:start` 启动前会再次核对。
+`runtime:fetch` 先校验整个 zip 的 SHA256，再解压；`python/windows-x64/manifest.json` 与 `wheels/windows-x64/manifest.json` 分别记录运行时指纹与每个 wheel 的哈希，启动前会再次核对。
 
 ## 升级
 

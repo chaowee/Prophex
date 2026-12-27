@@ -1,24 +1,26 @@
 from __future__ import annotations
 
 import threading
-import time
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Callable
 
 import httpx
 
+from prophex_gateway.contracts.generated import (
+    MarketDataSource,
+)
 from prophex_gateway.error_codes import MARKET_LIVE_UNAVAILABLE
 from prophex_gateway.models.market import (
-    MarketDataSource,
     MarketSnapshot,
     MarketSymbolDetail,
     MarketSymbolHeader,
     MarketSymbolListItem,
 )
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import LatestReportReader, SymbolStatusProvider
 from prophex_gateway.services.market.constants import CACHE_TTL
-from prophex_gateway.services.market.helpers import (
+from prophex_gateway.services.market.market_formatting import (
     build_header_meta,
     format_change_pct,
     status_code_for_source,
@@ -44,6 +46,7 @@ class MarketSymbolService:
         source_state: Callable[[], MarketDataSource],
         read_snapshot: Callable[[], dict[str, Any] | None],
         last_live_refresh_at: Callable[[], datetime | None],
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._log_service = log_service
         self._task_service = task_service
@@ -51,6 +54,7 @@ class MarketSymbolService:
         self._source_state = source_state
         self._read_snapshot = read_snapshot
         self._last_live_refresh_at = last_live_refresh_at
+        self._clock = clock
         self._stream_tickers: dict[str, tuple[float, datetime, dict[str, str]]] = {}
         self._stream_kline_prices: dict[str, tuple[float, datetime, str]] = {}
         self._stream_ticker_lock = threading.Lock()
@@ -120,7 +124,7 @@ class MarketSymbolService:
             raise
 
     def resolve_symbol(self, symbol: str) -> MarketSymbolListItem:
-        validate_symbol(symbol)
+        symbol = validate_symbol(symbol)
         source = self._source_state()
         if source == "unavailable":
             raise ValueError(MARKET_LIVE_UNAVAILABLE)
@@ -132,8 +136,7 @@ class MarketSymbolService:
     def resolve_symbols(self, symbols: list[str]) -> dict[str, MarketSymbolListItem]:
         # 批量解析，避免 list_items 内每个 symbol 重复调用 resolve_symbol 产生的 N+1
         # （每次 resolve_symbol 都会重建 _build_live_symbol_items 全量列表）。
-        for symbol in symbols:
-            validate_symbol(symbol)
+        symbols = [validate_symbol(symbol) for symbol in symbols]
         source = self._source_state()
         result: dict[str, MarketSymbolListItem] = {}
         if source == "unavailable":
@@ -156,8 +159,7 @@ class MarketSymbolService:
         因此仍可读——"没有报价"由每一项自己的字段说，不由"列表请求失败"说。与图表那条
         "源不是 live 不等于拒答"同一口径（`get_chart_window`）。
         """
-        for symbol in symbols:
-            validate_symbol(symbol)
+        symbols = [validate_symbol(symbol) for symbol in symbols]
         source = self._source_state()
         if source == "unavailable":
             return self._with_runtime_statuses(
@@ -185,7 +187,7 @@ class MarketSymbolService:
         )
 
     def get_symbol_detail(self, symbol: str) -> MarketSymbolDetail:
-        validate_symbol(symbol)
+        symbol = validate_symbol(symbol)
         source = self._source_state()
         if source == "unavailable":
             raise ValueError(MARKET_LIVE_UNAVAILABLE)
@@ -292,7 +294,7 @@ class MarketSymbolService:
         base = tickers.get(symbol) if isinstance(tickers, dict) else None
         merged = dict(base) if isinstance(base, dict) else {}
         with self._stream_ticker_lock:
-            now_mono = time.monotonic()
+            now_mono = self._clock.monotonic()
             ticker_observed = -1.0
             entry = self._stream_tickers.get(symbol)
             if entry is not None:
@@ -320,7 +322,7 @@ class MarketSymbolService:
         """
         snapshot_at = self._last_live_refresh_at()
         with self._stream_ticker_lock:
-            now_mono = time.monotonic()
+            now_mono = self._clock.monotonic()
             best_mono = -1.0
             best_wall: datetime | None = None
             entry = self._stream_tickers.get(symbol)
@@ -345,11 +347,11 @@ class MarketSymbolService:
 
     def apply_stream_ticker(self, symbol: str, *, price: str, change_pct: str) -> None:
         """Overlay streamed values onto the same cache read by REST consumers."""
-        observed_at = time.monotonic()
+        observed_at = self._clock.monotonic()
         with self._stream_ticker_lock:
             self._stream_tickers[symbol] = (
                 observed_at,
-                datetime.now(UTC),
+                self._clock.now(),
                 {"price": price, "change_pct": change_pct},
             )
 
@@ -360,9 +362,9 @@ class MarketSymbolService:
         price_text = str(price).strip()
         if not price_text:
             return
-        observed_at = time.monotonic()
+        observed_at = self._clock.monotonic()
         with self._stream_ticker_lock:
-            self._stream_kline_prices[symbol] = (observed_at, datetime.now(UTC), price_text)
+            self._stream_kline_prices[symbol] = (observed_at, self._clock.now(), price_text)
 
     def stream_ticker_is_fresh(self, symbol: str) -> bool:
         """**这个标的**的 ticker 新鲜吗——图表取数用它。
@@ -374,7 +376,7 @@ class MarketSymbolService:
             entry = self._stream_tickers.get(symbol)
             if entry is None:
                 return False
-            if time.monotonic() - entry[0] > CACHE_TTL:
+            if self._clock.monotonic() - entry[0] > CACHE_TTL:
                 self._stream_tickers.pop(symbol, None)
                 return False
             return True
@@ -387,7 +389,7 @@ class MarketSymbolService:
         语义上也不该带——它们问的是"整条流有没有在送"。
         """
         with self._stream_ticker_lock:
-            now = time.monotonic()
+            now = self._clock.monotonic()
             self._stream_tickers = {
                 symbol: value
                 for symbol, value in self._stream_tickers.items()

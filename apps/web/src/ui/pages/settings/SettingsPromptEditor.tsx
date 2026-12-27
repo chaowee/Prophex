@@ -2,7 +2,7 @@ import type { Dispatch, SetStateAction } from "react";
 
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button/Button";
-import type { PromptTemplateResponse } from "./settings-client";
+import type { PromptTemplateResponse } from "@/ui/domains/settings/settings-client";
 import { languageCopy, PROMPT_GROUPS, type PromptLanguage } from "./settings-page-utils";
 
 /**

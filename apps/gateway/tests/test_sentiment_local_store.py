@@ -26,18 +26,21 @@ from market_download_helpers import (
     _wait_for_terminal,
 )
 
-from prophex_gateway.models.market import MarketDataSource
+from prophex_gateway.contracts.generated import (
+    TIMEFRAME_MS,
+    MarketDataSource,
+)
 from prophex_gateway.models.market_data import MarketDataDepth
+from prophex_gateway.services.infra.coverage import grid_floor
 from prophex_gateway.services.infra.protocols import SymbolStatusProvider
+from prophex_gateway.services.infra.time_utils import epoch_ms_to_iso
 from prophex_gateway.services.market.binance_client import BinanceClient, BinanceClientError
 from prophex_gateway.services.market.derivatives_warmup import DerivativesWarmupService
 from prophex_gateway.services.market.market_download_service import MarketDownloadService
 from prophex_gateway.services.market.market_sentiment_collector import MarketSentimentCollector
 from prophex_gateway.services.market.market_service import MarketService
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS, grid_floor
 from prophex_gateway.services.market_store.derivative_store import DerivativeDataStore
 from prophex_gateway.services.market_store.store import MarketDataStore
-from prophex_gateway.services.market_store.time_utils import epoch_ms_to_iso
 
 FIVE_MIN_MS = 5 * 60 * 1000
 FOUR_HOUR_MS = TIMEFRAME_MS["4h"]

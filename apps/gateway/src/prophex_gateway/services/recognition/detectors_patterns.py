@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from prophex_gateway.models.recognition import RecognitionDirection, RecognitionState
+from prophex_gateway.contracts.generated import (
+    DirectionalBias,
+    RecognitionState,
+)
 from prophex_gateway.services.recognition.context import (
     CandidateItem,
     KeyLevelZone,
@@ -86,6 +89,88 @@ def _detect_converging_outline(
     return best
 
 
+def _classify_outline_family(
+    ctx: RecognitionContext,
+    *,
+    pat_start: int,
+    initial_gap: float,
+    current_gap: float,
+    u_norm: float,
+    l_norm: float,
+) -> tuple[str, str, str, DirectionalBias] | None:
+    # 先判断是否为牛旗 / 熊旗（前置急涨/急跌旗杆 + 反向窄幅倾斜整理）
+    flag_kind = _check_flagpole(ctx, pat_start, initial_gap, u_norm, l_norm)
+    if flag_kind == "bull_flag":
+        return "bull_flag", "看涨牛旗整理", "Bull Flag Consolidation", "bullish"
+    if flag_kind == "bear_flag":
+        return "bear_flag", "看跌熊旗整理", "Bear Flag Consolidation", "bearish"
+    if abs(u_norm) <= 0.03 and l_norm >= 0.035:
+        return "ascending_triangle", "上升三角形收敛", "Ascending Triangle", "bullish"
+    if u_norm <= -0.035 and abs(l_norm) <= 0.03:
+        return "descending_triangle", "下降三角形收敛", "Descending Triangle", "bearish"
+    if u_norm > 0.02 and l_norm > u_norm + 0.025 and current_gap < initial_gap * 0.85:
+        return "rising_wedge", "上升楔形收敛", "Rising Wedge", "bearish"
+    if l_norm < -0.02 and u_norm < l_norm - 0.025 and current_gap < initial_gap * 0.85:
+        return "falling_wedge", "下降楔形收敛", "Falling Wedge", "bullish"
+    if u_norm <= -0.025 and l_norm >= 0.025 and current_gap < initial_gap * 0.82:
+        return "converging_triangle", "对称三角形收敛", "Symmetrical Triangle", "neutral"
+    return None
+
+
+def _evaluate_outline_state(
+    ctx: RecognitionContext,
+    *,
+    h1: int,
+    h2: int,
+    l1: int,
+    l2: int,
+    uh1: float,
+    ll1: float,
+    u_slope: float,
+    l_slope: float,
+    upper_now: float,
+    lower_now: float,
+    atr: float,
+    base_dir: DirectionalBias,
+    pat_start: int,
+    last_idx: int,
+) -> tuple[RecognitionState, DirectionalBias, int] | None:
+    # 校验中间 K 线收盘不越界，允许末 1~4 根发生有效突破
+    break_idx: int | None = None
+    for k in range(pat_start, last_idx + 1):
+        uy = uh1 + u_slope * (k - h1)
+        ly = ll1 + l_slope * (k - l1)
+        atr_k = ctx.atr_at(k)
+        ck = ctx.closes[k]
+        if ck > uy + 0.12 * atr_k or ck < ly - 0.12 * atr_k:
+            confirmed_at = max(h2, l2) + ctx.swing_window
+            if k >= confirmed_at and last_idx - k <= 3:
+                break_idx = k
+                break
+            return None
+
+    state: RecognitionState = "active"
+    bars_ago = 0
+    direction: DirectionalBias = base_dir
+    if break_idx is not None:
+        if ctx.last_close > upper_now + 0.15 * atr:
+            state = "breakout"
+            direction = "bullish"
+            bars_ago = last_idx - break_idx
+        elif ctx.last_close < lower_now - 0.15 * atr:
+            state = "breakout"
+            direction = "bearish"
+            bars_ago = last_idx - break_idx
+        else:
+            return None
+    else:
+        if not (lower_now - 0.15 * atr <= ctx.last_close <= upper_now + 0.15 * atr):
+            return None
+        if min(abs(ctx.last_close - upper_now), abs(ctx.last_close - lower_now)) <= 0.45 * atr:
+            state = "testing"
+    return state, direction, bars_ago
+
+
 def _evaluate_four_point_outline(
     ctx: RecognitionContext,
     h1: int,
@@ -115,77 +200,37 @@ def _evaluate_four_point_outline(
     if initial_gap <= 0.8 * atr or current_gap <= 0.25 * atr or upper_now <= 0 or lower_now <= 0:
         return None
 
-    # 先判断是否为牛旗 / 熊旗（前置急涨/急跌旗杆 + 反向窄幅倾斜整理）
-    flag_kind = _check_flagpole(ctx, pat_start, initial_gap, u_norm, l_norm)
-    family: str
-    title_zh: str
-    title_en: str
-    base_dir: RecognitionDirection
-
-    if flag_kind == "bull_flag":
-        family = "bull_flag"
-        title_zh, title_en = "看涨牛旗整理", "Bull Flag Consolidation"
-        base_dir = "bullish"
-    elif flag_kind == "bear_flag":
-        family = "bear_flag"
-        title_zh, title_en = "看跌熊旗整理", "Bear Flag Consolidation"
-        base_dir = "bearish"
-    elif abs(u_norm) <= 0.03 and l_norm >= 0.035:
-        family = "ascending_triangle"
-        title_zh, title_en = "上升三角形收敛", "Ascending Triangle"
-        base_dir = "bullish"
-    elif u_norm <= -0.035 and abs(l_norm) <= 0.03:
-        family = "descending_triangle"
-        title_zh, title_en = "下降三角形收敛", "Descending Triangle"
-        base_dir = "bearish"
-    elif u_norm > 0.02 and l_norm > u_norm + 0.025 and current_gap < initial_gap * 0.85:
-        family = "rising_wedge"
-        title_zh, title_en = "上升楔形收敛", "Rising Wedge"
-        base_dir = "bearish"
-    elif l_norm < -0.02 and u_norm < l_norm - 0.025 and current_gap < initial_gap * 0.85:
-        family = "falling_wedge"
-        title_zh, title_en = "下降楔形收敛", "Falling Wedge"
-        base_dir = "bullish"
-    elif u_norm <= -0.025 and l_norm >= 0.025 and current_gap < initial_gap * 0.82:
-        family = "converging_triangle"
-        title_zh, title_en = "对称三角形收敛", "Symmetrical Triangle"
-        base_dir = "neutral"
-    else:
+    classification = _classify_outline_family(
+        ctx,
+        pat_start=pat_start,
+        initial_gap=initial_gap,
+        current_gap=current_gap,
+        u_norm=u_norm,
+        l_norm=l_norm,
+    )
+    if classification is None:
         return None
-
-    # 校验中间 K 线收盘不越界，允许末 1~4 根发生有效突破
-    break_idx: int | None = None
-    for k in range(pat_start, last_idx + 1):
-        uy = uh1 + u_slope * (k - h1)
-        ly = ll1 + l_slope * (k - l1)
-        atr_k = ctx.atr_at(k)
-        ck = ctx.closes[k]
-        if ck > uy + 0.12 * atr_k or ck < ly - 0.12 * atr_k:
-            confirmed_at = max(h2, l2) + ctx.swing_window
-            if k >= confirmed_at and last_idx - k <= 3:
-                break_idx = k
-                break
-            return None
-
-    state: RecognitionState = "active"
-    bars_ago = 0
-    direction = base_dir
-    if break_idx is not None:
-        if ctx.last_close > upper_now + 0.15 * atr:
-            state = "breakout"
-            direction = "bullish"
-            bars_ago = last_idx - break_idx
-        elif ctx.last_close < lower_now - 0.15 * atr:
-            state = "breakout"
-            direction = "bearish"
-            bars_ago = last_idx - break_idx
-        else:
-            return None
-    else:
-        if not (lower_now - 0.15 * atr <= ctx.last_close <= upper_now + 0.15 * atr):
-            return None
-        if min(abs(ctx.last_close - upper_now), abs(ctx.last_close - lower_now)) <= 0.45 * atr:
-            state = "testing"
+    family, title_zh, title_en, base_dir = classification
+    evaluated = _evaluate_outline_state(
+        ctx,
+        h1=h1,
+        h2=h2,
+        l1=l1,
+        l2=l2,
+        uh1=uh1,
+        ll1=ll1,
+        u_slope=u_slope,
+        l_slope=l_slope,
+        upper_now=upper_now,
+        lower_now=lower_now,
+        atr=atr,
+        base_dir=base_dir,
+        pat_start=pat_start,
+        last_idx=last_idx,
+    )
+    if evaluated is None:
+        return None
+    state, direction, bars_ago = evaluated
 
     fresh_zh, fresh_en = freshness_labels(state, bars_ago)
     up_str = ctx.fmt_price(upper_now)
@@ -400,7 +445,7 @@ def _build_double_reversal(
         state = "testing"
         bars_ago = 0
 
-    direction: RecognitionDirection = "bullish" if is_bottom else "bearish"
+    direction: DirectionalBias = "bullish" if is_bottom else "bearish"
     family = "double_bottom" if is_bottom else "double_top"
     nk_str = ctx.fmt_price(neck_price)
     p1_str = ctx.fmt_price(v1)
@@ -586,7 +631,7 @@ def _build_hs_candidate(
         state = "testing"
         bars_ago = 0
 
-    direction: RecognitionDirection = "bullish" if inverse else "bearish"
+    direction: DirectionalBias = "bullish" if inverse else "bearish"
     family = "inverse_head_and_shoulders" if inverse else "head_and_shoulders"
     nk_str = ctx.fmt_price(nk_now)
     hd_str = ctx.fmt_price(hd_price)

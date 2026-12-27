@@ -2,8 +2,9 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { formatErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
-import { ChatAttachmentUploadError } from "./chat-attachment-client";
-import type { ChatMessagesResponse, ChatSseLine } from "./chat-types";
+import { ChatAttachmentUploadError } from "@/ui/domains/chat/chat-attachment-client";
+import type { ChatSseLine } from "@/ui/domains/chat/chat-types";
+import type { ChatMessagesResponse } from "@/generated/gateway-response-contracts";
 import { useChatSession } from "./use-chat-session";
 
 const clientMocks = vi.hoisted(() => ({
@@ -19,8 +20,8 @@ const clientMocks = vi.hoisted(() => ({
   editChatTurn: vi.fn(),
 }));
 
-vi.mock("./chat-client", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./chat-client")>();
+vi.mock("@/ui/domains/chat/chat-client", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/ui/domains/chat/chat-client")>();
   return { ...original, ...clientMocks };
 });
 
@@ -46,7 +47,7 @@ const SESSION_C = {
 };
 
 function projection(overrides: Partial<ChatMessagesResponse> = {}): ChatMessagesResponse {
-  return { items: [], referenced_reports: {}, retryable_turn_id: null, ...overrides };
+  return { items: [], referenced_reports: {}, retryable_turn_id: null, context: null, ...overrides };
 }
 
 function line(event: ChatSseLine["event"], seq: number | null = null): ChatSseLine {
@@ -64,7 +65,18 @@ describe("useChatSession", () => {
     clientMocks.fetchChatMessages.mockImplementation(async (sessionId: string) =>
       sessionId === "chat_b"
         ? projection({
-            items: [{ kind: "user", seq: 1, message_id: "ub", content: "B 的问题", referenced_report_ids: [] }],
+            items: [
+              {
+                kind: "user",
+                seq: 1,
+                message_id: "ub",
+                content: "B 的问题",
+                referenced_report_ids: [],
+                turn_id: "",
+                attachments: [],
+                edited: false,
+              },
+            ],
           })
         : projection(),
     );
@@ -133,7 +145,16 @@ describe("useChatSession", () => {
     clientMocks.fetchChatMessages.mockResolvedValueOnce(projection()).mockResolvedValue(
       projection({
         items: [
-          { kind: "user", seq: 1, message_id: "u1", content: "你好", referenced_report_ids: [] },
+          {
+            kind: "user",
+            seq: 1,
+            message_id: "u1",
+            content: "你好",
+            referenced_report_ids: [],
+            turn_id: "",
+            attachments: [],
+            edited: false,
+          },
           {
             kind: "assistant",
             seq: 3,
@@ -143,6 +164,7 @@ describe("useChatSession", () => {
             thinking: null,
             tool_trace: [],
             finish_reason: "stop",
+            partial: false,
           },
         ],
       }),
@@ -196,7 +218,16 @@ describe("useChatSession", () => {
       .mockResolvedValueOnce(
         projection({
           items: [
-            { kind: "user", seq: 1, message_id: "u1", content: "问题", referenced_report_ids: [] },
+            {
+              kind: "user",
+              seq: 1,
+              message_id: "u1",
+              content: "问题",
+              referenced_report_ids: [],
+              turn_id: "",
+              attachments: [],
+              edited: false,
+            },
             {
               kind: "assistant",
               seq: 2,
@@ -206,6 +237,7 @@ describe("useChatSession", () => {
               thinking: null,
               tool_trace: [],
               finish_reason: "stop",
+              partial: false,
             },
           ],
           retryable_turn_id: "t1",
@@ -214,7 +246,16 @@ describe("useChatSession", () => {
       .mockResolvedValue(
         projection({
           items: [
-            { kind: "user", seq: 1, message_id: "u1", content: "问题", referenced_report_ids: [] },
+            {
+              kind: "user",
+              seq: 1,
+              message_id: "u1",
+              content: "问题",
+              referenced_report_ids: [],
+              turn_id: "",
+              attachments: [],
+              edited: false,
+            },
             {
               kind: "assistant",
               seq: 4,
@@ -224,6 +265,7 @@ describe("useChatSession", () => {
               thinking: null,
               tool_trace: [],
               finish_reason: "stop",
+              partial: false,
             },
           ],
           retryable_turn_id: "t2",
@@ -271,6 +313,8 @@ describe("useChatSession", () => {
               turn_id: "t1",
               content: "旧问题",
               referenced_report_ids: [],
+              attachments: [],
+              edited: false,
             },
             {
               kind: "assistant",
@@ -281,6 +325,7 @@ describe("useChatSession", () => {
               thinking: null,
               tool_trace: [],
               finish_reason: "stop",
+              partial: false,
             },
           ],
           retryable_turn_id: "t1",
@@ -297,6 +342,7 @@ describe("useChatSession", () => {
               content: "新问题",
               referenced_report_ids: [],
               edited: true,
+              attachments: [],
             },
             {
               kind: "assistant",
@@ -307,6 +353,7 @@ describe("useChatSession", () => {
               thinking: null,
               tool_trace: [],
               finish_reason: "stop",
+              partial: false,
             },
           ],
           retryable_turn_id: "t2",
@@ -409,7 +456,18 @@ describe("useChatSession", () => {
             ],
           })
         : projection({
-            items: [{ kind: "user", seq: 1, message_id: "ub", content: "B 的问题", referenced_report_ids: [] }],
+            items: [
+              {
+                kind: "user",
+                seq: 1,
+                message_id: "ub",
+                content: "B 的问题",
+                referenced_report_ids: [],
+                turn_id: "",
+                attachments: [],
+                edited: false,
+              },
+            ],
           }),
     );
     clientMocks.openChatReplayStream.mockImplementation(
@@ -432,7 +490,13 @@ describe("useChatSession", () => {
     await waitFor(() => expect(result.current.items).toHaveLength(1));
     expect(firstSignal?.aborted).toBe(true);
     expect(result.current.streaming).toBeNull();
-    expect(result.current.items[0]).toMatchObject({ kind: "user", content: "B 的问题" });
+    expect(result.current.items[0]).toMatchObject({
+      kind: "user",
+      content: "B 的问题",
+      turn_id: "",
+      attachments: [],
+      edited: false,
+    });
   });
 });
 

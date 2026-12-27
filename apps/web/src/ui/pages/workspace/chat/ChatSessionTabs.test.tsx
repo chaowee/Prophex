@@ -3,7 +3,7 @@ import { useState } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { ChatSessionTabs } from "./ChatSessionTabs";
-import type { ChatTab } from "./use-chat-tabs";
+import type { ChatTab } from "./chat-tab-types";
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();

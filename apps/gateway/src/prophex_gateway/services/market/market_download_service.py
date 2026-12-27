@@ -12,12 +12,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from threading import Event, RLock, Thread, current_thread
+from threading import Event, RLock
 from typing import Callable
 from uuid import uuid4
 
+from prophex_gateway.contracts.generated import (
+    TIMEFRAME_MS,
+    MarketDataSource,
+)
 from prophex_gateway.error_codes import MARKET_LIVE_UNAVAILABLE
-from prophex_gateway.models.market import MarketDataSource
 from prophex_gateway.models.market_data import (
     DOWNLOAD_DEPTH_PRESETS,
     DownloadJobStatus,
@@ -28,6 +31,14 @@ from prophex_gateway.models.market_data import (
     MarketDownloadJob,
 )
 from prophex_gateway.models.market_store import CoverageRecord
+from prophex_gateway.services.infra.background_slot import BackgroundTaskSlot
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.coverage import (
+    count_bars,
+    grid_floor,
+    last_closed_epoch,
+    missing_ranges,
+)
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import (
     MarketArchivePrefetcher,
@@ -36,13 +47,6 @@ from prophex_gateway.services.infra.protocols import (
 )
 from prophex_gateway.services.market.coverage_view import MarketCoverageView
 from prophex_gateway.services.market.request_budget import background_budget_pacing
-from prophex_gateway.services.market_store.coverage import (
-    TIMEFRAME_MS,
-    count_bars,
-    grid_floor,
-    last_closed_epoch,
-    missing_ranges,
-)
 
 #: 段与段之间的让路时长。上限只受上游预算约束，这个值只决定"下载看起来多温和"——它**不**决定
 #: 取消多久生效（旗标在取数循环的每一页边界就被看到，见模块 docstring）。
@@ -106,6 +110,7 @@ class MarketDownloadService:
         pace_seconds: float = _DEFAULT_PACE_SECONDS,
         max_retained_jobs: int = _MAX_RETAINED_JOBS,
         now: Callable[[], int] | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._store = market_data_store
         self._watchlist = watchlist
@@ -117,7 +122,7 @@ class MarketDownloadService:
         self._pace_seconds = pace_seconds
         self._max_retained_jobs = max_retained_jobs
         # 时钟可注入（epoch ms）：与 `MarketDataStore._now_epoch_ms` 同一口径，测试才能冻结时间轴。
-        self._now_epoch_ms = now or (lambda: int(datetime.now(UTC).timestamp() * 1000))
+        self._now_epoch_ms = now or clock.now_ms
         self._coverage_view = MarketCoverageView(
             market_data_store, last_closed=self._last_closed_epoch
         )
@@ -129,8 +134,7 @@ class MarketDownloadService:
         #: 而基线是本服务自己的一个测量，与调用方无关。
         self._entry_baselines: dict[tuple[str, str, str], int] = {}
         self._entry_initial_records: dict[tuple[str, str, str], CoverageRecord | None] = {}
-        self._cancel_events: dict[str, Event] = {}
-        self._threads: dict[str, Thread] = {}
+        self._workers: dict[str, BackgroundTaskSlot] = {}
 
     def coverage(self) -> list[MarketDataCoverage]:
         """自选每个交易对的逐周期覆盖与库文件占用（顺序即自选顺序）。
@@ -199,20 +203,14 @@ class MarketDownloadService:
             created_at=_utc(now),
             updated_at=_utc(now),
         )
-        thread = Thread(
-            target=self._run,
-            args=(job.job_id,),
-            name=f"market-download-{job.job_id}",
-            daemon=True,
-        )
+        worker = BackgroundTaskSlot()
         with self._lock:
             running_job_id = self._active_job_id_locked()
             if running_job_id is not None:
                 raise DownloadAlreadyRunningError(running_job_id)
             self._prune_locked()
             self._jobs[job.job_id] = job
-            self._cancel_events[job.job_id] = Event()
-            self._threads[job.job_id] = thread
+            self._workers[job.job_id] = worker
         if self._log_service:
             self._log_service.info(
                 _LOG_CATEGORY,
@@ -220,7 +218,7 @@ class MarketDownloadService:
                 f"x {len(normalized_timeframes)} timeframe(s)",
                 job_id=job.job_id,
             )
-        thread.start()
+        worker.start(lambda: self._run(job.job_id), name=f"market-download-{job.job_id}")
         return self.job_progress(job.job_id)
 
     def job_progress(self, job_id: str) -> MarketDownloadJob:
@@ -288,28 +286,24 @@ class MarketDownloadService:
         with self._lock:
             if job_id not in self._jobs:
                 raise UnknownDownloadJobError(job_id)
-            self._cancel_events[job_id].set()
+            self._workers[job_id].cancel()
         return self.job_progress(job_id)
 
     def shutdown(self) -> None:
         """停掉所有在跑的任务（置旗标 + 短暂 join），形状与 `TaskService.shutdown` 一致。"""
         with self._lock:
-            events = list(self._cancel_events.values())
-            threads = list(self._threads.values())
-        for event in events:
-            event.set()
-        current_ident = current_thread().ident
-        for thread in threads:
-            if thread.ident == current_ident or not thread.is_alive():
-                continue
-            thread.join(timeout=1)
+            workers = list(self._workers.values())
+        for worker in workers:
+            worker.cancel()
+        for worker in workers:
+            worker.join(timeout=1)
 
     def _run(self, job_id: str) -> None:
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:  # 只可能在关停竞态下发生
                 return
-            cancel = self._cancel_events[job_id]
+            cancel = self._workers[job_id].cancel_event
             job.status = "running"
             job.updated_at = _utc(self._now_epoch_ms())
             entries = list(job.entries)
@@ -719,5 +713,4 @@ class MarketDownloadService:
                 return
             if self._jobs[job_id].status in _TERMINAL_JOB_STATUSES:
                 self._jobs.pop(job_id, None)
-                self._cancel_events.pop(job_id, None)
-                self._threads.pop(job_id, None)
+                self._workers.pop(job_id, None)

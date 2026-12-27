@@ -36,19 +36,19 @@ import pytest
 from _market_store_helpers import _kline, _window_ts, stub_fresh_tickers
 
 from prophex_gateway.error_codes import MARKET_LIVE_UNAVAILABLE
+from prophex_gateway.services.infra.coverage import grid_floor
 from prophex_gateway.services.infra.protocols import SymbolStatusProvider
+from prophex_gateway.services.infra.time_utils import (
+    datetime_to_epoch_ms,
+    epoch_ms_to_iso,
+    iso_to_epoch_ms,
+)
 from prophex_gateway.services.market.binance_client import BinanceClient, BinanceClientError
 from prophex_gateway.services.market.market_service import MarketService
-from prophex_gateway.services.market_store.coverage import grid_floor
 from prophex_gateway.services.market_store.fetch import MAX_PAGE_SIZE, fill_gaps
 from prophex_gateway.services.market_store.store import (
     TIMEFRAME_MS,
     MarketDataStore,
-)
-from prophex_gateway.services.market_store.time_utils import (
-    datetime_to_epoch_ms,
-    epoch_ms_to_iso,
-    iso_to_epoch_ms,
 )
 
 HOUR_MS = TIMEFRAME_MS["1h"]

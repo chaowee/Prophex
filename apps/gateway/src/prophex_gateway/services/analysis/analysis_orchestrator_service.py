@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import threading
-import time
 from dataclasses import replace
 from uuid import uuid4
 
+from prophex_gateway.localization import output_language_context
 from prophex_gateway.models.percent import readable_percent
 from prophex_gateway.models.prompting import PersonaExecutionResult
 from prophex_gateway.models.tasks import TaskCreateRequest
@@ -24,11 +24,12 @@ from prophex_gateway.services.analysis.plan_selection import (
     sync_judge_plan_selection,
 )
 from prophex_gateway.services.analysis.pop_validator_service import PopValidatorService
-from prophex_gateway.services.analysis.workflow_helpers import (
+from prophex_gateway.services.analysis.workflow_stages import (
     build_persona_plan,
     build_stage_specs,
 )
 from prophex_gateway.services.chart.chart_object_service import ChartAssetService
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.price_decimal import plain_decimal_str
 from prophex_gateway.services.infra.protocols import (
@@ -73,8 +74,10 @@ class AnalysisOrchestratorService:
         strategic_anchor_service: StrategicAnchorContextProvider | None = None,
         global_timeout_seconds: int = 600,
         log_service: LogService | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._global_timeout_seconds = global_timeout_seconds
+        self._clock = clock
         self._report_service = report_service
         self._report_outcome_service = report_outcome_service
         self._strategic_anchor_service = strategic_anchor_service
@@ -91,6 +94,7 @@ class AnalysisOrchestratorService:
             log_service=log_service,
             finalizer=self._finalizer,
             get_global_timeout=lambda: self._global_timeout_seconds,
+            clock=clock,
         )
         self._workflow = AnalysisWorkflowStages(
             market_service=market_service,
@@ -103,6 +107,7 @@ class AnalysisOrchestratorService:
             personas=self._personas,
             finalizer=self._finalizer,
             recognition_service=recognition_service,
+            clock=clock,
         )
         self._log_service = log_service
 
@@ -140,7 +145,7 @@ class AnalysisOrchestratorService:
             report_id=report_id,
             stage_specs=stage_specs,
             total_stages=total_stages,
-            started_at=time.monotonic(),
+            started_at=self._clock.monotonic(),
             timeout_event=timeout_event,
             timer=timer,
         )
@@ -148,7 +153,8 @@ class AnalysisOrchestratorService:
         # try/finally 兜底所有异常路径，确保 timer 被 cancel，
         # 避免非守护线程延迟进程退出（默认 600s）。
         try:
-            self._execute_impl(task_service, task_id, request, run)
+            with output_language_context(request.output_language):
+                self._execute_impl(task_service, task_id, request, run)
         finally:
             run.timer.cancel()
 

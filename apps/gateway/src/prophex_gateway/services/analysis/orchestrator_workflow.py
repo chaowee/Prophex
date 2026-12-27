@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
-from time import sleep
 from typing import Any, cast
 
 from prophex_gateway.json_types import JSONObject
@@ -12,12 +11,12 @@ from prophex_gateway.models.prompting import (
 from prophex_gateway.models.reports import TRADE_SIDES, AnalysisReport
 from prophex_gateway.models.tasks import TaskCreateRequest
 from prophex_gateway.models.technical import DerivativeMarketContext, MarketAnalysisSnapshot
-from prophex_gateway.services.analysis import technical_context as tech
 from prophex_gateway.services.analysis.deterministic_analysis_service import (
     DeterministicAnalysisService,
 )
 from prophex_gateway.services.analysis.orchestrator_finalizer import AnalysisReportFinalizer
 from prophex_gateway.services.analysis.orchestrator_personas import AnalysisPersonaExecutor
+from prophex_gateway.services.analysis.orchestrator_technical_stage import TechnicalContextStage
 from prophex_gateway.services.analysis.orchestrator_types import (
     ExecutionRunContext,
     PersonaStageRequest,
@@ -26,27 +25,25 @@ from prophex_gateway.services.analysis.orchestrator_types import (
 from prophex_gateway.services.analysis.plan_selection import (
     selected_plan_waits_for_trigger,
 )
-from prophex_gateway.services.analysis.recognition_context import build_recognized_structures
-from prophex_gateway.services.analysis.workflow_helpers import (
-    build_objective_backgrounds,
-    build_persona_plan,
+from prophex_gateway.services.analysis.workflow_defects import (
     extract_evaluator_fatal_defects,
+    log_skipped_retry_defects,
+    route_defect_to_retry_persona,
+)
+from prophex_gateway.services.analysis.workflow_stages import (
+    build_persona_plan,
     fill_final_report_slots,
     group_persona_waves,
-    log_skipped_retry_defects,
     record_stage_completed,
     record_stage_started,
-    route_defect_to_retry_persona,
     stage_index,
 )
 from prophex_gateway.services.chart.chart_object_service import ChartAssetService
-from prophex_gateway.services.chart.fibonacci_readout import fibonacci_readouts_for
-from prophex_gateway.services.geometry_readout import geometry_readouts_for
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import TaskServiceProtocol
 from prophex_gateway.services.market.market_service import MarketService
 from prophex_gateway.services.market.request_budget import background_budget_pacing
-from prophex_gateway.services.prompt_builder.canvas_context import chart_content_payloads
 from prophex_gateway.services.recognition.recognition_service import RecognitionService
 from prophex_gateway.services.technical.objective_facts_service import ObjectiveFactsService
 from prophex_gateway.services.technical.technical_analysis_service import TechnicalAnalysisService
@@ -69,6 +66,7 @@ class AnalysisWorkflowStages:
         personas: AnalysisPersonaExecutor,
         finalizer: AnalysisReportFinalizer,
         recognition_service: RecognitionService | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._market_service = market_service
         self._technical_analysis_service = technical_analysis_service
@@ -79,7 +77,19 @@ class AnalysisWorkflowStages:
         self._log_service = log_service
         self._personas = personas
         self._finalizer = finalizer
+        self._clock = clock
         self._recognition_service = recognition_service or RecognitionService()
+        self._technical_context_stage = TechnicalContextStage(
+            market_service=market_service,
+            technical_analysis_service=technical_analysis_service,
+            deterministic_analysis_service=deterministic_analysis_service,
+            chart_asset_service=chart_asset_service,
+            objective_facts_service=objective_facts_service,
+            recognition_service=self._recognition_service,
+            abort_pre_context=self._abort_pre_context,
+            make_should_stop=self._make_should_stop,
+            stage_progress_cb=self._stage_progress_cb,
+        )
 
     def _abort_pre_context(
         self,
@@ -273,166 +283,15 @@ class AnalysisWorkflowStages:
         derivatives_context: DerivativeMarketContext,
     ) -> tuple[AnalysisExecutionContext, int] | None:
         """技术面事实 + 确定性分析 + 构造 AnalysisExecutionContext。"""
-        stage_specs = run.stage_specs
-        total_stages = run.total_stages
-        technical_stage_index = stage_index(stage_specs, "technical_facts")
-        record_stage_started(
+        return self._technical_context_stage.build(
             task_service,
             task_id,
-            "technical_facts",
-            technical_stage_index,
-            total_stages,
-            "technical_facts_computing",
-        )
-        technical_facts = tech.facts(self._technical_analysis_service, request, snapshot)
-        should_stop = self._make_should_stop(task_service, task_id, run)
-
-        def _load_reference(timeframe: str) -> MarketAnalysisSnapshot:
-            ref_snap = self._market_service.build_snapshot(
-                request.symbol,
-                timeframe=timeframe,
-                output_language=request.output_language,
-                progress_callback=self._stage_progress_cb(
-                    task_service,
-                    task_id,
-                    "technical_facts",
-                    technical_stage_index,
-                    total_stages,
-                    fixed_extra={"reference_timeframe": timeframe},
-                ),
-                should_stop=should_stop,
-            )
-            return tech.align_snapshot_anchor(snapshot, ref_snap)
-
-        loaded_refs = tech.load_reference_snapshots(
-            request.reference_timeframes,
-            _load_reference,
-            lambda: self._abort_pre_context(task_service, task_id, request, run),
-        )
-        if loaded_refs is None:
-            return None
-        reference_snapshots = loaded_refs
-        if self._abort_pre_context(task_service, task_id, request, run):
-            return None
-        reference_technical_facts = tech.reference(
-            self._technical_analysis_service, request, reference_snapshots
-        )
-        # 目标周期：TP2 的来源。它不进参考集的队（对齐投票仍是用户选的那几档），
-        # 取不到也不让整次分析失败——只让 TP2 缺席。
-        raw_objective = tech.objective_snapshot(
             request,
-            reference_snapshots,
-            lambda symbol, timeframe: self._market_service.build_snapshot(
-                symbol,
-                timeframe=timeframe,
-                output_language=request.output_language,
-                should_stop=should_stop,
-            ),
-        )
-        if self._abort_pre_context(task_service, task_id, request, run):
-            return None
-        objective_snapshot = (
-            tech.align_snapshot_anchor(snapshot, raw_objective)
-            if raw_objective is not None
-            else None
-        )
-        objective_technical_facts = tech.objective_facts(
-            self._technical_analysis_service,
-            request,
-            objective_snapshot,
-            reference_snapshots,
-            reference_technical_facts,
-        )
-        # 先读取当前可见手绘画布资产并计算派生读数，使确定性方案族能同步生成 `canvas_level` 候选，
-        # 同时保证全部 persona 共享同一份画布快照。
-        assets = (
-            []
-            if self._chart_asset_service.is_layers_globally_hidden()
-            else self._chart_asset_service.list_assets(request.symbol)
-        )
-        window_start = snapshot.candles[0].ts if snapshot.candles else None
-        window_end = snapshot.candles[-1].ts if snapshot.candles else None
-        chart_content = chart_content_payloads(
-            assets,
-            timeframe=request.timeframe,
-            window_start=window_start,
-            window_end=window_end,
-        )
-        backgrounds = build_objective_backgrounds(
-            request,
-            snapshot,
-            reference_snapshots,
-            self._objective_facts_service,
-        )
-        recognized_structures = build_recognized_structures(
-            self._recognition_service,
-            snapshot=snapshot,
-            request=request,
-            reference_snapshots=reference_snapshots,
-        )
-        fibonacci_readouts = fibonacci_readouts_for(
-            chart_content,
-            basis_price=snapshot.live_price,
-            price_scale=request.price_scale,
-        )
-        geometry_readouts = geometry_readouts_for(
-            chart_content,
-            snapshot=snapshot,
-            current_price=snapshot.live_price,
-            price_scale=request.price_scale,
-        )
-        deterministic_analysis = self._deterministic_analysis_service.compute(
-            snapshot=snapshot,
-            technical_facts=technical_facts,
-            derivatives_context=derivatives_context,
-            reference_snapshots=reference_snapshots,
-            reference_technical_facts=reference_technical_facts,
-            objective_snapshot=objective_snapshot,
-            objective_technical_facts=objective_technical_facts,
-            objective_timeframe=request.objective_timeframe,
-            chart_content=chart_content,
-            geometry_readouts=geometry_readouts,
-            recognized_structures=recognized_structures,
-            output_language=request.output_language,
-        )
-        market_regime_summary = self._deterministic_analysis_service.build_market_regime_summary(
-            deterministic_analysis
-        )
-        completed_stages += 1
-        record_stage_completed(
-            task_service,
-            task_id,
-            "technical_facts",
+            run,
             completed_stages,
-            total_stages,
-            {
-                "generated_at": technical_facts.generated_at.isoformat(),
-                "chart_assets": len(chart_content),
-                "geometry_readouts": len(geometry_readouts),
-            },
-            "technical_facts_complete",
+            snapshot,
+            derivatives_context,
         )
-
-        context = AnalysisExecutionContext(
-            task=request,
-            symbol=request.symbol,
-            output_language=request.output_language,
-            snapshot=snapshot,
-            technical_facts=technical_facts,
-            deterministic_analysis=deterministic_analysis,
-            derivatives_context=derivatives_context,
-            reference_snapshots=reference_snapshots,
-            reference_technical_facts=reference_technical_facts,
-            objective_snapshot=objective_snapshot,
-            objective_technical_facts=objective_technical_facts,
-            market_regime_summary=market_regime_summary,
-            chart_content=chart_content,
-            fibonacci_readouts=fibonacci_readouts,
-            geometry_readouts=geometry_readouts,
-            backgrounds=backgrounds,
-            recognized_structures=recognized_structures,
-        )
-        return context, completed_stages
 
     def _check_timeout(self, req: PersonaStageRequest) -> bool:
         """每段开始前同一份时间/取消判据。"""
@@ -478,7 +337,7 @@ class AnalysisWorkflowStages:
                 and not is_task_service_shutting_down(req.task_service)
             ):
                 step_sleep = min(0.02, remaining_delay)
-                sleep(step_sleep)
+                self._clock.sleep(step_sleep)
                 remaining_delay -= step_sleep
         return completed_stages
 

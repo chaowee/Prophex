@@ -12,8 +12,7 @@ import threading
 from collections.abc import Callable
 from uuid import uuid4
 
-from prophex_gateway._utils import utc_now_iso
-from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.localization import normalize_output_language, output_language_context
 from prophex_gateway.models.chat import (
     ChatAttachmentModel,
     ChatContextUsage,
@@ -58,6 +57,7 @@ from prophex_gateway.services.chat.turn_bus import (
 )
 from prophex_gateway.services.chat.turn_publisher import ChatTurnPublisher
 from prophex_gateway.services.chat.turn_writes import append_user_turn_inputs
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
 
 
@@ -79,11 +79,13 @@ class ChatAgentLoop:
         turn_budget_factory: Callable[[], TurnBudget] | None = None,
         attachment_service: ChatAttachmentService | None = None,
         language_source: Callable[[], str] | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._store = store
         self._attachment_service = attachment_service
         self._registry = registry
-        self._publisher = ChatTurnPublisher(broker, store)
+        self._clock = clock
+        self._publisher = ChatTurnPublisher(broker, store, clock=clock)
         self._chat_client = chat_client
         self._tool_executor = tool_executor
         self._compaction = compaction
@@ -267,6 +269,33 @@ class ChatAgentLoop:
         supersedes_message_id: str | None = None,
         attachments: list[ChatAttachmentModel] | None = None,
     ) -> None:
+        with output_language_context(self._language()):
+            self._run_turn_inner(
+                session,
+                running,
+                content,
+                referenced_report_ids,
+                language,
+                retry_of_turn_id,
+                write_user_message,
+                load_references,
+                supersedes_message_id,
+                attachments,
+            )
+
+    def _run_turn_inner(
+        self,
+        session: ChatSessionModel,
+        running: RunningTurn,
+        content: str,
+        referenced_report_ids: list[str],
+        language: str | None,
+        retry_of_turn_id: str | None = None,
+        write_user_message: bool = True,
+        load_references: bool = True,
+        supersedes_message_id: str | None = None,
+        attachments: list[ChatAttachmentModel] | None = None,
+    ) -> None:
         session_id = session.session_id
         turn_id = running.turn_id
         budget = ToolRunBudget(turn_question=content)
@@ -277,7 +306,7 @@ class ChatAgentLoop:
                 "turn_id": turn_id,
                 "model": params.model,
                 "web_enabled": session.web_enabled,
-                "started_at": utc_now_iso(),
+                "started_at": self._clock.now_iso(),
             }
             if retry_of_turn_id is not None:
                 turn_start_payload["retry_of_turn_id"] = retry_of_turn_id
@@ -318,6 +347,7 @@ class ChatAgentLoop:
                     attachment_service=self._attachment_service,
                     reference_loader=self._reference_loader,
                     load_references=load_references,
+                    clock=self._clock,
                 )
             run_turn_steps(
                 TurnStepContext(
@@ -338,6 +368,7 @@ class ChatAgentLoop:
                     language_fn=self._language,
                     workspace_symbol=running.workspace_symbol,
                     workspace_timeframe=running.workspace_timeframe,
+                    clock=self._clock,
                 )
             )
         except (ChatStreamCancelled, TurnCancelled):

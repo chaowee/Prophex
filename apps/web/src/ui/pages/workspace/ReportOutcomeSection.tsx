@@ -1,9 +1,10 @@
+import type { OutputLanguage } from "@/generated/gateway-contracts";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { formatTimeframeLabel, formatTimestampOrDash } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button/Button";
 
 import type { ReportPlanOutcomeResponse } from "@/generated/gateway-response-contracts";
-import { formatReportNumber, formatSignedR } from "./report-numbers";
+import { formatReportNumber, formatSignedR } from "@/ui/domains/report/report-numbers";
 import { formatReportOutcomeNote, formatReportOutcomeStatus } from "./report-outcome-labels";
 
 export type OutcomeLoadState =
@@ -12,44 +13,44 @@ export type OutcomeLoadState =
   | { kind: "error" }
   | { kind: "ready"; outcome: ReportPlanOutcomeResponse };
 
-export function ReportOutcomeSection({
-  state,
-  variant = "card",
-  onRetry,
-}: {
-  state: OutcomeLoadState;
-  variant?: "inline" | "card";
-  onRetry?: () => void;
-}) {
+function ReportOutcomeInline({ outcome, language }: { outcome: ReportPlanOutcomeResponse; language: OutputLanguage }) {
   const t = useT();
-  const language = useUiLanguage();
+  const statusLabel = formatReportOutcomeStatus(outcome.status, language);
+  const noteText = formatReportOutcomeNote(outcome.note_code, language);
+  const realizedR = formatSignedR(outcome.realized_r);
+  const blendedR = formatSignedR(outcome.blended_realized_r);
+  const unrealizedR = formatSignedR(outcome.unrealized_r);
+  const mfeR = formatSignedR(outcome.mfe_r);
+  const maeR = formatSignedR(outcome.mae_r);
+  const inlineParts = [
+    outcome.timeframe && outcome.bars_evaluated > 0
+      ? t(
+          "{timeframe} · {count} 根已收盘 K 线",
+          {
+            timeframe: formatTimeframeLabel(outcome.timeframe, language),
+            count: outcome.bars_evaluated,
+          },
+          outcome.bars_evaluated === 1 ? "report.closed_candles.one" : undefined,
+        )
+      : null,
+    realizedR ? `${t("达成赔率")} ${realizedR}` : null,
+    blendedR ? t("分批参考 {r}", { r: blendedR }) : null,
+    unrealizedR ? `${t("浮动赔率")} ${unrealizedR}` : null,
+    mfeR || maeR ? `MFE/MAE ${mfeR ?? "--"}/${maeR ?? "--"}` : null,
+    (outcome.bars_evaluated === 0 || outcome.status === "data_gap") && noteText ? noteText : null,
+  ].filter((part): part is string => Boolean(part));
 
-  if (state.kind === "idle") return null;
-  if (state.kind === "loading") {
-    return (
-      <p className="report-page__note" data-outcome-loading="true" data-testid="report-outcome-loading">
-        {t("正在核验后续 K 线路径…")}
-      </p>
-    );
-  }
-  if (state.kind === "error") {
-    return (
-      <div className="report-outcome-inline" data-testid="report-outcome-error">
-        <span className="report-page__note">{t("事后路径核验这次没读到。")}</span>
-        {onRetry ? (
-          <Button data-testid="retry-report-outcome" size="dense" variant="ghost" onClick={onRetry}>
-            {t("重试")}
-          </Button>
-        ) : null}
-      </div>
-    );
-  }
+  return (
+    <div className="report-outcome-inline" data-testid="report-outcome-card" data-outcome-status={outcome.status}>
+      <span className="report-outcome-inline__label">{t("实盘核验")}</span>
+      <strong className="report-outcome-inline__status">{statusLabel}</strong>
+      {inlineParts.length > 0 ? <span className="report-outcome-inline__meta">{inlineParts.join(" · ")}</span> : null}
+    </div>
+  );
+}
 
-  const { outcome } = state;
-  if (variant === "inline" && outcome.status === "not_applicable") {
-    return null;
-  }
-
+function ReportOutcomeCard({ outcome, language }: { outcome: ReportPlanOutcomeResponse; language: OutputLanguage }) {
+  const t = useT();
   const statusLabel = formatReportOutcomeStatus(outcome.status, language);
   const noteText = formatReportOutcomeNote(outcome.note_code, language);
   const realizedR = formatSignedR(outcome.realized_r);
@@ -58,34 +59,6 @@ export function ReportOutcomeSection({
   const unrealizedR = formatSignedR(outcome.unrealized_r);
   const mfeR = formatSignedR(outcome.mfe_r);
   const maeR = formatSignedR(outcome.mae_r);
-
-  if (variant === "inline") {
-    const inlineParts = [
-      outcome.timeframe && outcome.bars_evaluated > 0
-        ? t(
-            "{timeframe} · {count} 根已收盘 K 线",
-            {
-              timeframe: formatTimeframeLabel(outcome.timeframe, language),
-              count: outcome.bars_evaluated,
-            },
-            outcome.bars_evaluated === 1 ? "report.closed_candles.one" : undefined,
-          )
-        : null,
-      realizedR ? `${t("达成赔率")} ${realizedR}` : null,
-      blendedR ? t("分批参考 {r}", { r: blendedR }) : null,
-      unrealizedR ? `${t("浮动赔率")} ${unrealizedR}` : null,
-      mfeR || maeR ? `MFE/MAE ${mfeR ?? "--"}/${maeR ?? "--"}` : null,
-      (outcome.bars_evaluated === 0 || outcome.status === "data_gap") && noteText ? noteText : null,
-    ].filter((part): part is string => Boolean(part));
-
-    return (
-      <div className="report-outcome-inline" data-testid="report-outcome-card" data-outcome-status={outcome.status}>
-        <span className="report-outcome-inline__label">{t("实盘核验")}</span>
-        <strong className="report-outcome-inline__status">{statusLabel}</strong>
-        {inlineParts.length > 0 ? <span className="report-outcome-inline__meta">{inlineParts.join(" · ")}</span> : null}
-      </div>
-    );
-  }
 
   return (
     <div className="report-outcome-block" data-testid="report-outcome-card" data-outcome-status={outcome.status}>
@@ -165,4 +138,47 @@ export function ReportOutcomeSection({
       {noteText ? <p className="report-page__note">{noteText}</p> : null}
     </div>
   );
+}
+
+export function ReportOutcomeSection({
+  state,
+  variant = "card",
+  onRetry,
+}: {
+  state: OutcomeLoadState;
+  variant?: "inline" | "card";
+  onRetry?: () => void;
+}) {
+  const t = useT();
+  const language = useUiLanguage();
+
+  if (state.kind === "idle") return null;
+  if (state.kind === "loading") {
+    return (
+      <p className="report-page__note" data-outcome-loading="true" data-testid="report-outcome-loading">
+        {t("正在核验后续 K 线路径…")}
+      </p>
+    );
+  }
+  if (state.kind === "error") {
+    return (
+      <div className="report-outcome-inline" data-testid="report-outcome-error">
+        <span className="report-page__note">{t("事后路径核验这次没读到。")}</span>
+        {onRetry ? (
+          <Button data-testid="retry-report-outcome" size="dense" variant="ghost" onClick={onRetry}>
+            {t("重试")}
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
+
+  const { outcome } = state;
+  if (variant === "inline" && outcome.status === "not_applicable") {
+    return null;
+  }
+  if (variant === "inline") {
+    return <ReportOutcomeInline language={language} outcome={outcome} />;
+  }
+  return <ReportOutcomeCard language={language} outcome={outcome} />;
 }

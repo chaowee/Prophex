@@ -13,6 +13,7 @@ import pytest
 from market_download_helpers import NOW_MS, _FakeKlinesProvider, _StubWatchlist, live_market_source
 
 from prophex_gateway.services.infra.proxy import ProxyResolver, ProxyRuntime
+from prophex_gateway.services.infra.store_errors import StoreFileBusyError
 from prophex_gateway.services.market.binance_client import BinanceClient, BinanceClientError
 from prophex_gateway.services.market.market_download_service import MarketDownloadService
 from prophex_gateway.services.market.market_service import MarketService
@@ -22,7 +23,6 @@ from prophex_gateway.services.market.request_budget import (
     background_budget_pacing,
 )
 from prophex_gateway.services.market_store.store import MarketDataStore
-from prophex_gateway.services.market_store.store_support import StoreFileBusyError
 
 
 class _FakeClock:

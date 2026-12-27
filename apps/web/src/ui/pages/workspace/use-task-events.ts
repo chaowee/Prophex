@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import type { RuntimeEventResponse } from "./task-client";
+import type { RuntimeEventResponse } from "@/ui/domains/workspace/task-client";
 
 /** 过程事件只在内存里留最后这么多条（视图再只渲染其中最后几条）。 */
 export const MAX_TASK_EVENTS = 50;

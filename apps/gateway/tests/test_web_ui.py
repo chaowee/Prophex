@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from prophex_gateway.config import AppSettings
-from prophex_gateway.web_static import install_web_ui
+from prophex_gateway.web_static import install_web_ui, is_trusted_host_header
 
 
 def _write_dist(tmp_path: Path) -> Path:
@@ -51,7 +51,7 @@ def _web_client(
         return {"ok": True}
 
     install_web_ui(app, AppSettings.load(), language_provider=language_provider)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1:18432") as client:
         yield client, dist
 
 
@@ -202,13 +202,27 @@ def test_index_sets_csp_nonce_and_blocks_foreign_host_dns_rebinding(
         f'<script nonce="{nonce}" data-prophex-runtime-config="1">window.__PROPHEX_CONFIG__='
         in ok.text
     )
+    assert "ws: wss:" not in csp
+    assert "connect-src 'self' ws://127.0.0.1:* ws://localhost:* ws://[::1]:*;" in csp
 
     assert rebind_index.status_code == 421
     assert "localToken" not in rebind_index.text
     assert rebind_health.status_code == 421
 
 
-def test_desktop_host_flag_injects_flag_and_allows_tauri_ipc_in_csp(
+def test_host_guard_only_trusts_explicitly_allowed_test_hosts() -> None:
+    assert is_trusted_host_header("127.0.0.1:18432", configured_host="127.0.0.1")
+    assert is_trusted_host_header("localhost:18432", configured_host="127.0.0.1")
+    assert not is_trusted_host_header("testserver", configured_host="127.0.0.1")
+    assert is_trusted_host_header(
+        "testserver",
+        configured_host="127.0.0.1",
+        allowed_hosts=frozenset({"testserver"}),
+    )
+    assert not is_trusted_host_header("attacker.example", configured_host="127.0.0.1")
+
+
+def test_desktop_host_flag_allows_tauri_ipc_in_csp_without_injecting_a_client_flag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("PROPHEX_DESKTOP_HOST", "1")
@@ -216,8 +230,23 @@ def test_desktop_host_flag_injects_flag_and_allows_tauri_ipc_in_csp(
         response = client.get("/")
 
     assert response.status_code == 200
-    assert '"desktopHost":true' in response.text
+    assert "desktopHost" not in response.text
+    csp = response.headers["content-security-policy"]
+    assert "ws: wss:" not in csp
     assert (
-        "connect-src 'self' ws: wss: ipc: http://ipc.localhost;"
-        in response.headers["content-security-policy"]
-    )
+        "connect-src 'self' ws://127.0.0.1:* ws://localhost:* ws://[::1]:* "
+        "ipc: http://ipc.localhost;"
+    ) in csp
+
+
+def test_explicit_non_loopback_host_keeps_same_origin_websocket_in_csp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PROPHEX_HOST", "192.168.1.50")
+    with _web_client(tmp_path, monkeypatch) as (client, _dist):
+        response = client.get("/", headers={"Host": "192.168.1.50:18432"})
+
+    assert response.status_code == 200
+    csp = response.headers["content-security-policy"]
+    assert "ws://192.168.1.50:* wss://192.168.1.50:*" in csp
+    assert "ws: wss:" not in csp

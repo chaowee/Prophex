@@ -28,6 +28,41 @@ function assertMarketStreamPath(): Plugin {
   };
 }
 
+function assertStylesheetIntegrity(): Plugin {
+  let outDir = "dist";
+  return {
+    name: "prophex-assert-stylesheet-integrity",
+    apply: "build",
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      const assetsDir = path.join(outDir, "assets");
+      const bundles = fs.existsSync(assetsDir) ? fs.readdirSync(assetsDir).filter((name) => name.endsWith(".css")) : [];
+      if (bundles.length === 0) {
+        throw new Error("Web build emitted no stylesheet.");
+      }
+      const css = bundles.map((name) => fs.readFileSync(path.join(assetsDir, name), "utf8")).join("\n");
+      for (const marker of [
+        ":root,:host{",
+        ":root{--brand-50:",
+        ".app-shell{",
+        ".type-body-xs{",
+        "text-size-adjust:100%",
+      ]) {
+        if (!css.includes(marker)) {
+          throw new Error(`Web stylesheet is missing ${marker}; check Tailwind CSS pipeline and @import ordering.`);
+        }
+      }
+      for (const directive of ["@import", "@tailwind", "@apply", "@config", "@utility"]) {
+        if (css.includes(directive)) {
+          throw new Error(`Web stylesheet still contains unprocessed ${directive}.`);
+        }
+      }
+    },
+  };
+}
+
 function normalizeOrigin(origin: string): string {
   return origin.replace(/\/+$/, "");
 }
@@ -47,7 +82,7 @@ export default defineConfig(() => {
   };
 
   return {
-    plugins: [react(), assertMarketStreamPath()],
+    plugins: [react(), assertMarketStreamPath(), assertStylesheetIntegrity()],
     resolve: {
       alias: {
         "@": fileURLToPath(new URL("./src", import.meta.url)),
@@ -110,21 +145,21 @@ export default defineConfig(() => {
         "src/ui/pages/workspace/report-print.test.ts",
         "src/ui/pages/workspace/use-analysis-facts.test.ts",
         "src/ui/pages/workspace/use-chart-gap-heal.test.ts",
-        "src/ui/pages/workspace/chat/chat-attachment-client.test.ts",
-        "src/ui/pages/workspace/chat/chat-client.test.ts",
+        "src/ui/domains/chat/chat-attachment-client.test.ts",
+        "src/ui/domains/chat/chat-client.test.ts",
         "src/ui/pages/workspace/chat/chat-scroll-memory.test.ts",
         "src/ui/pages/workspace/chat/use-chat-drafts.test.ts",
         "src/ui/pages/workspace/chat/use-chat-tabs.test.ts",
-        "src/ui/patterns/chart-panel/chart-anchored-vwap-overlay.test.ts",
-        "src/ui/patterns/chart-panel/chart-panel-runtime.test.ts",
-        "src/ui/patterns/chart-panel/chart-right-margin.test.ts",
-        "src/ui/patterns/chart-panel/chart-selection.test.ts",
-        "src/ui/patterns/chart-panel/indicator-cross-language-parity.test.ts",
-        "src/ui/patterns/chart-panel/prophex-extra-indicators.test.ts",
-        "src/ui/patterns/chart-panel/prophex-modern-indicators.test.ts",
-        "src/ui/patterns/chart-panel/use-chart-overlay-sync.test.ts",
-        "src/ui/patterns/chart-panel/use-chart-panel-feedback.test.ts",
-        "src/ui/patterns/chart-panel/use-chart-stream-liveness.test.ts",
+        "src/ui/domains/workspace/chart-panel/chart-anchored-vwap-overlay.test.ts",
+        "src/ui/domains/workspace/chart-panel/chart-panel-runtime.test.ts",
+        "src/ui/domains/workspace/chart-panel/chart-right-margin.test.ts",
+        "src/ui/domains/workspace/chart-panel/chart-selection.test.ts",
+        "src/ui/domains/workspace/chart-panel/indicator-cross-language-parity.test.ts",
+        "src/ui/domains/workspace/chart-panel/prophex-extra-indicators.test.ts",
+        "src/ui/domains/workspace/chart-panel/prophex-modern-indicators.test.ts",
+        "src/ui/domains/workspace/chart-panel/use-chart-overlay-sync.test.ts",
+        "src/ui/domains/workspace/chart-panel/use-chart-panel-feedback.test.ts",
+        "src/ui/domains/workspace/chart-panel/use-chart-stream-liveness.test.ts",
         "src/ui/streams/market-stream-socket.test.ts",
       ];
       return {

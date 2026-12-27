@@ -1,9 +1,9 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import type { MarketSymbolsResponseItem } from "./market-client";
+import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
 import type { SymbolReadinessSeed } from "./symbol-readiness";
-import type { TaskResponse } from "./task-client";
+import type { TaskResponse } from "@/ui/domains/workspace/task-client";
 import { useSelectedSymbolSeed, useSymbolReadiness } from "./use-symbol-readiness";
 
 function watchlistItem(overrides: Partial<MarketSymbolsResponseItem> = {}): MarketSymbolsResponseItem {
@@ -17,6 +17,7 @@ function watchlistItem(overrides: Partial<MarketSymbolsResponseItem> = {}): Mark
     data_source: "live",
     market_available: true,
     status_message: null,
+    status_code: null,
     ...overrides,
   };
 }

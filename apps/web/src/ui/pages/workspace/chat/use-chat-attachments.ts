@@ -1,8 +1,7 @@
 /** 输入区图片的编排：选择、上传、发送前准备与失败重试。
  *
- * 从 `ChatPanel` 抽出的原因：面板已经接近 500 行预算，而这里是一组与渲染无关的
- * 异步状态机。附件字节仍由 `chat-attachment-client` 负责；本 hook 只持有
- * “哪张图正在传、失败后怎样重试”的映射。
+ * 这里是一组与渲染无关的异步状态机。附件字节仍由 `chat-attachment-client` 负责；
+ * 本 hook 只持有“哪张图正在传、失败后怎样重试”的映射。
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -10,10 +9,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { logger } from "@/ui/lib/logger";
 
-import { uploadChatAttachment } from "./chat-attachment-client";
+import { uploadChatAttachment } from "@/ui/domains/chat/chat-attachment-client";
 import { validateAttachmentFiles } from "./chat-attachment-files";
-import type { ChatAttachment } from "./chat-types";
-import { NO_SESSION_DRAFT_KEY, type ChatDraftAttachment } from "./use-chat-drafts";
+import type { ChatAttachmentModel } from "@/generated/gateway-response-contracts";
+import type { ChatDraftAttachment } from "./chat-draft-types";
+import { NO_SESSION_DRAFT_KEY } from "./use-chat-drafts";
 
 interface UseChatAttachmentsInput {
   activeTabId: string | null;
@@ -44,7 +44,7 @@ export function useChatAttachments({
 }: UseChatAttachmentsInput) {
   const t = useT();
   const language = useUiLanguage();
-  const uploadPromisesRef = useRef<Map<string, Promise<ChatAttachment>>>(new Map());
+  const uploadPromisesRef = useRef<Map<string, Promise<ChatAttachmentModel>>>(new Map());
   const [pickerError, setPickerError] = useState<string | null>(null);
   const effectiveModel = sessionModel ?? defaultModel;
   const modelAvailable = effectiveModel.length > 0 && availableModels.includes(effectiveModel);
@@ -123,7 +123,7 @@ export function useChatAttachments({
     async (sessionId: string, bound?: { tabKey?: string; entries?: readonly ChatDraftAttachment[] }) => {
       const tabKey = bound?.tabKey ?? activeTabId ?? NO_SESSION_DRAFT_KEY;
       const targetEntries = bound?.entries ?? attachments;
-      const prepared: ChatAttachment[] = [];
+      const prepared: ChatAttachmentModel[] = [];
       for (const entry of targetEntries) {
         if (entry.attachment !== null) {
           prepared.push(entry.attachment);

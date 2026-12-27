@@ -4,7 +4,7 @@ import { formatErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { useT, zhKey } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button/Button";
 import { SettingsActionRow } from "./SettingsActionRow";
-import type { DiagnosticsSummaryResponse, RuntimeStatusResponse } from "./settings-client";
+import type { DiagnosticsSummaryResponse, RuntimeStatusResponse } from "@/ui/domains/settings/settings-client";
 import { INSPECTORS, type InspectorContent } from "./settings-page-utils";
 
 type CopyState = "idle" | "copied" | "failed";

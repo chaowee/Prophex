@@ -17,7 +17,13 @@ from _market_store_helpers import _kline, _window_ts
 from market_download_helpers import _wait_for_terminal
 
 from prophex_gateway.models.market_data import MarketDataDepth
+from prophex_gateway.services.infra.coverage import grid_floor
 from prophex_gateway.services.infra.protocols import SymbolStatusProvider
+from prophex_gateway.services.infra.time_utils import (
+    datetime_to_epoch_ms,
+    epoch_ms_to_iso,
+    iso_to_epoch_ms,
+)
 from prophex_gateway.services.market.binance_client import BinanceClient
 from prophex_gateway.services.market.market_download_service import MarketDownloadService
 from prophex_gateway.services.market.market_sentiment_collector import MarketSentimentCollector
@@ -35,16 +41,10 @@ from prophex_gateway.services.market.stream_health import (
     ILLIQUID_KLINE_SILENCE_CEILING_SECONDS,
     STREAM_SILENCE_THRESHOLD_SECONDS,
 )
-from prophex_gateway.services.market_store.coverage import grid_floor
 from prophex_gateway.services.market_store.derivative_store import DerivativeDataStore
 from prophex_gateway.services.market_store.storage_tables import MarketStoreDatabase
 from prophex_gateway.services.market_store.store import TIMEFRAME_MS, MarketDataStore
 from prophex_gateway.services.market_store.store_support import CorruptStoreError
-from prophex_gateway.services.market_store.time_utils import (
-    datetime_to_epoch_ms,
-    epoch_ms_to_iso,
-    iso_to_epoch_ms,
-)
 
 HOUR_MS = TIMEFRAME_MS["1h"]
 FIVE_MIN_MS = 5 * 60_000

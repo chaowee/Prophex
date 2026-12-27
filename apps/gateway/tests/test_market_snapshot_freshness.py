@@ -5,9 +5,10 @@ from __future__ import annotations
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any, cast
-from unittest import mock
+
+from _clock_helpers import FixedClock
 
 from prophex_gateway.services.market.binance_client import BinanceClient, BinanceClientError
 from prophex_gateway.services.market.constants import CACHE_TTL, READINESS_SNAPSHOT_TTL_SECONDS
@@ -152,26 +153,25 @@ def test_ticker_times_separate_the_streamed_price_from_the_24h_snapshot() -> Non
             }
         },
     )
-    service = MarketService(task_service=Tasks(), binance_client=cast(BinanceClient, binance))
+    clock = FixedClock(monotonic=1000.0)
+    service = MarketService(
+        task_service=Tasks(), binance_client=cast(BinanceClient, binance), clock=clock
+    )
 
-    with mock.patch(
-        "prophex_gateway.services.market.market_symbol_service.time.monotonic"
-    ) as mock_time:
-        mock_time.return_value = 1000.0
-        service.refresh_readiness(force=True)
-        rest_price_at, rest_snapshot_at = service.live_symbol_ticker_times("BTCUSDT")
-        assert rest_price_at == rest_snapshot_at, "没有流时价格与 24h 统计同属一份快照"
+    service.refresh_readiness(force=True)
+    rest_price_at, rest_snapshot_at = service.live_symbol_ticker_times("BTCUSDT")
+    assert rest_price_at == rest_snapshot_at, "没有流时价格与 24h 统计同属一份快照"
 
-        service.apply_stream_ticker("BTCUSDT", price="100", change_pct="1")
-        price_at, snapshot_at = service.live_symbol_ticker_times("BTCUSDT")
-        assert snapshot_at == rest_snapshot_at, "24h 统计仍来自 REST 快照"
-        assert price_at is not None and rest_price_at is not None and price_at >= rest_price_at
+    service.apply_stream_ticker("BTCUSDT", price="100", change_pct="1")
+    price_at, snapshot_at = service.live_symbol_ticker_times("BTCUSDT")
+    assert snapshot_at == rest_snapshot_at, "24h 统计仍来自 REST 快照"
+    assert price_at is not None and rest_price_at is not None and price_at >= rest_price_at
 
-        mock_time.return_value = 1000.0 + CACHE_TTL + 1
-        stale_price_at, stale_snapshot_at = service.live_symbol_ticker_times("BTCUSDT")
-        assert (stale_price_at, stale_snapshot_at) == (rest_snapshot_at, rest_snapshot_at), (
-            "流过期后价格时刻回落到 REST 时刻，不把旧推送说成新"
-        )
+    clock.set_monotonic(1000.0 + CACHE_TTL + 1)
+    stale_price_at, stale_snapshot_at = service.live_symbol_ticker_times("BTCUSDT")
+    assert (stale_price_at, stale_snapshot_at) == (rest_snapshot_at, rest_snapshot_at), (
+        "流过期后价格时刻回落到 REST 时刻，不把旧推送说成新"
+    )
 
 
 def test_fresh_streamed_ticker_keeps_rest_snapshot_live_between_refreshes() -> None:
@@ -183,19 +183,19 @@ def test_fresh_streamed_ticker_keeps_rest_snapshot_live_between_refreshes() -> N
         symbols=[{"symbol": "BTCUSDT"}],
         tickers={"BTCUSDT": {"price": "99", "change_pct": "-1"}},
     )
-    service = MarketService(task_service=Tasks(), binance_client=cast(BinanceClient, binance))
+    clock = FixedClock(monotonic=1000.0)
+    service = MarketService(
+        task_service=Tasks(), binance_client=cast(BinanceClient, binance), clock=clock
+    )
+    service.refresh_readiness(force=True)
+    # Cache is now CACHE_TTL + 1 seconds old → stale.
+    clock.set_monotonic(1000.0 + CACHE_TTL + 1)
 
-    with mock.patch("prophex_gateway.services.market.market_service.time.monotonic") as mock_time:
-        mock_time.return_value = 1000.0
-        service.refresh_readiness(force=True)
-        # Cache is now CACHE_TTL + 1 seconds old → stale.
-        mock_time.return_value = 1000.0 + CACHE_TTL + 1
+    assert service.current_live_source() == "cached"
+    service.apply_stream_ticker("BTCUSDT", price="100", change_pct="1.5")
 
-        assert service.current_live_source() == "cached"
-        service.apply_stream_ticker("BTCUSDT", price="100", change_pct="1.5")
-
-        assert service.current_live_source() == "live"
-        assert service.readiness_detail("live") == "fresh live stream ticker"
+    assert service.current_live_source() == "live"
+    assert service.readiness_detail("live") == "fresh live stream ticker"
 
 
 def test_the_snapshot_container_never_ages_the_snapshot_out_on_its_own() -> None:
@@ -213,16 +213,16 @@ def test_the_snapshot_container_never_ages_the_snapshot_out_on_its_own() -> None
         symbols=[{"symbol": "BTCUSDT"}],
         tickers={"BTCUSDT": {"price": "99", "change_pct": "-1"}},
     )
-    service = MarketService(task_service=Tasks(), binance_client=cast(BinanceClient, binance))
+    clock = FixedClock(monotonic=1000.0)
+    service = MarketService(
+        task_service=Tasks(), binance_client=cast(BinanceClient, binance), clock=clock
+    )
+    service.refresh_readiness(force=True)
+    # 一年后：判据说它过期了，容器自己一句话都不能说
+    clock.set_monotonic(1000.0 + 365 * 24 * 60 * 60)
 
-    with mock.patch("prophex_gateway.services.market.market_service.time.monotonic") as mock_time:
-        mock_time.return_value = 1000.0
-        service.refresh_readiness(force=True)
-        # 一年后：判据说它过期了，容器自己一句话都不能说
-        mock_time.return_value = 1000.0 + 365 * 24 * 60 * 60
-
-        assert service.has_live_cache(), "容器把快照提前删掉了：同一次过期有了两份真源"
-        assert service.current_live_source() == "cached"
+    assert service.has_live_cache(), "容器把快照提前删掉了：同一次过期有了两份真源"
+    assert service.current_live_source() == "cached"
 
 
 def test_stale_snapshot_keeps_watchlist_available_when_refresh_fails() -> None:
@@ -244,14 +244,15 @@ def test_stale_snapshot_keeps_watchlist_available_when_refresh_fails() -> None:
             return super().get_usdtm_symbols()
 
     binance = UnavailableAfterWarmupBinance()
-    service = MarketService(task_service=Tasks(), binance_client=cast(BinanceClient, binance))
-    with mock.patch("prophex_gateway.services.market.market_service.time.monotonic") as mock_time:
-        mock_time.return_value = 1000.0
-        service.refresh_readiness(force=True)
-        binance.unavailable = True
-        mock_time.return_value = 1000.0 + CACHE_TTL + 1
-        readiness = service.refresh_readiness()
-        items = service.resolve_symbols(["BTCUSDT"])
+    clock = FixedClock(monotonic=1000.0)
+    service = MarketService(
+        task_service=Tasks(), binance_client=cast(BinanceClient, binance), clock=clock
+    )
+    service.refresh_readiness(force=True)
+    binance.unavailable = True
+    clock.set_monotonic(1000.0 + CACHE_TTL + 1)
+    readiness = service.refresh_readiness()
+    items = service.resolve_symbols(["BTCUSDT"])
 
     assert readiness.status == "attention"
     assert readiness.data_source == "cached"
@@ -272,20 +273,20 @@ def test_stale_streamed_ticker_does_not_override_a_fresh_rest_snapshot_for_that_
             "ETHUSDT": {"price": "199", "change_pct": "-2"},
         },
     )
-    service = MarketService(task_service=Tasks(), binance_client=cast(BinanceClient, binance))
+    clock = FixedClock(monotonic=1000.0)
+    service = MarketService(
+        task_service=Tasks(), binance_client=cast(BinanceClient, binance), clock=clock
+    )
+    service.refresh_readiness(force=True)
+    # BTCUSDT stream ticker will become stale after time advances.
+    service.apply_stream_ticker("BTCUSDT", price="100", change_pct="1")
+    # Advance past CACHE_TTL: BTCUSDT is stale, ETHUSDT is fresh.
+    clock.set_monotonic(1000.0 + CACHE_TTL + 1)
+    service.apply_stream_ticker("ETHUSDT", price="200", change_pct="2")
 
-    with mock.patch("prophex_gateway.services.market.market_service.time.monotonic") as mock_time:
-        mock_time.return_value = 1000.0
-        service.refresh_readiness(force=True)
-        # BTCUSDT stream ticker will become stale after time advances.
-        service.apply_stream_ticker("BTCUSDT", price="100", change_pct="1")
-        # Advance past CACHE_TTL: BTCUSDT is stale, ETHUSDT is fresh.
-        mock_time.return_value = 1000.0 + CACHE_TTL + 1
-        service.apply_stream_ticker("ETHUSDT", price="200", change_pct="2")
-
-        assert service.current_live_source() == "live"
-        assert service.live_symbol_ticker("BTCUSDT") == {"price": "99", "change_pct": "-1"}
-        assert service.live_symbol_ticker("ETHUSDT") == {"price": "200", "change_pct": "2"}
+    assert service.current_live_source() == "live"
+    assert service.live_symbol_ticker("BTCUSDT") == {"price": "99", "change_pct": "-1"}
+    assert service.live_symbol_ticker("ETHUSDT") == {"price": "200", "change_pct": "2"}
 
 
 def test_analysis_refreshes_a_stale_snapshot_even_while_the_stream_is_fresh() -> None:
@@ -321,22 +322,23 @@ def test_analysis_refreshes_a_stale_snapshot_even_while_the_stream_is_fresh() ->
             return self._tickers
 
     binance = CountingBinance()
-    service = MarketService(task_service=Tasks(), binance_client=cast(BinanceClient, binance))
+    clock = FixedClock(monotonic=1000.0)
+    service = MarketService(
+        task_service=Tasks(), binance_client=cast(BinanceClient, binance), clock=clock
+    )
     service.refresh_readiness(force=True)
     assert binance.ticker_calls == 1
 
-    with mock.patch("prophex_gateway.services.market.market_service.time.monotonic") as mock_time:
-        mock_time.return_value = 1000.0
-        service.refresh_readiness(force=True)
-        calls_after_refresh = binance.ticker_calls
+    service.refresh_readiness(force=True)
+    calls_after_refresh = binance.ticker_calls
 
-        # 时钟推进到快照过期之后，并在该时刻补推一次流（模拟应用长开、流持续推送）：
-        # 流新鲜 ⇒ 行情源仍判为 live，常规路径不会再刷新快照。
-        mock_time.return_value = 1000.0 + CACHE_TTL + 1
-        service.apply_stream_ticker("BTCUSDT", price="100", change_pct="1.5")
-        assert service.current_live_source() == "live"
+    # 时钟推进到快照过期之后，并在该时刻补推一次流（模拟应用长开、流持续推送）：
+    # 流新鲜 ⇒ 行情源仍判为 live，常规路径不会再刷新快照。
+    clock.set_monotonic(1000.0 + CACHE_TTL + 1)
+    service.apply_stream_ticker("BTCUSDT", price="100", change_pct="1.5")
+    assert service.current_live_source() == "live"
 
-        service.ensure_snapshot_fresh()
+    service.ensure_snapshot_fresh()
 
     assert binance.ticker_calls == calls_after_refresh + 1, "陈旧快照应在分析前被补拉"
 
@@ -422,27 +424,27 @@ def test_expired_readiness_snapshot_is_not_reused_as_current_state() -> None:
             return super().get_ticker_24h()
 
     binance = FlakyBinance()
-    service = MarketService(task_service=Tasks(), binance_client=cast(BinanceClient, binance))
-    with mock.patch("prophex_gateway.services.market.market_service.time.monotonic") as mock_time:
-        mock_time.return_value = 1000.0
-        # 启动时上游不可达 → 记下一份 fail 快照
-        assert service.refresh_readiness(force=True).status == "fail"
+    clock = FixedClock(monotonic=1000.0)
+    service = MarketService(
+        task_service=Tasks(), binance_client=cast(BinanceClient, binance), clock=clock
+    )
+    # 启动时上游不可达 → 记下一份 fail 快照
+    assert service.refresh_readiness(force=True).status == "fail"
 
-        # 上游恢复；快照仍新鲜时允许复用，不额外打 Binance
-        binance.healthy = True
-        assert service.build_readiness_check(force_refresh=False).status == "fail"
+    # 上游恢复；快照仍新鲜时允许复用，不额外打 Binance
+    binance.healthy = True
+    assert service.build_readiness_check(force_refresh=False).status == "fail"
 
-        # 该快照过期（心跳在 TTL 之后再次询问）
-        stale = service._readiness_snapshot
-        assert stale is not None
-        service._readiness_snapshot = replace(
-            stale,
-            checked_at=datetime.now(timezone.utc)
-            - timedelta(seconds=READINESS_SNAPSHOT_TTL_SECONDS + 1),
-        )
-        mock_time.return_value = 1000.0 + READINESS_SNAPSHOT_TTL_SECONDS + 20
+    # 该快照过期（心跳在 TTL 之后再次询问）
+    stale = service._readiness.readiness_snapshot
+    assert stale is not None
+    service._readiness.readiness_snapshot = replace(
+        stale,
+        checked_at=clock.now() - timedelta(seconds=READINESS_SNAPSHOT_TTL_SECONDS + 1),
+    )
+    clock.set_monotonic(1000.0 + READINESS_SNAPSHOT_TTL_SECONDS + 20)
 
-        check = service.build_readiness_check(force_refresh=False)
+    check = service.build_readiness_check(force_refresh=False)
 
     assert check.status == "ok", "过期的记忆结论不得冒充当前状态"
     assert check.checked_at is not None

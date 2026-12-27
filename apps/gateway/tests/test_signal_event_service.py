@@ -429,7 +429,7 @@ def test_signal_event_service_has_no_second_ema_stack_wording_parser() -> None:
         for path in sorted(services_root.rglob("*.py"))
         if wording_parser.search(path.read_text(encoding="utf-8"))
     ]
-    assert parsers == ["deterministic/helpers.py"]
+    assert parsers == ["deterministic/trend_readings.py"]
 
 
 def test_signal_events_skip_unactivated_and_missing_indicators_without_fabricating_neutral() -> (

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { loadSettings } from "@/ui/pages/settings/settings-client";
+import { loadSettings } from "@/ui/domains/settings/settings-client";
 import {
   TRADING_PROFILE_LIMITS,
   type PositionCapitalState,

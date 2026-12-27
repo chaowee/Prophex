@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
+from prophex_gateway.contracts.generated import (
+    WATCHLIST_MAX_SYMBOLS,
+)
 from prophex_gateway.models.market import MarketSymbolListItem
-from prophex_gateway.services.infra.storage import SQLiteStorage
+from prophex_gateway.services.infra.protocols import WatchlistStorage
 from prophex_gateway.services.market.market_service import MarketService
 
 
@@ -15,9 +18,8 @@ class WatchlistOrderStaleError(Exception):
 class WatchlistService:
     _DEFAULT_SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
     _DEFAULT_MARKER_KEY = "watchlist_defaults"
-    _MAX_SYMBOLS = 50
 
-    def __init__(self, storage: SQLiteStorage, market_service: MarketService) -> None:
+    def __init__(self, storage: WatchlistStorage, market_service: MarketService) -> None:
         self._storage = storage
         self._market_service = market_service
 
@@ -62,7 +64,7 @@ class WatchlistService:
             raise KeyError(symbol)
         # 新增仍走**严格**解析：这个代码必须先在网关的上游目录里存在，不能拿本地行做校验。
         self._market_service.resolve_symbol(normalized)
-        if not self._storage.upsert_watchlist_symbol(normalized, max_entries=self._MAX_SYMBOLS):
+        if not self._storage.upsert_watchlist_symbol(normalized, max_entries=WATCHLIST_MAX_SYMBOLS):
             raise OverflowError("watchlist_limit")
         return self.list_items()
 

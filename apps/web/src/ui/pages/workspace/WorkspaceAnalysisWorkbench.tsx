@@ -6,23 +6,23 @@ import { currentUiLanguage, useT, useUiLanguage } from "@/ui/lib/i18n/ui-languag
 import type { PositionGroup } from "@/ui/domains/trading-profile/trading-profile-types";
 import { formatTimeframeLabel } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button";
-import { EMPTY_INSTANCES, type ChartIndicatorInstance } from "@/ui/patterns/chart-panel/chart-types";
-import type { IndicatorSpecPayload } from "@/ui/patterns/chart-panel/chart-panel-runtime";
-import { DEFAULT_ANALYSIS_CUSTOM_INDICATORS } from "@/ui/patterns/chart-panel/analysis-indicator-preferences";
+import { EMPTY_INSTANCES, type ChartIndicatorInstance } from "@/ui/domains/workspace/chart-panel/chart-types";
+import type { IndicatorSpecPayload } from "@/ui/domains/workspace/chart-panel/chart-panel-runtime";
+import { DEFAULT_ANALYSIS_CUSTOM_INDICATORS } from "@/ui/domains/workspace/chart-panel/analysis-indicator-preferences";
 import { type AnalysisTimeframe, type IndicatorMode, type IndicatorPresetId } from "@/generated/gateway-contracts";
 import { PRIMARY_TIMEFRAME_OPTIONS, timeframeOptionLabel } from "./constants";
 import { AnalysisCustomIndicatorsModal } from "./modals/AnalysisCustomIndicatorsModal";
 import { AnalysisTimeframeModal } from "./modals/AnalysisTimeframeModal";
 import { AnalysisProgressPanel } from "./AnalysisProgressPanel";
 import { AnalysisRunSection } from "./AnalysisRunSection";
-import { listActiveStrategicAnchors } from "../research/research-client";
-import type { StrategicAnchorCard } from "../research/research-types";
-import type { ReportRecordResponse } from "./report-client";
+import { listActiveStrategicAnchors } from "@/ui/domains/research/research-client";
+import type { StrategicAnchorCard } from "@/generated/gateway-response-contracts";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 import type { SymbolReadiness } from "./symbol-readiness";
-import type { RuntimeEventResponse, TaskResponse } from "./task-client";
+import type { RuntimeEventResponse, TaskResponse } from "@/ui/domains/workspace/task-client";
 import { buildAnalysisWorkbenchView } from "./analysis-workbench-view";
 
-export interface WorkspaceAnalysisWorkbenchProps {
+interface WorkspaceAnalysisTaskProps {
   symbol: string;
   task: TaskResponse | null;
   /** 任务/行情就绪态的唯一出口：状态行、按钮、灰态提示都读它。 */
@@ -32,16 +32,29 @@ export interface WorkspaceAnalysisWorkbenchProps {
   taskEvents: RuntimeEventResponse[];
   /** 过程事件这一次**没读到**（与"读到了，确实没有事件"分开）。 */
   taskEventsUnavailable?: boolean;
+  /** 运行中任务轮询失败：显示在进度面板旁，任务到终态后清空。 */
+  taskPollNotice?: string | null;
+  isStarting: boolean;
+  isCancelling: boolean;
+  /** 「过程事件这次没读到」那行旁边的就地重试：没有它那一行只能等下一次轮询。 */
+  onRetryTaskEvents?: () => void;
+  onStart: () => void;
+  onCancel: () => void;
+}
+
+interface WorkspaceAnalysisConfigProps {
   analysisTimeframe: AnalysisTimeframe;
   reference: ReportRecordResponse | undefined;
   /** 引用的那份报告这次没读到。就地在这行说，出路（重试 / 更换）也在这行里。 */
   referenceError: ErrorFact | null;
   onRetryReference: () => void;
-  isStarting: boolean;
-  isCancelling: boolean;
-  /** 运行中任务轮询失败：显示在进度面板旁，任务到终态后清空。 */
-  taskPollNotice?: string | null;
   onAnalysisTimeframeChange: (timeframe: AnalysisTimeframe) => void;
+  position: PositionGroup;
+  onOpenHistory: () => void;
+  onClearHistory: () => void;
+}
+
+interface WorkspaceAnalysisIndicatorsProps {
   indicatorMode?: IndicatorMode;
   onIndicatorModeChange?: (mode: IndicatorMode) => void;
   indicatorPreset?: IndicatorPresetId;
@@ -50,45 +63,49 @@ export interface WorkspaceAnalysisWorkbenchProps {
   onCustomIndicatorsChange?: (specs: IndicatorSpecPayload[]) => void;
   indicatorInstances?: readonly ChartIndicatorInstance[];
   onOpenTechnicalInputs: () => void;
-  position: PositionGroup;
-  onOpenHistory: () => void;
-  onClearHistory: () => void;
-  /** 「过程事件这次没读到」那行旁边的就地重试：没有它那一行只能等下一次轮询。 */
-  onRetryTaskEvents?: () => void;
-  onStart: () => void;
-  onCancel: () => void;
 }
 
-export function WorkspaceAnalysisWorkbench({
-  symbol,
-  task,
-  readiness,
-  marketBlockHint = null,
-  taskEvents,
-  taskEventsUnavailable,
-  analysisTimeframe,
-  reference,
-  isStarting,
-  isCancelling,
-  taskPollNotice = null,
-  onAnalysisTimeframeChange,
-  indicatorMode = "preset",
-  onIndicatorModeChange,
-  indicatorPreset = "balanced",
-  onIndicatorPresetChange,
-  customIndicators = DEFAULT_ANALYSIS_CUSTOM_INDICATORS,
-  onCustomIndicatorsChange,
-  indicatorInstances = EMPTY_INSTANCES,
-  onOpenTechnicalInputs,
-  position,
-  onOpenHistory,
-  onClearHistory,
-  onRetryTaskEvents,
-  referenceError,
-  onRetryReference,
-  onStart,
-  onCancel,
-}: WorkspaceAnalysisWorkbenchProps) {
+export interface WorkspaceAnalysisWorkbenchProps {
+  task: WorkspaceAnalysisTaskProps;
+  analysis: WorkspaceAnalysisConfigProps;
+  indicators: WorkspaceAnalysisIndicatorsProps;
+}
+
+export function WorkspaceAnalysisWorkbench({ task: taskGroup, analysis, indicators }: WorkspaceAnalysisWorkbenchProps) {
+  const {
+    symbol,
+    task,
+    readiness,
+    marketBlockHint = null,
+    taskEvents,
+    taskEventsUnavailable,
+    taskPollNotice = null,
+    isStarting,
+    isCancelling,
+    onRetryTaskEvents,
+    onStart,
+    onCancel,
+  } = taskGroup;
+  const {
+    analysisTimeframe,
+    reference,
+    referenceError,
+    onRetryReference,
+    onAnalysisTimeframeChange,
+    position,
+    onOpenHistory,
+    onClearHistory,
+  } = analysis;
+  const {
+    indicatorMode = "preset",
+    onIndicatorModeChange,
+    indicatorPreset = "balanced",
+    onIndicatorPresetChange,
+    customIndicators = DEFAULT_ANALYSIS_CUSTOM_INDICATORS,
+    onCustomIndicatorsChange,
+    indicatorInstances = EMPTY_INSTANCES,
+    onOpenTechnicalInputs,
+  } = indicators;
   const [isTimeframeModalOpen, setIsTimeframeModalOpen] = useState(false);
   const [isCustomIndicatorsOpen, setIsCustomIndicatorsOpen] = useState(false);
   const [activeAnchor, setActiveAnchor] = useState<StrategicAnchorCard | null>(null);

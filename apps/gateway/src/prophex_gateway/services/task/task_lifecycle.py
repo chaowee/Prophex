@@ -1,38 +1,19 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from threading import RLock
-from typing import Any, Callable
+from typing import Any
 
-from prophex_gateway.models.tasks import Session, StageProgress, Task, TaskStatus
+from prophex_gateway.contracts.generated import TaskStatus
+from prophex_gateway.models.tasks import Session, StageProgress, Task
 from prophex_gateway.services.infra.event_bus import EventBus
 from prophex_gateway.services.infra.log_service import LogService
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-@dataclass
-class TaskLifecycleState:
-    """Mutable task state shared by lifecycle transitions under one lock."""
-
-    lock: RLock
-    tasks: dict[str, Task]
-    sessions: dict[str, Session]
-    event_bus: EventBus
-    persist_task: Callable[[str], None]
-    log_service: LogService | None
-    now: Callable[[], datetime] = field(default=_utc_now)
-    running_task_id: str | None = None
-    on_terminal_duration: Callable[[float], None] | None = None
+from prophex_gateway.services.task.task_runtime import TaskRuntimeState
 
 
 class TaskLifecycle:
     """Task event and terminal-state transitions shared by TaskService."""
 
-    def __init__(self, state: TaskLifecycleState) -> None:
+    def __init__(self, state: TaskRuntimeState) -> None:
         self._state = state
 
     @property
@@ -50,6 +31,27 @@ class TaskLifecycle:
     @property
     def _event_bus(self) -> EventBus:
         return self._state.event_bus
+
+    def queue_event(
+        self, task_id: str, session_id: str, event_type: str, payload: dict[str, Any]
+    ) -> None:
+        self._state.pending_events.append((task_id, session_id, event_type, payload))
+
+    def flush_events(self) -> None:
+        with self._state.event_flush_lock:
+            while True:
+                with self._lock:
+                    if not self._state.pending_events:
+                        return
+                    batch = self._state.pending_events
+                    self._state.pending_events = []
+                for index, (task_id, session_id, event_type, payload) in enumerate(batch):
+                    try:
+                        self._event_bus.append(task_id, session_id, event_type, payload)
+                    except BaseException:
+                        with self._lock:
+                            self._state.pending_events[:0] = batch[index:]
+                        raise
 
     @property
     def _running_task_id(self) -> str | None:
@@ -80,7 +82,7 @@ class TaskLifecycle:
         `lead_key` 是四种终态各自的第一格（完成/取消是 `report_id`，失败是 `error`）：
         它必须排在 `status` 前面，保持既有事件载荷的键序。调用方已持锁。
         """
-        self._event_bus.append(
+        self.queue_event(
             task_id,
             session.session_id,
             event_type,
@@ -119,7 +121,7 @@ class TaskLifecycle:
                 current_started_at=now,
             )
             task.updated_at = now
-            self._event_bus.append(
+            self.queue_event(
                 task_id,
                 session.session_id,
                 "workflow_started",
@@ -207,7 +209,7 @@ class TaskLifecycle:
                             progress.degraded_labels.remove(completed_label)
             task.stage_progress = progress
             task.updated_at = now
-            self._event_bus.append(
+            self.queue_event(
                 task_id,
                 session.session_id,
                 event_type,
@@ -225,7 +227,7 @@ class TaskLifecycle:
             session = self._sessions[task_id]
             task.report_id = report_id
             task.updated_at = self._state.now()
-            self._event_bus.append(
+            self.queue_event(
                 task_id,
                 session.session_id,
                 "report_updated",
@@ -244,7 +246,7 @@ class TaskLifecycle:
         """Emit a custom event via the EventBus for this task."""
         with self._lock:
             session = self._sessions[task_id]
-            self._event_bus.append(task_id, session.session_id, event_type, payload or {})
+            self.queue_event(task_id, session.session_id, event_type, payload or {})
             self._persist_task_locked(task_id)
 
     def complete_execution(self, task_id: str, report_id: str) -> None:

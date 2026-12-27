@@ -22,18 +22,20 @@ import { AnalysisTimeframeModal } from "./AnalysisTimeframeModal";
 import { TechnicalInputsModal } from "./TechnicalInputsModal";
 import { TECHNICAL_INPUT_ITEMS } from "../constants";
 import type { IndicatorCheckState } from "../use-indicator-check";
-import type { DebugIndicatorsResponse } from "../debug-client";
+import type { DebugIndicatorsResponse } from "@/generated/gateway-response-contracts";
 
 function loadedState(overrides: Partial<DebugIndicatorsResponse> = {}): IndicatorCheckState {
   return {
     data: {
       symbol: "BTCUSDT",
       timeframe: "1h",
+      indicator_mode: "preset",
       candle_count: 600,
       last_bar_ts: "2026-07-19T04:00:00Z",
       ready_count: 26,
       warming_up_count: 0,
       indicators: {},
+      coverage: [],
       ...overrides,
     },
     isLoading: false,

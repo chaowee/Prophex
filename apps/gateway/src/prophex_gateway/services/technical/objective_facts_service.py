@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Final, Protocol
 
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
 from prophex_gateway.models.technical import (
     CANDLE_SIGNAL_DIRECTIONS,
     MarketAnalysisSnapshot,
@@ -23,7 +24,6 @@ from prophex_gateway.services.infra.cache_utils import TTLLRUCache
 from prophex_gateway.services.infra.price_metrics import reference_range
 from prophex_gateway.services.market.fact_window import FactSnapshot
 from prophex_gateway.services.market.market_levels import LevelReadout, volume_profile_levels
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
 from prophex_gateway.services.technical.candle_signals import SIGNAL_NAMES, candle_signals_at
 
 FACTS_CACHE_MAX_SIZE: Final = 32

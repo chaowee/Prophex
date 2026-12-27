@@ -12,11 +12,11 @@ import asyncio
 import contextlib
 import queue
 import threading
-import time
 from dataclasses import dataclass, field
 
 from prophex_gateway.models.chat import ChatSseEvent
 from prophex_gateway.services.chat.live_stream import ChatLiveAttempt
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 
 
 class ChatTurnActiveError(RuntimeError):
@@ -113,8 +113,9 @@ ChatSubscriberItem = ChatSseItem | None | ChatStreamOverflow
 class ChatSubscriberQueue(queue.Queue[ChatSubscriberItem]):
     """支持原生 `asyncio` 唤醒的会话事件订阅队列，使空闲 SSE 连接不再占用线程池工作线程。"""
 
-    def __init__(self, maxsize: int = 0) -> None:
+    def __init__(self, maxsize: int = 0, *, clock: Clock = SYSTEM_CLOCK) -> None:
         super().__init__(maxsize=maxsize)
+        self._clock = clock
         self._async_waiter: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
 
     def _put(self, item: ChatSubscriberItem) -> None:
@@ -128,11 +129,11 @@ class ChatSubscriberQueue(queue.Queue[ChatSubscriberItem]):
                 return
 
     async def async_get(self, timeout: float) -> ChatSubscriberItem:
-        deadline = time.monotonic() + max(0.0, timeout)
+        deadline = self._clock.monotonic() + max(0.0, timeout)
         while True:
             with contextlib.suppress(queue.Empty):
                 return self.get_nowait()
-            remaining = deadline - time.monotonic()
+            remaining = deadline - self._clock.monotonic()
             if remaining <= 0:
                 raise queue.Empty
             signal = asyncio.Event()
@@ -159,10 +160,11 @@ class ChatEventBroker:
     客户端按 `after_seq` 重连，落库事件从日志重放。**不阻塞 turn 线程**——慢消费者
     不能拖住模型生成。"""
 
-    def __init__(self, *, max_queue_size: int = 1024) -> None:
+    def __init__(self, *, max_queue_size: int = 1024, clock: Clock = SYSTEM_CLOCK) -> None:
         if max_queue_size < 1:
             raise ValueError("max_queue_size must be positive")
         self._max_queue_size = max_queue_size
+        self._clock = clock
         self._lock = threading.Lock()
         self._subscribers: dict[str, list[queue.Queue[ChatSubscriberItem]]] = {}
 
@@ -176,7 +178,7 @@ class ChatEventBroker:
                 self._drop_overflowed(session_id, subscriber)
 
     def subscribe(self, session_id: str) -> ChatSubscriberQueue:
-        subscriber = ChatSubscriberQueue(maxsize=self._max_queue_size)
+        subscriber = ChatSubscriberQueue(maxsize=self._max_queue_size, clock=self._clock)
         with self._lock:
             self._subscribers.setdefault(session_id, []).append(subscriber)
         return subscriber

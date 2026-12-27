@@ -19,6 +19,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from prophex_gateway.contracts.generated import (
+    MIN_PLAN_RR,
+    PlanMapAlignment,
+    PlanTargetRole,
+    PlanTargetSource,
+    TradeDirection,
+)
 from prophex_gateway.models.prompting import (
     SentimentAssessmentBlock,
     TechnicalAssessmentBlock,
@@ -27,11 +34,7 @@ from prophex_gateway.models.reports import (
     ExecutionPlan,
     ExecutionPlans,
     PlanMap,
-    PlanMapAlignment,
     PlanMapTarget,
-    PlanTargetRole,
-    PlanTargetSource,
-    TradeSide,
 )
 from prophex_gateway.models.technical import (
     MarketAnalysisSnapshot,
@@ -40,13 +43,9 @@ from prophex_gateway.models.technical import (
 )
 from prophex_gateway.services.deterministic.constants import (
     AWAITING_TP1_MIN_ATR,
-    MIN_PLAN_RR,
     PLAN_MAP_MIN_GAP_ATR,
 )
-from prophex_gateway.services.deterministic.helpers import (
-    facts_trend_topology,
-    selected_execution_plan,
-)
+from prophex_gateway.services.deterministic.plan_levels import selected_execution_plan
 from prophex_gateway.services.deterministic.plans import (
     plan_atr,
     plan_awaits_trigger,
@@ -55,6 +54,7 @@ from prophex_gateway.services.deterministic.plans import (
     targets_above,
     targets_below,
 )
+from prophex_gateway.services.deterministic.trend_readings import facts_trend_topology
 from prophex_gateway.services.deterministic.values import fmt_price, fmt_rr, rr_meets_min, to_float
 from prophex_gateway.services.deterministic.wide_targets import (
     TargetCandidate,
@@ -226,7 +226,7 @@ def attach_default_plan_map(
     from prophex_gateway.services.deterministic.plan_target import with_execution_target
 
     live_price = to_float(snapshot.live_price) if snapshot.live_price else None
-    evaluated_maps: dict[TradeSide, PlanMap] = {}
+    evaluated_maps: dict[TradeDirection, PlanMap] = {}
 
     def _evaluate_slot(slot_plan: ExecutionPlan) -> PlanMap:
         slot_map = build_plan_map(
@@ -420,7 +420,7 @@ def _resolve_tp1_with_min_rr(
 
 
 def _tp2(
-    direction: TradeSide,
+    direction: TradeDirection,
     *,
     entry: float,
     stop: float | None,
@@ -590,7 +590,7 @@ def _nearest_plan_target(
 
 def _nearest_candidate(
     candidates: Sequence[TargetCandidate],
-    direction: TradeSide,
+    direction: TradeDirection,
     anchor: float,
     gap: float,
     *,
@@ -619,7 +619,7 @@ def _target(
     source: PlanTargetSource,
     timeframe: str | None,
     note: str | None,
-    direction: TradeSide,
+    direction: TradeDirection,
     entry: float,
     stop: float | None,
 ) -> PlanMapTarget:
@@ -634,7 +634,7 @@ def _target(
 
 
 def _rr_value(
-    direction: TradeSide,
+    direction: TradeDirection,
     entry: float,
     stop: float | None,
     target: float,
@@ -651,7 +651,7 @@ def _rr_value(
 
 
 def _rr(
-    direction: TradeSide,
+    direction: TradeDirection,
     entry: float,
     stop: float | None,
     target: float,
@@ -660,12 +660,12 @@ def _rr(
     return fmt_rr(value) if value is not None else None
 
 
-def _beyond(direction: TradeSide, price: float, anchor: float, gap: float) -> bool:
+def _beyond(direction: TradeDirection, price: float, anchor: float, gap: float) -> bool:
     return price > anchor + gap if direction == "long" else price < anchor - gap
 
 
 def _alignment(
-    direction: TradeSide,
+    direction: TradeDirection,
     objective_timeframe: str | None,
     objective_technical_facts: TechnicalFacts | None,
 ) -> PlanMapAlignment:

@@ -15,11 +15,9 @@ import threading
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from typing import TypeVar, get_args
 from uuid import uuid4
 
-from prophex_gateway._utils import utc_now_iso
 from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.chat import (
     CHAT_EVENT_FORMAT_VERSION,
@@ -43,10 +41,11 @@ from prophex_gateway.services.chat.formatting import (
 )
 from prophex_gateway.services.chat.projection import build_model_projection, build_ui_projection
 from prophex_gateway.services.chat.turn_recovery import append_interrupted_tool_results
-from prophex_gateway.services.infra.protocols import StorageBackend
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.json_encoding import json_default
+from prophex_gateway.services.infra.protocols import ChatStorage
 
 _TITLE_MAX_CHARS = 30
-_SESSION_PAGE_SIZE = 200
 MAX_CACHED_SESSIONS = 16
 _CacheValueT = TypeVar("_CacheValueT")
 #: 写侧事件类型门（与 `ChatEventType` 同源）：拼错的事件类型不能静默进日志。
@@ -86,13 +85,6 @@ def _lru_put(
     cache.move_to_end(key)
     while len(cache) > max_entries:
         cache.popitem(last=False)
-
-
-def _json_default(value: object) -> object:
-    """事件落库的兜底：工具 meta 里混进 `datetime` 时给 ISO，不让整个 turn 炸在写日志这一步。"""
-    if isinstance(value, datetime):
-        return value.isoformat()
-    return str(value)
 
 
 class ChatEventFormatUnsupported(RuntimeError):
@@ -164,12 +156,14 @@ AttachmentDataUrlLoader = Callable[[str, list[str]], dict[str, str]]
 class ChatSessionStore:
     def __init__(
         self,
-        storage: StorageBackend,
+        storage: ChatStorage,
         *,
         attachment_data_urls: AttachmentDataUrlLoader | None = None,
         max_cached_sessions: int = MAX_CACHED_SESSIONS,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._storage = storage
+        self._clock = clock
         self._attachment_data_urls = attachment_data_urls
         self._max_cached_sessions = max(1, max_cached_sessions)
         self._append_lock = threading.Lock()
@@ -209,7 +203,7 @@ class ChatSessionStore:
                     return existing
                 updated = existing.model_copy(update={"model": model, "web_enabled": web_enabled})
                 return self.save_session(updated)
-        now = utc_now_iso()
+        now = self._clock.now_iso()
         cleaned = (title or "").strip()
         record = ChatSessionModel(
             session_id=session_id or f"chat_{uuid4().hex[:12]}",
@@ -244,7 +238,7 @@ class ChatSessionStore:
 
     def save_session(self, record: ChatSessionModel) -> ChatSessionModel:
         """整体写回：读改写由调用方完成（PATCH 的字段级语义在路由层），这里统一盖 `updated_at`。"""
-        saved = record.model_copy(update={"updated_at": utc_now_iso()})
+        saved = record.model_copy(update={"updated_at": self._clock.now_iso()})
         self._storage.upsert_chat_session(
             session_id=saved.session_id,
             title=saved.title,
@@ -288,8 +282,8 @@ class ChatSessionStore:
                 seq=next_seq,
                 event_id=f"evt_{uuid4().hex[:12]}",
                 event_type=event_type,
-                payload_json=json.dumps(payload, ensure_ascii=False, default=_json_default),
-                created_at=utc_now_iso(),
+                payload_json=json.dumps(payload, ensure_ascii=False, default=json_default),
+                created_at=self._clock.now_iso(),
                 format_version=CHAT_EVENT_FORMAT_VERSION,
                 ignorable=1 if ignorable else 0,
             )
@@ -388,12 +382,10 @@ class ChatSessionStore:
         if version > CHAT_EVENT_FORMAT_VERSION:
             raise ChatEventFormatUnsupported(session_id=session_id or "", seq=0, version=version)
         if session_id is None:
-            unknown_finder = getattr(self._storage, "find_unknown_chat_event", None)
-            if callable(unknown_finder):
-                unknown = unknown_finder(tuple(sorted(_EVENT_TYPES)))
-                if unknown is not None:
-                    bad_sid, bad_seq, bad_type = unknown
-                    raise ChatEventUnknownType(session_id=bad_sid, seq=bad_seq, event_type=bad_type)
+            unknown = self._storage.find_unknown_chat_event(tuple(sorted(_EVENT_TYPES)))
+            if unknown is not None:
+                bad_sid, bad_seq, bad_type = unknown
+                raise ChatEventUnknownType(session_id=bad_sid, seq=bad_seq, event_type=bad_type)
             return
         for row in self._storage.list_chat_event_types(session_id):
             ignorable = bool(row["ignorable"]) if "ignorable" in row.keys() else False
@@ -432,7 +424,7 @@ class ChatSessionStore:
         if self.open_turn_seq(session_id) is None:
             return None
         turn_id = self.open_turn_id(session_id) or ""
-        append_interrupted_tool_results(self, session_id, turn_id)
+        append_interrupted_tool_results(self, session_id, turn_id, clock=self._clock)
         self.append_event(
             session_id,
             "turn/end",
@@ -451,19 +443,7 @@ class ChatSessionStore:
 
         通过单条 SQL 直接筛出存在未闭合 turn 的会话，避免正常冷启动遍历全部历史会话。"""
         closed: list[tuple[str, str]] = []
-        open_sessions_reader = getattr(self._storage, "list_open_turn_session_ids", None)
-        if callable(open_sessions_reader):
-            session_ids = list(open_sessions_reader())
-        else:
-            session_ids = []
-            offset = 0
-            while True:
-                page = self.list_sessions(limit=_SESSION_PAGE_SIZE, offset=offset)
-                session_ids.extend(session.session_id for session in page)
-                if len(page) < _SESSION_PAGE_SIZE:
-                    break
-                offset += _SESSION_PAGE_SIZE
-        for session_id in session_ids:
+        for session_id in self._storage.list_open_turn_session_ids():
             rows = self._storage.list_chat_event_types(session_id)
             self._assert_rows_format(rows, session_id=session_id)
             headers = [(int(row["seq"]), str(row["type"])) for row in rows]
@@ -481,7 +461,7 @@ class ChatSessionStore:
                     payload = {}
                 if isinstance(payload, dict):
                     turn_id = str(payload.get("turn_id") or "")
-            append_interrupted_tool_results(self, session_id, turn_id)
+            append_interrupted_tool_results(self, session_id, turn_id, clock=self._clock)
             self.append_event(
                 session_id,
                 "turn/end",

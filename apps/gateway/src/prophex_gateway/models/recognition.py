@@ -1,35 +1,18 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from prophex_gateway.contracts.generated import (
+    DirectionalBias,
+    RecognitionCategory,
+    RecognitionIntrabarStatus,
+    RecognitionScale,
+    RecognitionScanStatus,
+    RecognitionState,
+)
 from prophex_gateway.models.chart_objects import ChartAssetPayload
-
-RecognitionCategory = Literal[
-    "trend_channel",
-    "sr_fib",
-    "classic_pattern",
-    "signal_divergence",
-]
-RecognitionScale = Literal["standard", "macro"]
-RecognitionDirection = Literal["bullish", "bearish", "neutral"]
-RecognitionState = Literal["testing", "active", "breakout", "retest", "forming_prz"]
-RecognitionScanStatus = Literal["ok", "insufficient_bars", "no_data"]
-RecognitionIntrabarStatus = Literal["intact", "breached", "unknown"]
-
-HarmonicRatioKey = Literal["ab_xa", "bc_ab", "cd_bc", "ad_xa", "cd_xc"]
-HarmonicFamily = Literal[
-    "gartley",
-    "bat",
-    "butterfly",
-    "crab",
-    "deep_crab",
-    "shark",
-    "five_o",
-    "cypher",
-]
 
 
 class RecognitionItem(BaseModel):
@@ -40,7 +23,7 @@ class RecognitionItem(BaseModel):
     item_id: str = Field(min_length=1, max_length=128)
     category: RecognitionCategory
     family: str = Field(min_length=1, max_length=64)
-    direction: RecognitionDirection
+    direction: DirectionalBias
     state: RecognitionState
     title: str = Field(min_length=1, max_length=200)
     freshness_label: str = Field(min_length=1, max_length=80)

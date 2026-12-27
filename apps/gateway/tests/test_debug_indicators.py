@@ -4,22 +4,22 @@ from __future__ import annotations
 
 import json
 import math
-from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from _indicator_reference_series import WARMUP_BARS, compute_indicator_series
 from fastapi import HTTPException
 
 from prophex_gateway.api.routers.debug import debug_indicators
+from prophex_gateway.contracts.generated import (
+    IndicatorMode,
+    IndicatorPresetId,
+)
 from prophex_gateway.models.market_store import CoverageRecord
-from prophex_gateway.models.technical import IndicatorMode, IndicatorPresetId
-from prophex_gateway.runtime import GatewayRuntime
-from prophex_gateway.services.market_store.time_utils import epoch_ms_to_iso, iso_to_epoch_ms
+from prophex_gateway.services.infra.time_utils import epoch_ms_to_iso, iso_to_epoch_ms
 from prophex_gateway.services.technical.indicator_debug_service import (
     DEFAULT_AUDIT_LINE_KEYS,
     MIN_DEBUG_BARS,
-    WARMUP_BARS,
-    compute_indicator_series,
 )
 
 _INTERVAL_MS = 60 * 60 * 1000  # 1h
@@ -86,8 +86,8 @@ class _FakeStore:
         ]
 
 
-def _runtime(store: _FakeStore) -> GatewayRuntime:
-    return cast(GatewayRuntime, SimpleNamespace(market_data_store=store))
+def _store_reader(store: _FakeStore) -> Any:
+    return store
 
 
 def _call(
@@ -105,8 +105,9 @@ def _call(
         mode=mode,
         preset=preset,
         specs=specs,
-        runtime=_runtime(store),
-    ).data
+        market_data_store=_store_reader(store),
+        language="zh-CN",
+    ).data.model_dump()
 
 
 def _assert_data_unavailable(exc: HTTPException) -> dict[str, Any]:

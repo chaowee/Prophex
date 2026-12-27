@@ -1,13 +1,14 @@
 /** `useChatSession` 的对外形状。单独放一处，避免 hook 文件继续膨胀。 */
 
 import type { ErrorFact } from "@/ui/lib/gateway-client";
-import type { ChatAttachment, ChatSession, ChatTurnContext, ChatUiItem } from "./chat-types";
-import type { ChatContextUsage } from "./chat-context-types";
-import type { ChatTab } from "./use-chat-tabs";
+import type { ChatTurnContext, ChatUiItem } from "@/ui/domains/chat/chat-types";
+import type { ChatAttachmentModel, ChatSessionModel } from "@/generated/gateway-response-contracts";
+import type { ChatContextUsage } from "@/ui/domains/chat/chat-context-types";
+import type { ChatTab } from "./chat-tab-types";
 import type { ChatStreamStatus, ChatStreamingDraft } from "./chat-stream";
 
 export interface UseChatSessionResult {
-  sessions: ChatSession[];
+  sessions: ChatSessionModel[];
   /** 网关给的真总数；会话库用它说「已载入 N / total」。 */
   sessionsTotal: number;
   /** 列表至少成功读过一次；false 时空态不能宣称「还没有会话」。 */
@@ -16,7 +17,7 @@ export interface UseChatSessionResult {
   activeTab: ChatTab | null;
   /** 只有服务端会话页签有值；草稿页签为 null。 */
   activeSessionId: string | null;
-  activeSession: ChatSession | null;
+  activeSession: ChatSessionModel | null;
   /** 运行中的页签工作集（稳定打开顺序）。 */
   tabs: ChatTab[];
   /** 首次列表成功后的工作集初始化已完成；在此之前面板不能自己补草稿。 */
@@ -54,7 +55,7 @@ export interface UseChatSessionResult {
   closeSession: (tabId: string) => void;
   loadMoreSessions: () => Promise<void>;
   /** 列表读取失败后的显式重试；返回 null 仍表示没读到。 */
-  retrySessions: () => Promise<ChatSession[] | null>;
+  retrySessions: () => Promise<ChatSessionModel[] | null>;
   clearListError: () => void;
   clearLoadMoreError: () => void;
   clearStreamError: () => void;
@@ -68,7 +69,7 @@ export interface UseChatSessionResult {
   send: (
     content: string,
     referencedReportIds: string[],
-    prepareAttachments?: (sessionId: string) => Promise<ChatAttachment[]>,
+    prepareAttachments?: (sessionId: string) => Promise<ChatAttachmentModel[]>,
     turnContext?: ChatTurnContext,
   ) => Promise<void>;
   retryLastTurn: () => Promise<void>;

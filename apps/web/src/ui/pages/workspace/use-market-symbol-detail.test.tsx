@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import * as marketClient from "./market-client";
+import * as marketClient from "@/ui/domains/workspace/market-client";
 import { useMarketSymbolDetail, type LivePriceStore } from "./use-market-symbol-detail";
 
 function LivePriceLeaf({ store, fallback }: { store: LivePriceStore; fallback: string | null }) {

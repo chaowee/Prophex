@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ loadSettings: vi.fn() }));
 
-vi.mock("../settings/settings-client", () => ({ loadSettings: mocks.loadSettings }));
+vi.mock("@/ui/domains/settings/settings-client", () => ({ loadSettings: mocks.loadSettings }));
 
 import { useGatewaySettings } from "./use-gateway-settings";
 

@@ -6,7 +6,7 @@
   而"分母是 0"这件事的真正常见来源是**占位价**：缺 OHLC 的行存的是 `"0"`，所以进统计前
   还要求价格为正（见 `test_a_zero_price_placeholder_row_cannot_turn_the_read_into_a_crash`）；
 - `try_float` 对 None/非法串给 None、对 "NaN" 放行 nan（生产路径不拦，函数不崩）；
-- swing 检测的窗口/mode 守卫，以及 3.2 之后的两层分工：极值判断在 `deterministic.pivots`（只交
+- swing 检测的窗口/mode 守卫，以及两层分工：极值判断在 `infra.pivots`（只交
   下标），这一层只负责价格格式、"距最新几根"与上限。
 """
 
@@ -17,8 +17,6 @@ from datetime import datetime, timezone
 from typing import cast
 
 from prophex_gateway.models.technical import MarketAnalysisSnapshot, MarketSnapshotCandle
-from prophex_gateway.services.deterministic.constants import SWING_POINT_LIMIT
-from prophex_gateway.services.deterministic.pivots import local_extremes
 from prophex_gateway.services.deterministic.price_volume import (
     build_price_action,
     build_volume_profile,
@@ -26,6 +24,7 @@ from prophex_gateway.services.deterministic.price_volume import (
     numeric_values_by_index,
     try_float,
 )
+from prophex_gateway.services.infra.pivots import SWING_POINT_LIMIT, local_extremes
 
 
 def _candle(

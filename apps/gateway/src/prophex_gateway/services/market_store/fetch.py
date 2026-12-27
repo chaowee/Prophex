@@ -3,9 +3,8 @@
 `fill_gaps` 是本仓唯一的取数引擎——`MarketDataStore.ensure_range` 只负责同键去重与并发编排，
 真正"缺哪段、从后往前分页、取到就落库、取够了停"的循环在这里。
 
-**为什么把它从 `store` 搬出来**：这个循环与连接管理、文件布局、schema 都无关，它只依赖
-"可补区间从哪来、向上游取一页、把这一页落库"三件事。留在大类里会让那个文件同时承担
-"落点"与"取数"两种变化原因（`store.py` 曾撞到行数预算，搬出来是它的直接动机）。
+**职责边界**：这个循环与连接管理、文件布局、schema 都无关，只依赖
+"可补区间从哪来、向上游取一页、把这一页落库"三件事；落点与取数分开，避免同一文件承担两种变化原因。
 
 **边界刻意收在回调上**：本模块不持有 `MarketDataStore`，也不碰它的私有成员——只接受显式
 回调（`read_gaps`、`fetch_and_store`、`report_upstream_end`、`report_upstream_empty`）。
@@ -19,9 +18,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Literal
 
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS, grid_floor
-from prophex_gateway.services.market_store.time_utils import iso_to_epoch_ms
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
+from prophex_gateway.services.infra.coverage import grid_floor
+from prophex_gateway.services.infra.time_utils import iso_to_epoch_ms
 
 #: 单次向上游取的页大小上限（Binance 合约 K 线单次上限，一页 ≤5 权重）。
 MAX_PAGE_SIZE = 1000
@@ -56,6 +58,69 @@ ShouldStop = Callable[[], bool]
 OnPageFetched = Callable[[int], None]
 
 
+@dataclass
+class _GapFillRun:
+    fetch_and_store: FetchAndStore
+    report_upstream_end: ReportUpstreamEnd
+    report_upstream_empty: ReportUpstreamEmpty | None
+    should_stop: ShouldStop | None
+    on_page: OnPageFetched | None
+    max_pages: int | None
+    interval_ms: int
+    pages: int = 0
+    fetched_any: bool = False
+
+    def has_budget(self) -> bool:
+        return self.max_pages is None or self.pages < self.max_pages
+
+    def is_stopped(self) -> bool:
+        return self.should_stop is not None and self.should_stop()
+
+    def fetch(
+        self, cursor: int, needed: int, expected_start: int | None
+    ) -> list[dict[str, object]]:
+        fetched = self.fetch_and_store(cursor, needed, expected_start)
+        self.pages += 1
+        if self.on_page is not None:
+            self.on_page(self.pages)
+        return fetched
+
+
+@dataclass(frozen=True)
+class _PriorProbeOutcome:
+    action: Literal["continue", "break", "return"]
+    next_cursor: int | None = None
+    last_oldest: int | None = None
+
+
+def _probe_prior_history(
+    run: _GapFillRun,
+    *,
+    anchor_oldest: int,
+    gap_start: int,
+    cursor: int,
+    expected_start_guard: int | None = None,
+) -> _PriorProbeOutcome:
+    before_anchor = anchor_oldest - run.interval_ms
+    if before_anchor < 0 or (expected_start_guard is not None and expected_start_guard <= 0):
+        run.report_upstream_end(anchor_oldest)
+        return _PriorProbeOutcome(action="break")
+    if not run.has_budget() or run.is_stopped():
+        return _PriorProbeOutcome(action="return")
+    prior = run.fetch(before_anchor, 1, None)
+    if not prior:
+        run.report_upstream_end(anchor_oldest)
+        return _PriorProbeOutcome(action="break")
+    run.fetched_any = True
+    prior_oldest = iso_to_epoch_ms(str(prior[0]["ts"]))
+    if run.report_upstream_empty is not None and prior_oldest + run.interval_ms <= before_anchor:
+        run.report_upstream_empty(max(gap_start, prior_oldest + run.interval_ms), before_anchor)
+    next_cursor = prior_oldest - run.interval_ms
+    if next_cursor >= cursor:
+        return _PriorProbeOutcome(action="break")
+    return _PriorProbeOutcome(action="continue", next_cursor=next_cursor, last_oldest=prior_oldest)
+
+
 def fill_gaps(
     *,
     symbol: str,
@@ -77,18 +142,23 @@ def fill_gaps(
     """
     _ = symbol
     interval_ms = TIMEFRAME_MS[timeframe]
-    pages = 0
-    fetched_any = False
+    run = _GapFillRun(
+        fetch_and_store=fetch_and_store,
+        report_upstream_end=report_upstream_end,
+        report_upstream_empty=report_upstream_empty,
+        should_stop=should_stop,
+        on_page=on_page,
+        max_pages=max_pages,
+        interval_ms=interval_ms,
+    )
     for raw_gap_start, raw_gap_end in read_gaps():
         floored_start = grid_floor(raw_gap_start, timeframe)
         gap_start = floored_start if floored_start == raw_gap_start else floored_start + interval_ms
         cursor = raw_gap_end
         last_fetched_oldest: int | None = None
         while cursor >= gap_start:
-            if max_pages is not None and pages >= max_pages:
-                return fetched_any
-            if should_stop is not None and should_stop():
-                return fetched_any
+            if not run.has_budget() or run.is_stopped():
+                return run.fetched_any
             aligned_cursor = grid_floor(cursor, timeframe)
             if aligned_cursor < gap_start:
                 break
@@ -96,93 +166,51 @@ def fill_gaps(
             if needed <= 0:
                 break
             expected_start = max(gap_start, aligned_cursor - (needed - 1) * interval_ms)
-            fetched = fetch_and_store(cursor, needed, expected_start)
-            pages += 1
-            if on_page is not None:
-                on_page(pages)
+            fetched = run.fetch(cursor, needed, expected_start)
             if not fetched and last_fetched_oldest is None:
-                # 第一页为空：同段再取一次，只有两次都空才敢记"上游确认空"。
-                if max_pages is not None and pages >= max_pages:
+                if not run.has_budget() or run.is_stopped():
                     break
-                if should_stop is not None and should_stop():
-                    break
-                fetched = fetch_and_store(cursor, needed, expected_start)
-                pages += 1
-                if on_page is not None:
-                    on_page(pages)
+                fetched = run.fetch(cursor, needed, expected_start)
             if not fetched:
                 if last_fetched_oldest is not None:
-                    before_prev = last_fetched_oldest - interval_ms
-                    if before_prev < 0 or expected_start <= 0:
-                        report_upstream_end(last_fetched_oldest)
+                    outcome = _probe_prior_history(
+                        run,
+                        anchor_oldest=last_fetched_oldest,
+                        gap_start=gap_start,
+                        cursor=cursor,
+                        expected_start_guard=expected_start,
+                    )
+                    if outcome.action == "return":
+                        return run.fetched_any
+                    if outcome.action == "break":
                         break
-                    if max_pages is not None and pages >= max_pages:
-                        return fetched_any
-                    if should_stop is not None and should_stop():
-                        return fetched_any
-                    prior = fetch_and_store(before_prev, 1, None)
-                    pages += 1
-                    if on_page is not None:
-                        on_page(pages)
-                    if not prior:
-                        report_upstream_end(last_fetched_oldest)
-                        break
-                    fetched_any = True
-                    prior_oldest = iso_to_epoch_ms(str(prior[0]["ts"]))
-                    if (
-                        report_upstream_empty is not None
-                        and prior_oldest + interval_ms <= before_prev
-                    ):
-                        report_upstream_empty(
-                            max(gap_start, prior_oldest + interval_ms),
-                            before_prev,
-                        )
-                    last_fetched_oldest = prior_oldest
-                    next_cursor = prior_oldest - interval_ms
-                    if next_cursor >= cursor:
-                        break
-                    cursor = next_cursor
+                    assert outcome.next_cursor is not None and outcome.last_oldest is not None
+                    cursor = outcome.next_cursor
+                    last_fetched_oldest = outcome.last_oldest
                     continue
-                if report_upstream_empty is not None:
-                    report_upstream_empty(expected_start, aligned_cursor)
+                if run.report_upstream_empty is not None:
+                    run.report_upstream_empty(expected_start, aligned_cursor)
                 break
-            fetched_any = True
+            run.fetched_any = True
             oldest = iso_to_epoch_ms(str(fetched[0]["ts"]))
             last_fetched_oldest = oldest
             if len(fetched) < needed and oldest > expected_start:
-                before_oldest = oldest - interval_ms
-                if before_oldest < 0:
-                    report_upstream_end(oldest)
+                outcome = _probe_prior_history(
+                    run,
+                    anchor_oldest=oldest,
+                    gap_start=gap_start,
+                    cursor=cursor,
+                )
+                if outcome.action == "return":
+                    return run.fetched_any
+                if outcome.action == "break":
                     break
-                if max_pages is not None and pages >= max_pages:
-                    return fetched_any
-                if should_stop is not None and should_stop():
-                    return fetched_any
-                prior = fetch_and_store(before_oldest, 1, None)
-                pages += 1
-                if on_page is not None:
-                    on_page(pages)
-                if not prior:
-                    report_upstream_end(oldest)
-                    break
-                fetched_any = True
-                prior_oldest = iso_to_epoch_ms(str(prior[0]["ts"]))
-                if (
-                    report_upstream_empty is not None
-                    and prior_oldest + interval_ms <= before_oldest
-                ):
-                    report_upstream_empty(
-                        max(gap_start, prior_oldest + interval_ms),
-                        before_oldest,
-                    )
-                last_fetched_oldest = prior_oldest
-                next_cursor = prior_oldest - interval_ms
-                if next_cursor >= cursor:
-                    break
-                cursor = next_cursor
+                assert outcome.next_cursor is not None and outcome.last_oldest is not None
+                cursor = outcome.next_cursor
+                last_fetched_oldest = outcome.last_oldest
                 continue
             next_cursor = oldest - interval_ms
             if next_cursor >= cursor:
                 break
             cursor = next_cursor
-    return fetched_any
+    return run.fetched_any

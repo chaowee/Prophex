@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
-import { loadReports, type ReportRecordResponse } from "./report-client";
+import { loadReports, type ReportRecordResponse } from "@/ui/domains/report/report-client";
 
 /**
  * 报告列表域：这个交易对的报告清单、选中项、以及"往前翻一页"。

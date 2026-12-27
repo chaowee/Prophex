@@ -1,4 +1,4 @@
-"""确定性技术评估的指标聚合与波动分位内核（从 `assessments.py` 拆出以保持职责边界清晰）。"""
+"""确定性技术评估的指标聚合与波动分位内核。"""
 
 from __future__ import annotations
 
@@ -8,13 +8,13 @@ from collections.abc import Sequence
 from typing import Final
 
 from prophex_gateway._utils import safe_float
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
 from prophex_gateway.models.technical import MarketSnapshotCandle, TechnicalFacts
-from prophex_gateway.services.deterministic.helpers import facts_trend_topology
+from prophex_gateway.services.deterministic.trend_readings import facts_trend_topology
 from prophex_gateway.services.infra.price_metrics import (
     atr_to_price_ratio,
     wilder_atr_series,
 )
-from prophex_gateway.services.market_store.coverage import TIMEFRAME_MS
 
 MIN_VOLATILITY_PERCENTILE_BARS: Final[int] = 30
 _VOL_EXPANDED_PCT: Final[int] = 80

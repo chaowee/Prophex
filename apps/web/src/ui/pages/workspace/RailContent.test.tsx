@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ReportRailContent } from "./RailContent";
-import type { ReportRecordResponse } from "./report-client";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 import { makeDeleteReport } from "./rail-content-test-helper";
 import { formatTimestampOrDash } from "@/ui/lib/presentation";
 
@@ -120,25 +120,51 @@ describe("renderRailContent", () => {
   });
 
   it("lists each report as a row, and the body lives in the report page ", () => {
-    const report = {
+    const report: ReportRecordResponse = {
       report_id: "rpt_live_123",
       task_id: "task_live_123",
       symbol: "BTCUSDT",
-      status: "completed" as const,
-      output_language: "zh-CN" as const,
+      status: "completed",
+      output_language: "zh-CN",
       created_at: "2026-07-15T00:00:00Z",
       updated_at: "2026-07-15T00:01:00Z",
-      summary: { direction: "long", confidence: "80%", thesis: "Technical confirmation is pending." },
-      derivatives_context: {
-        funding_observation_window: "recent_3_settlements",
-        open_interest_observation_windows: { "5m": "latest_two_points" },
-        premium_observation_window: "1h_x_24",
-        funding_rate: "0.0001",
-        open_interest_horizons: { "5m": "1.2%" },
-        premium_index: "0.01",
-        premium_index_trend: "rising",
-        sentiment_collection_status: "complete" as const,
+      document_no: null,
+      content_scope: null,
+      summary: {
+        direction: "long",
+        confidence: "80%",
+        thesis: "Technical confirmation is pending.",
+        primary_timeframe: null,
+        reference_timeframes: [],
       },
+      digest: null,
+      structured_levels: null,
+      price_ladder: [],
+      signal_events: [],
+      persona_views: [],
+      sentiment_states: null,
+      execution_plans: null,
+      segment_context: null,
+      timeframe_alignment: null,
+      position_result: null,
+      quality_score: null,
+      quality_issues: [],
+      data_quality: null,
+      derivatives_context: null,
+      reference: null,
+      partial_reason: null,
+      failed_stage: null,
+      degraded_stages: [],
+      provenance: null,
+      live_price: null,
+      live_price_at: null,
+      older_report_id: null,
+      newer_report_id: null,
+      strategic_anchor_id: null,
+      strategic_anchor_title: null,
+      strategic_anchor_bias: null,
+      strategic_tension: null,
+      user_decision: null,
     };
     render(
       <ReportRailContent reports={[report]} selectedReportId={report.report_id} onSelectReport={() => undefined} />,
@@ -155,23 +181,27 @@ describe("renderRailContent", () => {
   });
 
   it("does not invent a direction for a report that never stated one", () => {
-    const base = {
-      report_id: "rpt_1",
-      task_id: "task_1",
-      symbol: "BTCUSDT",
-      status: "completed" as const,
-      output_language: "zh-CN" as const,
-      created_at: "2026-09-13T00:00:00Z",
-      updated_at: "2026-09-13T00:00:00Z",
-    };
+    const base = makeDeleteReport("rpt_1", { summary: null });
     // 有方向：照说（偏多）。
-    const withDirection = { ...base, summary: { direction: "long", confidence: "78%", thesis: "结构保持上行。" } };
+    const withDirection = makeDeleteReport("rpt_1", {
+      summary: {
+        direction: "long",
+        confidence: "78%",
+        thesis: "结构保持上行。",
+        primary_timeframe: null,
+        reference_timeframes: [],
+      },
+    });
     // 有 summary 但方向是 neutral：系统真的判了「观察」，照说。
-    const neutral = {
-      ...base,
-      report_id: "rpt_2",
-      summary: { direction: "neutral", confidence: "51%", thesis: "等待确认。" },
-    };
+    const neutral = makeDeleteReport("rpt_2", {
+      summary: {
+        direction: "neutral",
+        confidence: "51%",
+        thesis: "等待确认。",
+        primary_timeframe: null,
+        reference_timeframes: [],
+      },
+    });
     const { rerender } = render(
       <ReportRailContent reports={[withDirection, neutral]} selectedReportId="" onSelectReport={vi.fn()} />,
     );
@@ -185,16 +215,8 @@ describe("renderRailContent", () => {
   });
 
   it("marks a report that arrived during this session until the user clicks it", () => {
-    const first = {
-      report_id: "rpt_1",
-      task_id: "task_1",
-      symbol: "BTCUSDT",
-      status: "completed" as const,
-      output_language: "zh-CN" as const,
-      created_at: "2026-09-13T00:00:00Z",
-      updated_at: "2026-09-13T00:00:00Z",
-    };
-    const arrived = { ...first, report_id: "rpt_2", updated_at: "2026-09-13T00:10:00Z" };
+    const first = makeDeleteReport("rpt_1", { summary: null });
+    const arrived = makeDeleteReport("rpt_2", { summary: null, updated_at: "2026-09-13T00:10:00Z" });
     const onSelectReport = vi.fn();
     const { rerender } = render(
       <ReportRailContent reports={[first]} selectedReportId="" onSelectReport={onSelectReport} />,

@@ -5,20 +5,22 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Sequence
 
+from prophex_gateway.contracts.generated import (
+    PriceAlertStatus,
+)
 from prophex_gateway.models.alerts import (
     MAX_ALERTS_TOTAL,
     PriceAlertCreateRequest,
     PriceAlertResponse,
-    PriceAlertStatus,
 )
 from prophex_gateway.services.alerts.crossing import row_to_alert_model
-from prophex_gateway.services.infra.protocols import StorageBackend
+from prophex_gateway.services.infra.protocols import StorageConnections
 
 
 class AlertRepository:
     """隔离 `price_alerts` 表的读写、软删与按画布图层恢复 SQL，保持服务层专注监控语义。"""
 
-    def __init__(self, storage: StorageBackend) -> None:
+    def __init__(self, storage: StorageConnections) -> None:
         self._storage = storage
 
     def list_rows(

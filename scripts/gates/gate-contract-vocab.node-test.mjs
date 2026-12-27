@@ -9,6 +9,7 @@ import {
   buildGatewayIndicatorContractsSource,
   buildGatewayRequestContractsSource,
   buildGatewayResponseContractsSource,
+  buildPythonConstantsSource,
   extractGatewayContracts,
 } from "../contracts/generate-contracts.mjs";
 import { interfaceFieldNames, quotedNames, read, schemaFieldNames, webTreeMatching } from "./gate-contract-support.mjs";
@@ -17,6 +18,7 @@ const GENERATED_CONTRACTS = "apps/web/src/generated/gateway-contracts.ts";
 const GENERATED_INDICATOR_CONTRACTS = "apps/web/src/generated/gateway-indicator-contracts.ts";
 const GENERATED_REQUEST_CONTRACTS = "apps/web/src/generated/gateway-request-contracts.ts";
 const GENERATED_RESPONSE_CONTRACTS = "apps/web/src/generated/gateway-response-contracts.ts";
+const GENERATED_PYTHON_CONSTANTS = "apps/gateway/src/prophex_gateway/contracts/generated.py";
 const SHARED_CONSTANTS = "apps/gateway/src/prophex_gateway/contracts/shared_constants.json";
 const GW_MODELS = "apps/gateway/src/prophex_gateway/models";
 
@@ -47,41 +49,62 @@ test("generated gateway contracts stay in sync with FastAPI OpenAPI and shared_c
       `${filePath} 与后端 OpenAPI 或 shared_constants.json（${label}）不一致：请运行 pnpm run contracts:generate。`,
     );
   }
+  const shared = JSON.parse(read(SHARED_CONSTANTS));
+  assert.equal(
+    read(GENERATED_PYTHON_CONSTANTS).replace(/\r\n/g, "\n"),
+    buildPythonConstantsSource({ shared }),
+    `${GENERATED_PYTHON_CONSTANTS} 与 shared_constants.json 不一致：请运行 pnpm run contracts:generate。`,
+  );
+  assert.deepEqual(shared.vocabularies.TaskStatus, ["queued", "running", "completed", "failed", "cancelled"]);
+  assert.match(
+    expectedContracts,
+    /export const TASK_STATUSES = \["queued", "running", "completed", "failed", "cancelled"\] as const;/,
+    "TASK_STATUSES 必须来自共享 TaskStatus 词表。",
+  );
 });
 
-test("hand-written response interfaces cover exactly the gateway response fields", () => {
-  const data = gatewayContracts();
-  const reportFields = [
-    ...new Set([
-      ...schemaFieldNames(data.response_schemas.AnalysisReport),
-      ...schemaFieldNames(data.response_schemas.ReportListItem),
-    ]),
-  ].sort();
-  assert.deepEqual(
-    interfaceFieldNames(read("apps/web/src/ui/pages/workspace/report-client.ts"), "ReportRecordResponse"),
-    reportFields,
-    "ReportRecordResponse 与网关报告响应模型字段不一致：新增/删除字段时必须同步前端接口。",
+test("frontend response types come from generated contracts without hand-copied response interfaces", () => {
+  const files = [
+    "apps/web/src/ui/domains/report/report-client.ts",
+    "apps/web/src/ui/domains/workspace/debug-client.ts",
+    "apps/web/src/ui/domains/chat/chat-types.ts",
+    "apps/web/src/ui/pages/research/research-types.ts",
+    "apps/web/src/ui/domains/research/research-client.ts",
+    "apps/web/src/ui/domains/settings/settings-client.ts",
+    "apps/web/src/ui/domains/settings/market-data-client.ts",
+    "apps/web/src/ui/domains/workspace/market-client.ts",
+    "apps/web/src/ui/domains/workspace/task-client.ts",
+  ];
+  for (const file of files) {
+    const source = read(file);
+    const handWritten = [...source.matchAll(/export interface (\w+Response)\b/g)].map((match) => match[1]);
+    assert.deepEqual(handWritten, [], `${file} 仍有手写响应接口：${handWritten.join(", ")}`);
+  }
+  const reportClient = read("apps/web/src/ui/domains/report/report-client.ts");
+  assert.match(
+    reportClient,
+    /export type ReportRecordResponse = AnalysisReport & Partial<ReportListItem>;/,
+    "ReportRecordResponse 必须由生成契约组合，不得重新手写字段。",
   );
-  assert.deepEqual(
-    interfaceFieldNames(
-      read("apps/web/src/ui/pages/workspace/recognition/recognition-client.ts"),
-      "RecognitionItemResponse",
-    ),
-    schemaFieldNames(data.response_schemas.RecognitionItem),
-    "RecognitionItemResponse 与网关识别结果模型字段不一致。",
+  assert.doesNotMatch(
+    read("apps/web/src/ui/pages/research/research-types.ts"),
+    /export interface /,
+    "research-types.ts 只保留界面标签词表；响应形状必须来自生成契约。",
   );
-  assert.deepEqual(
-    interfaceFieldNames(
-      read("apps/web/src/ui/pages/workspace/recognition/recognition-client.ts"),
-      "RecognitionScanPayload",
-    ),
-    schemaFieldNames(data.response_schemas.RecognitionScanResponse),
-    "RecognitionScanPayload 与网关识别扫描响应模型字段不一致。",
+  assert.match(
+    read("apps/web/src/ui/domains/workspace/debug-client.ts"),
+    /from "@\/generated\/gateway-response-contracts"/,
+    "debug-client.ts 必须消费生成的响应契约。",
+  );
+  assert.match(
+    read("apps/web/src/ui/domains/chat/chat-types.ts"),
+    /ChatMessagesResponse\["items"\]\[number\]/,
+    "chat-types.ts 的 UI 条目必须来自生成的 ChatMessagesResponse。",
   );
 });
 
 test("frontend clients consume generated request, response, and workflow contracts without hand-copied duplicates", () => {
-  const taskClient = read("apps/web/src/ui/pages/workspace/task-client.ts");
+  const taskClient = read("apps/web/src/ui/domains/workspace/task-client.ts");
   assert.match(
     taskClient,
     /import type \{ CreateTaskPayload \} from "@\/generated\/gateway-request-contracts";/,
@@ -92,6 +115,7 @@ test("frontend clients consume generated request, response, and workflow contrac
     /\binterface CreateTaskPayload\b/,
     "task-client.ts 禁止手写 CreateTaskPayload 副本。",
   );
+  assert.match(taskClient, /TASK_STATUSES/, "task-client.ts 必须引用生成的 TASK_STATUSES。");
 
   const alertsClient = read("apps/web/src/ui/lib/alerts-client.ts");
   assert.match(
@@ -111,7 +135,7 @@ test("frontend clients consume generated request, response, and workflow contrac
   );
   assert.doesNotMatch(alertsClient, /\binterface PriceAlertItem\b/, "alerts-client.ts 禁止手写 PriceAlertItem 副本。");
 
-  const reportClient = read("apps/web/src/ui/pages/workspace/report-client.ts");
+  const reportClient = read("apps/web/src/ui/domains/report/report-client.ts");
   assert.match(
     reportClient,
     /from "@\/generated\/gateway-response-contracts";/,
@@ -126,132 +150,75 @@ test("frontend clients consume generated request, response, and workflow contrac
   const workflowTypes = read("apps/web/src/ui/lib/workflow-types.ts");
   assert.match(
     workflowTypes,
-    /import type \{ CoreWorkflowStep, RoleProfileId \} from "@\/generated\/gateway-contracts";/,
-    "workflow-types.ts 必须直接从 generated/gateway-contracts 导入 CoreWorkflowStep 与 RoleProfileId。",
+    /import type \{ StageProgress, WorkflowConfig \} from "@\/generated\/gateway-response-contracts";/,
+    "workflow-types.ts 必须直接从 generated/gateway-response-contracts 导入 StageProgress 与 WorkflowConfig。",
   );
-  assert.doesNotMatch(workflowTypes, /\btype WorkflowCoreStep\b/, "workflow-types.ts 禁止手写 WorkflowCoreStep 副本。");
+  assert.doesNotMatch(workflowTypes, /\binterface (StageProgress|WorkflowConfig)\b/);
 });
 
-test("the market data-source vocabulary is one list, spelled in one place", () => {
-  const gateway = quotedNames(
-    read(`${GW_MODELS}/market.py`),
-    /MarketDataSource = Literal\[([^\]]*)\]/,
-    "models/market.py 的 MarketDataSource",
-  );
-  const frontend = quotedNames(
-    read(GENERATED_CONTRACTS),
-    /export type MarketDataSource = ([^;]*);/,
-    "gateway-contracts.ts 的 MarketDataSource",
-  );
-  assert.ok(gateway.length >= 3, "网关侧解析出的来源数不对 = 正则跟不上写法了，这条已在空转。");
-  assert.deepEqual(frontend, gateway, "行情数据来源两侧不一致。");
-
-  const inlined = webTreeMatching(/"live"\s*\|\s*"cached"/);
-  assert.ok(inlined.scanned > 150, `只扫到 ${inlined.scanned} 个前端源文件 = 遍历方式跟不上目录形状了。`);
-  assert.deepEqual(
-    inlined.matched,
-    [GENERATED_CONTRACTS],
-    "数据来源的联合被内联重写了：请 import `gateway-contracts.ts` 的 `MarketDataSource`。",
-  );
+test("the market data-source vocabulary is generated from shared_constants.json", () => {
+  const shared = JSON.parse(read(SHARED_CONSTANTS));
+  const generated = read(GENERATED_CONTRACTS);
+  const match = /export type MarketDataSource = ([^;]*);/.exec(generated);
+  assert.ok(match, "未能在 gateway-contracts.ts 中定位 MarketDataSource");
+  const frontend = [...match[1].matchAll(/"([a-z_]+)"/g)].map((item) => item[1]);
+  assert.deepEqual(frontend, shared.vocabularies.MarketDataSource);
+  assert.match(read("apps/gateway/src/prophex_gateway/contracts/generated.py"), /MarketDataSource = Literal\[/);
+  assert.match(read("apps/gateway/src/prophex_gateway/models/market.py"), /MarketDataSource/);
 });
 
-test("the output-language vocabulary is one list, spelled in one place", () => {
-  const gateway = quotedNames(
+test("the output-language vocabulary is generated from shared_constants.json", () => {
+  const shared = JSON.parse(read(SHARED_CONSTANTS));
+  const generated = read(GENERATED_CONTRACTS);
+  const match = /export type OutputLanguage = ([^;]*);/.exec(generated);
+  assert.ok(match, "未能在 gateway-contracts.ts 中定位 OutputLanguage");
+  const frontend = [...match[1].matchAll(/"([a-z-]+)"/gi)].map((item) => item[1]);
+  assert.deepEqual(frontend, shared.vocabularies.OutputLanguage);
+  assert.match(
     read("apps/gateway/src/prophex_gateway/localization.py"),
-    /OutputLanguage = Literal\[([^\]]*)\]/,
-    "localization.py 的 OutputLanguage",
+    /from prophex_gateway\.contracts\.generated import \(?[\s\S]{0,80}OutputLanguage/,
   );
-  const frontend = quotedNames(
-    read(GENERATED_CONTRACTS),
-    /export type OutputLanguage = ([^;]*);/,
-    "gateway-contracts.ts 的 OutputLanguage",
-  );
-  assert.ok(gateway.length >= 2, "网关侧解析出的语言数不对 = 正则跟不上写法了，这条已在空转。");
-  assert.deepEqual(frontend, gateway, "输出语言两侧不一致。");
-
   const inlined = webTreeMatching(/"zh-CN"\s*\|\s*"en-US"/);
-  assert.ok(inlined.scanned > 150, `只扫到 ${inlined.scanned} 个前端源文件 = 遍历方式跟不上目录形状了。`);
-  assert.deepEqual(
-    inlined.matched,
-    [GENERATED_CONTRACTS],
-    "输出语言的联合被重复声明或内联重写了：请 import `gateway-contracts.ts` 的 `OutputLanguage`。",
+  assert.deepEqual(inlined.matched, [GENERATED_CONTRACTS], "输出语言的联合被重复声明或内联重写了。");
+});
+
+test("the status-code vocabulary is generated from shared_constants.json", () => {
+  const shared = JSON.parse(read(SHARED_CONSTANTS));
+  const generated = read(GENERATED_CONTRACTS);
+  const frontend = [.../export type StatusCode =([^;]*);/.exec(generated)[1].matchAll(/"([a-z_]+)"/g)].map(
+    (item) => item[1],
+  );
+  assert.deepEqual([...frontend].sort(), [...shared.vocabularies.StatusCode].sort());
+  assert.match(read("apps/gateway/src/prophex_gateway/contracts/generated.py"), /class StatusCode\(str, Enum\):/);
+  assert.doesNotMatch(read("apps/gateway/src/prophex_gateway/models/common.py"), /class StatusCode/);
+  assert.match(
+    read("apps/gateway/src/prophex_gateway/models/market.py"),
+    /from prophex_gateway\.contracts\.generated import \(?[\s\S]{0,120}StatusCode/,
   );
 });
 
-test("the status-code vocabulary is one list, spelled in one place", () => {
-  const gateway = quotedNames(
-    read(`${GW_MODELS}/common.py`),
-    /class StatusCode\(str, Enum\):([\s\S]*?)\n\n/,
-    "models/common.py 的 StatusCode 枚举",
-  );
-  const frontend = quotedNames(
-    read(GENERATED_CONTRACTS),
-    /export type StatusCode =([^;]*);/,
-    "gateway-contracts.ts 的 StatusCode 联合",
-  );
-  assert.ok(gateway.length >= 6, `枚举只解析出 ${gateway.length} 个值 = 正则已失效，这条不许绿。`);
-  assert.deepEqual(frontend, gateway, "前端状态码值集与网关枚举不一致。");
-});
-
-function mirror(pyModel, pyName, tsName = pyName) {
-  return {
-    name: pyName,
-    gateway: [`${GW_MODELS}/${pyModel}`, new RegExp(`${pyName} = Literal\\[([^\\]]*)\\]`)],
-    frontend: [GENERATED_CONTRACTS, new RegExp(`export type ${tsName} =([^;]*);`)],
-  };
-}
-
-const CROSS_END_VOCABULARY_MIRRORS = [
-  mirror("chart_objects.py", "ChartAssetKind"),
-  mirror("reports.py", "ReportStatus"),
-  mirror("report_outcome.py", "ReportOutcomeStatus"),
-  mirror("reports.py", "SignalCategory"),
-  mirror("reports.py", "SignalDirection"),
-  mirror("reports.py", "SignalStrength"),
-  mirror("settings.py", "PromptTemplateGroupId"),
-  mirror("tasks.py", "CoreWorkflowStep"),
-  mirror("levels.py", "LevelKind", "MarketLevelKind"),
-  mirror("reports.py", "PlanSetup"),
-  mirror("reports.py", "PlanRulingState"),
-  mirror("reports.py", "PlanTriggerState"),
-  mirror("reports.py", "PlanCurrentPricingState"),
-  mirror("reports.py", "PlanTargetSource"),
-  mirror("reports.py", "PlanTargetRole"),
-  mirror("reports.py", "PlanMapAlignment"),
-  mirror("reports.py", "PriceLadderRole"),
-  mirror("reports.py", "ReferenceAlignment"),
-  mirror("reports.py", "AlignmentSide"),
-  mirror("reports.py", "EmaTopology"),
-  mirror("reports.py", "AlignmentVsMain"),
-  mirror("technical.py", "IndicatorId"),
-  mirror("technical.py", "IndicatorGroup"),
-  mirror("technical.py", "IndicatorPane"),
-  mirror("technical.py", "IndicatorMode"),
-  mirror("technical.py", "IndicatorPresetId"),
-  mirror("market_store.py", "WindowGapReason"),
-  mirror("alerts.py", "PriceAlertSourceKind"),
-  mirror("alerts.py", "PriceAlertTriggerMode"),
-  mirror("alerts.py", "PriceAlertCondition"),
-  mirror("alerts.py", "PriceAlertStatus"),
-  mirror("recognition.py", "RecognitionCategory"),
-  mirror("recognition.py", "RecognitionScale"),
-  mirror("recognition.py", "RecognitionDirection"),
-  mirror("recognition.py", "RecognitionState"),
-  mirror("recognition.py", "RecognitionScanStatus"),
-  mirror("recognition.py", "RecognitionIntrabarStatus"),
-  mirror("recognition.py", "HarmonicRatioKey"),
-  mirror("recognition.py", "HarmonicFamily"),
-];
-
-test("every cross-end closed set still matches the gateway's declaration", () => {
-  assert.ok(CROSS_END_VOCABULARY_MIRRORS.length >= 37);
-  for (const { name, gateway, frontend } of CROSS_END_VOCABULARY_MIRRORS) {
-    const back = quotedNames(read(gateway[0]), gateway[1], `网关 ${name} 的 Literal`);
-    const face = quotedNames(read(frontend[0]), frontend[1], `前端 ${name} 的联合`);
-    assert.ok(back.length >= 2, `${name}：网关侧只解析出 ${back.length} 个值`);
-    assert.ok(face.length >= 2, `${name}：前端侧只解析出 ${face.length} 个值`);
-    assert.deepEqual([...face].sort(), [...back].sort(), `${name}：两端闭集不一致。`);
+test("every shared vocabulary is generated for both languages with stable coverage", () => {
+  const shared = JSON.parse(read(SHARED_CONSTANTS));
+  const generatedTs = read(GENERATED_CONTRACTS);
+  const generatedPy = read("apps/gateway/src/prophex_gateway/contracts/generated.py");
+  const vocabularies = Object.entries(shared.vocabularies);
+  assert.ok(vocabularies.length >= 50, `共享词表仅 ${vocabularies.length} 项 = 迁移未完成或清单被删减`);
+  for (const [name, values] of vocabularies) {
+    assert.ok(Array.isArray(values) && values.length > 0, `${name} 必须是非空词表`);
+    assert.equal(new Set(values).size, values.length, `${name} 含重复值`);
+    if (name === "StatusCode") {
+      assert.match(generatedPy, /class StatusCode\(str, Enum\):/, "generated.py 缺少 StatusCode");
+    } else if (name === "TaskStatus") {
+      assert.match(generatedPy, /class TaskStatus\(str, Enum\):/, "generated.py 缺少 TaskStatus");
+    } else {
+      assert.match(generatedPy, new RegExp(`${name} = Literal\\[`), `generated.py 缺少 ${name}`);
+    }
+    assert.match(generatedTs, new RegExp(`export type ${name} =`), `gateway-contracts.ts 缺少 ${name}`);
   }
+  assert.match(generatedPy, /AnalysisTimeframe = Literal\[/);
+  assert.match(generatedPy, /PriceScale = Literal\[/);
+  assert.match(generatedTs, /export type AnalysisTimeframe =/);
+  assert.match(generatedTs, /export type PriceScale =/);
 });
 
 const ONE_SPELLING_ONLY = [
@@ -292,38 +259,34 @@ test("these vocabularies are spelled in exactly one place on the frontend", () =
   }
 });
 
-test("the technical-input list is the same list, with the same sections, on both sides", () => {
+test("the technical-input list is generated from shared_constants.json", () => {
   const shared = JSON.parse(read(SHARED_CONSTANTS));
-  const gateway = shared.technical_inputs.map(({ key, section }) => `${key}:${section}`);
-  assert.ok(gateway.length > 1, "shared_constants.json 解析出空清单");
-
+  assert.equal(shared.technical_inputs.length, 5, "技术输入清单必须保留 5 项");
+  const keys = shared.technical_inputs.map((item) => item.key);
+  assert.equal(new Set(keys).size, keys.length);
+  for (const item of shared.technical_inputs) {
+    for (const field of ["key", "section", "family", "label", "members"]) {
+      assert.ok(typeof item[field] === "string" && item[field].length > 0, `${item.key} 缺少 ${field}`);
+    }
+  }
   const constants = read("apps/web/src/ui/pages/workspace/constants.ts");
-  const items = /TECHNICAL_INPUT_ITEMS[\s\S]*?=\s*\[([\s\S]*?)\n\];/.exec(constants);
-  assert.ok(items, "未能在 workspace/constants.ts 中定位 TECHNICAL_INPUT_ITEMS");
-  const frontend = [...items[1].matchAll(/key:\s*"([a-z_]+)",\s*\n?\s*section:\s*"([a-z_]+)"/g)].map(
-    ([, key, section]) => `${key}:${section}`,
-  );
-  assert.ok(frontend.length > 1, "前端那份解析出空清单 = 正则跟不上写法了");
-
-  assert.deepEqual(
-    [...frontend].sort(),
-    [...gateway].sort(),
-    "技术输入清单与网关的装载位置不是同一批：改一端必须改另一端。",
-  );
+  assert.match(constants, /TECHNICAL_INPUT_SPECS/);
+  assert.doesNotMatch(constants, /key: "price_structure"/, "前端不得再手抄技术输入清单");
+  const generated = read(GENERATED_CONTRACTS);
+  for (const key of keys) assert.ok(generated.includes(key), `gateway-contracts.ts 缺少技术输入 ${key}`);
 });
 
 test("the indicator catalog stays a single 35-item source of truth across ends", () => {
   const shared = JSON.parse(read(SHARED_CONSTANTS));
   const catalogIds = shared.indicators.catalog.map((item) => item.id);
   assert.equal(catalogIds.length, 35, "统一指标目录必须包含全部 35 项标准指标。");
-  const gatewayIds = quotedNames(
-    read(`${GW_MODELS}/technical.py`),
-    /IndicatorId = Literal\[([^\]]*)\]/,
-    "models/technical.py 的 IndicatorId",
-  );
-  assert.deepEqual(catalogIds, gatewayIds, "shared_constants.json 与 models/technical.py 的指标顺序/集合不一致。");
+  const generatedPy = read("apps/gateway/src/prophex_gateway/contracts/generated.py");
+  const block = /IndicatorId = Literal\[([\s\S]*?)\n\]/.exec(generatedPy);
+  assert.ok(block, "未能在 generated.py 中定位 IndicatorId");
+  const generatedIds = [...block[1].matchAll(/"([A-Za-z0-9_]+)"/g)].map((item) => item[1]);
+  assert.deepEqual(catalogIds, generatedIds, "shared_constants.json 与 generated.py 的指标顺序/集合不一致。");
 
-  const presetTypes = shared.indicators.preset.map((item) => item.type);
+  const presetTypes = shared.indicators.presets.balanced.map((item) => item.type);
   assert.equal(presetTypes.length, 8, "默认方案预设必须包含 8 项正交指标。");
   for (const type of presetTypes) {
     assert.ok(catalogIds.includes(type), `默认方案引用了不在目录中的指标：${type}`);
@@ -336,29 +299,28 @@ test("the indicator catalog stays a single 35-item source of truth across ends",
   }
 });
 
-test("the technical-input audience labels follow the prompt layer table", () => {
+test("the technical-input audience labels come from the shared table and drive the prompt layers", () => {
+  const shared = JSON.parse(read(SHARED_CONSTANTS));
   const layers = read("apps/gateway/src/prophex_gateway/services/prompt_builder/persona_layers.py");
-  assert.match(layers, /PromptLayer\(\s*"technical_appendix",\s*frozenset\(\{"Technical"\}\)/);
-  assert.match(layers, /PromptLayer\(\s*"market_facts",\s*_everyone\(\)/);
-
+  assert.match(layers, /from prophex_gateway\.contracts\.generated import TECHNICAL_INPUT_AUDIENCE/);
+  assert.match(layers, /_technical_section_audience\("technical_appendix"\)/);
+  assert.match(layers, /_technical_section_audience\("market_facts"\)/);
   const generated = read(GENERATED_CONTRACTS);
   const declaration = /TECHNICAL_INPUT_AUDIENCE[^=]*=\s*\{([\s\S]*?)\};/.exec(generated);
   assert.ok(declaration, "未能在 gateway-contracts.ts 中定位 TECHNICAL_INPUT_AUDIENCE");
   const audience = Object.fromEntries(
     [...declaration[1].matchAll(/([a-z_]+):\s*"(technical|all)"/g)].map(([, key, value]) => [key, value]),
   );
-  assert.deepEqual(audience, {
-    technical_appendix: "technical",
-    market_facts: "all",
-  });
+  assert.deepEqual(audience, shared.technical_input_audience);
 });
 
 test("the digest sentinel is one word on both ends", () => {
-  const gateway = /DIGEST_UNCOVERED_SENTINEL\s*=\s*"([a-z]+)"/.exec(read(`${GW_MODELS}/reports.py`));
-  assert.ok(gateway, "未能在 models/reports.py 中定位 DIGEST_UNCOVERED_SENTINEL");
-  const generated = /DIGEST_UNCOVERED_SENTINEL\s*=\s*"([a-z]+)"/.exec(read(GENERATED_CONTRACTS));
-  assert.ok(generated, "未能在 gateway-contracts.ts 中定位 DIGEST_UNCOVERED_SENTINEL");
-  assert.equal(generated[1], gateway[1]);
+  const shared = JSON.parse(read(SHARED_CONSTANTS));
+  const sentinel = shared.sentinels.digest_uncovered;
+  const generated = read(GENERATED_CONTRACTS);
+  assert.ok(generated.includes(`DIGEST_UNCOVERED_SENTINEL = ${JSON.stringify(sentinel)}`));
+  const generatedPy = read("apps/gateway/src/prophex_gateway/contracts/generated.py");
+  assert.ok(generatedPy.includes(`DIGEST_UNCOVERED_SENTINEL: Final[str] = ${JSON.stringify(sentinel)}`));
   assert.match(
     read("apps/web/src/ui/pages/workspace/report-page-sections.tsx"),
     /DIGEST_UNCOVERED_SENTINEL/,

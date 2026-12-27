@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -15,15 +15,14 @@ from prophex_gateway.services.alerts.alert_service import AlertService
 from prophex_gateway.services.chart.chart_object_service import ChartAssetService
 from prophex_gateway.services.chat.search import DeepSeekWebClient
 from prophex_gateway.services.infra.log_service import LogService
+from prophex_gateway.services.infra.protocols import StorageConnections
 from prophex_gateway.services.infra.provider_registry_service import DeepSeekProviderClient
 from prophex_gateway.services.infra.proxy import ProxyRuntime
-from prophex_gateway.services.infra.storage import SQLiteStorage
 from prophex_gateway.services.infra.storage_research import ResearchRepository
 from prophex_gateway.services.macro.macro_service import MacroService
 from prophex_gateway.services.macro.macro_store import MacroDataStore
 from prophex_gateway.services.market.binance_client import BinanceClient
 from prophex_gateway.services.market.market_service import MarketService
-from prophex_gateway.services.market_store.store import MarketDataStore
 from prophex_gateway.services.recognition.recognition_service import RecognitionService
 from prophex_gateway.services.report.report_outcome_service import ReportOutcomeService
 from prophex_gateway.services.report.report_service import ReportService
@@ -34,6 +33,25 @@ from prophex_gateway.services.research.strategic_anchor_service import Strategic
 from prophex_gateway.services.research.sync_job_service import SyncJobService
 from prophex_gateway.services.research_facts.research_facts_service import ResearchFactsService
 from prophex_gateway.services.trading.watchlist_service import WatchlistService
+
+
+class _ResearchMarketStore(Protocol):
+    def read_window(
+        self, symbol: str, timeframe: str, start_epoch: int, end_epoch: int
+    ) -> list[dict[str, object]]: ...
+
+    def ensure_range(
+        self,
+        symbol: str,
+        timeframe: str,
+        start_epoch: int,
+        end_epoch: int,
+        *,
+        max_pages: int | None = None,
+        should_stop: Callable[[], bool] | None = None,
+        gaps: Sequence[tuple[int, int]] | None = None,
+        on_page: Callable[[int], None] | None = None,
+    ) -> bool: ...
 
 
 class _FactsMarketAdapter:
@@ -105,10 +123,10 @@ class ResearchSubsystem:
 
 class ResearchRuntimeHost(Protocol):
     settings: AppSettings
-    storage: SQLiteStorage
+    storage: StorageConnections
     proxy_runtime: ProxyRuntime
     binance_client: BinanceClient
-    market_data_store: MarketDataStore
+    market_data_store: _ResearchMarketStore
     market_service: MarketService
     report_service: ReportService
     report_outcome_service: ReportOutcomeService

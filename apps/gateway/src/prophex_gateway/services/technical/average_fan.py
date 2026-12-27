@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from prophex_gateway.models.technical import MaFan, MaFanOrder
+from prophex_gateway.contracts.generated import (
+    MaFanOrder,
+)
+from prophex_gateway.models.technical import MaFan
 from prophex_gateway.services.technical.indicators import _format_number
 
 

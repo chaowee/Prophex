@@ -6,7 +6,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from prophex_gateway.models.technical import IndicatorMode, IndicatorPresetId
+from prophex_gateway.contracts.generated import (
+    DegradationKind,
+    IndicatorMode,
+    IndicatorPresetId,
+)
 
 
 class ReportChartContentAccount(BaseModel):
@@ -34,7 +38,7 @@ class ReportDegradation(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     stage_id: str
-    kind: Literal["input", "content"]
+    kind: DegradationKind
     reason: str | None = None
     missing_sources: int = 0
     wait_ms: int | None = None

@@ -3,7 +3,7 @@ import { useCallback, useRef, type Dispatch, type MutableRefObject, type SetStat
 import { CHART_REQUEST_MAX_LIMIT, CHART_REQUEST_MIN_LIMIT } from "@/generated/gateway-contracts";
 import type { ErrorFact } from "@/ui/lib/gateway-client";
 import type { MarketTimeframe } from "./constants";
-import { loadMarketChart, type MarketChartResponse } from "./market-client";
+import { loadMarketChart, type MarketChartResponse } from "@/ui/domains/workspace/market-client";
 import { mergeWindow, type ChartWindow } from "./chart-window-coverage";
 import { chartWindowBars, historyAnchor, CHART_DISPLAY_LIMIT, isRequestAborted } from "./workspace-controller-utils";
 
@@ -29,8 +29,8 @@ interface UseChartHistoryLoadOptions {
 /**
  * 往左取历史那一路：在飞请求的作废、库首判据、前插后的裁剪与失败话术。
  *
- * 它从 `use-workspace-market-data` 分出来，与 `use-chart-warmup-refill` / `use-chart-gap-heal`
- * 同一取舍：这几条都是"拿一个窗口换一段历史"的独立策略，混在主 hook 里时它们的守卫会互相借状态
+ * 与 `use-chart-warmup-refill` / `use-chart-gap-heal` 同属"拿一个窗口换一段历史"的独立策略，
+ * 各守一组状态，不混在主 hook 里互相借用守卫。
  *
  */
 export function useChartHistoryLoad({

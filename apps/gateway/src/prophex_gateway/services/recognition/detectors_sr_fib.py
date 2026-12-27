@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from prophex_gateway.contracts.generated import (
+    DirectionalBias,
+    RecognitionState,
+)
 from prophex_gateway.models.chart_objects import ChartAnchor
-from prophex_gateway.models.recognition import RecognitionDirection, RecognitionState
 from prophex_gateway.services.recognition.context import (
     CandidateItem,
     KeyLevelZone,
@@ -85,18 +88,13 @@ def _ordered_role_flip(
     return False
 
 
-def _detect_horizontal_sr(
-    ctx: RecognitionContext,
-) -> tuple[list[CandidateItem], list[KeyLevelZone]]:
-    atr = ctx.latest_atr
-    if atr <= 0 or len(ctx.chain) < 3:
-        return [], []
-
+def _build_sr_clusters(
+    ctx: RecognitionContext, atr: float, band: float
+) -> list[tuple[float, list[tuple[int, float, str]], bool]]:
     pivots_with_price = [
         (p.index, ctx.highs[p.index] if p.direction == "high" else ctx.lows[p.index], p.direction)
         for p in ctx.chain
     ]
-    band = CLUSTER_BAND_ATR * atr
 
     raw_clusters: list[tuple[float, list[tuple[int, float, str]]]] = []
     for _, center_price, _ in pivots_with_price:
@@ -112,7 +110,6 @@ def _detect_horizontal_sr(
 
     # 按独立触点数与近期性排序并合并重叠水平位
     raw_clusters.sort(key=lambda c: (len(c[1]), c[1][-1][0]), reverse=True)
-    last_idx = ctx.last_idx
     merged: list[tuple[float, list[tuple[int, float, str]], bool]] = []
     for mean_price, members in raw_clusters:
         if any(abs(mean_price - kept[0]) <= band * 1.4 for kept in merged):
@@ -126,116 +123,140 @@ def _detect_horizontal_sr(
         merged.append((mean_price, members, is_flip))
         if len(merged) >= 3:
             break
+    return merged
 
+
+def _build_horizontal_sr_item(
+    ctx: RecognitionContext,
+    *,
+    level_price: float,
+    members: Sequence[tuple[int, float, str]],
+    is_flip: bool,
+    atr: float,
+    last_idx: int,
+) -> tuple[CandidateItem, KeyLevelZone]:
+    touches = len(members)
+    first_idx = members[0][0]
+
+    # 检查最近 3 根是否刚放量/有效收盘突破该水平位
+    state: RecognitionState = "active"
+    bars_ago = 0
+    above_now = ctx.last_close >= level_price
+    dist_atr = abs(ctx.last_close - level_price) / atr
+
+    broke_idx: int | None = None
+    for k in range(max(4, last_idx - 3), last_idx + 1):
+        prev_closes = ctx.closes[k - 4 : k]
+        if all(c < level_price - 0.05 * atr for c in prev_closes) and (
+            ctx.closes[k] > level_price + 0.18 * atr and above_now
+        ):
+            broke_idx = k
+            break
+        if all(c > level_price + 0.05 * atr for c in prev_closes) and (
+            ctx.closes[k] < level_price - 0.18 * atr and not above_now
+        ):
+            broke_idx = k
+            break
+
+    if broke_idx is not None:
+        state = "breakout"
+        bars_ago = last_idx - broke_idx
+    elif dist_atr <= 0.65:
+        state = "retest" if is_flip else "testing"
+
+    direction: DirectionalBias = "bullish" if above_now else "bearish"
+    family = "sr_flip" if is_flip else "horizontal_sr"
+
+    if is_flip:
+        role_zh = "支撑" if above_now else "阻力"
+        role_en = "Support" if above_now else "Resistance"
+        title_zh = f"水平支阻互换位（转{role_zh}）"
+        title_en = f"Horizontal S/R Flip (Now {role_en})"
+    elif state == "breakout":
+        title_zh = "关键水平阻力突破" if above_now else "关键水平支撑跌破"
+        title_en = (
+            "Key Horizontal Resistance Breakout"
+            if above_now
+            else "Key Horizontal Support Breakdown"
+        )
+    else:
+        title_zh = "关键水平支撑位" if above_now else "关键水平阻力位"
+        title_en = "Key Horizontal Support" if above_now else "Key Horizontal Resistance"
+
+    fresh_zh, fresh_en = freshness_labels(state, bars_ago)
+    lvl_str = ctx.fmt_price(level_price)
+    dist_str = pct_distance_str(level_price, ctx.last_close)
+    flip_tag_zh = "高低点互换确认 · " if is_flip else ""
+    flip_tag_en = "prior S/R role flip · " if is_flip else ""
+    evidence_zh = f"{flip_tag_zh}{touches} 次摆动验证 · 关键位 {lvl_str}（距现价 {dist_str}）"
+    evidence_en = f"{flip_tag_en}{touches} swing touches · level {lvl_str} ({dist_str})"
+
+    anchors = [ctx.anchor(first_idx, level_price)]
+    draft = ctx.draft(
+        "horizontal_line",
+        anchors,
+        f"[{ctx.timeframe} 识别] {title_zh} {lvl_str}",
+        f"[{ctx.timeframe}] {title_en} {lvl_str}",
+    )
+    score = (
+        touches * 13.0
+        + (12.0 if is_flip else 0.0)
+        + (18.0 if state in {"testing", "retest", "breakout"} else max(0.0, 10.0 - dist_atr * 2.5))
+    )
+    cand = CandidateItem(
+        item_id=stable_item_id(family, direction, anchors),
+        category="sr_fib",
+        family=family,
+        direction=direction,
+        state=state,
+        title_zh=title_zh,
+        title_en=title_en,
+        freshness_zh=fresh_zh,
+        freshness_en=fresh_en,
+        evidence_zh=evidence_zh,
+        evidence_en=evidence_en,
+        bars_ago=bars_ago,
+        score=score,
+        start_idx=first_idx,
+        end_idx=last_idx,
+        reference_price=level_price,
+        preview_draft=draft,
+        adopt_draft=draft,
+    )
+    zone = KeyLevelZone(
+        price=level_price,
+        label_zh=f"{title_zh} {lvl_str}",
+        label_en=f"{title_en} {lvl_str}",
+        category="sr_fib",
+        family=family,
+        direction=direction,
+    )
+    return cand, zone
+
+
+def _detect_horizontal_sr(
+    ctx: RecognitionContext,
+) -> tuple[list[CandidateItem], list[KeyLevelZone]]:
+    atr = ctx.latest_atr
+    if atr <= 0 or len(ctx.chain) < 3:
+        return [], []
+
+    band = CLUSTER_BAND_ATR * atr
+    merged = _build_sr_clusters(ctx, atr, band)
+    last_idx = ctx.last_idx
     items: list[CandidateItem] = []
     zones: list[KeyLevelZone] = []
-
     for level_price, members, is_flip in merged:
-        touches = len(members)
-        first_idx = members[0][0]
-
-        # 检查最近 3 根是否刚放量/有效收盘突破该水平位
-        state: RecognitionState = "active"
-        bars_ago = 0
-        above_now = ctx.last_close >= level_price
-        dist_atr = abs(ctx.last_close - level_price) / atr
-
-        broke_idx: int | None = None
-        for k in range(max(4, last_idx - 3), last_idx + 1):
-            prev_closes = ctx.closes[k - 4 : k]
-            if all(c < level_price - 0.05 * atr for c in prev_closes) and (
-                ctx.closes[k] > level_price + 0.18 * atr and above_now
-            ):
-                broke_idx = k
-                break
-            if all(c > level_price + 0.05 * atr for c in prev_closes) and (
-                ctx.closes[k] < level_price - 0.18 * atr and not above_now
-            ):
-                broke_idx = k
-                break
-
-        if broke_idx is not None:
-            state = "breakout"
-            bars_ago = last_idx - broke_idx
-        elif dist_atr <= 0.65:
-            state = "retest" if is_flip else "testing"
-
-        direction: RecognitionDirection = "bullish" if above_now else "bearish"
-        family = "sr_flip" if is_flip else "horizontal_sr"
-
-        if is_flip:
-            role_zh = "支撑" if above_now else "阻力"
-            role_en = "Support" if above_now else "Resistance"
-            title_zh = f"水平支阻互换位（转{role_zh}）"
-            title_en = f"Horizontal S/R Flip (Now {role_en})"
-        elif state == "breakout":
-            title_zh = "关键水平阻力突破" if above_now else "关键水平支撑跌破"
-            title_en = (
-                "Key Horizontal Resistance Breakout"
-                if above_now
-                else "Key Horizontal Support Breakdown"
-            )
-        else:
-            title_zh = "关键水平支撑位" if above_now else "关键水平阻力位"
-            title_en = "Key Horizontal Support" if above_now else "Key Horizontal Resistance"
-
-        fresh_zh, fresh_en = freshness_labels(state, bars_ago)
-        lvl_str = ctx.fmt_price(level_price)
-        dist_str = pct_distance_str(level_price, ctx.last_close)
-        flip_tag_zh = "高低点互换确认 · " if is_flip else ""
-        flip_tag_en = "prior S/R role flip · " if is_flip else ""
-        evidence_zh = f"{flip_tag_zh}{touches} 次摆动验证 · 关键位 {lvl_str}（距现价 {dist_str}）"
-        evidence_en = f"{flip_tag_en}{touches} swing touches · level {lvl_str} ({dist_str})"
-
-        anchors = [ctx.anchor(first_idx, level_price)]
-        draft = ctx.draft(
-            "horizontal_line",
-            anchors,
-            f"[{ctx.timeframe} 识别] {title_zh} {lvl_str}",
-            f"[{ctx.timeframe}] {title_en} {lvl_str}",
+        cand, zone = _build_horizontal_sr_item(
+            ctx,
+            level_price=level_price,
+            members=members,
+            is_flip=is_flip,
+            atr=atr,
+            last_idx=last_idx,
         )
-        score = (
-            touches * 13.0
-            + (12.0 if is_flip else 0.0)
-            + (
-                18.0
-                if state in {"testing", "retest", "breakout"}
-                else max(0.0, 10.0 - dist_atr * 2.5)
-            )
-        )
-        items.append(
-            CandidateItem(
-                item_id=stable_item_id(family, direction, anchors),
-                category="sr_fib",
-                family=family,
-                direction=direction,
-                state=state,
-                title_zh=title_zh,
-                title_en=title_en,
-                freshness_zh=fresh_zh,
-                freshness_en=fresh_en,
-                evidence_zh=evidence_zh,
-                evidence_en=evidence_en,
-                bars_ago=bars_ago,
-                score=score,
-                start_idx=first_idx,
-                end_idx=last_idx,
-                reference_price=level_price,
-                preview_draft=draft,
-                adopt_draft=draft,
-            )
-        )
-        zones.append(
-            KeyLevelZone(
-                price=level_price,
-                label_zh=f"{title_zh} {lvl_str}",
-                label_en=f"{title_en} {lvl_str}",
-                category="sr_fib",
-                family=family,
-                direction=direction,
-            )
-        )
-
+        items.append(cand)
+        zones.append(zone)
     return items, zones
 
 
@@ -288,7 +309,7 @@ def _detect_range_box(
                 continue
 
             state: RecognitionState = "active"
-            direction: RecognitionDirection = "neutral"
+            direction: DirectionalBias = "neutral"
             bars_ago = 0
 
             if tail_offset > 0:
@@ -442,7 +463,7 @@ def _detect_major_fibonacci(
         retracement = (max_h - ctx.last_close) / amplitude
         origin_idx, origin_price = min_l_idx, min_l
         extreme_price = max_h
-        direction: RecognitionDirection = "bullish"
+        direction: DirectionalBias = "bullish"
     else:
         # 下跌驱动段 H → L 后的反弹：anchor 0 = 100% 起点 H，anchor 1 = 0% 终点 L
         retracement = (ctx.last_close - min_l) / amplitude

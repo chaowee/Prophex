@@ -9,48 +9,44 @@ from typing import Any, Final, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from prophex_gateway.contracts import SHARED_CONSTANTS
+from prophex_gateway.contracts.generated import (
+    INDICATOR_PRESET_IDS,
+    AdxStrength,
+    BollingerBandwidthState,
+    CandleSignalDirection,
+    CandleSignalName,
+    CompletenessStatus,
+    CrowdingState,
+    CrowdingVolatilityRegime,
+    DirectionalBias,
+    DivergenceKind,
+    DivergencePairingMode,
+    FlowState,
+    FormingBarShockDirection,
+    FormingBarStructureBreach,
+    IndicatorBias,
+    IndicatorDirection,
+    IndicatorGroup,
+    IndicatorId,
+    IndicatorMode,
+    IndicatorPane,
+    IndicatorPresetId,
+    LeverageRegime,
+    MacdCrossSignal,
+    MacdHistogramState,
+    MacdZeroAxis,
+    MaFanOrder,
+    PercentileBasis,
+    PositioningState,
+    PriceVsAverage,
+    RsiRegime,
+    RsiZone,
+    SpotPerpFlowState,
+    StructureRole,
+    StructureState,
+    SwingLabel,
+)
 
-IndicatorId = Literal[
-    "ma",
-    "ema",
-    "sma",
-    "vwap",
-    "boll",
-    "kc",
-    "dc",
-    "ichimoku",
-    "sar",
-    "bbi",
-    "superTrend",
-    "atr",
-    "dmi",
-    "trix",
-    "dma",
-    "macd",
-    "rsi",
-    "stochRsi",
-    "mfi",
-    "kdj",
-    "cci",
-    "wr",
-    "bias",
-    "roc",
-    "mtm",
-    "psy",
-    "cr",
-    "brar",
-    "emv",
-    "ao",
-    "volume",
-    "cvd",
-    "obv",
-    "vr",
-    "pvt",
-]
-IndicatorGroup = Literal["trend", "oscillator", "volume"]
-IndicatorPane = Literal["main", "sub"]
-IndicatorMode = Literal["preset", "custom"]
-IndicatorPresetId = Literal["balanced", "trend_breakout", "range_reversion", "orderflow_pa"]
 MAX_INDICATOR_PARAM: Final[int] = int(SHARED_CONSTANTS["indicators"]["max_param"])
 MAX_ANALYSIS_CUSTOM_INDICATORS: Final[int] = 16
 
@@ -58,77 +54,8 @@ _CATALOG_BY_ID: Final[dict[str, Mapping[str, Any]]] = {
     entry["id"]: entry for entry in SHARED_CONSTANTS["indicators"]["catalog"]
 }
 
-IndicatorDirection = Literal["rising", "falling", "flat"]
 # premium 指数的趋势。前三个取值与 `IndicatorDirection` 同词；`unavailable` 不是方向，是"取不到"。
 PremiumIndexTrend = IndicatorDirection | Literal["unavailable"]
-SentimentDirection = Literal["bullish", "bearish", "neutral"]
-SentimentCollectionStatus = Literal["complete", "partial", "unavailable"]
-LeverageRegime = Literal[
-    "long_buildup", "short_buildup", "short_covering", "long_liquidation", "mixed", "unknown"
-]
-CrowdingState = Literal["crowded_longs", "crowded_shorts", "balanced", "unknown"]
-# 按波动率分位调阈值时的档位（`_crowding_thresholds` 的第三项）。
-CrowdingVolatilityRegime = Literal["low", "normal", "high"]
-PercentileBasis = Literal["rolling_percentile", "fixed_threshold_fallback"]
-PositioningState = Literal[
-    "public_long",
-    "public_short",
-    "top_trader_long",
-    "top_trader_short",
-    "divergent",
-    "balanced",
-    "unknown",
-]
-FlowState = Literal["aggressive_buying", "aggressive_selling", "balanced", "unknown"]
-SpotPerpFlowState = Literal[
-    "spot_leading_buy",
-    "spot_leading_sell",
-    "perp_leverage_buy",
-    "perp_leverage_sell",
-    "aligned_buy",
-    "aligned_sell",
-    "balanced",
-    "unavailable",
-]
-MacdZeroAxis = Literal["above_zero", "below_zero", "at_zero", "unknown"]
-MacdCrossSignal = Literal["bullish_cross", "bearish_cross", "none", "unknown"]
-MacdHistogramState = Literal["expanding", "contracting", "flat", "unknown"]
-RsiZone = Literal[
-    "overbought", "oversold", "upper_neutral", "mid_neutral", "lower_neutral", "unknown"
-]
-RsiRegime = Literal["bull_range", "bear_range", "neutral_range", "unknown"]
-# ADX 分档。`_adx_strength` 的文案比这里细（25-40 与 40-60 分两句），**决策口径**只有这四档：
-# 40 以上一律 `very_strong`。文案是展示、这里是契约，二者由 `indicators.py` 一处成对产出。
-AdxStrength = Literal["range_like", "building", "strong", "very_strong", "unknown"]
-IndicatorBias = Literal["bullish", "bearish", "neutral", "unknown"]
-BollingerBandwidthState = Literal["squeeze", "contracting", "normal", "expanding", "unknown"]
-# 价格—指标背离。只做**常规**两类（`services/technical/divergence.py` 写明判据）：隐藏背离要以
-# "当前是趋势段"为前提，而那件事本层没有独立的口径，硬加就是自造定义。
-DivergenceKind = Literal["bullish_regular", "bearish_regular"]
-DivergencePairingMode = Literal["adjacent", "nearest_match"]
-"""两端**怎么配上的**：`adjacent` 只比交替链上相邻的同类极值；`nearest_match` 向前找最近的
-一个满足"价格与指标反向"的同类极值（可以跨过中间那些不满足的极值）。
-
-两种口径并存而不是二选一：紧邻那条机械、可复现；就近匹配那条贴近主观读图、也更容易多报。
-报告必须说得出是哪一种在说话，否则"有背离"这四个字在不同读者那里指的不是同一件事。
-"""
-StructureState = Literal[
-    "breakout_attempt",
-    "breakdown_attempt",
-    "compression",
-    "rising_structure",
-    "falling_structure",
-    "transition",
-    "range",
-    "unknown",
-]
-"""`StructureContext.state` 那句中文文案背后的**机器可读状态**。
-
-`deterministic/assessments.py` 与 `signal_event_service.py` 一直是按这几个词在比对的；文案取代枚举
-之后那些分支恒不成立（`breakout_validity` 因此永远是 `unclear`）。枚举回到唯一真源，文案由它派生。
-"""
-StructureRole = Literal["near", "mid", "major", "macro"]
-"""多窗口结构的档位名；`technical_analysis_service` 的窗口→档位表也读这份词表。"""
 
 
 class MarketSnapshotCandle(BaseModel):
@@ -144,10 +71,6 @@ class MarketSnapshotCandle(BaseModel):
     trade_count: int | None = None
     taker_buy_base_volume: str | None = None
     taker_buy_quote_volume: str | None = None
-
-
-FormingBarStructureBreach = Literal["above_resistance", "below_support", "none"]
-FormingBarShockDirection = Literal["bullish", "bearish", "none"]
 
 
 class FormingBarContext(BaseModel):
@@ -286,7 +209,7 @@ class DerivativeMarketContext(BaseModel):
     open_interest_window_mean: str | None = None
     global_long_short_ratio_window_mean: str | None = None
     taker_buy_sell_ratio_window_mean: str | None = None
-    sentiment_direction: SentimentDirection = "neutral"
+    sentiment_direction: DirectionalBias = "neutral"
     sentiment_direction_capped: bool = False
     #: 按该标的 1h 价格已实现波动率分位调整后的拥挤阈值；None = 没有价格窗口，未计算。
     crowding_high_pct: str | None = None
@@ -299,7 +222,7 @@ class DerivativeMarketContext(BaseModel):
     crowding_basis: PercentileBasis | None = None
     crowding_sample_size: int | None = None
     sentiment_data_completeness: float | None = None
-    sentiment_collection_status: SentimentCollectionStatus = "complete"
+    sentiment_collection_status: CompletenessStatus = "complete"
     sentiment_missing_sources: list[str] = Field(default_factory=list)
     sentiment_wait_ms: int | None = None
     sentiment_evidence: list[str] = Field(default_factory=list)
@@ -324,16 +247,12 @@ class RangeZone(BaseModel):
     upper: str
 
 
-PriceVsAverage = Literal["above", "below", "at", "unknown"]
 """价格在某条均线的哪一侧。**四值**：`unknown` 是"这条均线还没算出来"
 （序列不足那一档的根数），而它与 `at`（贴着均线）是两件事——同一个仓里的 `RsiZone` /
 `AdxStrength` / `StructureState` 都有这一档，这里缺它只是因为那时"算不出来"会伪造一个数。
 
 EMA 与 SMA 共用这一份四值词表：说的是"价格在某条均线的哪一侧"，与均线内核无关。前端不镜像
 这个字面量（`market-client.ts` 没有对应类型），它只出网关载荷里。"""
-
-
-MaFanOrder = Literal["stacked_up", "stacked_down", "mixed", "unknown"]
 
 
 class MaFan(BaseModel):
@@ -414,14 +333,8 @@ def format_indicator_spec(spec: IndicatorSpec) -> str:
 
 
 PRESET_INDICATOR_SPECS: Final[tuple[IndicatorSpec, ...]] = tuple(
-    IndicatorSpec.model_validate(entry) for entry in SHARED_CONSTANTS["indicators"]["preset"]
-)
-
-_PRESET_IDS: Final[tuple[IndicatorPresetId, ...]] = (
-    "balanced",
-    "trend_breakout",
-    "range_reversion",
-    "orderflow_pa",
+    IndicatorSpec.model_validate(entry)
+    for entry in SHARED_CONSTANTS["indicators"]["presets"]["balanced"]
 )
 
 PRESET_SPECS_BY_ID: Final[dict[IndicatorPresetId, tuple[IndicatorSpec, ...]]] = {
@@ -429,7 +342,7 @@ PRESET_SPECS_BY_ID: Final[dict[IndicatorPresetId, tuple[IndicatorSpec, ...]]] = 
         IndicatorSpec.model_validate(entry)
         for entry in SHARED_CONSTANTS["indicators"]["presets"][preset_id]
     )
-    for preset_id in _PRESET_IDS
+    for preset_id in INDICATOR_PRESET_IDS
 }
 
 
@@ -503,7 +416,6 @@ class StructureContext(BaseModel):
     resistance_zone: RangeZone
 
 
-SwingLabel = Literal["HH", "HL", "LH", "LL"]
 """摆动点相对**同向前一个**极值的标签：HH 更高的高点 / LH 更低的高点 /
 HL 更高的低点 / LL 更低的低点。
 
@@ -558,27 +470,10 @@ TECHNICAL_APPENDIX_KEYS: Final[tuple[str, ...]] = tuple(
 """技术附录层的子块键，**顺序即渲染顺序**（由 `TECHNICAL_INPUTS` 派生）。"""
 
 
-CandleSignalName = Literal[
-    "inside_bar",
-    "outside_bar",
-    "long_upper_wick",
-    "long_lower_wick",
-    "close_near_high",
-    "close_near_low",
-    "bullish_engulfing",
-    "bearish_engulfing",
-    "doji",
-]
-"""末根形态的名字。清单住在这儿：网关产出、前端镜像、门禁逐值比对的都必须是**同一份**词表，
-而 `TechnicalAnalysisService._candle_signals` 是它唯一的生产者。"""
-
-
 class CandleSignal(BaseModel):
     name: CandleSignalName
     active: bool
 
-
-CandleSignalDirection = Literal["up", "down", "none"]
 
 CANDLE_SIGNAL_DIRECTIONS: Final[dict[CandleSignalName, CandleSignalDirection]] = {
     "inside_bar": "none",

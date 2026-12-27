@@ -9,17 +9,18 @@ from __future__ import annotations
 
 from typing import Sequence
 
+from prophex_gateway.contracts.generated import (
+    MIN_PLAN_RR,
+    ExecutionPlanGrade,
+    ExecutionPlanStatus,
+    PlanTriggerState,
+    TradeDirection,
+)
 from prophex_gateway.models.prompting import (
     SentimentAssessmentBlock,
     TechnicalAssessmentBlock,
 )
-from prophex_gateway.models.reports import (
-    ExecutionPlan,
-    ExecutionPlanGrade,
-    ExecutionPlanStatus,
-    PlanTriggerState,
-    TradeSide,
-)
+from prophex_gateway.models.reports import ExecutionPlan
 from prophex_gateway.models.technical import (
     MarketAnalysisSnapshot,
     MarketSnapshotCandle,
@@ -28,10 +29,7 @@ from prophex_gateway.models.technical import (
 from prophex_gateway.services.deterministic.constants import (
     BREAKOUT_CONFIRMATION_ATR,
     FAILURE_MAX_BARS,
-    MIN_PLAN_RR,
     RETEST_MAX_BARS,
-    RETEST_RUNAWAY_ATR,
-    RETEST_RUNAWAY_PCT,
     WIDE_TARGET_LADDER_LIMIT,
 )
 from prophex_gateway.services.deterministic.plan_ladder import (
@@ -50,22 +48,25 @@ from prophex_gateway.services.deterministic.plans import (
 )
 from prophex_gateway.services.deterministic.prior_box import prior_reference_box
 from prophex_gateway.services.deterministic.values import fmt_price, fmt_rr, to_float
-from prophex_gateway.services.deterministic.wide_plan_helpers import (
+from prophex_gateway.services.deterministic.wide_plan_setup import (
+    BreakoutSetup,
+    FailureSetup,
+    opposes_established_trend,
+    retest_trigger_state,
+)
+from prophex_gateway.services.deterministic.wide_plan_setup import (
     calc_risk as _risk,
 )
-from prophex_gateway.services.deterministic.wide_plan_helpers import (
+from prophex_gateway.services.deterministic.wide_plan_setup import (
     extract_plan_inputs as _plan_inputs,
 )
-from prophex_gateway.services.deterministic.wide_plan_helpers import (
+from prophex_gateway.services.deterministic.wide_plan_setup import (
     make_watch_plan as _watch_plan,
 )
-from prophex_gateway.services.deterministic.wide_plan_helpers import (
+from prophex_gateway.services.deterministic.wide_plan_setup import (
     near_structure_target as _near_target,
 )
-from prophex_gateway.services.deterministic.wide_plan_helpers import (
-    opposes_established_trend,
-)
-from prophex_gateway.services.deterministic.wide_plan_helpers import (
+from prophex_gateway.services.deterministic.wide_plan_setup import (
     primary_wide_target as _primary_wide_target,
 )
 from prophex_gateway.services.deterministic.wide_targets import (
@@ -77,7 +78,7 @@ from prophex_gateway.services.deterministic.wide_targets import (
 
 def build_trend_plan(
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     technical_facts: TechnicalFacts,
     technical_assessment: TechnicalAssessmentBlock,
     sentiment_assessment: SentimentAssessmentBlock,
@@ -217,9 +218,154 @@ def build_trend_plan(
     )
 
 
+def _breakout_watch_plan(
+    direction: TradeDirection,
+    plan_id: str,
+    reason: str,
+    *,
+    trigger_price: str | None = None,
+    trigger_state: PlanTriggerState | None = None,
+) -> ExecutionPlan:
+    return _watch_plan(
+        direction=direction,
+        plan_id=plan_id,
+        setup="breakout_retest",
+        reason=reason,
+        trigger_price=trigger_price,
+        trigger_state=trigger_state,
+    )
+
+
+def _triggered_breakout_plan(setup: BreakoutSetup, *, extreme: float) -> ExecutionPlan:
+    # 触发后用**真实回抽极值**做止损，而不是区间另一侧那个远得不会被触及的数字。
+    direction = setup.direction
+    buffer = setup.buffer
+    stop = extreme - buffer if direction == "long" else extreme + buffer
+    risk = _risk(setup.edge, stop, direction)
+    selected, rr = (
+        _primary_wide_target(setup.wide, direction=direction, entry=setup.edge, risk=risk)
+        if risk is not None
+        else (None, 0.0)
+    )
+    if risk is None or selected is None:
+        return _breakout_watch_plan(
+            direction,
+            setup.plan_id,
+            "invalid stop distance" if risk is None else f"RR below {MIN_PLAN_RR}",
+            trigger_price=setup.trigger_price,
+            trigger_state="triggered",
+        )
+    primary = selected
+    printed_rr = float(fmt_rr(rr))
+    grade = grade_plan(
+        direction=direction,
+        rr=printed_rr,
+        technical_assessment=setup.technical_assessment,
+        sentiment_assessment=setup.sentiment_assessment,
+        windows=setup.technical_facts.multi_window_structure,
+    )
+    status: ExecutionPlanStatus = "actionable" if grade != "watch" else "watch_only"
+    entries = target_entries(
+        primary,
+        setup.wide,
+        setup.near,
+        timeframe=setup.technical_facts.timeframe,
+        near_note=setup.near_note,
+    )
+    plan = ExecutionPlan(
+        direction=direction,
+        plan_id=setup.plan_id,
+        setup="breakout_retest",
+        entry_zone=fmt_price(setup.edge),
+        entry_price_hint=fmt_price(setup.edge),
+        stop_loss=fmt_price(stop),
+        invalidation_level=fmt_price(stop),
+        targets=target_strings(entries),
+        target_refs=target_refs(entries),
+        rr=fmt_rr(rr),
+        grade=grade,
+        status=status,
+        watch_only_reason=(None if status == "actionable" else "grade downgraded to watch"),
+        trigger_price=setup.trigger_price,
+        trigger_state="triggered",
+        rationale=(
+            f"{direction} breakout-retest plan triggered on a retest that held; "
+            f"invalidation at the retest extreme {fmt_price(stop)}; "
+            f"target {fmt_price(primary.price)} from {primary.source}."
+        ),
+    )
+    return finalize_actionable_plan(
+        plan,
+        technical_facts=setup.technical_facts,
+        technical_assessment=setup.technical_assessment,
+        sentiment_assessment=setup.sentiment_assessment,
+        current_price=setup.current_price,
+        forming_bar=setup.forming_bar,
+        output_language=setup.output_language,
+    )
+
+
+def _open_breakout_plan(setup: BreakoutSetup) -> ExecutionPlan:
+    # 未触发：止损仍是"突破失败、回到区间另一侧"的暂定失效位；触发后会用真实回抽极值重算。
+    direction = setup.direction
+    if direction == "long":
+        range_low = setup.prior_lower
+        if range_low is None:
+            return _breakout_watch_plan(
+                direction,
+                setup.plan_id,
+                "no range invalidation",
+                trigger_price=setup.trigger_price,
+                trigger_state=setup.trigger_state,
+            )
+        stop = range_low - setup.buffer
+    else:
+        range_high = setup.prior_upper
+        if range_high is None:
+            return _breakout_watch_plan(
+                direction,
+                setup.plan_id,
+                "no range invalidation",
+                trigger_price=setup.trigger_price,
+                trigger_state=setup.trigger_state,
+            )
+        stop = range_high + setup.buffer
+    entries = target_entries(
+        setup.primary,
+        setup.wide,
+        setup.near,
+        timeframe=setup.technical_facts.timeframe,
+        near_note=setup.near_note,
+    )
+    return ExecutionPlan(
+        direction=direction,
+        plan_id=setup.plan_id,
+        setup="breakout_retest",
+        entry_zone=fmt_price(setup.edge),
+        entry_price_hint=fmt_price(setup.edge),
+        stop_loss=fmt_price(stop),
+        invalidation_level=fmt_price(stop),
+        targets=target_strings(entries),
+        target_refs=target_refs(entries),
+        # 条件单不预设 rr：触发前没有真实成交价，印一个数就是假精度。
+        rr=None,
+        grade="watch",
+        status="watch_only",
+        watch_only_reason=_breakout_watch_reason(setup.trigger_state),
+        trigger_price=setup.trigger_price,
+        trigger_state=setup.trigger_state,
+        rationale=(
+            f"{direction} breakout-retest plan; wait for a close beyond {fmt_price(setup.trigger)} "
+            f"and a retest of {fmt_price(setup.edge)} that holds within {RETEST_MAX_BARS} bars; "
+            f"state {setup.trigger_state or 'not evaluated'}; provisional invalidation at "
+            f"{fmt_price(stop)}; target {fmt_price(setup.primary.price)} from {setup.primary.source}."
+        ),
+    )
+
+
 def build_breakout_retest_plan(
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     technical_facts: TechnicalFacts,
     technical_assessment: TechnicalAssessmentBlock,
     sentiment_assessment: SentimentAssessmentBlock,
@@ -234,20 +380,10 @@ def build_breakout_retest_plan(
     plan_id = f"{direction}_breakout_retest"
     inputs = _plan_inputs(direction, technical_facts)
     if inputs is None:
-        return _watch_plan(
-            direction=direction,
-            plan_id=plan_id,
-            setup="breakout_retest",
-            reason="insufficient price or structure window",
-        )
+        return _breakout_watch_plan(direction, plan_id, "insufficient price or structure window")
     atr = atr or inputs.atr
     if atr is None or atr <= 0 or not ladder:
-        return _watch_plan(
-            direction=direction,
-            plan_id=plan_id,
-            setup="breakout_retest",
-            reason="no wide target data",
-        )
+        return _breakout_watch_plan(direction, plan_id, "no wide target data")
     prior_lower, prior_upper = prior_reference_box(
         snapshot.candles if snapshot is not None else (),
         primary_lower=to_float(inputs.primary.support_zone.lower),
@@ -257,12 +393,7 @@ def build_breakout_retest_plan(
     )
     edge = prior_upper if direction == "long" else prior_lower
     if edge is None:
-        return _watch_plan(
-            direction=direction,
-            plan_id=plan_id,
-            setup="breakout_retest",
-            reason="no range edge",
-        )
+        return _breakout_watch_plan(direction, plan_id, "no range edge")
     evaluation = (
         evaluate_breakout_retest(snapshot.candles, direction=direction, edge=edge, atr=atr)
         if snapshot is not None and snapshot.candles
@@ -278,11 +409,10 @@ def build_breakout_retest_plan(
     near = _near_target(direction, edge, inputs.primary)
     wide = wide_targets(ladder, direction=direction, entry=edge, atr=atr, near_distance=None)
     if not wide:
-        return _watch_plan(
-            direction=direction,
-            plan_id=plan_id,
-            setup="breakout_retest",
-            reason="no wide target beyond the near range",
+        return _breakout_watch_plan(
+            direction,
+            plan_id,
+            "no wide target beyond the near range",
             trigger_price=trigger_price,
             trigger_state=trigger_state,
         )
@@ -290,147 +420,43 @@ def build_breakout_retest_plan(
     effective_forming = forming_bar or (
         snapshot.forming_bar_candle if snapshot is not None else None
     )
-    if trigger_state == "awaiting_retest":
-        ref_now = current_price if current_price is not None else to_float(technical_facts.price)
-        if ref_now is not None:
-            runaway_limit = max(RETEST_RUNAWAY_ATR * atr, edge * RETEST_RUNAWAY_PCT)
-            ran_away = (
-                (ref_now >= primary.price or ref_now - edge > runaway_limit)
-                if direction == "long"
-                else (ref_now <= primary.price or edge - ref_now > runaway_limit)
-            )
-            if ran_away:
-                trigger_state = "missed"
-    buffer = inputs.buffer or 0.0
-    near_note = f"{inputs.primary.window}-bar structure"
-
+    trigger_state = retest_trigger_state(
+        direction=direction,
+        trigger_state=trigger_state,
+        edge=edge,
+        primary=primary,
+        atr=atr,
+        current_price=current_price,
+        technical_facts=technical_facts,
+    )
+    setup = BreakoutSetup(
+        direction=direction,
+        plan_id=plan_id,
+        edge=edge,
+        prior_lower=prior_lower,
+        prior_upper=prior_upper,
+        trigger=trigger,
+        trigger_price=trigger_price,
+        trigger_state=trigger_state,
+        buffer=inputs.buffer or 0.0,
+        near=near,
+        wide=wide,
+        primary=primary,
+        near_note=f"{inputs.primary.window}-bar structure",
+        technical_facts=technical_facts,
+        technical_assessment=technical_assessment,
+        sentiment_assessment=sentiment_assessment,
+        current_price=current_price,
+        forming_bar=effective_forming,
+        output_language=output_language,
+    )
     if (
         evaluation is not None
         and evaluation.state == "triggered"
         and evaluation.extreme is not None
     ):
-        # 触发后用**真实回抽极值**做止损，不再拿区间另一侧那个远得不会被触及的数字。
-        stop = evaluation.extreme - buffer if direction == "long" else evaluation.extreme + buffer
-        risk = _risk(edge, stop, direction)
-        selected, rr = (
-            _primary_wide_target(wide, direction=direction, entry=edge, risk=risk)
-            if risk is not None
-            else (None, 0.0)
-        )
-        if risk is None or selected is None:
-            return _watch_plan(
-                direction=direction,
-                plan_id=plan_id,
-                setup="breakout_retest",
-                reason="invalid stop distance" if risk is None else f"RR below {MIN_PLAN_RR}",
-                trigger_price=trigger_price,
-                trigger_state="triggered",
-            )
-        primary = selected
-        printed_rr = float(fmt_rr(rr))
-        grade = grade_plan(
-            direction=direction,
-            rr=printed_rr,
-            technical_assessment=technical_assessment,
-            sentiment_assessment=sentiment_assessment,
-            windows=technical_facts.multi_window_structure,
-        )
-        status: ExecutionPlanStatus = "actionable" if grade != "watch" else "watch_only"
-        entries = target_entries(
-            primary,
-            wide,
-            near,
-            timeframe=technical_facts.timeframe,
-            near_note=near_note,
-        )
-        plan = ExecutionPlan(
-            direction=direction,
-            plan_id=plan_id,
-            setup="breakout_retest",
-            entry_zone=fmt_price(edge),
-            entry_price_hint=fmt_price(edge),
-            stop_loss=fmt_price(stop),
-            invalidation_level=fmt_price(stop),
-            targets=target_strings(entries),
-            target_refs=target_refs(entries),
-            rr=fmt_rr(rr),
-            grade=grade,
-            status=status,
-            watch_only_reason=(None if status == "actionable" else "grade downgraded to watch"),
-            trigger_price=trigger_price,
-            trigger_state="triggered",
-            rationale=(
-                f"{direction} breakout-retest plan triggered on a retest that held; "
-                f"invalidation at the retest extreme {fmt_price(stop)}; "
-                f"target {fmt_price(primary.price)} from {primary.source}."
-            ),
-        )
-        return finalize_actionable_plan(
-            plan,
-            technical_facts=technical_facts,
-            technical_assessment=technical_assessment,
-            sentiment_assessment=sentiment_assessment,
-            current_price=current_price,
-            forming_bar=effective_forming,
-            output_language=output_language,
-        )
-
-    # 未触发：止损仍是"突破失败、回到区间另一侧"的暂定失效位；触发后会用真实回抽极值重算。
-    if direction == "long":
-        range_low = prior_lower
-        if range_low is None:
-            return _watch_plan(
-                direction=direction,
-                plan_id=plan_id,
-                setup="breakout_retest",
-                reason="no range invalidation",
-                trigger_price=trigger_price,
-                trigger_state=trigger_state,
-            )
-        stop = range_low - buffer
-    else:
-        range_high = prior_upper
-        if range_high is None:
-            return _watch_plan(
-                direction=direction,
-                plan_id=plan_id,
-                setup="breakout_retest",
-                reason="no range invalidation",
-                trigger_price=trigger_price,
-                trigger_state=trigger_state,
-            )
-        stop = range_high + buffer
-    entries = target_entries(
-        primary,
-        wide,
-        near,
-        timeframe=technical_facts.timeframe,
-        near_note=near_note,
-    )
-    return ExecutionPlan(
-        direction=direction,
-        plan_id=plan_id,
-        setup="breakout_retest",
-        entry_zone=fmt_price(edge),
-        entry_price_hint=fmt_price(edge),
-        stop_loss=fmt_price(stop),
-        invalidation_level=fmt_price(stop),
-        targets=target_strings(entries),
-        target_refs=target_refs(entries),
-        # 条件单不预设 rr：触发前没有真实成交价，印一个数就是假精度。
-        rr=None,
-        grade="watch",
-        status="watch_only",
-        watch_only_reason=_breakout_watch_reason(trigger_state),
-        trigger_price=trigger_price,
-        trigger_state=trigger_state,
-        rationale=(
-            f"{direction} breakout-retest plan; wait for a close beyond {fmt_price(trigger)} "
-            f"and a retest of {fmt_price(edge)} that holds within {RETEST_MAX_BARS} bars; "
-            f"state {trigger_state or 'not evaluated'}; provisional invalidation at "
-            f"{fmt_price(stop)}; target {fmt_price(primary.price)} from {primary.source}."
-        ),
-    )
+        return _triggered_breakout_plan(setup, extreme=evaluation.extreme)
+    return _open_breakout_plan(setup)
 
 
 def _breakout_watch_reason(state: PlanTriggerState | None) -> str:
@@ -447,9 +473,157 @@ def _breakout_watch_reason(state: PlanTriggerState | None) -> str:
     }[state]
 
 
+def _failure_watch_plan(
+    direction: TradeDirection,
+    plan_id: str,
+    reason: str,
+    *,
+    trigger_price: str | None = None,
+    trigger_state: PlanTriggerState | None = None,
+) -> ExecutionPlan:
+    return _watch_plan(
+        direction=direction,
+        plan_id=plan_id,
+        setup="failure_reversal",
+        reason=reason,
+        trigger_price=trigger_price,
+        trigger_state=trigger_state,
+    )
+
+
+def _triggered_failure_reversal_plan(setup: FailureSetup, *, extreme: float) -> ExecutionPlan:
+    # 触发后用**真实失败极值**做止损：跌破那一根的低点才是"这次离开失败"的边界。
+    direction = setup.direction
+    edge = setup.edge
+    buffer = setup.buffer
+    stop = extreme - buffer if direction == "long" else extreme + buffer
+    risk = _risk(edge, stop, direction)
+    scored = [
+        (
+            entry_item,
+            (entry_item.price - edge if direction == "long" else edge - entry_item.price) / risk,
+        )
+        for entry_item in setup.candidates
+        if risk is not None
+        and (entry_item.price - edge if direction == "long" else edge - entry_item.price) > 0
+    ]
+    if risk is None or not scored:
+        return _failure_watch_plan(
+            direction,
+            setup.plan_id,
+            "invalid stop distance",
+            trigger_price=setup.trigger_price,
+            trigger_state="triggered",
+        )
+    accepted = [
+        (entry_item, rr_val)
+        for entry_item, rr_val in scored
+        if float(fmt_rr(rr_val)) >= MIN_PLAN_RR
+    ]
+    chosen_entry, rr = accepted[0] if accepted else max(scored, key=lambda pair: pair[1])
+    ordered = [
+        chosen_entry,
+        *[
+            item
+            for item in setup.candidates
+            if fmt_price(item.price) != fmt_price(chosen_entry.price)
+        ],
+    ][:WIDE_TARGET_LADDER_LIMIT]
+    printed_rr = float(fmt_rr(rr))
+    grade = (
+        grade_plan(
+            direction=direction,
+            rr=printed_rr,
+            technical_assessment=setup.technical_assessment,
+            sentiment_assessment=setup.sentiment_assessment,
+            windows=setup.technical_facts.multi_window_structure,
+        )
+        if accepted
+        else "watch"
+    )
+    status: ExecutionPlanStatus = "actionable" if grade != "watch" else "watch_only"
+    watch_only_reason = (
+        None
+        if status == "actionable"
+        else f"RR below {MIN_PLAN_RR}"
+        if printed_rr < MIN_PLAN_RR
+        else "grade downgraded to watch"
+    )
+    plan = ExecutionPlan(
+        direction=direction,
+        plan_id=setup.plan_id,
+        setup="failure_reversal",
+        entry_zone=fmt_price(edge),
+        entry_price_hint=fmt_price(edge),
+        stop_loss=fmt_price(stop),
+        invalidation_level=fmt_price(stop),
+        targets=target_strings(ordered),
+        target_refs=target_refs(ordered),
+        rr=fmt_rr(rr),
+        grade=grade,
+        status=status,
+        watch_only_reason=watch_only_reason,
+        trigger_price=setup.trigger_price,
+        trigger_state="triggered",
+        rationale=(
+            f"{direction} failure-reversal plan triggered on a reclaim of "
+            f"{fmt_price(edge)}; invalidation at the failed extreme {fmt_price(stop)}; "
+            f"target the opposite edge {fmt_price(chosen_entry.price)}."
+        ),
+    )
+    return finalize_actionable_plan(
+        plan,
+        technical_facts=setup.technical_facts,
+        technical_assessment=setup.technical_assessment,
+        sentiment_assessment=setup.sentiment_assessment,
+        current_price=setup.current_price,
+        forming_bar=setup.effective_forming,
+        output_language=setup.output_language,
+    )
+
+
+def _open_failure_reversal_plan(setup: FailureSetup) -> ExecutionPlan:
+    direction = setup.direction
+    edge = setup.edge
+    stop = setup.trigger - setup.buffer if direction == "long" else setup.trigger + setup.buffer
+    if _risk(edge, stop, direction) is None:
+        return _failure_watch_plan(
+            direction,
+            setup.plan_id,
+            "invalid stop distance",
+            trigger_price=setup.trigger_price,
+            trigger_state=setup.trigger_state,
+        )
+    provisional_entries = setup.candidates[:WIDE_TARGET_LADDER_LIMIT]
+    return ExecutionPlan(
+        direction=direction,
+        plan_id=setup.plan_id,
+        setup="failure_reversal",
+        entry_zone=fmt_price(edge),
+        entry_price_hint=fmt_price(edge),
+        stop_loss=fmt_price(stop),
+        invalidation_level=fmt_price(stop),
+        targets=target_strings(provisional_entries),
+        target_refs=target_refs(provisional_entries),
+        # 条件单不预设 rr：触发前没有真实成交价。
+        rr=None,
+        grade="watch",
+        status="watch_only",
+        watch_only_reason=_failure_watch_reason(setup.trigger_state),
+        trigger_price=setup.trigger_price,
+        trigger_state=setup.trigger_state,
+        rationale=(
+            f"{direction} failure-reversal plan; wait for a move beyond "
+            f"{fmt_price(setup.trigger)} that closes back inside {fmt_price(edge)} within "
+            f"{FAILURE_MAX_BARS} bars; state {setup.trigger_state or 'not evaluated'}; "
+            f"target the opposite edge {fmt_price(provisional_entries[0].price)}."
+        ),
+    )
+
+
 def build_failure_reversal_plan(
     *,
-    direction: TradeSide,
+    direction: TradeDirection,
     technical_facts: TechnicalFacts,
     technical_assessment: TechnicalAssessmentBlock,
     sentiment_assessment: SentimentAssessmentBlock,
@@ -464,20 +638,10 @@ def build_failure_reversal_plan(
     plan_id = f"{direction}_failure_reversal"
     inputs = _plan_inputs(direction, technical_facts)
     if inputs is None:
-        return _watch_plan(
-            direction=direction,
-            plan_id=plan_id,
-            setup="failure_reversal",
-            reason="insufficient price or structure window",
-        )
+        return _failure_watch_plan(direction, plan_id, "insufficient price or structure window")
     atr = atr or inputs.atr
     if atr is None or atr <= 0:
-        return _watch_plan(
-            direction=direction,
-            plan_id=plan_id,
-            setup="failure_reversal",
-            reason="ATR unavailable",
-        )
+        return _failure_watch_plan(direction, plan_id, "ATR unavailable")
     # 多头 = 向下跌破失败后收回支撑；空头 = 向上突破失败后跌回阻力。
     prior_lower, prior_upper = prior_reference_box(
         snapshot.candles if snapshot is not None else (),
@@ -488,12 +652,7 @@ def build_failure_reversal_plan(
     )
     edge = prior_lower if direction == "long" else prior_upper
     if edge is None:
-        return _watch_plan(
-            direction=direction,
-            plan_id=plan_id,
-            setup="failure_reversal",
-            reason="no range edge",
-        )
+        return _failure_watch_plan(direction, plan_id, "no range edge")
     evaluation = (
         evaluate_failure_reversal(snapshot.candles, direction=direction, edge=edge, atr=atr)
         if snapshot is not None and snapshot.candles
@@ -518,144 +677,37 @@ def build_failure_reversal_plan(
         timeframe=technical_facts.timeframe,
     )
     if not candidates:
-        return _watch_plan(
-            direction=direction,
-            plan_id=plan_id,
-            setup="failure_reversal",
-            reason="no opposite range edge",
+        return _failure_watch_plan(
+            direction,
+            plan_id,
+            "no opposite range edge",
             trigger_price=trigger_price,
             trigger_state=trigger_state,
         )
-
+    setup = FailureSetup(
+        direction=direction,
+        plan_id=plan_id,
+        edge=edge,
+        trigger=trigger,
+        trigger_price=trigger_price,
+        trigger_state=trigger_state,
+        candidates=candidates,
+        buffer=buffer,
+        effective_forming=forming_bar
+        or (snapshot.forming_bar_candle if snapshot is not None else None),
+        technical_facts=technical_facts,
+        technical_assessment=technical_assessment,
+        sentiment_assessment=sentiment_assessment,
+        current_price=current_price,
+        output_language=output_language,
+    )
     if (
         evaluation is not None
         and evaluation.state == "triggered"
         and evaluation.extreme is not None
     ):
-        # 触发后用**真实失败极值**做止损：跌破那一根的低点才是"这次离开失败"的边界。
-        stop = evaluation.extreme - buffer if direction == "long" else evaluation.extreme + buffer
-        risk = _risk(edge, stop, direction)
-        scored = [
-            (
-                entry_item,
-                (entry_item.price - edge if direction == "long" else edge - entry_item.price)
-                / risk,
-            )
-            for entry_item in candidates
-            if risk is not None
-            and (entry_item.price - edge if direction == "long" else edge - entry_item.price) > 0
-        ]
-        if risk is None or not scored:
-            return _watch_plan(
-                direction=direction,
-                plan_id=plan_id,
-                setup="failure_reversal",
-                reason="invalid stop distance",
-                trigger_price=trigger_price,
-                trigger_state="triggered",
-            )
-        accepted = [
-            (entry_item, rr_val)
-            for entry_item, rr_val in scored
-            if float(fmt_rr(rr_val)) >= MIN_PLAN_RR
-        ]
-        chosen_entry, rr = accepted[0] if accepted else max(scored, key=lambda pair: pair[1])
-        ordered = [
-            chosen_entry,
-            *[
-                item
-                for item in candidates
-                if fmt_price(item.price) != fmt_price(chosen_entry.price)
-            ],
-        ][:WIDE_TARGET_LADDER_LIMIT]
-        printed_rr = float(fmt_rr(rr))
-        grade = (
-            grade_plan(
-                direction=direction,
-                rr=printed_rr,
-                technical_assessment=technical_assessment,
-                sentiment_assessment=sentiment_assessment,
-                windows=technical_facts.multi_window_structure,
-            )
-            if accepted
-            else "watch"
-        )
-        status: ExecutionPlanStatus = "actionable" if grade != "watch" else "watch_only"
-        watch_only_reason = (
-            None
-            if status == "actionable"
-            else f"RR below {MIN_PLAN_RR}"
-            if printed_rr < MIN_PLAN_RR
-            else "grade downgraded to watch"
-        )
-        plan = ExecutionPlan(
-            direction=direction,
-            plan_id=plan_id,
-            setup="failure_reversal",
-            entry_zone=fmt_price(edge),
-            entry_price_hint=fmt_price(edge),
-            stop_loss=fmt_price(stop),
-            invalidation_level=fmt_price(stop),
-            targets=target_strings(ordered),
-            target_refs=target_refs(ordered),
-            rr=fmt_rr(rr),
-            grade=grade,
-            status=status,
-            watch_only_reason=watch_only_reason,
-            trigger_price=trigger_price,
-            trigger_state="triggered",
-            rationale=(
-                f"{direction} failure-reversal plan triggered on a reclaim of "
-                f"{fmt_price(edge)}; invalidation at the failed extreme {fmt_price(stop)}; "
-                f"target the opposite edge {fmt_price(chosen_entry.price)}."
-            ),
-        )
-        return finalize_actionable_plan(
-            plan,
-            technical_facts=technical_facts,
-            technical_assessment=technical_assessment,
-            sentiment_assessment=sentiment_assessment,
-            current_price=current_price,
-            forming_bar=forming_bar
-            or (snapshot.forming_bar_candle if snapshot is not None else None),
-            output_language=output_language,
-        )
-
-    stop = trigger - buffer if direction == "long" else trigger + buffer
-    if _risk(edge, stop, direction) is None:
-        return _watch_plan(
-            direction=direction,
-            plan_id=plan_id,
-            setup="failure_reversal",
-            reason="invalid stop distance",
-            trigger_price=trigger_price,
-            trigger_state=trigger_state,
-        )
-    provisional_entries = candidates[:WIDE_TARGET_LADDER_LIMIT]
-    return ExecutionPlan(
-        direction=direction,
-        plan_id=plan_id,
-        setup="failure_reversal",
-        entry_zone=fmt_price(edge),
-        entry_price_hint=fmt_price(edge),
-        stop_loss=fmt_price(stop),
-        invalidation_level=fmt_price(stop),
-        targets=target_strings(provisional_entries),
-        target_refs=target_refs(provisional_entries),
-        # 条件单不预设 rr：触发前没有真实成交价。
-        rr=None,
-        grade="watch",
-        status="watch_only",
-        watch_only_reason=_failure_watch_reason(trigger_state),
-        trigger_price=trigger_price,
-        trigger_state=trigger_state,
-        rationale=(
-            f"{direction} failure-reversal plan; wait for a move beyond "
-            f"{fmt_price(trigger)} that closes back inside {fmt_price(edge)} within "
-            f"{FAILURE_MAX_BARS} bars; state {trigger_state or 'not evaluated'}; "
-            f"target the opposite edge {fmt_price(provisional_entries[0].price)}."
-        ),
-    )
+        return _triggered_failure_reversal_plan(setup, extreme=evaluation.extreme)
+    return _open_failure_reversal_plan(setup)
 
 
 def _failure_watch_reason(state: PlanTriggerState | None) -> str:

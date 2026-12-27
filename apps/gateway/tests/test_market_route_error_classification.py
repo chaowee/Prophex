@@ -13,11 +13,11 @@ from fastapi import HTTPException
 
 from prophex_gateway.api.routers.market import _raise_for_market_read_error
 from prophex_gateway.error_codes import MARKET_LIVE_UNAVAILABLE
-from prophex_gateway.services.market.refresh_backoff import localized_refresh_reason
-from prophex_gateway.services.market_store.store import (
+from prophex_gateway.services.infra.store_errors import (
     InvalidSymbolError,
     UnsupportedTimeframeError,
 )
+from prophex_gateway.services.market.refresh_backoff import localized_refresh_reason
 
 
 def test_a_bad_timeframe_is_a_caller_error_not_a_market_outage() -> None:

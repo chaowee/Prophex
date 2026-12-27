@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import type { ChatContextUsage } from "./chat-context-types";
+import type { ChatContextUsage } from "@/ui/domains/chat/chat-context-types";
 import { ChatContextMeter } from "./ChatContextMeter";
 
 function usage(overrides: Partial<ChatContextUsage> = {}): ChatContextUsage {

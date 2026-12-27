@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const settingsMock = vi.hoisted(() => ({ loadSettings: vi.fn() }));
 const networkMock = vi.hoisted(() => ({ reconnectUpstreams: vi.fn() }));
 
-vi.mock("@/ui/pages/settings/settings-client", () => ({
+vi.mock("@/ui/domains/settings/settings-client", () => ({
   loadSettings: settingsMock.loadSettings,
 }));
 
@@ -12,8 +12,8 @@ vi.mock("@/ui/lib/network-client", () => ({
   reconnectUpstreams: networkMock.reconnectUpstreams,
 }));
 
-import type { DiagnosticsSummaryResponse } from "@/ui/pages/settings/settings-client";
-import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
+import type { DiagnosticsSummaryResponse } from "@/ui/domains/settings/settings-client";
+import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
 
 import { UNKNOWN_PROVIDER_RUNTIME_LABEL } from "./app-utils";
 import { markUiPreferencesDegraded } from "@/ui/lib/ui-preferences-store";

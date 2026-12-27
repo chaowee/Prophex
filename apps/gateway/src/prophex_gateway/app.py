@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -20,6 +20,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from prophex_gateway.api.deps import output_language_of_runtime
 from prophex_gateway.api.routers import (
+    alert_stream,
     alerts,
     chart_objects,
     chart_workspace,
@@ -40,10 +41,17 @@ from prophex_gateway.api.routers import (
     watchlist,
 )
 from prophex_gateway.config import AppSettings
-from prophex_gateway.localization import normalize_output_language, resolve_error_message
+from prophex_gateway.localization import (
+    bind_output_language,
+    current_output_language,
+    localize,
+    reset_output_language,
+    resolve_error_message,
+)
 from prophex_gateway.models.common import ApiError
 from prophex_gateway.runtime import GatewayRuntime
 from prophex_gateway.services.infra.log_service import LogServiceHandler, request_id_var
+from prophex_gateway.services.infra.loopback import LOOPBACK_HOSTS
 from prophex_gateway.web_static import ensure_loopback_host_guard, install_web_ui
 
 logger = logging.getLogger(__name__)
@@ -89,10 +97,8 @@ def _validation_display_message(errors: list[dict[str, Any]], language: str) -> 
     for error in errors:
         loc = [str(part) for part in error.get("loc", ()) if part not in ("body", "query", "path")]
         names.append(".".join(loc) or resolve_error_message("validation_failed_request", language))
-    if normalize_output_language(language) == "en-US":
-        joined = ", ".join(dict.fromkeys(names))
-    else:
-        joined = "、".join(dict.fromkeys(names))
+    separator = localize("format.list_separator", language)
+    joined = separator.join(dict.fromkeys(names))
     return resolve_error_message("validation_failed", language, fields=joined)
 
 
@@ -112,7 +118,7 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
             response.headers["X-Request-ID"] = request_id
             if log_request:
                 duration_ms = round((time.perf_counter() - started_at) * 1000)
-                logger.info(
+                logger.debug(
                     "%s %s %s %.0fms request_id=%s",
                     request.method,
                     path,
@@ -268,7 +274,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     language = (
                         output_language_of_runtime(runtime_ref)
                         if runtime_ref is not None
-                        else "zh-CN"
+                        else current_output_language()
                     )
                     return JSONResponse(
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -299,9 +305,16 @@ class MaxBodySizeMiddleware:
     的私有属性 ``_body``/``_receive``（版本升级时可能被改名或移除）。
     """
 
-    def __init__(self, app: ASGIApp, *, max_bytes: int = 10 * 1024 * 1024) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        max_bytes: int = 10 * 1024 * 1024,
+        language_provider: Callable[[], str] | None = None,
+    ) -> None:
         self.app = app
         self._max_bytes = max_bytes
+        self._language_provider = language_provider or current_output_language
 
     def _content_length_rejection(self, scope: Scope) -> tuple[int, str, str] | None:
         """Content-Length 的三种拒绝：非法整数、负数、超上限。
@@ -321,19 +334,21 @@ class MaxBodySizeMiddleware:
             return (
                 status.HTTP_400_BAD_REQUEST,
                 "invalid_content_length",
-                "Content-Length header is not a valid integer",
+                resolve_error_message(
+                    "invalid_content_length_not_integer", self._language_provider()
+                ),
             )
         if content_length < 0:
             return (
                 status.HTTP_400_BAD_REQUEST,
                 "invalid_content_length",
-                "Content-Length header must not be negative",
+                resolve_error_message("invalid_content_length_negative", self._language_provider()),
             )
         if content_length > self._max_bytes:
             return (
                 status.HTTP_413_CONTENT_TOO_LARGE,
                 "payload_too_large",
-                "Request body exceeds maximum allowed size",
+                resolve_error_message("payload_too_large", self._language_provider()),
             )
         return None
 
@@ -367,7 +382,7 @@ class MaxBodySizeMiddleware:
                         send,
                         status.HTTP_413_CONTENT_TOO_LARGE,
                         "payload_too_large",
-                        "Request body exceeds maximum allowed size",
+                        resolve_error_message("payload_too_large", self._language_provider()),
                     )
                     return
                 more_body = message.get("more_body", False)
@@ -399,6 +414,31 @@ class MaxBodySizeMiddleware:
         await response(scope, receive, send)
 
 
+class RequestLanguageMiddleware:
+    """把当前保存的界面语言绑定到请求 ContextVar，请求结束即重置。"""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in {"http", "websocket"}:
+            await self.app(scope, receive, send)
+            return
+        app_obj = scope.get("app")
+        state = getattr(app_obj, "state", None)
+        runtime = getattr(state, "runtime", None)
+        language = (
+            output_language_of_runtime(runtime)
+            if runtime is not None
+            else current_output_language()
+        )
+        token = bind_output_language(language)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reset_output_language(token)
+
+
 def build_runtime(app_settings: AppSettings | None = None) -> GatewayRuntime:
     resolved_settings = app_settings if app_settings is not None else AppSettings.load()
     runtime = GatewayRuntime(resolved_settings)
@@ -408,6 +448,13 @@ def build_runtime(app_settings: AppSettings | None = None) -> GatewayRuntime:
 
 def _attach_runtime(app: FastAPI, runtime: GatewayRuntime) -> None:
     app.state.runtime = runtime
+
+
+def _request_output_language(request: Request) -> str:
+    runtime = getattr(request.app.state, "runtime", None)
+    if runtime is None:
+        return current_output_language()
+    return output_language_of_runtime(runtime)
 
 
 def create_app(app_settings: AppSettings | None = None) -> FastAPI:
@@ -436,7 +483,11 @@ def create_app(app_settings: AppSettings | None = None) -> FastAPI:
         max_requests=10,
         trust_forwarded_for=runtime.settings.trust_forwarded_for,
     )
-    app.add_middleware(MaxBodySizeMiddleware, max_bytes=10 * 1024 * 1024)
+    app.add_middleware(
+        MaxBodySizeMiddleware,
+        max_bytes=10 * 1024 * 1024,
+        language_provider=lambda: output_language_of_runtime(runtime),
+    )
     if runtime.settings.web_allowed_origins:
         app.add_middleware(
             CORSMiddleware,
@@ -463,6 +514,7 @@ def create_app(app_settings: AppSettings | None = None) -> FastAPI:
     app.include_router(chart_objects.router)
     app.include_router(chart_workspace.router)
     app.include_router(alerts.router)
+    app.include_router(alert_stream.router)
     app.include_router(recognition.router)
     app.include_router(watchlist.router)
     app.include_router(reports.router)
@@ -476,9 +528,14 @@ def create_app(app_settings: AppSettings | None = None) -> FastAPI:
     install_web_ui(
         app,
         runtime.settings,
-        language_provider=runtime.current_language,
+        language_provider=lambda: output_language_of_runtime(runtime),
     )
-    ensure_loopback_host_guard(app, configured_host=runtime.settings.host)
+    ensure_loopback_host_guard(
+        app,
+        configured_host=runtime.settings.host,
+        language_provider=lambda: output_language_of_runtime(runtime),
+    )
+    app.add_middleware(RequestLanguageMiddleware)
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(
@@ -508,13 +565,13 @@ def create_app(app_settings: AppSettings | None = None) -> FastAPI:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content=ApiError(
                 error="validation_error",
-                message=_validation_display_message(errors, output_language_of_runtime(runtime)),
+                message=_validation_display_message(errors, _request_output_language(request)),
                 detail=errors,
             ).model_dump(),
         )
 
     @app.exception_handler(HTTPException)
-    async def handle_http_exception(_request: Request, exc: HTTPException) -> JSONResponse:
+    async def handle_http_exception(request: Request, exc: HTTPException) -> JSONResponse:
         # 统一错误信封为 ApiError.model_dump
         # - detail 已是 dict（来自 ApiError.model_dump）：直接返回
         # - detail 为字符串：包装为 ApiError，error code 形如 "http_404"
@@ -526,7 +583,10 @@ def create_app(app_settings: AppSettings | None = None) -> FastAPI:
             )
         return JSONResponse(
             status_code=exc.status_code,
-            content=ApiError(error=f"http_{exc.status_code}", message=str(exc.detail)).model_dump(),
+            content=ApiError(
+                error=f"http_{exc.status_code}",
+                message=resolve_error_message(str(exc.detail), _request_output_language(request)),
+            ).model_dump(),
             headers=exc.headers,
         )
 
@@ -536,7 +596,8 @@ def create_app(app_settings: AppSettings | None = None) -> FastAPI:
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content=ApiError(
-                error="internal_error", message="An internal error occurred"
+                error="internal_error",
+                message=resolve_error_message("internal_error", _request_output_language(request)),
             ).model_dump(),
         )
 
@@ -545,18 +606,15 @@ def create_app(app_settings: AppSettings | None = None) -> FastAPI:
     return app
 
 
-_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
-
-
 def _warn_non_loopback_tls(settings: AppSettings) -> None:
     """Warn when the gateway listens on a non-loopback host without TLS enforcement."""
-    if settings.serve_web and settings.host not in _LOOPBACK_HOSTS:
+    if settings.serve_web and settings.host not in LOOPBACK_HOSTS:
         logger.warning(
             "Web UI is served with a local token on non-loopback host=%s. "
             "Restrict access or terminate TLS at a trusted reverse proxy.",
             settings.host,
         )
-    if settings.environment == "production" and settings.host not in _LOOPBACK_HOSTS:
+    if settings.environment == "production" and settings.host not in LOOPBACK_HOSTS:
         logger.warning(
             "host=%s is non-loopback but TLS is not enforced. "
             "Use a TLS-terminating reverse proxy to protect token transmission.",

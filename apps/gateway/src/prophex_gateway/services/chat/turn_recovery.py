@@ -14,29 +14,27 @@ call id 但没 tool/call”的悬空调用。这里在 turn/end 之前补齐成�
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 
-from prophex_gateway._utils import utc_now_iso
-from prophex_gateway.services.infra.protocols import ChatEventReader
+from prophex_gateway.localization import current_output_language, render_tool_outcome_text
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.protocols import ChatEventReader, ChatEventView
 
 TOOL_OUTCOME_UNKNOWN = "TOOL_OUTCOME_UNKNOWN"
 TOOL_NOT_STARTED = "TOOL_NOT_STARTED"
 
-_RECOVERY_MESSAGES = {
-    TOOL_OUTCOME_UNKNOWN: "工具调用在记录后被中断，没有结果；只读工具可安全重试。",
-    TOOL_NOT_STARTED: "工具调用在记录前被中断，没有执行；需要时可重试。",
-}
-
 
 def _recovery_content(code: str) -> str:
+    message = render_tool_outcome_text(code, current_output_language(), params={})
     return json.dumps(
-        {"error": {"code": code, "message": _RECOVERY_MESSAGES[code]}},
+        {"error": {"code": code, "message": message}},
         ensure_ascii=False,
     )
 
 
-def append_interrupted_tool_results(store: ChatEventReader, session_id: str, turn_id: str) -> None:
-    """在 turn/end 之前补齐该 turn 所有悬空工具调用；重复调用是安全的。"""
-    events = store.list_events(session_id)
+def _collect_turn_call_state(
+    events: Sequence[ChatEventView], turn_id: str
+) -> tuple[dict[str, dict[str, object]], list[dict[str, object]], set[str]]:
     recorded_calls: dict[str, dict[str, object]] = {}
     assistant_calls: list[dict[str, object]] = []
     results: set[str] = set()
@@ -71,7 +69,13 @@ def append_interrupted_tool_results(store: ChatEventReader, session_id: str, tur
                 call = dict(raw_call)
                 call.setdefault("step", payload.get("step"))
                 assistant_calls.append(call)
+    return recorded_calls, assistant_calls, results
 
+
+def _ordered_tool_calls(
+    recorded_calls: dict[str, dict[str, object]],
+    assistant_calls: list[dict[str, object]],
+) -> list[dict[str, object]]:
     ordered: list[dict[str, object]] = []
     seen: set[str] = set()
     for call in assistant_calls:
@@ -83,40 +87,64 @@ def append_interrupted_tool_results(store: ChatEventReader, session_id: str, tur
     for call_id, call in recorded_calls.items():
         if call_id not in seen:
             ordered.append(call)
+    return ordered
 
-    for call in ordered:
-        call_id = str(call.get("call_id") or "")
-        if not call_id or call_id in results:
-            continue
-        if call_id not in recorded_calls:
-            step = call.get("step")
-            step_number = step if isinstance(step, int) else 0
-            store.append_event(
-                session_id,
-                "tool/call",
-                {
-                    "call_id": call_id,
-                    "name": str(call.get("name") or ""),
-                    "arguments": str(call.get("arguments") or ""),
-                    "step": step_number,
-                    "started_at": utc_now_iso(),
-                },
-            )
-            code = TOOL_NOT_STARTED
-        else:
-            code = TOOL_OUTCOME_UNKNOWN
+
+def _append_call_recovery(
+    store: ChatEventReader,
+    session_id: str,
+    call: dict[str, object],
+    recorded_calls: dict[str, dict[str, object]],
+    results: set[str],
+    *,
+    clock: Clock,
+) -> None:
+    call_id = str(call.get("call_id") or "")
+    if not call_id or call_id in results:
+        return
+    if call_id not in recorded_calls:
+        step = call.get("step")
+        step_number = step if isinstance(step, int) else 0
         store.append_event(
             session_id,
-            "tool/result",
+            "tool/call",
             {
                 "call_id": call_id,
                 "name": str(call.get("name") or ""),
-                "content": _recovery_content(code),
-                "is_error": True,
-                "as_of": None,
-                "source": None,
-                "truncated": False,
-                "meta": {"recovered": True, "code": code},
+                "arguments": str(call.get("arguments") or ""),
+                "step": step_number,
+                "started_at": clock.now_iso(),
             },
         )
-        results.add(call_id)
+        code = TOOL_NOT_STARTED
+    else:
+        code = TOOL_OUTCOME_UNKNOWN
+    store.append_event(
+        session_id,
+        "tool/result",
+        {
+            "call_id": call_id,
+            "name": str(call.get("name") or ""),
+            "content": _recovery_content(code),
+            "is_error": True,
+            "as_of": None,
+            "source": None,
+            "truncated": False,
+            "meta": {"recovered": True, "code": code},
+        },
+    )
+    results.add(call_id)
+
+
+def append_interrupted_tool_results(
+    store: ChatEventReader,
+    session_id: str,
+    turn_id: str,
+    *,
+    clock: Clock = SYSTEM_CLOCK,
+) -> None:
+    """在 turn/end 之前补齐该 turn 所有悬空工具调用；重复调用是安全的。"""
+    events = store.list_events(session_id)
+    recorded_calls, assistant_calls, results = _collect_turn_call_state(events, turn_id)
+    for call in _ordered_tool_calls(recorded_calls, assistant_calls):
+        _append_call_recovery(store, session_id, call, recorded_calls, results, clock=clock)

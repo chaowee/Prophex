@@ -4,39 +4,82 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
-from typing import Literal
+from datetime import datetime
 
+from prophex_gateway.contracts.generated import (
+    VolumeProfileZoneKind,
+)
 from prophex_gateway.models.research import (
     VolumeProfileBucket,
     VolumeProfileSummary,
     VolumeProfileZoneBand,
+)
+from prophex_gateway.services.infra.value_parsing import (
+    as_finite_float,
+    as_utc_datetime,
+)
+from prophex_gateway.services.market.volume_profile_core import (
+    VolumeProfileBar,
+    buckets_by_count,
+    expand_value_area,
+    poc_index,
 )
 
 _MIN_BARS = 14
 _DEFAULT_BUCKETS = 32
 
 
-def _as_float(value: object) -> float | None:
-    if value is None:
-        return None
-    try:
-        num = float(str(value))
-    except ValueError:
-        return None
-    return num if math.isfinite(num) else None
+def _parse_profile_rows(
+    candles: Sequence[Mapping[str, object]],
+) -> list[tuple[datetime | None, float, float, float, float, float]]:
+    parsed: list[tuple[datetime | None, float, float, float, float, float]] = []
+    for row in candles:
+        hi = as_finite_float(row.get("high"))
+        lo = as_finite_float(row.get("low"))
+        cl = as_finite_float(row.get("close"))
+        vol = as_finite_float(row.get("volume"))
+        qvol = as_finite_float(row.get("quote_volume"))
+        if hi is None or lo is None or cl is None or vol is None or hi <= 0 or lo <= 0 or vol < 0:
+            continue
+        if hi < lo:
+            hi, lo = lo, hi
+        eff_qvol = qvol if (qvol is not None and qvol >= 0) else vol * cl
+        parsed.append((as_utc_datetime(row.get("ts")), lo, hi, cl, vol, eff_qvol))
+    return parsed
 
 
-def _as_dt(value: object) -> datetime | None:
-    if isinstance(value, int):
-        return datetime.fromtimestamp(value / 1000, tz=UTC)
-    if isinstance(value, str) and value:
-        try:
-            dt = datetime.fromisoformat(value)
-            return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
-        except ValueError:
-            return None
-    return None
+def _insufficient_profile_summary(
+    *,
+    symbol: str,
+    timeframe: str,
+    lookback_days: int,
+    bars_scanned: int,
+    start_at: datetime | None,
+    end_at: datetime | None,
+) -> VolumeProfileSummary:
+    return VolumeProfileSummary(
+        symbol=symbol.upper(),
+        timeframe=timeframe,
+        status="insufficient_bars",
+        lookback_days=lookback_days,
+        bars_scanned=bars_scanned,
+        start_at=start_at,
+        end_at=end_at,
+    )
+
+
+def _base_profile_zones(
+    base_vols: Sequence[float],
+    poc_idx: int,
+    hvn_threshold: float,
+) -> list[VolumeProfileZoneKind]:
+    zones: list[VolumeProfileZoneKind] = ["normal"] * len(base_vols)
+    for idx in range(len(base_vols)):
+        if idx == poc_idx:
+            zones[idx] = "poc"
+        elif base_vols[idx] >= hvn_threshold:
+            zones[idx] = "hvn"
+    return zones
 
 
 def compute_volume_profile(
@@ -49,20 +92,7 @@ def compute_volume_profile(
     current_price: float | None = None,
 ) -> VolumeProfileSummary:
     """基于本地已收盘 K 线计算长周期分桶筹码分布并识别 HVN 与两峰间 LVN 真空带。"""
-    parsed: list[tuple[datetime | None, float, float, float, float, float]] = []
-    for row in candles:
-        hi = _as_float(row.get("high"))
-        lo = _as_float(row.get("low"))
-        cl = _as_float(row.get("close"))
-        vol = _as_float(row.get("volume"))
-        qvol = _as_float(row.get("quote_volume"))
-        if hi is None or lo is None or cl is None or vol is None or hi <= 0 or lo <= 0 or vol < 0:
-            continue
-        if hi < lo:
-            hi, lo = lo, hi
-        eff_qvol = qvol if (qvol is not None and qvol >= 0) else vol * cl
-        parsed.append((_as_dt(row.get("ts")), lo, hi, cl, vol, eff_qvol))
-
+    parsed = _parse_profile_rows(candles)
     if not parsed:
         return VolumeProfileSummary(
             symbol=symbol.upper(),
@@ -72,99 +102,67 @@ def compute_volume_profile(
             bars_scanned=0,
         )
     if len(parsed) < _MIN_BARS:
-        return VolumeProfileSummary(
-            symbol=symbol.upper(),
+        return _insufficient_profile_summary(
+            symbol=symbol,
             timeframe=timeframe,
-            status="insufficient_bars",
             lookback_days=lookback_days,
             bars_scanned=len(parsed),
             start_at=parsed[0][0],
             end_at=parsed[-1][0],
         )
 
-    min_p = min(item[1] for item in parsed)
-    max_p = max(item[2] for item in parsed)
-    if max_p <= min_p:
-        return VolumeProfileSummary(
-            symbol=symbol.upper(),
+    bars = [
+        VolumeProfileBar(
+            low=lo,
+            high=hi,
+            volume=vol,
+            close=cl,
+            quote_volume=qvol,
+        )
+        for _dt, lo, hi, cl, vol, qvol in parsed
+    ]
+    buckets_result = buckets_by_count(
+        bars,
+        bucket_count=bucket_count,
+        include_quote_volume=True,
+    )
+    if buckets_result is None:
+        return _insufficient_profile_summary(
+            symbol=symbol,
             timeframe=timeframe,
-            status="insufficient_bars",
             lookback_days=lookback_days,
             bars_scanned=len(parsed),
             start_at=parsed[0][0],
             end_at=parsed[-1][0],
         )
-
-    n_buckets = max(12, min(bucket_count, 48))
-    step = (max_p - min_p) / n_buckets
-    base_vols = [0.0] * n_buckets
-    quote_vols = [0.0] * n_buckets
-
-    # 按 K 线高低区间与桶的重叠比例分摊成交量，兼顾影线覆盖与实体权重。
-    for _dt, lo, hi, cl, vol, qvol in parsed:
-        if vol <= 0:
-            continue
-        if hi == lo:
-            idx = min(n_buckets - 1, max(0, int((cl - min_p) / step)))
-            base_vols[idx] += vol
-            quote_vols[idx] += qvol
-            continue
-        start_idx = min(n_buckets - 1, max(0, int((lo - min_p) / step)))
-        end_idx = min(n_buckets - 1, max(0, int((hi - min_p) / step)))
-        span = hi - lo
-        for idx in range(start_idx, end_idx + 1):
-            b_lo = min_p + idx * step
-            b_hi = b_lo + step
-            overlap = max(0.0, min(hi, b_hi) - max(lo, b_lo))
-            weight = overlap / span if span > 0 else 1.0
-            base_vols[idx] += vol * weight
-            quote_vols[idx] += qvol * weight
-
+    min_p = buckets_result.base
+    step = buckets_result.width
+    base_vols = buckets_result.volumes
+    quote_vols = buckets_result.quote_volumes or [0.0] * len(base_vols)
+    n_buckets = len(base_vols)
     total_vol = sum(base_vols)
     if total_vol <= 0:
-        return VolumeProfileSummary(
-            symbol=symbol.upper(),
+        return _insufficient_profile_summary(
+            symbol=symbol,
             timeframe=timeframe,
-            status="insufficient_bars",
             lookback_days=lookback_days,
             bars_scanned=len(parsed),
             start_at=parsed[0][0],
             end_at=parsed[-1][0],
         )
 
-    poc_idx = max(range(n_buckets), key=lambda i: base_vols[i])
-    poc_price = min_p + (poc_idx + 0.5) * step
+    poc_idx = poc_index(base_vols)
+    poc_price = buckets_result.bucket_mid(poc_idx)
 
-    # 标准 70% 价值区：从 POC 向左右双步扩展高量侧。
-    va_lo = poc_idx
-    va_hi = poc_idx
-    acc = base_vols[poc_idx]
-    target_va = total_vol * 0.70
-    while acc < target_va and (va_lo > 0 or va_hi < n_buckets - 1):
-        left_v = base_vols[va_lo - 1] if va_lo > 0 else -1.0
-        right_v = base_vols[va_hi + 1] if va_hi < n_buckets - 1 else -1.0
-        if right_v >= left_v and va_hi < n_buckets - 1:
-            va_hi += 1
-            acc += base_vols[va_hi]
-        elif va_lo > 0:
-            va_lo -= 1
-            acc += base_vols[va_lo]
-        else:
-            break
-
-    val_price = min_p + va_lo * step
-    vah_price = min_p + (va_hi + 1) * step
+    # 标准 70% 价值区：从 POC 向左右双步扩展高量侧；研究口径并列取上方。
+    va_lo, va_hi, _acc = expand_value_area(base_vols, poc_idx, tie="upper")
+    val_price = buckets_result.bucket_low(va_lo)
+    vah_price = buckets_result.bucket_high(va_hi)
 
     avg_vol = total_vol / n_buckets
     hvn_threshold = avg_vol * 1.45
     lvn_threshold = avg_vol * 0.45
-
-    zones: list[Literal["poc", "hvn", "lvn", "normal"]] = ["normal"] * n_buckets
-    for idx in range(n_buckets):
-        if idx == poc_idx:
-            zones[idx] = "poc"
-        elif base_vols[idx] >= hvn_threshold:
-            zones[idx] = "hvn"
+    zones = _base_profile_zones(base_vols, poc_idx, hvn_threshold)
 
     # LVN 仅标注在两个较显著筹码峰之间的内部低量带（避免把极端上下尾端空桶误报为真空带）。
     peak_indices = [i for i in range(n_buckets) if zones[i] in {"poc", "hvn"}]

@@ -12,7 +12,7 @@ import type {
   ResearchEvidenceCard,
   SessionFlowSummary,
   VolumeProfileSummary,
-} from "./research-types";
+} from "@/generated/gateway-response-contracts";
 
 function renderEvidenceChart(card: ResearchEvidenceCard) {
   if (card.chart_type === "volume_profile") {
@@ -31,7 +31,7 @@ function renderEvidenceChart(card: ResearchEvidenceCard) {
   return null;
 }
 
-export interface ResearchMemoEvidenceRailProps {
+interface ResearchMemoEvidenceRailProps {
   cards: ResearchEvidenceCard[];
 }
 

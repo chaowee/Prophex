@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { WorkspaceAnalysisWorkbench } from "./WorkspaceAnalysisWorkbench";
 import { readinessFor } from "./symbol-readiness-test-helper";
-import type { RuntimeEventResponse, TaskResponse } from "./task-client";
+import type { RuntimeEventResponse, TaskResponse } from "@/ui/domains/workspace/task-client";
 import { makePositionGroup } from "./trading-profile-test-fixture";
 import { workbenchProps } from "./workspace-analysis-workbench-test-helper";
 
@@ -26,10 +26,12 @@ function runningTask(): TaskResponse {
       current_index: 4,
       current_label: "long_round_1",
       current_note: "多头第一轮论证中",
-      current_elapsed_ms: 1_000,
+      current_elapsed_ms: 1000,
       last_completed_label: "sentiment",
       completed_labels: ["data_gathering", "technical_facts", "technical", "sentiment"],
       degraded_labels: [],
+      active_labels: [],
+      current_started_at: null,
     },
     report_id: null,
     error: null,
@@ -43,6 +45,7 @@ function runningTask(): TaskResponse {
     queue_position: null,
     queue_capacity: 4,
     estimated_wait_seconds: null,
+    risk_per_trade: null,
   };
 }
 
@@ -473,10 +476,12 @@ describe("WorkspaceAnalysisWorkbench degraded summary", () => {
         current_index: 6,
         current_label: "short_round_1",
         current_note: null,
-        current_elapsed_ms: 1_000,
+        current_elapsed_ms: 1000,
         last_completed_label: "long_round_1",
         completed_labels: ["data_gathering", "technical_facts", "technical", "sentiment", "long_round_1"],
         degraded_labels: ["data_gathering", "short_round_1"],
+        active_labels: [],
+        current_started_at: null,
       },
     };
     const degradedEvent: RuntimeEventResponse = {
@@ -674,6 +679,7 @@ describe("WorkspaceAnalysisWorkbench · 本次分析", () => {
         last_completed_label: "technical_facts",
         completed_labels: ["data_gathering", "technical_facts"],
         degraded_labels: [],
+        current_started_at: null,
       },
       report_id: null,
       error: null,
@@ -687,6 +693,7 @@ describe("WorkspaceAnalysisWorkbench · 本次分析", () => {
       queue_position: null,
       queue_capacity: 1,
       estimated_wait_seconds: null,
+      risk_per_trade: null,
     };
     const { rerender } = render(<WorkspaceAnalysisWorkbench {...workbenchProps({ task: waveTask })} />);
 
@@ -764,5 +771,46 @@ describe("WorkspaceAnalysisWorkbench · 本次分析", () => {
     ]);
     fireEvent.click(within(modal).getByTestId("clear-custom-indicators"));
     expect(onCustomIndicatorsChange).toHaveBeenCalledWith([]);
+  });
+
+  it("keeps both indicator scheme layers mounted so mode switches keep the reserved height", () => {
+    const { container, rerender } = render(
+      <WorkspaceAnalysisWorkbench
+        {...workbenchProps({
+          indicatorMode: "preset",
+          indicatorPreset: "balanced",
+          onIndicatorModeChange: vi.fn(),
+          onIndicatorPresetChange: vi.fn(),
+          onCustomIndicatorsChange: vi.fn(),
+        })}
+      />,
+    );
+
+    const layers = () => [...container.querySelectorAll<HTMLElement>(".analysis-indicator-scheme")];
+    expect(layers()).toHaveLength(2);
+    expect(layers()[0]?.classList.contains("is-active")).toBe(true);
+    expect(layers()[0]?.getAttribute("aria-hidden")).toBeNull();
+    expect(layers()[1]?.classList.contains("is-active")).toBe(false);
+    expect(layers()[1]?.getAttribute("aria-hidden")).toBe("true");
+    expect(layers()[1]?.hasAttribute("inert")).toBe(true);
+
+    rerender(
+      <WorkspaceAnalysisWorkbench
+        {...workbenchProps({
+          indicatorMode: "custom",
+          customIndicators: [],
+          onIndicatorModeChange: vi.fn(),
+          onIndicatorPresetChange: vi.fn(),
+          onCustomIndicatorsChange: vi.fn(),
+        })}
+      />,
+    );
+
+    expect(layers()[0]?.classList.contains("is-active")).toBe(false);
+    expect(layers()[0]?.getAttribute("aria-hidden")).toBe("true");
+    expect(layers()[0]?.hasAttribute("inert")).toBe(true);
+    expect(layers()[1]?.classList.contains("is-active")).toBe(true);
+    expect(layers()[1]?.getAttribute("aria-hidden")).toBeNull();
+    expect(layers()[1]?.hasAttribute("inert")).toBe(false);
   });
 });

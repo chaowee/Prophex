@@ -6,21 +6,25 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from fastapi import APIRouter, Depends, Query
 
-from prophex_gateway.api.deps import get_output_language, get_runtime, require_local_token
+from prophex_gateway.api.deps import (
+    get_market_data_store,
+    get_output_language,
+    require_local_token,
+)
 from prophex_gateway.api.routers._shared import raise_api_error, raise_symbol_not_found
-from prophex_gateway.localization import OutputLanguage, resolve_error_message
-from prophex_gateway.models.common import DataEnvelope
-from prophex_gateway.models.tasks import ANALYSIS_TIMEFRAME_PATTERN
-from prophex_gateway.models.technical import (
-    REQUIRED_ANALYSIS_BARS,
+from prophex_gateway.contracts.generated import (
     IndicatorMode,
     IndicatorPresetId,
+    OutputLanguage,
 )
-from prophex_gateway.runtime import GatewayRuntime
+from prophex_gateway.localization import resolve_error_message
+from prophex_gateway.models.common import DataEnvelope
+from prophex_gateway.models.debug import DebugIndicatorsResponse
+from prophex_gateway.models.tasks import ANALYSIS_TIMEFRAME_PATTERN
+from prophex_gateway.models.technical import REQUIRED_ANALYSIS_BARS
+from prophex_gateway.services.infra.protocols import IndicatorDebugStoreReader
 from prophex_gateway.services.technical.indicator_debug_service import (
     MIN_DEBUG_BARS,
     DebugDataUnavailableError,
@@ -37,7 +41,7 @@ router = APIRouter(
 )
 
 
-@router.get("/indicators/{symbol}")
+@router.get("/indicators/{symbol}", response_model=DataEnvelope[DebugIndicatorsResponse])
 def debug_indicators(
     symbol: str,
     timeframe: str = Query(default="1h", pattern=ANALYSIS_TIMEFRAME_PATTERN),
@@ -45,14 +49,14 @@ def debug_indicators(
     mode: IndicatorMode = Query(default="preset"),
     preset: IndicatorPresetId = Query(default="balanced"),
     specs: str | None = Query(default=None, max_length=4096),
-    runtime: GatewayRuntime = Depends(get_runtime),
+    market_data_store: IndicatorDebugStoreReader = Depends(get_market_data_store),
     language: OutputLanguage = Depends(get_output_language),
-) -> DataEnvelope[dict[str, Any]]:
+) -> DataEnvelope[DebugIndicatorsResponse]:
     """拿本地行情库最新一段 K 线逐项计算并核对技术指标读数与预热状态。"""
     try:
         parsed_specs = parse_debug_specs(mode=mode, preset=preset, raw_specs=specs)
         payload = inspect_symbol_indicators(
-            runtime.market_data_store,
+            market_data_store,
             symbol=symbol,
             timeframe=timeframe,
             limit=limit,
@@ -77,4 +81,4 @@ def debug_indicators(
             resolve_error_message(exc.message_key, language, **exc.params),
             cause=exc,
         )
-    return DataEnvelope(data=payload)
+    return DataEnvelope(data=DebugIndicatorsResponse.model_validate(payload))

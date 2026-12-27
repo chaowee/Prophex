@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 
@@ -12,11 +12,6 @@ def dt_from_iso(value: str) -> datetime:
     designator, so we normalize it to '+00:00' first.
     """
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
-def utc_now_iso() -> str:
-    """当前时刻的 UTC ISO 串：落库时间戳的唯一写法。"""
-    return datetime.now(UTC).isoformat()
 
 
 def safe_float(value: Any) -> float | None:

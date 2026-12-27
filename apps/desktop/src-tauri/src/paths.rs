@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::desktop_error::ErrorPayload;
+
 #[derive(Clone, Debug)]
 pub struct DesktopPaths {
     pub app_root: PathBuf,
@@ -13,12 +15,13 @@ pub struct DesktopPaths {
 }
 
 impl DesktopPaths {
-    pub fn resolve() -> Result<Self, String> {
-        let exe_path =
-            std::env::current_exe().map_err(|e| format!("无法定位当前程序路径：{e}"))?;
+    pub fn resolve() -> Result<Self, ErrorPayload> {
+        let exe_path = std::env::current_exe().map_err(|error| {
+            ErrorPayload::new("error.current_exe_path").with_text("error", error.to_string())
+        })?;
         let exe_dir = exe_path
             .parent()
-            .ok_or_else(|| "无法解析当前程序所在目录。".to_string())?
+            .ok_or_else(|| ErrorPayload::new("error.exe_dir"))?
             .to_path_buf();
 
         // 优先检测便携包布局：<exe_dir>/app/python/python.exe 与 <exe_dir>/app/web/index.html
@@ -39,12 +42,11 @@ impl DesktopPaths {
             });
         }
 
-        // 开发态回退：向上查找仓库根目录（含 apps/gateway/src 与 apps/web）
-        let repo_root = find_repo_root(&exe_dir).ok_or_else(|| {
-            format!(
-                "未找到内嵌运行环境（{}）。请重新解压完整的 Prophex 便携压缩包后再启动。",
-                portable_python.display()
-            )
+        // 开发态回退只由显式环境变量开启；发布版默认不向上搜索仓库结构。
+        let explicit_root = std::env::var("PROPHEX_APP_ROOT").ok();
+        let repo_root = find_repo_root(explicit_root.as_deref()).ok_or_else(|| {
+            ErrorPayload::new("error.runtime_bundle_missing")
+                .with_text("path", portable_python.display().to_string())
         })?;
 
         let dev_python = repo_root
@@ -78,52 +80,44 @@ impl DesktopPaths {
         self.data_dir.join("last-export-dir.txt")
     }
 
-    pub fn ensure_ready(&self) -> Result<(), String> {
+    pub fn ensure_ready(&self) -> Result<(), ErrorPayload> {
         if !self.python_exe.is_file() {
-            return Err(format!(
-                "缺少 Python 运行时：{}。请确认解压完整后再启动。",
-                self.python_exe.display()
-            ));
+            return Err(ErrorPayload::new("error.python_missing")
+                .with_text("path", self.python_exe.display().to_string()));
         }
         if !self.web_dist.join("index.html").is_file() || !self.web_dist.join("assets").is_dir() {
-            return Err(format!(
-                "缺少前端界面资源：{}。请确认 app/web 目录完整。",
-                self.web_dist.display()
-            ));
+            return Err(ErrorPayload::new("error.web_dist_missing")
+                .with_text("path", self.web_dist.display().to_string()));
         }
-        fs::create_dir_all(&self.data_dir).map_err(|e| {
-            format!(
-                "无法创建数据目录（{}）：{e}。请不要将 Prophex 解压在 Program Files 等受系统保护的只读目录中，建议移至桌面或 D:\\Prophex 后重试。",
-                self.data_dir.display()
-            )
+        fs::create_dir_all(&self.data_dir).map_err(|error| {
+            ErrorPayload::new("error.data_dir_create")
+                .with_text("path", self.data_dir.display().to_string())
+                .with_text("error", error.to_string())
         })?;
-        fs::create_dir_all(&self.webview_dir).map_err(|e| {
-            format!(
-                "无法创建浏览器缓存目录（{}）：{e}。",
-                self.webview_dir.display()
-            )
+        fs::create_dir_all(&self.webview_dir).map_err(|error| {
+            ErrorPayload::new("error.webview_dir_create")
+                .with_text("path", self.webview_dir.display().to_string())
+                .with_text("error", error.to_string())
         })?;
         let probe = self.data_dir.join(".desktop-write-probe");
-        fs::write(&probe, b"ok").map_err(|e| {
-            format!(
-                "数据目录不可写（{}）：{e}。请将 Prophex 文件夹移至当前用户可写目录后再启动。",
-                self.data_dir.display()
-            )
+        fs::write(&probe, b"ok").map_err(|error| {
+            ErrorPayload::new("error.data_dir_not_writable")
+                .with_text("path", self.data_dir.display().to_string())
+                .with_text("error", error.to_string())
         })?;
         let _ = fs::remove_file(&probe);
         let exports_dir = self.exports_dir();
-        fs::create_dir_all(&exports_dir).map_err(|e| {
-            format!(
-                "无法创建导出目录（{}）：{e}。请将 Prophex 文件夹移至当前用户可写目录后再启动。",
-                exports_dir.display()
-            )
+        fs::create_dir_all(&exports_dir).map_err(|error| {
+            ErrorPayload::new("error.exports_dir_create")
+                .with_text("path", exports_dir.display().to_string())
+                .with_text("error", error.to_string())
         })?;
         Ok(())
     }
 
-    /// 校验数据与 WebView 缓存目录是否可写；不可写时返回临时回退缓存目录与错误说明，
+    /// 校验数据与 WebView 缓存目录是否可写；不可写时返回临时回退缓存目录与结构化错误，
     /// 确保窗口仍能打开并向用户呈现引导错误页，而不是在创建 WebView 阶段静默崩溃。
-    pub fn prepare_bootstrap_webview_dir(&self) -> (PathBuf, Option<String>) {
+    pub fn prepare_bootstrap_webview_dir(&self) -> (PathBuf, Option<ErrorPayload>) {
         let writable = fs::create_dir_all(&self.data_dir).is_ok()
             && fs::create_dir_all(&self.webview_dir).is_ok()
             && {
@@ -140,11 +134,9 @@ impl DesktopPaths {
             .join(format!("pid-{}", std::process::id()));
         let _ = fs::create_dir_all(&fallback_dir);
         let reason = match self.ensure_ready() {
-            Err(msg) => msg,
-            Ok(()) => format!(
-                "浏览器缓存目录不可写（{}）。请将 Prophex 移至当前用户可写目录后再启动。",
-                self.webview_dir.display()
-            ),
+            Err(error) => error,
+            Ok(()) => ErrorPayload::new("error.webview_dir_not_writable")
+                .with_text("path", self.webview_dir.display().to_string()),
         };
         (fallback_dir, Some(reason))
     }
@@ -179,21 +171,52 @@ fn resolve_data_dir(default_dir: &Path) -> PathBuf {
     default_dir.to_path_buf()
 }
 
-fn find_repo_root(start: &Path) -> Option<PathBuf> {
-    if let Ok(raw) = std::env::var("PROPHEX_APP_ROOT") {
-        let candidate = PathBuf::from(raw.trim());
-        if candidate.join("apps").join("gateway").join("src").is_dir() {
-            return Some(candidate);
-        }
+fn find_repo_root(explicit_root: Option<&str>) -> Option<PathBuf> {
+    let raw = explicit_root?.trim();
+    if raw.is_empty() {
+        return None;
     }
-    let mut cursor = Some(start);
-    while let Some(dir) = cursor {
-        if dir.join("apps").join("gateway").join("src").is_dir()
-            && dir.join("apps").join("web").is_dir()
-        {
-            return Some(dir.to_path_buf());
-        }
-        cursor = dir.parent();
+    let candidate = PathBuf::from(raw);
+    if candidate.join("apps").join("gateway").join("src").is_dir()
+        && candidate.join("apps").join("web").is_dir()
+    {
+        return Some(candidate);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_repo_root;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn fake_repo(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("prophex-paths-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("apps").join("gateway").join("src")).unwrap();
+        fs::create_dir_all(root.join("apps").join("web")).unwrap();
+        root
+    }
+
+    #[test]
+    fn repo_root_is_only_resolved_from_an_explicit_environment_value() {
+        let root = fake_repo("explicit");
+        assert_eq!(find_repo_root(None), None);
+        assert_eq!(find_repo_root(Some("")), None);
+        assert_eq!(
+            find_repo_root(Some(root.to_str().unwrap())),
+            Some(root.clone())
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn parent_directories_are_not_searched_implicitly() {
+        let root = fake_repo("parent");
+        let nested = root.join("target").join("debug");
+        fs::create_dir_all(&nested).unwrap();
+        assert_eq!(find_repo_root(Some(nested.to_str().unwrap())), None);
+        let _ = fs::remove_dir_all(root);
+    }
 }

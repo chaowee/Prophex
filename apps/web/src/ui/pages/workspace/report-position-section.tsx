@@ -2,7 +2,7 @@ import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 
 import { LevelRows } from "./report-level-rows";
 import type { ReportPositionResult } from "@/generated/gateway-response-contracts";
-import { formatReportNumber } from "./report-numbers";
+import { formatReportNumber } from "@/ui/domains/report/report-numbers";
 import { formatPositionWatchReason } from "./report-structure-labels";
 
 /** 报告仓位换算明细：如实列出本金、风险上限与建议仓位，仅观察时说明原因而不渲染占位 0。 */

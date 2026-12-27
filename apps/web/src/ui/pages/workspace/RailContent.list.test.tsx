@@ -63,7 +63,13 @@ describe("报告列表那一行", () => {
 
   it("displays primary timeframe and selected plan summary when carried on the list item", () => {
     const report = makeDeleteReport("rpt_meta", {
-      summary: { direction: "long", confidence: "82%", thesis: "4h 结构维持上行", primary_timeframe: "4h" },
+      summary: {
+        direction: "long",
+        confidence: "82%",
+        thesis: "4h 结构维持上行",
+        primary_timeframe: "4h",
+        reference_timeframes: [],
+      },
       selected_plan_setup: "trend_continuation",
       selected_plan_grade: "B",
     });

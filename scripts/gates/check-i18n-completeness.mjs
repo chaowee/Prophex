@@ -1,7 +1,9 @@
 /**
  * 界面双语完整性门禁：生产源码里**没有双语出口的中文字符串**不许存在。
+ * 同一入口同时校验桌面文案单一真源（`desktop_copy.json`）与 Rust / 过渡页 / 网关生成词典零漂移、
+ * 生产 Rust 与过渡页硬编码文案，以及网关 `localization.py` 错误表双语键与占位符对账。
  *
- * 规则（与 `ui/lib/i18n/ui-language.tsx` 的纪律一致）：
+ * 前端规则（与 `ui/lib/i18n/ui-language.tsx` 的纪律一致）：
  * - 渲染面：JSX 文本、JSX 属性、非键表模板字面量的静态片段不许直接出现 CJK 或全角中文标点；
  * - 调用面：普通字面量若含 CJK，必须位于 `t/tWarn/tStatic/translate/zhKey` 的实参、
  *   `defineZhLabels(...)` 的实参，或一张明确命名的 zh 键表（`*_LABELS` / `*_OPTIONS` / ...）里；
@@ -11,12 +13,21 @@
  * - 日志不是界面：`logger.*` 的实参允许中文，不要求登记；
  * - 注释不参与（TypeScript AST 天然跳过）。
  *
- * 整文件豁免只留给法律原文；成对表、label 表通过**命名**识别，不再整文件放行。
+ * 整文件豁免只留给法律原文；成对表、label 表通过**命名**识别，不整文件放行。
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+
+import { DESKTOP_COPY_OUTPUT_PATHS } from "../contracts/desktop-copy-contracts.mjs";
+import {
+  checkDesktopCopyArtifacts,
+  checkLocalizationFile,
+  parseLocalizationErrorTable,
+  scanRustProductionSource,
+  scanSplashProductionSource,
+} from "./i18n-source-checks.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../..");
@@ -26,7 +37,7 @@ const ts = requireFromWeb("typescript");
 const CJK = /[\u3400-\u9fff]/;
 const CJK_PUNCT = /[（），。；：！？、「」『』【】《》]/;
 const CJK_OR_PUNCT = /[\u3400-\u9fff（），。；：！？、「」『』【】《》]/;
-const PLACEHOLDER = /\{(\w+)\}/g;
+const PLACEHOLDER = /(?<!\{)\{(\w+(?::[^}]*)?)\}(?!\})/g;
 const EN_COPY_DIR = path.join(repoRoot, "apps/web/src/ui/lib/i18n/en-copy");
 const SRC_ROOT = path.join(repoRoot, "apps/web/src");
 
@@ -66,14 +77,13 @@ function* walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const resolved = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name === "dist") continue;
+      if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "generated") continue;
       yield* walk(resolved);
     } else {
       yield resolved;
     }
   }
 }
-
 function parse(file) {
   return ts.createSourceFile(
     file,
@@ -83,17 +93,157 @@ function parse(file) {
     file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
 }
-
 function placeholders(text) {
   const out = new Set();
   for (const match of text.matchAll(PLACEHOLDER)) out.add(match[1]);
   return [...out].sort();
 }
-
 function samePlaceholders(left, right) {
   return placeholders(left).join(",") === placeholders(right).join(",");
 }
 
+// Model-only prompt assets (not user-facing): prompt builder/output contracts, system prompts,
+// prompt templates, compaction prompts, sentiment rubric, provider role prompts, research prompts,
+// chart-kind semantics. User-facing copy must go through localization.py + localization_text.
+const GATEWAY_MODEL_ONLY_ALLOWLIST = [
+  "services/prompt_builder/",
+  "services/settings/chat_prompt.py",
+  "services/settings/prompt_templates.py",
+  "services/settings/prompt_templates_zh.py",
+  "services/chat/compaction_prompts.py",
+  "services/market/market_sentiment.py",
+  "services/infra/provider_registry_service.py",
+  "services/research/research_prompts.py",
+  "services/chart/chart_kind_semantics.py",
+];
+const isGatewayModelOnly = (rel) =>
+  GATEWAY_MODEL_ONLY_ALLOWLIST.some((prefix) => rel === prefix || rel.startsWith(prefix));
+
+function gatewayRelative(filePath) {
+  const normalized = filePath.replaceAll("\\", "/");
+  const marker = "prophex_gateway/";
+  const index = normalized.lastIndexOf(marker);
+  return index >= 0 ? normalized.slice(index + marker.length) : normalized;
+}
+function maskPythonCommentsAndDocstrings(source) {
+  const chars = source.split("");
+  const blank = (start, end) => {
+    for (let i = start; i < end; i += 1) if (chars[i] !== "\n" && chars[i] !== "\r") chars[i] = " ";
+  };
+  for (let i = 0; i < source.length; ) {
+    const char = source[i];
+    if (char === "#") {
+      let end = i;
+      while (end < source.length && source[end] !== "\n") end += 1;
+      blank(i, end);
+      i = end;
+    } else if (char === '"' || char === "'") {
+      const triple = source.startsWith(char.repeat(3), i);
+      const quote = triple ? char.repeat(3) : char;
+      let end = i + quote.length;
+      while (end < source.length && !source.startsWith(quote, end)) {
+        end += source[end] === "\\" && quote.length === 1 ? 2 : 1;
+      }
+      if (end < source.length) end += quote.length;
+      if (triple) blank(i, end);
+      i = end;
+    } else {
+      i += 1;
+    }
+  }
+  return chars.join("");
+}
+function parseTablePair(zhSource, enSource, label) {
+  try {
+    const zh = parseLocalizationErrorTable(zhSource, "TEXT_ZH");
+    const en = parseLocalizationErrorTable(enSource, "TEXT_EN");
+    return { zh, en, errors: [] };
+  } catch (error) {
+    return { zh: null, en: null, errors: [`${label}: ${error.message}`] };
+  }
+}
+function validateTablePair(parsed, label, prefix = "") {
+  if (parsed.errors.length > 0) return parsed.errors;
+  const keep = (entries) => (prefix ? new Map([...entries].filter(([key]) => key.startsWith(prefix))) : entries);
+  const zh = keep(parsed.zh.entries);
+  const en = keep(parsed.en.entries);
+  const errors = [...parsed.zh.duplicates, ...parsed.en.duplicates].map((key) => `${label} 文案表存在重复键：${key}`);
+  for (const key of zh.keys()) if (!en.has(key)) errors.push(`${label} 的 en-US 缺少键：${key}`);
+  for (const key of en.keys()) if (!zh.has(key)) errors.push(`${label} 的 zh-CN 缺少键：${key}`);
+  for (const [key, zhValue] of zh) {
+    const enValue = en.get(key);
+    if (enValue === undefined) continue;
+    if (!zhValue.trim()) errors.push(`${label} 的 zh-CN 文案为空：${key}`);
+    if (!enValue.trim()) errors.push(`${label} 的 en-US 文案为空：${key}`);
+    if (!samePlaceholders(zhValue, enValue)) errors.push(`${label} 键 ${key} 的双语占位符不一致`);
+  }
+  return errors;
+}
+/** 校验一组 `TEXT_ZH` / `TEXT_EN` 字面量表的键集、非空值与 `{placeholder}` 一致性。 */
+export function checkLocalizationTextParity(zhSource, enSource, label = "gateway localizations", prefix = "") {
+  return validateTablePair(parseTablePair(zhSource, enSource, label), label, prefix);
+}
+export function checkToolOutcomeTemplateParity(zhSource, enSource) {
+  return checkLocalizationTextParity(zhSource, enSource, "tool outcome", "chat.tool.outcome.");
+}
+/** 校验 localization_text 各模块的双语表与跨模块键唯一性；localization.py 错误表另行校验。 */
+export function checkGatewayLocalizationTables(root = repoRoot) {
+  const textDir = path.join(root, "apps/gateway/src/prophex_gateway/localization_text");
+  const errors = [];
+  const seen = new Map();
+  for (const file of walk(textDir)) {
+    if (!file.endsWith(".py") || path.basename(file) === "__init__.py") continue;
+    const rel = path.relative(root, file).replaceAll(path.sep, "/");
+    const source = fs.readFileSync(file, "utf8");
+    const parsed = parseTablePair(source, source, rel);
+    errors.push(...validateTablePair(parsed, rel));
+    for (const key of parsed.zh?.entries.keys() ?? []) {
+      if (seen.has(key)) errors.push(`${rel} 与 ${seen.get(key)} 重复定义键：${key}`);
+      else seen.set(key, rel);
+    }
+  }
+  return errors;
+}
+/** 扫描网关生产 Python：禁止新增直接语言比较、内联双语分支或成对 `_ZH`/`_EN` 模块表。 */
+export function scanGatewayProductionSource(source, filePath = "") {
+  const rel = gatewayRelative(filePath);
+  if (
+    rel === "localization.py" ||
+    rel.startsWith("localization_text/") ||
+    (rel.startsWith("contracts/") && rel.includes("generated")) ||
+    isGatewayModelOnly(rel)
+  ) {
+    return [];
+  }
+  const masked = maskPythonCommentsAndDocstrings(source);
+  const violations = [];
+  const inlinePattern =
+    /(?:==|!=)\s*["'](?:en-US|zh-CN)["']|["'](?:en-US|zh-CN)["']\s*(?:==|!=)|\b(?:language|lang|output_language|normalized_language|resolved_language|target_language|normalized)\b\s*(?:==|!=)\s*["'](?:en|zh|english|chinese)["']|["'](?:en|zh|english|chinese)["']\s*(?:==|!=)\s*\b(?:language|lang|output_language|normalized_language|resolved_language|target_language|normalized)\b|\b(?:if|elif)\s+\(*\s*(?:en|english|is_english|is_en|zh|chinese|is_zh|is_zh_cn)\s*\)*\s*:|\bif\s+(?:en|english|is_en|zh|chinese)\s+else\b/g;
+  const add = (index, kind, text) => {
+    const line = masked.slice(0, index).split("\n").length;
+    violations.push(`${filePath || "gateway"}:${line} [${kind}] ${text.trim().slice(0, 100)}`);
+  };
+  for (const match of masked.matchAll(inlinePattern)) add(match.index, "inline-language-branch", match[0]);
+  const tables = new Map();
+  for (const match of masked.matchAll(/^[ \t]*([_A-Z][A-Z0-9_]*?)_(ZH|EN)(?:_[A-Z0-9_]+)?\s*(?::[^=\n]+)?=/gm)) {
+    const langs = tables.get(match[1]) ?? new Set();
+    langs.add(match[2]);
+    tables.set(match[1], langs);
+    if (langs.size === 2) add(match.index, "paired-language-table", match[0]);
+  }
+  return violations;
+}
+/** 网关全量本地化门禁：localization.py 错误表、localization_text 双语表、生产代码内联分支。 */
+export function checkGatewayLocalizationGate(root = repoRoot) {
+  const errors = [...checkLocalizationFile(root), ...checkGatewayLocalizationTables(root)];
+  const sourceRoot = path.join(root, "apps/gateway/src/prophex_gateway");
+  for (const file of walk(sourceRoot)) {
+    if (!file.endsWith(".py")) continue;
+    const rel = path.relative(sourceRoot, file).replaceAll(path.sep, "/");
+    for (const item of scanGatewayProductionSource(fs.readFileSync(file, "utf8"), rel)) errors.push(item);
+  }
+  return errors;
+}
 function collectDictionary() {
   const entries = new Map();
   const duplicates = [];
@@ -136,7 +286,6 @@ function collectDictionary() {
   }
   return { entries, duplicates, badValues, badPlaceholders };
 }
-
 function enclosingTableName(node) {
   let current = node.parent;
   while (current) {
@@ -152,7 +301,6 @@ function enclosingTableName(node) {
   }
   return null;
 }
-
 const KEY_FUNCTION_NAME =
   /^[a-z][A-Za-z0-9]*(Copy|Label|Text|Key|Message|Notice|Advice|Hint|Reason|Title|Subtitle|Description|Summary|Fallback|Placeholder)$/;
 
@@ -166,7 +314,6 @@ function insideKeyFunction(node) {
   }
   return false;
 }
-
 /** 与代码值比较的中文是数据（旧载荷兼容），不是上屏文案。 */
 function isComparisonLiteral(node) {
   const parent = node.parent;
@@ -178,7 +325,6 @@ function isComparisonLiteral(node) {
     ts.isCaseClause(parent)
   );
 }
-
 /** `t("zh", params, "explicit.key")` 的 zh 只是 fallback，不要求登记在词典里。 */
 function hasExplicitTranslationKey(node) {
   const call = node.parent;
@@ -186,7 +332,6 @@ function hasExplicitTranslationKey(node) {
   const callee = call.expression.getText();
   return (callee === "t" || callee === "translate") && call.arguments.length >= 3;
 }
-
 /**
  * 错误事实的字面量：`{ kind: "key", zh: "…" }` / `{ kind: "key", zh: "…", params }`。
  *
@@ -213,7 +358,6 @@ function isKeyFactLiteral(node) {
       item.initializer.text === "key",
   );
 }
-
 function insideTranslationCall(node) {
   let current = node.parent;
   while (current) {
@@ -228,88 +372,128 @@ function insideTranslationCall(node) {
   }
   return false;
 }
-
-const { entries: dictionary, duplicates, badValues, badPlaceholders } = collectDictionary();
-const violations = [];
-
-function add(file, node, kind, text) {
-  const pos = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart());
-  violations.push(`${file}:${pos.line + 1} [${kind}] ${text.trim().slice(0, 100)}`);
-}
-
-for (const file of walk(SRC_ROOT)) {
-  if (!file.endsWith(".ts") && !file.endsWith(".tsx")) continue;
-  const rel = path.relative(repoRoot, file).replaceAll(path.sep, "/");
-  if (file.startsWith(EN_COPY_DIR)) continue;
-  if (rel.endsWith(".test.ts") || rel.endsWith(".test.tsx") || rel.includes("test-helper") || rel.includes("harness")) {
-    continue;
+function main() {
+  const { entries: dictionary, duplicates, badValues, badPlaceholders } = collectDictionary();
+  const violations = [];
+  function add(file, node, kind, text) {
+    const pos = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart());
+    violations.push(`${file}:${pos.line + 1} [${kind}] ${text.trim().slice(0, 100)}`);
   }
-  if (FILE_ALLOWLIST.has(rel)) continue;
-  const source = parse(file);
-  const visit = (node) => {
-    if (ts.isJsxText(node) && CJK_OR_PUNCT.test(node.getText()) && node.getText().trim()) {
-      add(rel, node, "jsx-text", node.getText());
-    } else if (
-      ts.isJsxAttribute(node) &&
-      node.initializer &&
-      ts.isStringLiteral(node.initializer) &&
-      CJK_OR_PUNCT.test(node.initializer.text)
+  for (const file of walk(SRC_ROOT)) {
+    if (!file.endsWith(".ts") && !file.endsWith(".tsx")) continue;
+    const rel = path.relative(repoRoot, file).replaceAll(path.sep, "/");
+    if (file.startsWith(EN_COPY_DIR)) continue;
+    if (
+      rel.endsWith(".test.ts") ||
+      rel.endsWith(".test.tsx") ||
+      rel.includes("test-helper") ||
+      rel.includes("harness")
     ) {
-      add(rel, node, "jsx-attr", `${node.name.getText()}=${node.initializer.text}`);
-    } else if (ts.isTemplateExpression(node)) {
-      const checkPunct = !enclosingTableName(node);
-      if (CJK.test(node.head.text) || (checkPunct && CJK_PUNCT.test(node.head.text))) {
-        add(rel, node, "template", node.head.text);
-      }
-      for (const span of node.templateSpans) {
-        if (CJK.test(span.literal.text) || (checkPunct && CJK_PUNCT.test(span.literal.text))) {
-          add(rel, span.literal, "template", span.literal.text);
+      continue;
+    }
+    if (FILE_ALLOWLIST.has(rel)) continue;
+    const source = parse(file);
+    const visit = (node) => {
+      if (ts.isJsxText(node) && CJK_OR_PUNCT.test(node.getText()) && node.getText().trim()) {
+        add(rel, node, "jsx-text", node.getText());
+      } else if (
+        ts.isJsxAttribute(node) &&
+        node.initializer &&
+        ts.isStringLiteral(node.initializer) &&
+        CJK_OR_PUNCT.test(node.initializer.text)
+      ) {
+        add(rel, node, "jsx-attr", `${node.name.getText()}=${node.initializer.text}`);
+      } else if (ts.isTemplateExpression(node)) {
+        const checkPunct = !enclosingTableName(node);
+        if (CJK.test(node.head.text) || (checkPunct && CJK_PUNCT.test(node.head.text))) {
+          add(rel, node, "template", node.head.text);
+        }
+        for (const span of node.templateSpans) {
+          if (CJK.test(span.literal.text) || (checkPunct && CJK_PUNCT.test(span.literal.text))) {
+            add(rel, span.literal, "template", span.literal.text);
+          }
+        }
+      } else if (
+        (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
+        (CJK.test(node.text) || (CJK_PUNCT.test(node.text) && insideTranslationCall(node)))
+      ) {
+        if (ts.isLiteralTypeNode(node.parent)) return;
+        const rawText = node.text;
+        const text = rawText.trim();
+        if (!text) return;
+        const explicitKey = hasExplicitTranslationKey(node);
+        if (!dictionary.has(rawText) && !explicitKey) {
+          add(rel, node, "unregistered", text);
+        } else if (
+          text !== "中文" &&
+          !insideTranslationCall(node) &&
+          !enclosingTableName(node) &&
+          !insideKeyFunction(node) &&
+          !isComparisonLiteral(node) &&
+          !isKeyFactLiteral(node)
+        ) {
+          add(rel, node, "no-exit", text);
         }
       }
-    } else if (
-      (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
-      (CJK.test(node.text) || (CJK_PUNCT.test(node.text) && insideTranslationCall(node)))
-    ) {
-      if (ts.isLiteralTypeNode(node.parent)) return;
-      const rawText = node.text;
-      const text = rawText.trim();
-      if (!text) return;
-      const explicitKey = hasExplicitTranslationKey(node);
-      if (!dictionary.has(rawText) && !explicitKey) {
-        add(rel, node, "unregistered", text);
-      } else if (
-        text !== "中文" &&
-        !insideTranslationCall(node) &&
-        !enclosingTableName(node) &&
-        !insideKeyFunction(node) &&
-        !isComparisonLiteral(node) &&
-        !isKeyFactLiteral(node)
-      ) {
-        add(rel, node, "no-exit", text);
-      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  if (duplicates.length > 0) {
+    console.error(`i18n dictionary FAILED: ${duplicates.length} duplicate key(s):`);
+    for (const item of duplicates) console.error(`  - ${item}`);
+  }
+  if (badValues.length > 0) {
+    console.error(`i18n dictionary FAILED: ${badValues.length} empty/CJK value(s):`);
+    for (const item of badValues) console.error(`  - ${item}`);
+  }
+  if (badPlaceholders.length > 0) {
+    console.error(`i18n dictionary FAILED: ${badPlaceholders.length} key/value placeholder mismatch(es):`);
+    for (const item of badPlaceholders) console.error(`  - ${item}`);
+  }
+  if (violations.length > 0) {
+    console.error(`i18n completeness check FAILED: ${violations.length} violation(s):`);
+    for (const violation of violations) console.error(`  - ${violation}`);
+  }
+  const desktopViolations = [...checkDesktopCopyArtifacts(repoRoot), ...checkLocalizationFile(repoRoot)];
+  for (const file of walk(path.join(repoRoot, "apps", "desktop", "src-tauri", "src"))) {
+    if (!file.endsWith(".rs")) continue;
+    const rel = path.relative(repoRoot, file).replaceAll(path.sep, "/");
+    if (rel === DESKTOP_COPY_OUTPUT_PATHS.rust) continue;
+    for (const item of scanRustProductionSource(fs.readFileSync(file, "utf8"))) {
+      desktopViolations.push(`${rel}: ${item}`);
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
+  }
+  for (const file of walk(path.join(repoRoot, "apps", "desktop", "splash"))) {
+    if (!file.endsWith(".html") && !file.endsWith(".js")) continue;
+    const rel = path.relative(repoRoot, file).replaceAll(path.sep, "/");
+    if (rel === DESKTOP_COPY_OUTPUT_PATHS.splash) continue;
+    for (const item of scanSplashProductionSource(fs.readFileSync(file, "utf8"))) {
+      desktopViolations.push(`${rel}: ${item}`);
+    }
+  }
+  if (desktopViolations.length > 0) {
+    console.error(`desktop i18n check FAILED: ${desktopViolations.length} violation(s):`);
+    for (const item of desktopViolations) console.error(`  - ${item}`);
+  }
+  const gatewayViolations = checkGatewayLocalizationGate(repoRoot);
+  if (gatewayViolations.length > 0) {
+    console.error(`gateway i18n check FAILED: ${gatewayViolations.length} violation(s):`);
+    for (const item of gatewayViolations) console.error(`  - ${item}`);
+  }
+  if (
+    duplicates.length > 0 ||
+    badValues.length > 0 ||
+    badPlaceholders.length > 0 ||
+    violations.length > 0 ||
+    desktopViolations.length > 0 ||
+    gatewayViolations.length > 0
+  ) {
+    process.exit(1);
+  }
+  console.log(
+    `i18n completeness check passed (${dictionary.size} dictionary keys, desktop copy + gateway tables verified).`,
+  );
 }
 
-if (duplicates.length > 0) {
-  console.error(`i18n dictionary FAILED: ${duplicates.length} duplicate key(s):`);
-  for (const item of duplicates) console.error(`  - ${item}`);
-}
-if (badValues.length > 0) {
-  console.error(`i18n dictionary FAILED: ${badValues.length} empty/CJK value(s):`);
-  for (const item of badValues) console.error(`  - ${item}`);
-}
-if (badPlaceholders.length > 0) {
-  console.error(`i18n dictionary FAILED: ${badPlaceholders.length} key/value placeholder mismatch(es):`);
-  for (const item of badPlaceholders) console.error(`  - ${item}`);
-}
-if (violations.length > 0) {
-  console.error(`i18n completeness check FAILED: ${violations.length} violation(s):`);
-  for (const violation of violations) console.error(`  - ${violation}`);
-}
-if (duplicates.length > 0 || badValues.length > 0 || badPlaceholders.length > 0 || violations.length > 0) {
-  process.exit(1);
-}
-console.log(`i18n completeness check passed (${dictionary.size} dictionary keys).`);
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

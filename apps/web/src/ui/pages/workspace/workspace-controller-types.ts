@@ -1,4 +1,4 @@
-import type { ChartIndicatorInstance } from "@/ui/patterns/chart-panel";
+import type { ChartIndicatorInstance } from "@/ui/domains/workspace/chart-panel";
 
 export interface PendingRequest {
   controller: AbortController;

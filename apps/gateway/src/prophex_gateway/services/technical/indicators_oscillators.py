@@ -88,8 +88,8 @@ def _roc(
 ) -> tuple[list[float | None], list[float | None]]:
     n = max(1, period)
     roc_vals: list[float | None] = [None] * len(closes)
-    for idx in range(n - 1, len(closes)):
-        ago = closes[idx - n] if idx >= n else closes[idx - (n - 1)]
+    for idx in range(n, len(closes)):
+        ago = closes[idx - n]
         roc_vals[idx] = 0.0 if ago == 0 else (closes[idx] - ago) / ago * 100.0
     return roc_vals, _sma_optional(roc_vals, max(1, signal))
 

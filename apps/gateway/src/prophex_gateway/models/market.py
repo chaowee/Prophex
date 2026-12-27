@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from prophex_gateway.models.common import StatusCode
-from prophex_gateway.models.market_store import WindowGapReason
+from prophex_gateway.contracts.generated import (
+    AnalysisStatus,
+    MarketDataSource,
+    MarketDirection,
+    StatusCode,
+    WindowGapReason,
+)
 
-AnalysisStatus = Literal["idle", "running", "ready"]
-Direction = Literal["long", "short", "watch"]
-MarketDataSource = Literal["live", "cached", "unavailable"]
 #: 一段缺口的理由（与 `models.market_store.WindowGapReason` 同源）：
 #: 再问能补回来 / 上游最早一根之前 / 比自动补数追溯上限更早 / 上游已核实无数据。
 MarketChartGapReason = WindowGapReason
@@ -23,7 +24,7 @@ class MarketSymbolListItem(BaseModel):
     price: str
     change_24h: str
     analysis_status: AnalysisStatus
-    direction: Direction | None
+    direction: MarketDirection | None
     last_conclusion_at: datetime | None
     data_source: MarketDataSource = "unavailable"
     # 语义是「live 行情源可用」：cached 快照与 unavailable 都是 False。默认 False 是

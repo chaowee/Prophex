@@ -9,17 +9,17 @@ from types import SimpleNamespace
 import pytest
 from market_download_helpers import _StubWatchlist
 
+from prophex_gateway.services.infra.store_errors import (
+    InvalidSymbolError,
+    StoreFileBusyError,
+    UnknownStoreError,
+)
 from prophex_gateway.services.market.market_storage_service import (
     LOW_DISK_FREE_BYTES,
     MarketStorageService,
     StoreInUseError,
 )
 from prophex_gateway.services.market_store.store import MarketDataStore
-from prophex_gateway.services.market_store.store_support import (
-    InvalidSymbolError,
-    StoreFileBusyError,
-    UnknownStoreError,
-)
 
 
 class _NeverCalledProvider:

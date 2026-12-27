@@ -6,13 +6,15 @@ import json
 from datetime import UTC, datetime
 from typing import Literal
 
-from prophex_gateway.models.research import (
+from prophex_gateway.contracts.generated import (
     AnalogPresetId,
+    PositionActionKind,
+)
+from prophex_gateway.models.research import (
     DeribitOptionWallSnapshot,
     HistoricalAnalogSummary,
     MacroRegimeSnapshot,
     MarketBreadthSummary,
-    PositionActionKind,
     PositionActionSimulation,
     ReportOutcomeAggregate,
     ReportReviewBucketStats,

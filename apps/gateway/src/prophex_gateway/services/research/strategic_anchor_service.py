@@ -8,12 +8,16 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Protocol
 
+from prophex_gateway.contracts.generated import (
+    StrategicGuardrailStatus,
+)
+from prophex_gateway.localization import localize
 from prophex_gateway.models.research import (
     MacroRegimeSnapshot,
     StrategicAnchorCard,
     StrategicAnchorUpdateRequest,
-    StrategicGuardrailStatus,
 )
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.price_decimal import finite_decimal
 from prophex_gateway.services.infra.storage_research import ResearchRepository
 
@@ -41,15 +45,6 @@ _MACRO_METRIC_ALIASES: dict[str, str] = {
     "FED_NET_LIQ": "FED_NET_LIQ",
 }
 
-_METRIC_LABELS_ZH: dict[str, str] = {
-    "VIXCLS": "波动率 VIX",
-    "BAMLH0A0HYM2": "高收益信用利差 OAS",
-    "DFII10": "美债 10Y 实际利率 TIPS",
-    "DGS10": "美债 10Y 名义利率",
-    "T10Y2Y": "美债 10Y-2Y 利差",
-    "FED_NET_LIQ": "美联储净流动性",
-}
-
 
 class AnchorMarketPriceReader(Protocol):
     def live_symbol_ticker(self, symbol: str) -> dict[str, str]: ...
@@ -59,28 +54,12 @@ class AnchorMacroReader(Protocol):
     def macro_regime(self, *, language: str = "zh-CN") -> MacroRegimeSnapshot: ...
 
 
-def evaluate_anchor_guardrail(
+def _price_invalidation(
     anchor: StrategicAnchorCard,
     *,
     live_price: str | None,
-    macro: MacroRegimeSnapshot | None,
-    now: datetime,
-    language: str = "zh-CN",
-) -> tuple[StrategicGuardrailStatus, str | None]:
-    """确定性检验战略基线卡的 3 条机械红线（有效期 / 价格证伪位 / 宏观阈值）。"""
-    if not anchor.is_active:
-        status = anchor.guardrail_status if anchor.guardrail_status != "active" else "inactive"
-        return status, anchor.guardrail_reason
-
-    en = language == "en-US"
-    now_utc = now.astimezone(UTC)
-    if anchor.expires_at is not None and now_utc >= anchor.expires_at.astimezone(UTC):
-        stamp = anchor.expires_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
-        return (
-            "expired",
-            f"Strategic anchor expired at {stamp}." if en else f"战略基线已于 {stamp} 到期。",
-        )
-
+    language: str,
+) -> tuple[StrategicGuardrailStatus, str] | None:
     cur_dec = finite_decimal(live_price)
     inv_dec = finite_decimal(anchor.invalidation_price)
     if cur_dec is not None and cur_dec > 0 and inv_dec is not None and inv_dec > 0:
@@ -94,26 +73,38 @@ def evaluate_anchor_guardrail(
         if direction == "below" and cur_dec <= inv_dec:
             return (
                 "price_invalidated",
-                f"Live price {cur_dec} breached invalidation floor {inv_dec}."
-                if en
-                else f"现价 {cur_dec} 已跌破战略下沿证伪位 {inv_dec}。",
+                localize(
+                    "research.anchor.price.floor",
+                    language,
+                    price=cur_dec,
+                    level=inv_dec,
+                ),
             )
         if direction == "above" and cur_dec >= inv_dec:
             return (
                 "price_invalidated",
-                f"Live price {cur_dec} breached invalidation ceiling {inv_dec}."
-                if en
-                else f"现价 {cur_dec} 已突破战略上沿证伪位 {inv_dec}。",
+                localize(
+                    "research.anchor.price.ceiling",
+                    language,
+                    price=cur_dec,
+                    level=inv_dec,
+                ),
             )
+    return None
 
+
+def _macro_invalidation(
+    anchor: StrategicAnchorCard,
+    macro: MacroRegimeSnapshot | None,
+    *,
+    language: str,
+) -> tuple[StrategicGuardrailStatus, str] | None:
     if macro is not None and anchor.invalidation_macro_rule:
         rule = anchor.invalidation_macro_rule.strip()
         if "credit_stress" in rule.lower() and macro.pressure == "credit_stress":
             return (
                 "macro_invalidated",
-                "Macro credit spread entered credit_stress regime."
-                if en
-                else "宏观高收益信用利差进入信用预警体制。",
+                localize("research.anchor.macro.credit_stress", language),
             )
         for match in _MACRO_RULE_RE.finditer(rule):
             key_norm = " ".join(match.group("metric").upper().split())
@@ -130,14 +121,52 @@ def evaluate_anchor_guardrail(
                     or (op == "<" and actual < threshold)
                 )
                 if triggered:
-                    metric_name = _METRIC_LABELS_ZH.get(series_id, series_id)
+                    metric_display = localize(
+                        f"research.anchor.metric_display.{series_id}",
+                        language,
+                        fallback=series_id,
+                    )
                     return (
                         "macro_invalidated",
-                        f"Macro rule breached: {series_id} = {actual} ({op} {threshold})."
-                        if en
-                        else f"触发宏观红线：{metric_name}（{series_id}）当前 {actual}（触发条件 {op} {threshold}）。",
+                        localize(
+                            "research.anchor.macro.rule_breached",
+                            language,
+                            metric=metric_display,
+                            actual=actual,
+                            op=op,
+                            threshold=threshold,
+                        ),
                     )
+    return None
 
+
+def evaluate_anchor_guardrail(
+    anchor: StrategicAnchorCard,
+    *,
+    live_price: str | None,
+    macro: MacroRegimeSnapshot | None,
+    now: datetime,
+    language: str = "zh-CN",
+) -> tuple[StrategicGuardrailStatus, str | None]:
+    """确定性检验战略基线卡的 3 条机械红线（有效期 / 价格证伪位 / 宏观阈值）。"""
+    if not anchor.is_active:
+        status = anchor.guardrail_status if anchor.guardrail_status != "active" else "inactive"
+        return status, anchor.guardrail_reason
+
+    now_utc = now.astimezone(UTC)
+    if anchor.expires_at is not None and now_utc >= anchor.expires_at.astimezone(UTC):
+        stamp = anchor.expires_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+        return (
+            "expired",
+            localize("research.anchor.expired", language, stamp=stamp),
+        )
+
+    price_result = _price_invalidation(anchor, live_price=live_price, language=language)
+    if price_result is not None:
+        return price_result
+    macro_result = _macro_invalidation(anchor, macro, language=language)
+    if macro_result is not None:
+        return macro_result
     return "active", None
 
 
@@ -151,11 +180,12 @@ class StrategicAnchorService:
         market_reader: AnchorMarketPriceReader,
         macro_reader: AnchorMacroReader | None = None,
         now_fn: Callable[[], datetime] | None = None,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._repo = repository
         self._market = market_reader
         self._macro = macro_reader
-        self._now_fn = now_fn or (lambda: datetime.now(UTC))
+        self._now_fn = now_fn or clock.now
 
     def _live_price_for(self, symbol: str | None) -> str | None:
         target = symbol or "BTCUSDT"

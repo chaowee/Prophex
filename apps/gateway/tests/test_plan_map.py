@@ -2,12 +2,18 @@ from __future__ import annotations
 
 from test_plan_candidates import _assessments, _facts, _plans, _snapshot, _window
 
-from prophex_gateway.models.reports import ExecutionPlan, PlanTargetRef, PlanTriggerState
+from prophex_gateway.contracts.generated import (
+    PlanTriggerState,
+    PriceVsAverage,
+)
+from prophex_gateway.models.reports import (
+    ExecutionPlan,
+    PlanTargetRef,
+)
 from prophex_gateway.models.technical import (
     IndicatorLineReading,
     IndicatorReading,
     MaFan,
-    PriceVsAverage,
     TechnicalFacts,
 )
 from prophex_gateway.services.deterministic.plan_map import (

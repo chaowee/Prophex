@@ -3,17 +3,18 @@ import { describe, expect, it } from "vitest";
 
 import { applyUiPreferencesSnapshot } from "@/ui/lib/ui-preferences-store";
 import { CHAT_SESSION_ID_PATTERN, createDraftSessionId } from "./chat-session-id";
-import type { ChatSession } from "./chat-types";
+import type { ChatSessionModel } from "@/generated/gateway-response-contracts";
 import { loadChatTabs, saveChatTabs } from "./chat-tab-storage";
 import { useChatTabs } from "./use-chat-tabs";
 
-const SESSION = (sessionId: string, title: string): ChatSession => ({
+const SESSION = (sessionId: string, title: string): ChatSessionModel => ({
   session_id: sessionId,
   title,
   model: "deepseek-flash",
   web_enabled: false,
   created_at: "2026-11-07T00:00:00+00:00",
   updated_at: "2026-11-07T00:00:00+00:00",
+  has_active_turn: false,
 });
 
 const SESSIONS = [SESSION("chat_a", "会话 A"), SESSION("chat_b", "会话 B"), SESSION("chat_c", "会话 C")];

@@ -12,15 +12,18 @@ import json
 import logging
 import sqlite3
 import threading
-import time
 import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
 
+from prophex_gateway.contracts.generated import TIMEFRAME_MS
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.coverage import merge_covered_span
+from prophex_gateway.services.infra.store_errors import StoreFileBusyError, UnknownStoreError
+from prophex_gateway.services.infra.time_utils import epoch_ms_to_iso, iso_to_epoch_ms
 from prophex_gateway.services.market_store.candle_codec import (
     CANDLES_V4_DDL,
     decode_candle_num,
@@ -29,19 +32,17 @@ from prophex_gateway.services.market_store.candle_codec import (
     encode_candle_num_optional,
     migrate_candles_to_v4_if_needed,
 )
-from prophex_gateway.services.market_store.coverage import (
-    TIMEFRAME_MS,
-    merge_covered_span,
-)
 from prophex_gateway.services.market_store.coverage_facts import UPSERT_COVERAGE_SQL
 from prophex_gateway.services.market_store.derivative_tables import DERIVATIVE_TABLES_SQL
+from prophex_gateway.services.market_store.store_pool import (
+    ConnectionPoolMaintenance,
+    PooledSymbolConnection,
+    TrackedSymbolLock,
+)
 from prophex_gateway.services.market_store.store_support import (
     SAFE_SYMBOL_PATTERN,
     CorruptStoreError,
-    StoreFileBusyError,
-    UnknownStoreError,
 )
-from prophex_gateway.services.market_store.time_utils import epoch_ms_to_iso, iso_to_epoch_ms
 
 #: 一个交易对在磁盘上的全部文件。长后缀在前只是阅读顺序：`.db-wal` 并不以 `.db` 结尾，
 #: 三种后缀互不包含，剥哪一个都不会把旁文件的后缀留在符号里。
@@ -51,7 +52,7 @@ _STORE_FILE_SUFFIXES = (".db-wal", ".db-shm", ".db")
 #:
 #: - v1：`candles` + `coverage`（跨度、空洞）。
 #: - v2：`coverage` 加一列 `earliest_known_epoch`——这个周期**在上游**最早能取到哪一根。
-#: 加它是为了让"上游就这么多"成为**可考的事实**：在此之前，"取到的最旧一根"与"上游没有更旧的"
+#: 加它是为了让"上游就这么多"成为**可考的事实**：没有这一列时，"取到的最旧一根"与"上游没有更旧的"
 #: 在库里长得一模一样（取数的三种中断都不落任何标记），于是 1w（上游总共约 365 根周线）永远被
 #: 判成"数据缺失"，分析被永久拒绝。老文件由 `apply_schema` 里显式的 `ALTER TABLE` 补齐。
 #: - v3：`derivative_points` + `derivative_snapshots`（衍生品历史网格序列与最近一次有效采集快照）。
@@ -155,52 +156,6 @@ _PERIODIC_CHECKPOINT_WRITES = 200
 _PERIODIC_CHECKPOINT_SECONDS = 300.0
 
 
-class _TrackedSymbolLock:
-    """按标的细粒度可重入锁：跟踪当前线程持锁深度，仅在完全释放最外层锁后触发 LRU 淘汰。"""
-
-    def __init__(
-        self,
-        raw_lock: threading.RLock,
-        local_state: threading.local,
-        on_outer_release: Callable[[], None],
-    ) -> None:
-        self._raw = raw_lock
-        self._local = local_state
-        self._on_outer_release = on_outer_release
-
-    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
-        acquired = (
-            self._raw.acquire(blocking, timeout) if blocking else self._raw.acquire(blocking=False)
-        )
-        if acquired:
-            self._local.depth = int(getattr(self._local, "depth", 0)) + 1
-        return acquired
-
-    def release(self) -> None:
-        depth = max(0, int(getattr(self._local, "depth", 0)) - 1)
-        self._local.depth = depth
-        self._raw.release()
-        if depth == 0:
-            self._on_outer_release()
-
-    def __enter__(self) -> bool:
-        return self.acquire()
-
-    def __exit__(self, *args: object) -> None:
-        del args
-        self.release()
-
-
-@dataclass
-class _PooledSymbolConnection:
-    conn: sqlite3.Connection
-    lock: threading.RLock = field(default_factory=threading.RLock)
-    active_users: int = 0
-    evicted: bool = False
-    writes_since_checkpoint: int = 0
-    last_checkpoint_monotonic: float = field(default_factory=time.monotonic)
-
-
 class MarketStoreDatabase:
     """`<database_dir>/<symbol>.db` 的连接池、只读安全访问与行读写。
 
@@ -215,17 +170,29 @@ class MarketStoreDatabase:
         max_pooled_symbols: int = _MAX_POOLED_SYMBOLS,
         checkpoint_write_interval: int = _PERIODIC_CHECKPOINT_WRITES,
         checkpoint_interval_seconds: float = _PERIODIC_CHECKPOINT_SECONDS,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._database_dir = Path(database_dir)
+        self._clock = clock
         self._max_pooled_symbols = max(1, max_pooled_symbols)
         self._checkpoint_write_interval = max(1, checkpoint_write_interval)
         self._checkpoint_interval_seconds = max(0.0, checkpoint_interval_seconds)
         self._pool_lock = threading.Lock()
-        self._pool: OrderedDict[str, _PooledSymbolConnection] = OrderedDict()
+        self._pool: OrderedDict[str, PooledSymbolConnection] = OrderedDict()
         self._symbol_locks: weakref.WeakValueDictionary[str, threading.RLock] = (
             weakref.WeakValueDictionary()
         )
         self._thread_lock_state = threading.local()
+        self._pool_maintenance = ConnectionPoolMaintenance(
+            pool=self._pool,
+            pool_lock=self._pool_lock,
+            max_pooled_symbols=self._max_pooled_symbols,
+            checkpoint_write_interval=self._checkpoint_write_interval,
+            checkpoint_interval_seconds=self._checkpoint_interval_seconds,
+            raw_symbol_lock=self._raw_symbol_lock,
+            thread_lock_state=self._thread_lock_state,
+            clock=clock,
+        )
 
     def _raw_symbol_lock(self, symbol: str) -> threading.RLock:
         with self._pool_lock:
@@ -235,9 +202,13 @@ class MarketStoreDatabase:
                 self._symbol_locks[symbol] = lock
             return lock
 
-    def symbol_lock(self, symbol: str) -> _TrackedSymbolLock:
+    def symbol_lock(self, symbol: str) -> TrackedSymbolLock:
         raw = self._raw_symbol_lock(symbol)
-        return _TrackedSymbolLock(raw, self._thread_lock_state, self._evict_lru_overflow_if_needed)
+        return TrackedSymbolLock(
+            raw,
+            self._thread_lock_state,
+            self._pool_maintenance.evict_overflow_if_needed,
+        )
 
     def file_for(self, symbol: str) -> Path:
         return self._database_dir / f"{symbol}.db"
@@ -275,7 +246,7 @@ class MarketStoreDatabase:
                 if not path.is_file():
                     return None
                 upgraded = self.connect(symbol)
-                self._checkpoint_and_close(upgraded)
+                self._pool_maintenance.checkpoint_and_close(upgraded)
                 reopened, reopen_err = self._open_readonly_with_version(path)
                 if reopened is not None:
                     return reopened[0]
@@ -297,6 +268,7 @@ class MarketStoreDatabase:
     def _open_readonly_with_version(
         path: Path,
     ) -> tuple[tuple[sqlite3.Connection, int] | None, sqlite3.DatabaseError | None]:
+        connection: sqlite3.Connection | None = None
         try:
             encoded = quote(path.resolve().as_posix(), safe="/:")
             connection = sqlite3.connect(
@@ -311,7 +283,7 @@ class MarketStoreDatabase:
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
             return (connection, version), None
         except sqlite3.DatabaseError as exc:
-            if "connection" in locals():
+            if connection is not None:
                 connection.close()
             return None, exc
 
@@ -332,7 +304,7 @@ class MarketStoreDatabase:
             version = int(rw_conn.execute("PRAGMA user_version").fetchone()[0])
             if version < MARKET_STORE_SCHEMA_VERSION:
                 apply_schema(rw_conn)
-            self._checkpoint_and_close(rw_conn)
+            self._pool_maintenance.checkpoint_and_close(rw_conn)
             rw_conn = None
         except sqlite3.DatabaseError as exc:
             if rw_conn is not None:
@@ -358,8 +330,11 @@ class MarketStoreDatabase:
                 else:
                     entry = None
             if entry is None:
-                created = _PooledSymbolConnection(
-                    conn=self.connect(symbol), lock=raw_lock, active_users=1
+                created = PooledSymbolConnection(
+                    conn=self.connect(symbol),
+                    lock=raw_lock,
+                    active_users=1,
+                    last_checkpoint_monotonic=self._clock.monotonic(),
                 )
                 with self._pool_lock:
                     existing = self._pool.get(symbol)
@@ -372,7 +347,7 @@ class MarketStoreDatabase:
                         self._pool[symbol] = created
                         entry = created
             for stale_conn in to_close:
-                self._checkpoint_and_close(stale_conn)
+                self._pool_maintenance.checkpoint_and_close(stale_conn)
             succeeded = False
             try:
                 yield entry.conn
@@ -382,74 +357,14 @@ class MarketStoreDatabase:
                 raise
             finally:
                 if succeeded and not entry.evicted:
-                    self._maybe_periodic_checkpoint_locked(entry)
+                    self._pool_maintenance.maybe_periodic_checkpoint(entry)
                 close_after: sqlite3.Connection | None = None
                 with self._pool_lock:
                     entry.active_users -= 1
                     if entry.evicted and entry.active_users == 0:
                         close_after = entry.conn
                 if close_after is not None:
-                    self._checkpoint_and_close(close_after)
-
-    def _maybe_periodic_checkpoint_locked(self, entry: _PooledSymbolConnection) -> None:
-        """在持有标的锁时对常驻连接做非阻塞 PASSIVE checkpoint，避免高频流写入下 WAL 无限膨胀。"""
-        entry.writes_since_checkpoint += 1
-        now_mono = time.monotonic()
-        elapsed = now_mono - entry.last_checkpoint_monotonic
-        if (
-            entry.writes_since_checkpoint < self._checkpoint_write_interval
-            and elapsed < self._checkpoint_interval_seconds
-        ):
-            return
-        with contextlib.suppress(sqlite3.Error):
-            entry.conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
-        entry.writes_since_checkpoint = 0
-        entry.last_checkpoint_monotonic = now_mono
-
-    def _evict_lru_overflow_if_needed(self) -> None:
-        with self._pool_lock:
-            if len(self._pool) <= self._max_pooled_symbols:
-                return
-        self._evict_lru_overflow()
-
-    def _evict_lru_overflow(self) -> None:
-        """在未持有任何标的锁时淘汰超出上限的空闲连接；遇到正忙标的跳过而非直接放弃。"""
-        if int(getattr(self._thread_lock_state, "depth", 0)) > 0:
-            return
-        skipped: set[str] = set()
-        while True:
-            victim_symbol: str | None = None
-            with self._pool_lock:
-                if len(self._pool) <= self._max_pooled_symbols:
-                    return
-                for candidate_symbol, candidate_entry in self._pool.items():
-                    if (
-                        candidate_symbol not in skipped
-                        and candidate_entry.active_users == 0
-                        and not candidate_entry.evicted
-                    ):
-                        victim_symbol = candidate_symbol
-                        break
-                if victim_symbol is None:
-                    return
-            victim_lock = self._raw_symbol_lock(victim_symbol)
-            if not victim_lock.acquire(blocking=False):
-                skipped.add(victim_symbol)
-                continue
-            try:
-                close_conn: sqlite3.Connection | None = None
-                with self._pool_lock:
-                    if len(self._pool) <= self._max_pooled_symbols:
-                        return
-                    current = self._pool.get(victim_symbol)
-                    if current is not None and current.active_users == 0 and not current.evicted:
-                        self._pool.pop(victim_symbol, None)
-                        current.evicted = True
-                        close_conn = current.conn
-                if close_conn is not None:
-                    self._checkpoint_and_close(close_conn)
-            finally:
-                victim_lock.release()
+                    self._pool_maintenance.checkpoint_and_close(close_after)
 
     @contextmanager
     def read_session(self, symbol: str) -> Iterator[sqlite3.Connection | None]:
@@ -472,7 +387,7 @@ class MarketStoreDatabase:
                         if pooled.evicted and pooled.active_users == 0:
                             close_after = pooled.conn
                     if close_after is not None:
-                        self._checkpoint_and_close(close_after)
+                        self._pool_maintenance.checkpoint_and_close(close_after)
                 return
             connection = self.connect_if_exists(symbol)
             if connection is None:
@@ -480,12 +395,6 @@ class MarketStoreDatabase:
                 return
             with closing(connection) as opened:
                 yield opened
-
-    @staticmethod
-    def _checkpoint_and_close(conn: sqlite3.Connection) -> None:
-        with contextlib.suppress(sqlite3.Error):
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        conn.close()
 
     def close_symbol(self, symbol: str) -> None:
         close_now: sqlite3.Connection | None = None
@@ -496,7 +405,7 @@ class MarketStoreDatabase:
                 if entry.active_users == 0:
                     close_now = entry.conn
         if close_now is not None:
-            self._checkpoint_and_close(close_now)
+            self._pool_maintenance.checkpoint_and_close(close_now)
 
     def close_all(self) -> None:
         symbols: list[str]

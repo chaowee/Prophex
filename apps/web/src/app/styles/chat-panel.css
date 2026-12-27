@@ -126,14 +126,14 @@
   color: var(--text-3);
   opacity: 0;
   pointer-events: none;
-  /* IconButton 基类已有 background/border/color/transform 过渡；这里补 opacity，
+  /* IconButton 基类已有 background/border/color/scale 过渡；这里补 opacity，
      两套 transition 会互相覆盖，所以一次性列全。 */
   transition:
     opacity var(--motion-duration-hover) var(--motion-easing-hover),
     background-color var(--motion-duration-hover) var(--motion-easing-hover),
     border-color var(--motion-duration-hover) var(--motion-easing-hover),
     color var(--motion-duration-hover) var(--motion-easing-hover),
-    transform var(--motion-duration-press) var(--motion-easing-press);
+    scale var(--motion-duration-press) var(--motion-easing-press);
 }
 
 .chat-session-tab:hover .chat-session-tab__close,

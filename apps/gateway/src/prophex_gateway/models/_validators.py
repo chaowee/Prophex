@@ -15,7 +15,10 @@ from typing import Any
 
 from pydantic import field_validator
 
-from prophex_gateway.localization import OutputLanguage, normalize_output_language
+from prophex_gateway.contracts.generated import (
+    OutputLanguage,
+)
+from prophex_gateway.localization import normalize_output_language
 
 
 def output_language_validator(field_name: str = "output_language") -> Any:

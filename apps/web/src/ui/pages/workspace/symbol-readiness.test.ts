@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildSymbolReadiness, type SymbolReadinessInput } from "./symbol-readiness";
-import type { TaskResponse } from "./task-client";
+import type { TaskResponse } from "@/ui/domains/workspace/task-client";
 
 function task(overrides: Partial<TaskResponse> = {}): TaskResponse {
   return {
@@ -25,6 +25,9 @@ function task(overrides: Partial<TaskResponse> = {}): TaskResponse {
       current_elapsed_ms: 0,
       completed_labels: [],
       degraded_labels: [],
+      active_labels: [],
+      current_started_at: null,
+      last_completed_label: null,
     },
     report_id: null,
     error: null,
@@ -38,6 +41,7 @@ function task(overrides: Partial<TaskResponse> = {}): TaskResponse {
     queue_position: null,
     queue_capacity: 4,
     estimated_wait_seconds: null,
+    risk_per_trade: null,
     ...overrides,
   };
 }

@@ -8,8 +8,8 @@ import {
   modelRuntimeDotTone,
   shouldCloseReportOnSymbolRemoval,
 } from "./app-utils";
-import type { MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
-import type { DiagnosticsSummaryResponse } from "@/ui/pages/settings/settings-client";
+import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
+import type { DiagnosticsSummaryResponse } from "@/ui/domains/settings/settings-client";
 
 function symbol(overrides: Partial<MarketSymbolsResponseItem>): MarketSymbolsResponseItem {
   return {
@@ -22,6 +22,7 @@ function symbol(overrides: Partial<MarketSymbolsResponseItem>): MarketSymbolsRes
     data_source: "live",
     market_available: true,
     status_message: null,
+    status_code: null,
     ...overrides,
   };
 }

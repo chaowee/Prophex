@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { loadMarketSymbols, type MarketSymbolsResponseItem } from "@/ui/pages/workspace/market-client";
+import { loadMarketSymbols, type MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
 
 /** 打字时的防抖：每次按键都打网关没有必要。 */
 const SEARCH_DEBOUNCE_MS = 250;

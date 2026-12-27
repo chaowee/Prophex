@@ -1,1 +1,1 @@
-export { DocumentExportMenu, type DocumentExportMenuProps } from "./DocumentExportMenu";
+export { DocumentExportMenu } from "./DocumentExportMenu";

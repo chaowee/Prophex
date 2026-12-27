@@ -9,9 +9,10 @@ from dataclasses import dataclass, field, replace
 
 import httpx
 
+from prophex_gateway.services.infra.loopback import LOOPBACK_HOSTS
+
 ProxySource = str
 _SUPPORTED_PROXY_SCHEMES = frozenset({"http", "https"})
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 @dataclass(frozen=True)
@@ -91,7 +92,7 @@ def _extract_scheme(url: str | None) -> str | None:
 
 def _matches_no_proxy(hostname: str, port: int | None, raw_no_proxy: str) -> bool:
     host = hostname.strip("[]").lower()
-    if host in _LOOPBACK_HOSTS:
+    if host in LOOPBACK_HOSTS:
         return True
     host_port = f"{host}:{port}" if port is not None else host
     for token in raw_no_proxy.replace(";", ",").split(","):

@@ -5,12 +5,12 @@ import { GatewayRequestError } from "@/ui/lib/gateway-client";
 import { tWarn } from "@/ui/lib/i18n/ui-language";
 import { useBackoffJobPoller } from "@/ui/lib/use-polling";
 
-import { cancelResearchRun, pollResearchRun, startResearchRun } from "./research-client";
-import type { ResearchRunStatusResponse } from "./research-types";
+import { cancelResearchRun, pollResearchRun, startResearchRun } from "@/ui/domains/research/research-client";
+import type { ResearchRunStatusResponse } from "@/generated/gateway-response-contracts";
 
 const RUN_POLL_BACKOFF_MS = [1_200, 3_000, 5_000] as const;
 
-export interface UseResearchRunPollingOptions {
+interface UseResearchRunPollingOptions {
   onCompleted: (researchId: string) => void | Promise<void>;
   onErrorMessage: (message: string) => void;
   onStartError: (error: unknown) => void;

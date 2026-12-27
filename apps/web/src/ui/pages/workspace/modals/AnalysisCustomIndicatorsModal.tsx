@@ -5,7 +5,7 @@ import { useT } from "@/ui/lib/i18n/ui-language";
 import {
   MAX_ANALYSIS_CUSTOM_INDICATORS,
   dedupeIndicatorSpecs,
-} from "@/ui/patterns/chart-panel/analysis-indicator-preferences";
+} from "@/ui/domains/workspace/chart-panel/analysis-indicator-preferences";
 import {
   DEFAULT_INDICATOR_PARAMS,
   INDICATOR_CONFIG,
@@ -13,14 +13,14 @@ import {
   formatIndicatorSpecLabel,
   visibleIndicatorSpecs,
   type IndicatorSpecPayload,
-} from "@/ui/patterns/chart-panel/chart-panel-runtime";
+} from "@/ui/domains/workspace/chart-panel/chart-panel-runtime";
 import {
   EMPTY_INSTANCES,
   type ChartIndicatorInstance,
   type ChartIndicatorKey,
-} from "@/ui/patterns/chart-panel/chart-types";
-import { IndicatorParamsInput } from "@/ui/patterns/chart-panel/indicator-params-input";
-import { INDICATOR_SEARCH_LABELS } from "@/ui/patterns/chart-panel/indicator-param-schema";
+} from "@/ui/domains/workspace/chart-panel/chart-types";
+import { IndicatorParamsInput } from "@/ui/domains/workspace/chart-panel/indicator-params-input";
+import { INDICATOR_SEARCH_LABELS } from "@/ui/domains/workspace/chart-panel/indicator-param-schema";
 import { Button } from "@/ui/primitives/button";
 import { Modal } from "@/ui/primitives/modal/Modal";
 import { TextInput } from "@/ui/primitives/text-input/TextInput";

@@ -193,16 +193,37 @@ function buildGatewayUrl(path: string): string {
   return `${getGatewayOrigin()}${normalizedPath}`;
 }
 
-function getGatewayHeaders(initHeaders?: HeadersInit, { json = true }: { json?: boolean } = {}) {
-  const headers = new Headers(initHeaders);
-  if (json && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
+/** 把本地令牌附加到请求头；所有 HTTP 与流式请求共用这一处规则。 */
+function applyGatewayAuth(headers: Headers): Headers {
   const token = getLocalToken();
   if (token) {
     headers.set("X-Prophex-Token", token);
   }
   return headers;
+}
+
+/** 生成带令牌的普通对象请求头，供裸 fetch / SSE 调用方展开使用。 */
+export function gatewayAuthHeaders(initial: Record<string, string> = {}): Record<string, string> {
+  const headers: Record<string, string> = { ...initial };
+  const token = getLocalToken();
+  if (token) {
+    headers["X-Prophex-Token"] = token;
+  }
+  return headers;
+}
+
+/** WebSocket 子协议列表；令牌只走 `Sec-WebSocket-Protocol`，不进 URL。 */
+export function gatewayWebSocketProtocols(): string[] {
+  const token = getLocalToken();
+  return token ? ["prophex-v1", token] : [];
+}
+
+function getGatewayHeaders(initHeaders?: HeadersInit, { json = true }: { json?: boolean } = {}) {
+  const headers = new Headers(initHeaders);
+  if (json && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  return applyGatewayAuth(headers);
 }
 
 function mapGatewayErrorKind(status?: number): GatewayErrorKind {
@@ -217,7 +238,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** 服务端给出的这句话能不能直接念给用户听：中文就是能。 */
-export function isChineseDisplayMessage(value: string): boolean {
+function isChineseDisplayMessage(value: string): boolean {
   return /[\u3400-\u9fff]/u.test(value);
 }
 

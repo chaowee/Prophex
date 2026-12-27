@@ -1,7 +1,6 @@
 """Chat 工具 schema。
 
-从 `tools.py` 拆出：schema 是模型面契约，工具实现是服务面；两者分开后，
-`tools.py` 不再因为描述文字变长而挤占行数预算。
+schema 是模型面契约，工具实现是服务面；两者分开后，描述文字的变化不会挤占 `tools.py` 的调度实现。
 
 描述写给模型读：说清返回字段、数据时刻与下一步；字段名可以出现（模型要用它读 JSON），
 但 system prompt 要求不把这些名字写给用户。
@@ -33,6 +32,18 @@ def _schema(
 
 def chat_tool_schemas(*, web_enabled: bool) -> list[dict[str, object]]:
     schemas = [
+        *_chart_and_market_tool_schemas(),
+        *_report_tool_schemas(),
+        *_trading_tool_schemas(),
+        *_research_tool_schemas(),
+    ]
+    if web_enabled:
+        schemas.extend(_web_tool_schemas())
+    return schemas
+
+
+def _chart_and_market_tool_schemas() -> list[dict[str, object]]:
+    return [
         _schema(
             "get_chart_assets",
             "读某交易对已保存的画布资产（含单图层隐藏项，不含未保存的编辑；画布开启全局隐藏图层时 "
@@ -132,6 +143,11 @@ def chat_tool_schemas(*, web_enabled: bool) -> list[dict[str, object]]:
             {"symbol": {"type": "string"}},
             ["symbol"],
         ),
+    ]
+
+
+def _report_tool_schemas() -> list[dict[str, object]]:
+    return [
         _schema(
             "list_reports",
             "跨交易对列历史报告（id/时间/方向/置信度/引用 id），按更新时间倒序分页。"
@@ -192,6 +208,11 @@ def chat_tool_schemas(*, web_enabled: bool) -> list[dict[str, object]]:
             },
             ["symbol", "timeframe"],
         ),
+    ]
+
+
+def _trading_tool_schemas() -> list[dict[str, object]]:
+    return [
         _schema(
             "list_alerts",
             "只读查询本机已保存的触价与关键位提醒（不修改任何提醒状态，不联网）。"
@@ -306,6 +327,11 @@ def chat_tool_schemas(*, web_enabled: bool) -> list[dict[str, object]]:
             },
             ["symbol", "direction", "action", "entry_price", "position_size", "new_stop_loss"],
         ),
+    ]
+
+
+def _research_tool_schemas() -> list[dict[str, object]]:
+    return [
         _schema(
             "get_symbol_research_stats",
             "基于本地已存 K 线即时计算单标的深度确定性统计（纯本地不联网）："
@@ -390,28 +416,27 @@ def chat_tool_schemas(*, web_enabled: bool) -> list[dict[str, object]]:
             [],
         ),
     ]
-    if web_enabled:
-        schemas.append(
-            _schema(
-                "web_search",
-                "联网搜索（DeepSeek Search API）。返回标题/URL/摘要，不返回正文；要正文用 web_fetch。"
-                "每源摘要最多 2k 字，整轮摘要 + snippet 合计最多 20k；truncated=true 表示只看到一部分。"
-                "retrieved_at 是检索时刻。",
-                {
-                    "query": {"type": "string"},
-                    "count": {"type": "integer", "maximum": 10, "default": 10},
-                },
-                ["query"],
-            )
-        )
-        schemas.append(
-            _schema(
-                "web_fetch",
-                "抓取一个公开网页的 Markdown 正文（DeepSeek 服务端执行）。每轮最多 3 页、"
-                "每页最多 10 万字符；不接受带凭据、超过 2048 字符或本地/内网地址。"
-                "truncated=true 表示只取到前 10 万字符；retrieved_at 是抓取时刻。",
-                {"url": {"type": "string", "format": "uri"}},
-                ["url"],
-            )
-        )
-    return schemas
+
+
+def _web_tool_schemas() -> list[dict[str, object]]:
+    return [
+        _schema(
+            "web_search",
+            "联网搜索（DeepSeek Search API）。返回标题/URL/摘要，不返回正文；要正文用 web_fetch。"
+            "每源摘要最多 2k 字，整轮摘要 + snippet 合计最多 20k；truncated=true 表示只看到一部分。"
+            "retrieved_at 是检索时刻。",
+            {
+                "query": {"type": "string"},
+                "count": {"type": "integer", "maximum": 10, "default": 10},
+            },
+            ["query"],
+        ),
+        _schema(
+            "web_fetch",
+            "抓取一个公开网页的 Markdown 正文（DeepSeek 服务端执行）。每轮最多 3 页、"
+            "每页最多 10 万字符；不接受带凭据、超过 2048 字符或本地/内网地址。"
+            "truncated=true 表示只取到前 10 万字符；retrieved_at 是抓取时刻。",
+            {"url": {"type": "string", "format": "uri"}},
+            ["url"],
+        ),
+    ]

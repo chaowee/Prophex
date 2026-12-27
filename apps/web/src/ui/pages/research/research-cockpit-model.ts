@@ -1,10 +1,10 @@
-import type { ResearchCockpitResponse, ResearchSyncJob } from "./research-types";
+import type { ResearchCockpitResponse, ResearchSyncJob } from "@/generated/gateway-response-contracts";
 import { RESEARCH_SOURCE_HEALTH_LABELS } from "./research-types";
 import { macroPressureTone, type SemanticTone } from "./research-labels";
 
 type TranslateFn = (key: string, params?: Record<string, string | number>) => string;
 
-export interface PulseSummaryModel {
+interface PulseSummaryModel {
   macroTone: SemanticTone;
   macroMetricHeadline: string;
   macroMeterPct: number | null;
@@ -24,7 +24,10 @@ export interface PulseSummaryModel {
   breadthMeterPct: number | null;
 }
 
-export function buildPulseSummaryModel(cockpit: ResearchCockpitResponse | null, t: TranslateFn): PulseSummaryModel {
+function buildMacroPulse(
+  cockpit: ResearchCockpitResponse | null,
+  t: TranslateFn,
+): Pick<PulseSummaryModel, "macroTone" | "macroMetricHeadline" | "macroMeterPct"> {
   const macroTone: SemanticTone = macroPressureTone(cockpit?.macro.pressure);
   const nlMetric = cockpit?.macro.metrics.find((m) => m.series_id === "FED_NET_LIQ");
   const tipsMetric = cockpit?.macro.metrics.find((m) => m.series_id === "DFII10");
@@ -37,7 +40,30 @@ export function buildPulseSummaryModel(cockpit: ResearchCockpitResponse | null, 
     nlMetric?.percentile_252d !== null && nlMetric?.percentile_252d !== undefined
       ? nlMetric.percentile_252d
       : (tipsMetric?.percentile_252d ?? null);
+  return { macroTone, macroMetricHeadline, macroMeterPct };
+}
 
+function structureHeadlineFor(vp: ResearchCockpitResponse["volume_profile"] | undefined, t: TranslateFn): string {
+  if (!vp || vp.status !== "ok" || !vp.poc_price || !vp.current_price) return t("待读取本地筹码");
+  if (vp.current_in_lvn) return t("处于 LVN 真空带");
+  const gap = ((vp.current_price - vp.poc_price) / vp.poc_price) * 100;
+  return `${gap >= 0 ? t("高于") : t("低于")} POC ${Math.abs(gap).toFixed(1)}%`;
+}
+
+function structureFlowDeltaFor(sf: ResearchCockpitResponse["session_flow"] | undefined): number | null {
+  const sessions = sf?.sessions ?? [];
+  if (sf?.status !== "ok" || sessions.length === 0) return null;
+  const ratios = sessions
+    .map((row) => row.buy_ratio)
+    .filter((r): r is number => r !== null && r !== undefined && Number.isFinite(r));
+  if (ratios.length === 0) return null;
+  return ratios.reduce((acc, v) => acc + v, 0) / ratios.length - 0.5;
+}
+
+function buildStructurePulse(
+  cockpit: ResearchCockpitResponse | null,
+  t: TranslateFn,
+): Pick<PulseSummaryModel, "structureTone" | "structureHeadline" | "structureSub" | "structureFlowDelta"> {
   const vp = cockpit?.volume_profile;
   const sf = cockpit?.session_flow;
   const structureTone: SemanticTone =
@@ -50,28 +76,37 @@ export function buildPulseSummaryModel(cockpit: ResearchCockpitResponse | null, 
           : sf?.dominant_side === "sell"
             ? "bear"
             : "neutral";
-  const structureHeadline = (() => {
-    if (!vp || vp.status !== "ok" || !vp.poc_price || !vp.current_price) return t("待读取本地筹码");
-    if (vp.current_in_lvn) return t("处于 LVN 真空带");
-    const gap = ((vp.current_price - vp.poc_price) / vp.poc_price) * 100;
-    return `${gap >= 0 ? t("高于") : t("低于")} POC ${Math.abs(gap).toFixed(1)}%`;
-  })();
+  const structureHeadline = structureHeadlineFor(vp, t);
   const structureSub =
     !sf || sf.status !== "ok"
       ? t("主动流数据不足")
       : `${sf.dominant_session ?? t("全时段")} · ${
           sf.dominant_side === "buy" ? t("偏主动买盘") : sf.dominant_side === "sell" ? t("偏主动卖压") : t("多空均衡")
         }`;
-  const structureFlowDelta = (() => {
-    const sessions = sf?.sessions ?? [];
-    if (sf?.status !== "ok" || sessions.length === 0) return null;
-    const ratios = sessions
-      .map((row) => row.buy_ratio)
-      .filter((r): r is number => r !== null && r !== undefined && Number.isFinite(r));
-    if (ratios.length === 0) return null;
-    return ratios.reduce((acc, v) => acc + v, 0) / ratios.length - 0.5;
-  })();
+  const structureFlowDelta = structureFlowDeltaFor(sf);
+  return { structureTone, structureHeadline, structureSub, structureFlowDelta };
+}
 
+function analogHeadlineFor(an: ResearchCockpitResponse["historical_analogs"] | undefined, t: TranslateFn): string {
+  if (!an) return "--";
+  if (an.status === "ok" && an.win_rate_30d_pct !== null && an.win_rate_30d_pct !== undefined) {
+    return t("30D 胜率 {pct}%", { pct: an.win_rate_30d_pct });
+  }
+  return an.status === "insufficient_history" ? t("需补齐 1D 历史") : t("样本不足");
+}
+
+function analogSubFor(an: ResearchCockpitResponse["historical_analogs"] | undefined, t: TranslateFn): string {
+  if (!an) return "--";
+  if (an.status === "ok" && an.retest_rate_30d_pct !== null && an.retest_rate_30d_pct !== undefined) {
+    return t("{n} 次样本 · 30D 二探率 {retest}%", { n: an.sample_count, retest: an.retest_rate_30d_pct });
+  }
+  return t("已覆盖 {days} 天日线", { days: an.history_days_covered });
+}
+
+function buildAnalogPulse(
+  cockpit: ResearchCockpitResponse | null,
+  t: TranslateFn,
+): Pick<PulseSummaryModel, "analogTone" | "analogHeadline" | "analogSub" | "analogBadge" | "analogMeterPct"> {
   const an = cockpit?.historical_analogs;
   const analogTone: SemanticTone =
     !an || an.status !== "ok"
@@ -81,85 +116,77 @@ export function buildPulseSummaryModel(cockpit: ResearchCockpitResponse | null, 
         : (an.win_rate_30d_pct ?? 0) >= 55
           ? "bull"
           : "neutral";
-  const analogHeadline = !an
-    ? "--"
-    : an.status === "ok" && an.win_rate_30d_pct !== null && an.win_rate_30d_pct !== undefined
-      ? t("30D 胜率 {pct}%", { pct: an.win_rate_30d_pct })
-      : an.status === "insufficient_history"
-        ? t("需补齐 1D 历史")
-        : t("样本不足");
-  const analogSub = !an
-    ? "--"
-    : an.status === "ok" && an.retest_rate_30d_pct !== null && an.retest_rate_30d_pct !== undefined
-      ? t("{n} 次样本 · 30D 二探率 {retest}%", { n: an.sample_count, retest: an.retest_rate_30d_pct })
-      : t("已覆盖 {days} 天日线", { days: an.history_days_covered });
+  const analogHeadline = analogHeadlineFor(an, t);
+  const analogSub = analogSubFor(an, t);
   const analogBadge =
     cockpit?.option_wall.status === "ok" || cockpit?.option_wall.status === "cached"
       ? t("期权就绪")
       : t(RESEARCH_SOURCE_HEALTH_LABELS[cockpit?.option_wall.status ?? "never_synced"]);
   const analogMeterPct = an?.status === "ok" ? (an.win_rate_30d_pct ?? null) : null;
+  return { analogTone, analogHeadline, analogSub, analogBadge, analogMeterPct };
+}
 
+function breadthToneFor(br: ResearchCockpitResponse["market_breadth"] | undefined): SemanticTone {
+  if (!br || br.status === "not_scanned") return "neutral";
+  if (br.status === "region_restricted" || br.status === "rate_limited" || br.status === "upstream_unavailable") {
+    return "warn";
+  }
+  if (br.status === "ok" && (br.advancing_pct ?? 0) >= 60) return "bull";
+  if (br.status === "ok" && (br.advancing_pct ?? 100) <= 35) return "bear";
+  return "neutral";
+}
+
+function breadthBadgeFor(br: ResearchCockpitResponse["market_breadth"] | undefined, t: TranslateFn): string {
+  if (br?.status === "ok") return t("已扫描");
+  if (br?.status === "region_restricted") return t("出口受限");
+  if (br?.status === "rate_limited") return t("限流冷却");
+  if (br?.status === "upstream_unavailable") return t("扫描失败");
+  return t("内存按需");
+}
+
+function breadthHeadlineFor(br: ResearchCockpitResponse["market_breadth"] | undefined, t: TranslateFn): string {
+  if (!br || br.status === "not_scanned") return t("尚未扫描");
+  if (br.status === "ok" && br.advancing_pct !== null && br.advancing_pct !== undefined) {
+    return t("上涨占比 {pct}%", { pct: br.advancing_pct });
+  }
+  if (br.status === "region_restricted") return t("当前出口受限");
+  if (br.status === "rate_limited") return t("上游限流冷却");
+  return t("扫描失败");
+}
+
+function breadthSubFor(br: ResearchCockpitResponse["market_breadth"] | undefined, t: TranslateFn): string {
+  if (br?.status === "ok" && br.btc_volume_share_pct !== null && br.btc_volume_share_pct !== undefined) {
+    return t("BTC 成交占比 {pct}%", { pct: br.btc_volume_share_pct });
+  }
+  if (br?.status === "region_restricted" || br?.status === "rate_limited" || br?.status === "upstream_unavailable") {
+    return t("点击重试或检查网络出口");
+  }
+  return t("按需内存扫描");
+}
+
+function buildBreadthPulse(
+  cockpit: ResearchCockpitResponse | null,
+  t: TranslateFn,
+): Pick<PulseSummaryModel, "breadthTone" | "breadthBadge" | "breadthHeadline" | "breadthSub" | "breadthMeterPct"> {
   const br = cockpit?.market_breadth;
-  const breadthTone: SemanticTone =
-    !br || br.status === "not_scanned"
-      ? "neutral"
-      : br.status === "region_restricted" || br.status === "rate_limited" || br.status === "upstream_unavailable"
-        ? "warn"
-        : br.status === "ok" && (br.advancing_pct ?? 0) >= 60
-          ? "bull"
-          : br.status === "ok" && (br.advancing_pct ?? 100) <= 35
-            ? "bear"
-            : "neutral";
-  const breadthBadge =
-    br?.status === "ok"
-      ? t("已扫描")
-      : br?.status === "region_restricted"
-        ? t("出口受限")
-        : br?.status === "rate_limited"
-          ? t("限流冷却")
-          : br?.status === "upstream_unavailable"
-            ? t("扫描失败")
-            : t("内存按需");
-  const breadthHeadline =
-    !br || br.status === "not_scanned"
-      ? t("尚未扫描")
-      : br.status === "ok" && br.advancing_pct !== null && br.advancing_pct !== undefined
-        ? t("上涨占比 {pct}%", { pct: br.advancing_pct })
-        : br.status === "region_restricted"
-          ? t("当前出口受限")
-          : br.status === "rate_limited"
-            ? t("上游限流冷却")
-            : t("扫描失败");
-  const breadthSub =
-    br?.status === "ok" && br.btc_volume_share_pct !== null && br.btc_volume_share_pct !== undefined
-      ? t("BTC 成交占比 {pct}%", { pct: br.btc_volume_share_pct })
-      : br?.status === "region_restricted" || br?.status === "rate_limited" || br?.status === "upstream_unavailable"
-        ? t("点击重试或检查网络出口")
-        : t("按需内存扫描");
+  const breadthTone = breadthToneFor(br);
+  const breadthBadge = breadthBadgeFor(br, t);
+  const breadthHeadline = breadthHeadlineFor(br, t);
+  const breadthSub = breadthSubFor(br, t);
   const breadthMeterPct = br?.status === "ok" ? (br.advancing_pct ?? null) : null;
+  return { breadthTone, breadthBadge, breadthHeadline, breadthSub, breadthMeterPct };
+}
 
+export function buildPulseSummaryModel(cockpit: ResearchCockpitResponse | null, t: TranslateFn): PulseSummaryModel {
   return {
-    macroTone,
-    macroMetricHeadline,
-    macroMeterPct,
-    structureTone,
-    structureHeadline,
-    structureSub,
-    structureFlowDelta,
-    analogTone,
-    analogHeadline,
-    analogSub,
-    analogBadge,
-    analogMeterPct,
-    breadthTone,
-    breadthBadge,
-    breadthHeadline,
-    breadthSub,
-    breadthMeterPct,
+    ...buildMacroPulse(cockpit, t),
+    ...buildStructurePulse(cockpit, t),
+    ...buildAnalogPulse(cockpit, t),
+    ...buildBreadthPulse(cockpit, t),
   };
 }
 
-export interface ResearchSyncFeedback {
+interface ResearchSyncFeedback {
   tone: "info" | "success" | "warning" | "error";
   text: string;
   key: string;

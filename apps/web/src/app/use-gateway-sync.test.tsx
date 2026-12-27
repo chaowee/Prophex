@@ -17,11 +17,11 @@ const mocks = vi.hoisted(() => ({
   initializeUiPreferences: vi.fn(),
 }));
 
-vi.mock("@/ui/pages/workspace/watchlist-client", () => ({
+vi.mock("@/ui/domains/workspace/watchlist-client", () => ({
   loadWatchlist: mocks.loadWatchlist,
 }));
 
-vi.mock("@/ui/pages/settings/settings-client", () => ({
+vi.mock("@/ui/domains/settings/settings-client", () => ({
   loadDiagnosticsSummary: mocks.loadDiagnosticsSummary,
 }));
 

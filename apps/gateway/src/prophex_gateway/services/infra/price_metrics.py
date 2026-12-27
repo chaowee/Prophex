@@ -50,7 +50,7 @@ def finite_price(raw: str | None) -> float | None:
 def atr_to_price_ratio(atr: float | None, price: float | None) -> float | None:
     """ATR ÷ 价格：跨标的可比的波动读数。
 
-    `atr_pct`（技术事实）与 `volatility_regime`（确定性评估）共用这一处算式，两处不再各写一遍。
+    `atr_pct`（技术事实）与 `volatility_regime`（确定性评估）共用这一处算式。
     价格缺失或为 0 时给 `None`——"算不出比例"不是"波动为 0"。
     """
     if atr is None or price is None or price == 0.0:
@@ -117,6 +117,34 @@ def wilder_seeded(values: Sequence[float | None], period: int) -> list[float | N
             continue
         value = value * (1 - alpha) + alpha * raw
         result[index] = value
+    return result
+
+
+def wilder_rsi(closes: Sequence[float], period: int) -> list[float | None]:
+    """RSI：前 `period` 个涨跌幅均值作种子，其后 Wilder 递推（α = 1/period）。
+
+    技术指标与历史条件基率共用这一处算式；`avg_loss == 0` 按 RSI 上限 100 记。
+    """
+    n = len(closes)
+    result: list[float | None] = [None] * n
+    if n <= period:
+        return result
+    gains: list[float] = []
+    losses: list[float] = []
+    for index in range(1, period + 1):
+        diff = closes[index] - closes[index - 1]
+        gains.append(max(diff, 0.0))
+        losses.append(max(-diff, 0.0))
+    avg_gain = sum(gains) / period
+    avg_loss = sum(losses) / period
+    result[period] = 100.0 if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+    for index in range(period + 1, n):
+        diff = closes[index] - closes[index - 1]
+        gain = max(diff, 0.0)
+        loss = max(-diff, 0.0)
+        avg_gain = (avg_gain * (period - 1) + gain) / period
+        avg_loss = (avg_loss * (period - 1) + loss) / period
+        result[index] = 100.0 if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
     return result
 
 

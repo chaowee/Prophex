@@ -6,7 +6,7 @@ import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button";
 import { TextInput } from "@/ui/primitives/text-input";
 
-import { deleteReportDecision, upsertReportDecision } from "./report-client";
+import { deleteReportDecision, upsertReportDecision } from "@/ui/domains/report/report-client";
 
 const DECISION_OPTIONS: ReadonlyArray<{ status: ReportUserDecisionStatus; label: string }> = [
   { status: "adopted", label: "采纳执行" },

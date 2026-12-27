@@ -6,7 +6,8 @@
  */
 
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
-import type { ChatSseLine, ChatUiGenerating } from "./chat-types";
+import type { ChatSseLine } from "@/ui/domains/chat/chat-types";
+import type { ChatUiGenerating } from "@/generated/gateway-response-contracts";
 
 export interface ChatStreamingDraft {
   turnId: string | null;

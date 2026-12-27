@@ -10,8 +10,8 @@ import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button";
 import { Modal } from "@/ui/primitives/modal/Modal";
 
-import { loadChatAttachmentUrl } from "./chat-attachment-client";
-import type { ChatAttachment } from "./chat-types";
+import { loadChatAttachmentUrl } from "@/ui/domains/chat/chat-attachment-client";
+import type { ChatAttachmentModel } from "@/generated/gateway-response-contracts";
 
 function useAttachmentUrl(attachmentId: string) {
   const [url, setUrl] = useState<string | null>(null);
@@ -42,7 +42,7 @@ function AttachmentImage({
   className,
   allowRetry = true,
 }: {
-  attachment: ChatAttachment;
+  attachment: ChatAttachmentModel;
   className?: string;
   allowRetry?: boolean;
 }) {
@@ -70,7 +70,7 @@ function AttachmentImage({
   return <img alt={attachment.name} className={className} src={url} />;
 }
 
-export function ChatAttachmentGallery({ attachments }: { attachments: ChatAttachment[] }) {
+export function ChatAttachmentGallery({ attachments }: { attachments: ChatAttachmentModel[] }) {
   const t = useT();
   const [openId, setOpenId] = useState<string | null>(null);
   if (attachments.length === 0) return null;

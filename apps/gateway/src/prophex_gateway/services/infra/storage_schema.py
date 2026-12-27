@@ -12,7 +12,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from prophex_gateway._utils import utc_now_iso
 from prophex_gateway.services.infra.alert_migrations import (
     _apply_price_alerts_schema,
     _apply_price_alerts_soft_delete,
@@ -24,6 +23,7 @@ from prophex_gateway.services.infra.chat_migrations import (
     _apply_chat_sessions_schema,
     _apply_chat_untitled_titles,
 )
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK
 from prophex_gateway.services.infra.legacy_payload_migrations import (
     _apply_normalize_legacy_payloads,
 )
@@ -467,7 +467,7 @@ def record_migration(conn: sqlite3.Connection, schema_name: str, version: int, s
           applied_at = excluded.applied_at,
           status = excluded.status
         """,
-        (schema_name, version, utc_now_iso(), status),
+        (schema_name, version, SYSTEM_CLOCK.now_iso(), status),
     )
 
 

@@ -4,7 +4,7 @@ import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button/Button";
 import { Modal } from "@/ui/primitives/modal/Modal";
 
-export type ConfirmDialogDetail = {
+type ConfirmDialogDetail = {
   label: string;
   value: string;
 };

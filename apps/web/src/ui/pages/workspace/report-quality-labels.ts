@@ -30,7 +30,7 @@ const QUALITY_DIMENSION_LABELS: Record<string, string> = {
   actionability: "可执行性",
 };
 
-/** 执行方案评级（`deterministic/helpers.grade_plan`）：A/B/C 是**可执行**的三档强弱，`watch` 不是字母而是"不满足可执行条件"。 */
+/** 执行方案评级（`deterministic/plans.grade_plan`）：A/B/C 是**可执行**的三档强弱，`watch` 不是字母而是"不满足可执行条件"。 */
 const PLAN_GRADE_LABELS: Record<string, string> = {
   A: "可执行·强",
   B: "可执行·中",
@@ -356,7 +356,7 @@ const DIGEST_SECTION_LABELS: Record<string, string> = {
   historical_comparison_summary: "历史对比段",
 };
 
-/** 不可执行方案的原因（`deterministic/helpers` 写的是英文短串）：说人话；认不出的原样留着。 */
+/** 不可执行方案的原因（确定性方案层写的是英文短串）：说人话；认不出的原样留着。 */
 const WATCH_REASON_LABELS: Record<string, string> = {
   "insufficient price or structure window": "价位或结构窗口不足，给不出可执行方案。",
   "invalid stop distance": "止损距离不成立，给不出可执行方案。",

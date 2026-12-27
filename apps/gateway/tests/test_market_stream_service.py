@@ -667,7 +667,21 @@ def test_market_stream_reconnect_gap_listener_runs_independently_per_symbol() ->
         stream_url="wss://example.invalid",
         connection_factory=factory,
     )
-    service.set_reconnect_gap_listener(recovered.append)
+
+    class _RecoveryConsumer:
+        def streams(self) -> tuple[frozenset[str], frozenset[tuple[str, str]]]:
+            return frozenset(), frozenset()
+
+        def on_event(self, _event: dict[str, object]) -> None:
+            pass
+
+        def on_symbol_recovered(self, symbol: str) -> None:
+            recovered.append(symbol)
+
+        def on_status_changed(self, _status: str) -> None:
+            pass
+
+    service.register_consumer(_RecoveryConsumer())
     client_id, _ = service.open_client()
     service.subscribe(
         client_id, symbol="BTCUSDT", timeframe="1h", watchlist_symbols=["BTCUSDT", "ETHUSDT"]

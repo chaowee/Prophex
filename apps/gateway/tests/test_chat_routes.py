@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
+from _route_helpers import iter_effective_routes
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -437,9 +438,9 @@ def test_stop_without_active_turn_is_409(client: TestClient) -> None:
 def test_chat_routes_are_registered_for_the_web(client: TestClient) -> None:
     """自证下限：chat 的 8 条路由都已注册（route parity 会另行核前缀）。"""
     chat_routes = [
-        route
-        for route in cast(FastAPI, client.app).routes
-        if hasattr(route, "path") and "/chat/" in str(route.path)
+        path
+        for _route, path in iter_effective_routes(cast(FastAPI, client.app))
+        if "/chat/" in path
     ]
     assert len(chat_routes) >= 8
 

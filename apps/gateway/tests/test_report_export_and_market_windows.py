@@ -24,14 +24,14 @@ from prophex_gateway.services.market.binance_client import (
     BinanceClient,
     BinanceClientError,
 )
-from prophex_gateway.services.market.helpers import (
-    compute_sentiment_window,
-    format_sentiment_window,
-)
 from prophex_gateway.services.market.market_sentiment import build_sentiment_evidence
 from prophex_gateway.services.market.market_service import MarketService
 from prophex_gateway.services.market.refresh_backoff import localized_refresh_reason
 from prophex_gateway.services.market.request_budget import BinanceRequestBudget
+from prophex_gateway.services.market.sentiment_snapshot import (
+    compute_sentiment_window,
+    format_sentiment_window,
+)
 from prophex_gateway.services.prompt_builder.prompt_builder_service import PromptBuilderService
 
 
@@ -596,7 +596,7 @@ def test_rate_limited_market_refresh_backs_off_even_when_forced() -> None:
     assert first.data_source == "unavailable"
     assert second.data_source == "unavailable"
     assert fake.symbol_calls == 1
-    assert service._refresh_is_backed_off()
+    assert service.refresh_backoff_retry_after() is not None
     assert "rate limited" in (localized_refresh_reason(service._last_refresh_error) or "")
     service.shutdown()
 

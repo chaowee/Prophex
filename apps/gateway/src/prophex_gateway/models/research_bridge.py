@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from prophex_gateway.localization import OutputLanguage
+from prophex_gateway.contracts.generated import (
+    DirectionalBias,
+    InvalidationDirection,
+    OutputLanguage,
+    ResearchLensId,
+)
 from prophex_gateway.models.research import (
     ResearchComparisonRow,
-    ResearchLensId,
     StrategicZoneBand,
 )
 
@@ -41,12 +45,12 @@ class StrategicAnchorImportInput(BaseModel):
 
     title: str = Field(min_length=1, max_length=120)
     regime_label: str = Field(default="macro_strategic", max_length=80)
-    strategic_bias: Literal["bullish", "bearish", "neutral"] = "neutral"
+    strategic_bias: DirectionalBias = "neutral"
     thesis: str = Field(min_length=1, max_length=1200)
     key_zones: list[StrategicZoneBand] = Field(default_factory=list)
     upcoming_risk_events: list[str] = Field(default_factory=list)
     invalidation_price: str | None = None
-    invalidation_direction: Literal["below", "above"] | None = None
+    invalidation_direction: InvalidationDirection | None = None
     invalidation_macro_rule: str | None = None
     invalidation_summary: str = ""
     expires_days: int = Field(default=14, ge=1, le=90)

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ErrorFact } from "@/ui/lib/gateway-client";
 import { isRequestAborted } from "./workspace-controller-utils";
-import { loadMarketDetail, type MarketSymbolDetailResponse } from "./market-client";
+import { loadMarketDetail, type MarketSymbolDetailResponse } from "@/ui/domains/workspace/market-client";
 import type { PendingRequest } from "./workspace-controller-types";
 
 /**

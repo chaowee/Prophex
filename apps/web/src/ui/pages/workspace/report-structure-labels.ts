@@ -8,8 +8,9 @@ import { currentUiLanguage, joinList, translate } from "@/ui/lib/i18n/ui-languag
 import { normalizeOutputLanguage } from "@/ui/lib/output-language";
 import { formatDirectionLabel, formatStageLabel, formatTimeframeLabel } from "@/ui/lib/presentation";
 
-import type { ReportExecutionPlans, ReportRecordResponse } from "./report-client";
-import { formatReportNumber, formatReportRange } from "./report-numbers";
+import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
+import type { ExecutionPlans } from "@/generated/gateway-response-contracts";
+import { formatReportNumber, formatReportRange } from "@/ui/domains/report/report-numbers";
 import { formatPlanGrade, formatPlanSetup, formatWatchReason } from "./report-quality-labels";
 
 const DOWNGRADE_PATTERN = /Structure downgrade ([A-C])->([A-C]):\s*(.+?)\.?\s*$/;
@@ -194,7 +195,7 @@ export function volumeProfileRows(
 
 export function formatJudgeSelectedPlanLabel(
   selectedPlanId: string | null | undefined,
-  plans: ReportExecutionPlans | null | undefined,
+  plans: ExecutionPlans | null | undefined,
   language: OutputLanguage = currentUiLanguage(),
 ): string | null {
   if (!selectedPlanId) return null;

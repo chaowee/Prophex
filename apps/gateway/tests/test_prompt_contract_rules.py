@@ -7,7 +7,8 @@
 
 from __future__ import annotations
 
-from prophex_gateway.models.reports import DIGEST_UNCOVERED_SENTINEL, REPORT_DIGEST_CHAPTER_KEYS
+from prophex_gateway.contracts.generated import DIGEST_UNCOVERED_SENTINEL
+from prophex_gateway.models.reports import REPORT_DIGEST_CHAPTER_KEYS
 from prophex_gateway.services.prompt_builder.output_contract import build_output_contract
 from prophex_gateway.services.prompt_builder.pop_normalizer import (
     MAX_DATA_GAPS,

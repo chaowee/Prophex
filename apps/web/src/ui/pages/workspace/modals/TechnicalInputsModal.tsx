@@ -22,8 +22,11 @@ import {
   DEFAULT_ANALYSIS_CUSTOM_INDICATORS,
   formatAnalysisPresetLabel,
   resolveEffectiveAnalysisIndicators,
-} from "@/ui/patterns/chart-panel/analysis-indicator-preferences";
-import { formatIndicatorSpecLabel, type IndicatorSpecPayload } from "@/ui/patterns/chart-panel/chart-panel-runtime";
+} from "@/ui/domains/workspace/chart-panel/analysis-indicator-preferences";
+import {
+  formatIndicatorSpecLabel,
+  type IndicatorSpecPayload,
+} from "@/ui/domains/workspace/chart-panel/chart-panel-runtime";
 
 type TechnicalInputTab = "inventory" | "facts" | "check";
 

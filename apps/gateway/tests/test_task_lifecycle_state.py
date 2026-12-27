@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
@@ -13,14 +13,13 @@ from fastapi import HTTPException
 
 from prophex_gateway.api.routers.tasks import create_task as create_task_route
 from prophex_gateway.api.routers.tasks import get_active_task
+from prophex_gateway.contracts.generated import TaskStatus
 from prophex_gateway.models.tasks import (
     Session,
     Task,
     TaskCreateRequest,
-    TaskStatus,
     WorkflowConfig,
 )
-from prophex_gateway.runtime import GatewayRuntime
 from prophex_gateway.services.infra.event_bus import EventBus
 from prophex_gateway.services.infra.storage import SQLiteStorage
 from prophex_gateway.services.infra.storage_schema import GATEWAY_MIGRATIONS
@@ -84,13 +83,21 @@ def test_task_creation_race_returns_the_existing_task_reference() -> None:
     # `market_data_store=None` 必须显式给出：行情库准入对**每次**建任务都会读它
     # （它以前只拦 research 那一档，所以这个假 runtime 曾经不需要这个字段）。
     # 没接行情库时准入门按约定放行——装配不完整不该表现成"用户数据不足"。
-    runtime = SimpleNamespace(
-        task_service=task_service, readiness_service=None, market_data_store=None
+    settings_service = SimpleNamespace(
+        get_model=lambda: SimpleNamespace(model="deepseek-flash"),
+        model_available=lambda _model: True,
     )
     payload = TaskCreateRequest(symbol="BTCUSDT", workflow=WorkflowConfig(core_steps=["technical"]))
 
     with pytest.raises(HTTPException) as exc_info:
-        create_task_route(payload, Mock(), cast(GatewayRuntime, runtime))
+        create_task_route(
+            payload,
+            Mock(),
+            task_service=task_service,
+            report_service=Mock(),
+            settings_service=cast(Any, settings_service),
+            readiness_service=None,
+        )
 
     error = exc_info.value
     assert getattr(error, "status_code", None) == 409
@@ -107,16 +114,17 @@ def test_create_task_refuses_when_the_analysis_model_is_missing_from_models() ->
         get_model=lambda: SimpleNamespace(model="deepseek-v4-pro"),
         model_available=lambda _model: False,
     )
-    runtime = SimpleNamespace(
-        task_service=task_service,
-        readiness_service=None,
-        market_data_store=None,
-        settings_service=settings_service,
-    )
     payload = TaskCreateRequest(symbol="BTCUSDT", workflow=WorkflowConfig(core_steps=["technical"]))
 
     with pytest.raises(HTTPException) as exc_info:
-        create_task_route(payload, Mock(), cast(GatewayRuntime, runtime))
+        create_task_route(
+            payload,
+            Mock(),
+            task_service=task_service,
+            report_service=Mock(),
+            settings_service=cast(Any, settings_service),
+            readiness_service=None,
+        )
 
     error = exc_info.value
     assert getattr(error, "status_code", None) == 409
@@ -131,10 +139,7 @@ def test_active_task_lookup_is_case_insensitive_for_workbench_recovery() -> None
             TaskCreateRequest(symbol="BTCUSDT", workflow=WorkflowConfig(core_steps=[]))
         )
 
-        envelope = get_active_task(
-            symbol="btcusdt",
-            runtime=cast(GatewayRuntime, SimpleNamespace(task_service=service)),
-        )
+        envelope = get_active_task(symbol="btcusdt", task_service=service)
 
         assert envelope.data is not None
         assert envelope.data.task_id == response.task_id
@@ -158,7 +163,7 @@ def test_cancelled_finalizers_keep_task_and_session_status_in_sync(
             service.complete_cancelled_execution(response.task_id, report_id)
 
         assert service.get_task(response.task_id).status.value == "cancelled"
-        assert service.get_session(response.task_id).status.value == "cancelled"
+        assert service.queries.get_session(response.task_id).status.value == "cancelled"
     finally:
         service.shutdown()
 
@@ -188,7 +193,7 @@ def test_running_cancellation_still_runs_its_terminal_finalizer(
             service.complete_cancelled_execution(response.task_id, report_id)
 
         task = service.get_task(response.task_id)
-        session = service.get_session(response.task_id)
+        session = service.queries.get_session(response.task_id)
         assert task.status.value == "cancelled"
         assert task.report_id == report_id
         assert task.finished_at is not None
@@ -216,7 +221,7 @@ def test_a_worker_crash_after_cancellation_still_releases_the_running_slot() -> 
         service.fail_execution(response.task_id, "task execution failed: RuntimeError: boom")
 
         task = service.get_task(response.task_id)
-        session = service.get_session(response.task_id)
+        session = service.queries.get_session(response.task_id)
         assert task.status.value == "cancelled"
         assert task.finished_at is not None
         assert session.status.value == "cancelled"
@@ -667,7 +672,7 @@ def test_restart_above_limit_fails_task_permanently_and_cleans_up(tmp_path: Path
         from datetime import timedelta
 
         current[0] = now + timedelta(seconds=20)
-        service.expire_old_tasks()
+        service.queue.expire_old_tasks()
         assert storage.list_runtime_tasks() == [], (
             "expired failed task should be swept from storage after retention"
         )

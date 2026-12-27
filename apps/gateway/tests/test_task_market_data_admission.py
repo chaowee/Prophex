@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -28,7 +28,6 @@ from pydantic import ValidationError
 
 from prophex_gateway.api.routers.tasks import create_task as create_task_route
 from prophex_gateway.models.tasks import TaskCreateRequest, WorkflowConfig
-from prophex_gateway.runtime import GatewayRuntime
 
 
 class _UntouchedStore:
@@ -51,16 +50,22 @@ def _task_service() -> Mock:
     return service
 
 
-def _runtime(store: object | None = None, *, task_service: Mock | None = None) -> GatewayRuntime:
-    return cast(
-        GatewayRuntime,
-        SimpleNamespace(
-            market_data_store=store,
-            task_service=task_service or _task_service(),
-            readiness_service=None,
-            report_service=Mock(),
-        ),
+def _settings_service() -> Any:
+    return SimpleNamespace(
+        get_model=lambda: SimpleNamespace(model="deepseek-flash"),
+        model_available=lambda _model: True,
     )
+
+
+def _create_kwargs(task_service: Mock) -> dict[str, Any]:
+    return {
+        "payload": _request(),
+        "response": Mock(),
+        "task_service": task_service,
+        "report_service": Mock(),
+        "settings_service": _settings_service(),
+        "readiness_service": None,
+    }
 
 
 def _request() -> TaskCreateRequest:
@@ -77,9 +82,7 @@ def test_a_short_market_window_no_longer_blocks_the_queue() -> None:
 
     with pytest.raises(RuntimeError, match="stop-here-at-enqueue"):
         create_task_route(
-            payload=_request(),
-            response=Mock(),
-            runtime=_runtime(_UntouchedStore(), task_service=task_service),
+            **_create_kwargs(task_service),
         )
 
     task_service.try_enqueue.assert_called_once()
@@ -92,7 +95,7 @@ def test_a_missing_market_store_does_not_change_admission() -> None:
 
     with pytest.raises(RuntimeError, match="stop-here-at-enqueue"):
         create_task_route(
-            payload=_request(), response=Mock(), runtime=_runtime(None, task_service=task_service)
+            **_create_kwargs(task_service),
         )
 
     task_service.create_task.assert_called_once()
@@ -105,9 +108,12 @@ def test_an_empty_core_steps_list_is_rejected() -> None:
     """`_validate_workflow` 仍在原地：一个核心步骤都没有的分析是空的，仍然是 422。"""
     with pytest.raises(HTTPException) as excinfo:
         create_task_route(
-            payload=TaskCreateRequest(symbol="BTCUSDT", workflow=WorkflowConfig(core_steps=[])),
-            response=Mock(),
-            runtime=_runtime(),
+            **{
+                **_create_kwargs(_task_service()),
+                "payload": TaskCreateRequest(
+                    symbol="BTCUSDT", workflow=WorkflowConfig(core_steps=[])
+                ),
+            },
         )
 
     assert excinfo.value.status_code == 422

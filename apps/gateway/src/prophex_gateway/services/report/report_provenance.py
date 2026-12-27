@@ -14,8 +14,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal
+from typing import Any
 
+from prophex_gateway.contracts.generated import (
+    DegradationKind,
+    IndicatorMode,
+    IndicatorPresetId,
+)
 from prophex_gateway.models.prompting import AnalysisExecutionContext, PersonaExecutionResult
 from prophex_gateway.models.report_provenance import (
     CanvasCitationVia,
@@ -33,8 +38,6 @@ from prophex_gateway.models.reports import PERSONA_VIEW_ORDER
 from prophex_gateway.models.tasks import TaskCreateRequest
 from prophex_gateway.models.technical import (
     TECHNICAL_INPUTS,
-    IndicatorMode,
-    IndicatorPresetId,
     format_indicator_spec,
 )
 from prophex_gateway.services.chart.fibonacci_readout import FIBONACCI_READOUT_KINDS
@@ -43,7 +46,7 @@ from prophex_gateway.services.geometry_readout import READOUT_KINDS
 from prophex_gateway.services.report.canvas_account import canvas_readout_summary
 from prophex_gateway.services.report.structure_account import build_chart_content_account
 
-StageDegradationMap = Mapping[str, tuple[Literal["input", "content"], str | None]]
+StageDegradationMap = Mapping[str, tuple[DegradationKind, str | None]]
 
 
 def build_input_provenance(

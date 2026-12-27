@@ -11,7 +11,8 @@ import { GatewayRequestError } from "@/ui/lib/gateway-client";
 
 import { ChatContextMeter } from "./ChatContextMeter";
 import { ChatPanel } from "./ChatPanel";
-import type { ChatMessagesResponse, ChatSseLine } from "./chat-types";
+import type { ChatSseLine } from "@/ui/domains/chat/chat-types";
+import type { ChatMessagesResponse } from "@/generated/gateway-response-contracts";
 
 const clientMocks = vi.hoisted(() => ({
   listChatSessions: vi.fn(),
@@ -33,13 +34,13 @@ const attachmentMocks = vi.hoisted(() => ({
   clearChatAttachmentUrls: vi.fn(),
 }));
 
-vi.mock("./chat-client", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./chat-client")>();
+vi.mock("@/ui/domains/chat/chat-client", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/ui/domains/chat/chat-client")>();
   return { ...original, ...clientMocks };
 });
 
-vi.mock("./chat-attachment-client", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./chat-attachment-client")>();
+vi.mock("@/ui/domains/chat/chat-attachment-client", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/ui/domains/chat/chat-attachment-client")>();
   return { ...original, ...attachmentMocks };
 });
 
@@ -65,7 +66,7 @@ const NEW = {
 };
 
 function projection(overrides: Partial<ChatMessagesResponse> = {}): ChatMessagesResponse {
-  return { items: [], referenced_reports: {}, retryable_turn_id: null, ...overrides };
+  return { items: [], referenced_reports: {}, retryable_turn_id: null, context: null, ...overrides };
 }
 
 function renderPanel(overrides: Partial<ComponentProps<typeof ChatPanel>> = {}) {
@@ -532,6 +533,9 @@ describe("ChatPanel messages", () => {
             message_id: "m1",
             content: "看看 BTC",
             referenced_report_ids: ["rpt_a"],
+            turn_id: "",
+            attachments: [],
+            edited: false,
           },
           { kind: "compaction", seq: 2, summary: "此前讨论了 BTC", shadowed_count: 3 },
           {
@@ -543,6 +547,7 @@ describe("ChatPanel messages", () => {
             thinking: "先看价格",
             tool_trace: [],
             finish_reason: "stop",
+            partial: false,
           },
         ],
         referenced_reports: { rpt_a: "BTC 日报" },
@@ -624,6 +629,7 @@ describe("ChatPanel messages", () => {
             thinking: null,
             tool_trace: [],
             finish_reason: "stop",
+            partial: false,
           },
         ],
       }),
@@ -648,7 +654,16 @@ describe("ChatPanel messages", () => {
     clientMocks.fetchChatMessages.mockResolvedValue(
       projection({
         items: [
-          { kind: "user", seq: 1, message_id: "u1", content: "问", referenced_report_ids: [] },
+          {
+            kind: "user",
+            seq: 1,
+            message_id: "u1",
+            content: "问",
+            referenced_report_ids: [],
+            turn_id: "",
+            attachments: [],
+            edited: false,
+          },
           {
             kind: "assistant",
             seq: 2,
@@ -690,6 +705,7 @@ describe("ChatPanel messages", () => {
             thinking: null,
             tool_trace: [],
             finish_reason: "stop",
+            partial: false,
           },
         ],
       }),
@@ -946,7 +962,16 @@ describe("ChatPanel retry", () => {
       .mockResolvedValueOnce(
         projection({
           items: [
-            { kind: "user", seq: 1, message_id: "u1", content: "问", referenced_report_ids: [] },
+            {
+              kind: "user",
+              seq: 1,
+              message_id: "u1",
+              content: "问",
+              referenced_report_ids: [],
+              turn_id: "",
+              attachments: [],
+              edited: false,
+            },
             {
               kind: "assistant",
               seq: 2,
@@ -956,6 +981,7 @@ describe("ChatPanel retry", () => {
               thinking: null,
               tool_trace: [],
               finish_reason: "stop",
+              partial: false,
             },
           ],
           retryable_turn_id: "t1",
@@ -964,7 +990,16 @@ describe("ChatPanel retry", () => {
       .mockResolvedValue(
         projection({
           items: [
-            { kind: "user", seq: 1, message_id: "u1", content: "问", referenced_report_ids: [] },
+            {
+              kind: "user",
+              seq: 1,
+              message_id: "u1",
+              content: "问",
+              referenced_report_ids: [],
+              turn_id: "",
+              attachments: [],
+              edited: false,
+            },
             {
               kind: "assistant",
               seq: 4,
@@ -974,6 +1009,7 @@ describe("ChatPanel retry", () => {
               thinking: null,
               tool_trace: [],
               finish_reason: "stop",
+              partial: false,
             },
           ],
           retryable_turn_id: "t2",
@@ -1023,6 +1059,8 @@ describe("ChatPanel retry", () => {
               turn_id: "t1",
               content: "旧问题",
               referenced_report_ids: [],
+              attachments: [],
+              edited: false,
             },
             {
               kind: "assistant",
@@ -1033,6 +1071,7 @@ describe("ChatPanel retry", () => {
               thinking: null,
               tool_trace: [],
               finish_reason: "stop",
+              partial: false,
             },
           ],
           retryable_turn_id: "t1",
@@ -1049,6 +1088,7 @@ describe("ChatPanel retry", () => {
               content: "新问题",
               referenced_report_ids: [],
               edited: true,
+              attachments: [],
             },
             {
               kind: "assistant",
@@ -1059,6 +1099,7 @@ describe("ChatPanel retry", () => {
               thinking: null,
               tool_trace: [],
               finish_reason: "stop",
+              partial: false,
             },
           ],
           retryable_turn_id: "t2",
@@ -1285,6 +1326,8 @@ describe("ChatPanel interactions", () => {
             turn_id: "t1",
             content: "最初的问题",
             referenced_report_ids: [],
+            attachments: [],
+            edited: false,
           },
           {
             kind: "assistant",
@@ -1295,6 +1338,7 @@ describe("ChatPanel interactions", () => {
             thinking: null,
             tool_trace: [],
             finish_reason: "stop",
+            partial: false,
           },
         ],
         retryable_turn_id: "t2",

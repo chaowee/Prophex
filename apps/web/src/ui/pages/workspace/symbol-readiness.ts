@@ -1,8 +1,8 @@
 import type { MarketDataSource } from "@/generated/gateway-contracts";
 import { formatStageLabel } from "@/ui/lib/presentation";
 
-import type { MarketSymbolsResponseItem } from "./market-client";
-import type { TaskResponse } from "./task-client";
+import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
+import type { TaskResponse } from "@/ui/domains/workspace/task-client";
 import { isActiveTask } from "./workspace-controller-utils";
 
 /**

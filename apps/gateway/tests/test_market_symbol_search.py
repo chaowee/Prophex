@@ -13,7 +13,6 @@ import pytest
 from fastapi import HTTPException
 
 from prophex_gateway.api.routers.market import get_symbol, list_symbols
-from prophex_gateway.runtime import GatewayRuntime
 from prophex_gateway.services.market.binance_client import BinanceClient
 from prophex_gateway.services.market.market_service import MarketService
 
@@ -100,17 +99,17 @@ def test_symbol_routes_normalize_a_lowercase_path_segment() -> None:
             seen.append(symbol)
             raise KeyError(symbol)
 
-    runtime = SimpleNamespace(market_service=RecordingMarketService())
+    market_service = cast(MarketService, cast(Any, RecordingMarketService()))
     with pytest.raises(HTTPException):
-        get_symbol("  btcusdt  ", runtime=cast(GatewayRuntime, runtime))
+        get_symbol("  btcusdt  ", market_service=market_service, language="zh-CN")
 
     assert seen == ["BTCUSDT"]
 
 
 def test_symbol_routes_reject_a_truly_invalid_symbol_in_chinese() -> None:
-    runtime = SimpleNamespace(market_service=SimpleNamespace())
+    market_service = cast(MarketService, cast(Any, SimpleNamespace()))
     with pytest.raises(HTTPException) as excinfo:
-        get_symbol("btc/usdt", runtime=cast(GatewayRuntime, runtime))
+        get_symbol("btc/usdt", market_service=market_service, language="zh-CN")
 
     assert excinfo.value.status_code == 422
     detail = excinfo.value.detail
@@ -132,8 +131,8 @@ def test_symbols_route_passes_the_query_through() -> None:
             calls.append({"limit": limit, "offset": offset, "query": query})
             return [], 0
 
-    runtime = SimpleNamespace(market_service=RecordingMarketService())
-    response = list_symbols(limit=5, offset=0, q="doge", runtime=cast(GatewayRuntime, runtime))
+    market_service = cast(MarketService, cast(Any, RecordingMarketService()))
+    response = list_symbols(limit=5, offset=0, q="doge", market_service=market_service)
 
     assert calls == [{"limit": 5, "offset": 0, "query": "doge"}]
     assert response.total == 0

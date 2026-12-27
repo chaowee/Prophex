@@ -16,14 +16,14 @@ import { readUiPreferenceRaw, useUiPreference } from "@/ui/lib/ui-preferences-st
 
 const CHAT_TABS_STORAGE_VERSION = 1;
 
-export type StoredChatTab = {
+type StoredChatTab = {
   id: string;
   kind: "session" | "draft";
   model?: string | null;
   webEnabled?: boolean;
 };
 
-export type StoredChatTabs = {
+type StoredChatTabs = {
   version: number;
   tabs: StoredChatTab[];
   activeId: string | null;

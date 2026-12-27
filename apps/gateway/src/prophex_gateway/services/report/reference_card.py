@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from prophex_gateway.localization import normalize_output_language
+from prophex_gateway.localization import is_english_output, normalize_output_language
 from prophex_gateway.models.prompting import (
     HistoricalReferenceCard,
     ReferenceCardDataQuality,
@@ -54,7 +54,7 @@ def build_reference_card(
     """把 B 自己的字段压成一张有界卡片；不读 B.reference / B.digest。"""
     truncated = ReferenceCardTruncation()
     language = normalize_output_language(report.output_language)
-    is_english = language == "en-US"
+    is_english = is_english_output(language)
     plan, plan_map = selected_plan_for_report(report)
     selected_plan = _plan_card(plan, plan_map, truncated, is_english=is_english)
     plan_card = _plan_map_card(plan_map, truncated)

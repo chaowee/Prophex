@@ -1,28 +1,33 @@
 from __future__ import annotations
 
 import json
-import threading
 from collections.abc import Callable
-from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Iterator, Literal
 
 import httpx
 
 from prophex_gateway.config import AppSettings
-from prophex_gateway.json_types import JSONObject, is_json_object
+from prophex_gateway.contracts.generated import (
+    ModelConnectionStatus,
+)
+from prophex_gateway.json_types import JSONObject
 from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.settings import DeepSeekModelSettings
-from prophex_gateway.services.infra.http_client_pool import HttpClientPool
 from prophex_gateway.services.infra.provider_catalog import (
     DEFAULT_DEEPSEEK_MAX_TOKENS,
     fallback_models,
     filter_supported_models,
 )
+from prophex_gateway.services.infra.provider_client import ProviderClient
 from prophex_gateway.services.infra.provider_persona_stream import (
     stream_persona_completion,
 )
-from prophex_gateway.services.infra.proxy import ProxyRuntime, redact_proxy_credentials
+from prophex_gateway.services.infra.provider_protocol import (
+    ProviderClientError,
+    compact_provider_error,
+    parse_completion_payload,
+)
+from prophex_gateway.services.infra.proxy import ProxyRuntime
 
 #: 连通性探测与模型目录刷新的专用短超时，避免沿用长分析调用的 1800s 预算卡住交互与心跳线程。
 PROBE_TIMEOUT = httpx.Timeout(20.0, connect=5.0)
@@ -53,6 +58,11 @@ class CompletionResult:
     usage: JSONObject | None = None
 
 
+def _registry_error(exc: ProviderClientError) -> ProviderRegistryError:
+    code, detail = compact_provider_error(exc)
+    return ProviderRegistryError(code, detail)
+
+
 def _map_probe_error(exc: Exception) -> str:
     """Map a probe exception to a stable error code, avoiding raw exception text leakage."""
     if isinstance(exc, ProviderRegistryError):
@@ -66,7 +76,7 @@ def _map_probe_error(exc: Exception) -> str:
 
 @dataclass
 class ProviderCheckResult:
-    runtime_status: Literal["connected", "pending", "failed"]
+    runtime_status: ModelConnectionStatus
     available_models: list[str]
     error_message: str | None = None
 
@@ -81,66 +91,19 @@ class DeepSeekProviderClient:
         proxy_runtime: ProxyRuntime | None = None,
         client_factory: Callable[[], httpx.Client] | None = None,
     ) -> None:
-        self._client_lock = threading.Lock()
         self.request_timeout_seconds = float(app_settings.provider_request_timeout_seconds)
-        self._timeout = httpx.Timeout(self.request_timeout_seconds)
-        self._proxy_runtime = proxy_runtime or ProxyRuntime()
-        self._client_factory = client_factory
-        self._direct_clients: set[httpx.Client] = set()
-        self._closed = False
-        self._pool = HttpClientPool(
-            self._build_client, generation=lambda: self._proxy_runtime.generation
+        self._provider = ProviderClient(
+            proxy_runtime=proxy_runtime,
+            client_factory=client_factory,
+            default_timeout=httpx.Timeout(self.request_timeout_seconds),
         )
 
-    def _build_client(self) -> httpx.Client:
-        if self._client_factory is not None:
-            return self._client_factory()
-        return self._proxy_runtime.build_client(timeout=self._timeout)
-
     def update_request_timeout(self, timeout_seconds: float) -> None:
-        with self._client_lock:
-            self._timeout = httpx.Timeout(timeout_seconds)
-            self.request_timeout_seconds = timeout_seconds
-        self._pool.reconfigure(self._build_client)
+        self.request_timeout_seconds = timeout_seconds
+        self._provider.update_default_timeout(httpx.Timeout(timeout_seconds))
 
     def shutdown(self) -> None:
-        self._pool.close()
-        with self._client_lock:
-            self._closed = True
-            active_direct = list(self._direct_clients)
-            self._direct_clients.clear()
-        for client in active_direct:
-            client.close()
-
-    @contextmanager
-    def _lease_for_url(self, target_url: str) -> Iterator[httpx.Client]:
-        if self._client_factory is not None:
-            with self._pool.lease() as pooled:
-                yield pooled
-            return
-        default_plan = self._proxy_runtime.current()
-        target_plan = self._proxy_runtime.current_for(target_url)
-        if target_plan.egress_fingerprint != default_plan.egress_fingerprint:
-            with self._client_lock:
-                if self._closed:
-                    raise RuntimeError("http_client_pool_closed")
-            direct_client = self._proxy_runtime.build_client(
-                timeout=self._timeout, target_url=target_url
-            )
-            with self._client_lock:
-                if self._closed:
-                    direct_client.close()
-                    raise RuntimeError("http_client_pool_closed")
-                self._direct_clients.add(direct_client)
-            try:
-                yield direct_client
-            finally:
-                with self._client_lock:
-                    self._direct_clients.discard(direct_client)
-                direct_client.close()
-            return
-        with self._pool.lease() as pooled:
-            yield pooled
+        self._provider.close()
 
     def invoke_completion(
         self,
@@ -157,26 +120,18 @@ class DeepSeekProviderClient:
         payload = self._build_completion_payload(
             model, prompt=prompt, language=language, stream=True
         )
-        key = model.api_key.get_secret_value().replace("\n", "").replace("\r", "").strip()
-        headers = {
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            "Accept": "text/event-stream",
-        }
-        url = f"{model.base_url.rstrip('/')}/chat/completions"
         read_timeout = (
             float(timeout_seconds) if timeout_seconds is not None else self.request_timeout_seconds
         )
-        with self._lease_for_url(url) as client:
-            streamed = stream_persona_completion(
-                client,
-                url=url,
-                payload_bytes=json.dumps(payload).encode("utf-8"),
-                headers=headers,
-                read_timeout_seconds=read_timeout,
-                cancel_check=cancel_check,
-                error_factory=lambda code, detail: ProviderRegistryError(code, detail),
-            )
+        streamed = stream_persona_completion(
+            self._provider,
+            base_url=model.base_url,
+            api_key=model.api_key.get_secret_value(),
+            payload=payload,
+            read_timeout_seconds=read_timeout,
+            cancel_check=cancel_check,
+            error_factory=lambda code, detail: ProviderRegistryError(code, detail),
+        )
         return CompletionResult(
             content=streamed.content,
             finish_reason=streamed.finish_reason,
@@ -195,16 +150,13 @@ class DeepSeekProviderClient:
         response = self._request_completion(
             model, prompt=prompt, language=language, timeout_seconds=timeout_seconds
         )
-        choices = response.get("choices")
-        if not isinstance(choices, list) or not choices or not is_json_object(choices[0]):
-            raise ProviderRegistryError("invalid_completion_payload")
-        message = choices[0].get("message")
-        if not is_json_object(message):
-            raise ProviderRegistryError("invalid_completion_payload")
-        content = message.get("content")
-        if not isinstance(content, str) or not content.strip():
+        try:
+            parsed = parse_completion_payload(response)
+        except ProviderClientError as exc:
+            raise _registry_error(exc) from exc
+        if not parsed.text.strip():
             raise ProviderRegistryError("empty_completion_text")
-        return content
+        return parsed.text
 
     def test_connection(self, model: DeepSeekModelSettings) -> ProviderCheckResult:
         if not model.api_key:
@@ -303,43 +255,15 @@ class DeepSeekProviderClient:
         payload: bytes | None = None,
         timeout_seconds: float | httpx.Timeout | None = None,
     ) -> JSONObject:
-        if not model.api_key:
-            raise ProviderRegistryError("api_key_missing")
-        key = model.api_key.get_secret_value().replace("\n", "").replace("\r", "").strip()
-        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-        url = f"{model.base_url.rstrip('/')}{path}"
-        request_timeout = (
-            timeout_seconds
-            if isinstance(timeout_seconds, httpx.Timeout)
-            else (httpx.Timeout(timeout_seconds) if timeout_seconds else None)
-        )
+        api_key = model.api_key.get_secret_value() if model.api_key is not None else None
         try:
-            with self._lease_for_url(url) as client:
-                response = client.request(
-                    method,
-                    url,
-                    content=payload,
-                    headers=headers,
-                    timeout=request_timeout,
-                )
-        except httpx.ProxyError as exc:
-            raise ProviderRegistryError("proxy_error", redact_proxy_credentials(str(exc))) from exc
-        except httpx.TimeoutException as exc:
-            raise ProviderRegistryError("request_timeout") from exc
-        except (httpx.NetworkError, httpx.RemoteProtocolError) as exc:
-            raise ProviderRegistryError("network_error") from exc
-        except httpx.HTTPError as exc:
-            raise ProviderRegistryError(
-                "network_error", redact_proxy_credentials(str(exc))
-            ) from exc
-        if response.is_success:
-            try:
-                parsed = json.loads(response.text)
-            except json.JSONDecodeError as exc:
-                raise ProviderRegistryError("invalid_response_json") from exc
-            if is_json_object(parsed):
-                return parsed
-            raise ProviderRegistryError("invalid_response_shape")
-        if response.status_code == 429:
-            raise ProviderRegistryError("http_429_rate_limited")
-        raise ProviderRegistryError(f"http_{response.status_code}")
+            return self._provider.request_json(
+                method=method,
+                base_url=model.base_url,
+                api_key=api_key,
+                path=path,
+                content=payload,
+                timeout=timeout_seconds,
+            )
+        except ProviderClientError as exc:
+            raise _registry_error(exc) from exc

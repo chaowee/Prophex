@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { currentUiLanguage, tWarn, useT } from "@/ui/lib/i18n/ui-language";
 import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
-import type { ChatContextUsage } from "./chat-context-types";
+import type { ChatContextUsage } from "@/ui/domains/chat/chat-context-types";
 
 const RADIUS = 5.5;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;

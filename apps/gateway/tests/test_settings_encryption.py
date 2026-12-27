@@ -19,7 +19,10 @@ from prophex_gateway.services.infra.encryption import (
     load_encryption_key,
     resolve_encryption_key,
 )
-from prophex_gateway.services.settings.helpers import looks_like_masked_key, resolve_api_key
+from prophex_gateway.services.settings.settings_payload import (
+    looks_like_masked_key,
+    resolve_api_key,
+)
 
 
 def _key() -> bytes:

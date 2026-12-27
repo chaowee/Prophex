@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import cast
 
 from prophex_gateway.models.prompting import PopValidationResult, PromptBuildResult
-from prophex_gateway.services.analysis.workflow_helpers import reconcile_sentiment_validation
+from prophex_gateway.services.analysis.workflow_defects import reconcile_sentiment_validation
 
 
 def _reconcile(gaps: list[str], *, open_interest: str | None, oi_change: str | None) -> list[str]:

@@ -13,20 +13,16 @@ from pydantic import (
     model_validator,
 )
 
-from prophex_gateway.localization import OutputLanguage
+from prophex_gateway.contracts.generated import (
+    DEEPSEEK_BASE_URL,
+    ModelConnectionStatus,
+    OutputLanguage,
+    PromptTemplateGroupId,
+    ThinkingLevel,
+)
 from prophex_gateway.models._validators import output_language_validator
 from prophex_gateway.models.model_ids import normalize_model_id
 from prophex_gateway.models.percent import readable_percent
-
-PromptTemplateGroupId = Literal[
-    "core_analysis",
-    "debate_and_judge",
-    "final_convergence",
-    "trading_style",
-    "chat_assistant",
-]
-#: 思考等级：`off` 关闭思考；其余三档开启思考并作为 `reasoning_effort` 发送。
-ThinkingLevel = Literal["off", "low", "high", "max"]
 
 
 class DeepSeekModelSettings(BaseModel):
@@ -37,15 +33,15 @@ class DeepSeekModelSettings(BaseModel):
     provider_id: Literal["deepseek"] = "deepseek"
     # 默认给 flash：当前在售的两个模型里它更便宜，而用户手上目前也只有它。
     model: str = "deepseek-flash"
-    runtime_status: Literal["connected", "pending", "failed"] = "pending"
+    runtime_status: ModelConnectionStatus = "pending"
     api_key_present: bool = False
     api_key: SecretStr | None = None
     available_models: list[str] = Field(default_factory=list)
     error_message: str | None = None
     last_checked_at: datetime | None = None
-    base_url: str = "https://api.deepseek.com"
+    base_url: str = DEEPSEEK_BASE_URL
     # 思考等级是唯一可调的采样/推理参数：off 关闭思考，low/high/max 开启并发送 effort。
-    # 温度、Top P、最大输出不再由用户设置；最大输出固定为 DSH 的 256000。
+    # 温度、Top P、最大输出不属于用户设置；最大输出固定为当前模型的 256000。
     thinking_level: ThinkingLevel = "high"
     output_format: Literal["json"] = "json"
 
@@ -61,7 +57,7 @@ class ChatModelSettings(BaseModel):
     """Chat 助手的模型参数。
 
     **没有** key/base_url：复用分析模型的 DeepSeek key/base_url。模型与思考等级是两个
-    具体值；温度、Top P、最大输出不再暴露为设置（最大输出固定 256000）。
+    具体值；温度、Top P 与最大输出不属于设置项（最大输出固定 256000）。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -143,8 +139,8 @@ class TradingProfileSettings(BaseModel):
     def validate_risk_per_trade_percent(cls, value: str) -> str:
         """必须是 `(0, 100]` 里的一个数（判据在 `readable_percent`，只写一处）。
 
-        空串曾一路进提示词与报告回显，渲染成"单笔风险：%；"——一个占位值冒充结论
-        （AGENTS §2）。校验器挡在写入口；库里的旧值仍由 `readable_percent` 在读取处兜底。
+        空串不得进入提示词与报告回显（否则会渲染成"单笔风险：%；"这类占位值冒充结论）。
+        校验器挡在写入口；库里的旧值仍由 `readable_percent` 在读取处兜底。
         """
         normalized = readable_percent(value)
         if normalized is None:
@@ -153,12 +149,10 @@ class TradingProfileSettings(BaseModel):
 
 
 #: 已退役的系统设置键：旧库与旧客户端载荷里仍可能带着它们。`extra="forbid"` 之下不主动
-#: 丢掉这些**已知**键，整段 system 会校验失败、按默认值回落（`_coerce_section` 会为它置
-#: "带不回来"旗标）。`diagnostics_mode`（summary/detailed）删前没有任何读者；
-#: `indicator_check_enabled` 在指标检查改为**常开**后退役——那个面不再有可关的开关，
-#: 旧载荷里的 false 只是历史值，不是一条仍生效的设置；
-#: `workspace_live_refresh_interval_seconds` 在断流兜底改成固定节拍的纯本地读后退役
-#: ——它限的原本是"会向上游取数的刷新"，那个前提没有了。
+#: 丢掉这些**已知**键，否则整段 system 会校验失败并按默认值回落（`_coerce_section` 会置
+#: "带不回来"旗标）。`diagnostics_mode`（summary/detailed）没有读者；
+#: `indicator_check_enabled` 对应常开的指标检查；`workspace_live_refresh_interval_seconds`
+#: 对应的断流兜底为固定节拍的纯本地读，旧载荷里的值只是历史值，不构成仍生效的设置。
 _RETIRED_SYSTEM_SETTINGS_FIELDS = frozenset(
     {"diagnostics_mode", "indicator_check_enabled", "workspace_live_refresh_interval_seconds"}
 )
@@ -202,10 +196,9 @@ DEFAULT_ANALYSIS_GLOBAL_TIMEOUT_SECONDS = 7200
 DEFAULT_QUEUE_TIMEOUT_SECONDS = 60
 
 
-#: 已退役的工作流字段：流程五键与 `include_judge` 曾住在这一段，但设置页没有控件、
-#: 运行时没有读者，已整体退役——分析流程改由任务载荷声明（`models/tasks.py` 的
-#: `WorkflowConfig`）。旧库与旧客户端载荷里仍可能带着它们，`model_validator(mode="before")`
-#: 丢掉这些**已知**键，让它们被显式忽略，而不是静默漏进模型。
+#: 已退役的工作流字段：流程五键与 `include_judge` 没有运行时读者，分析流程由任务载荷
+#: 声明（`models/tasks.py` 的 `WorkflowConfig`）。旧库与旧客户端载荷里仍可能带着它们，
+#: `model_validator(mode="before")` 显式丢掉这些**已知**键，避免静默漏进模型。
 _RETIRED_WORKFLOW_DEFAULTS_FIELDS = frozenset(
     {
         "core_steps",
