@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 from prophex_gateway.contracts.generated import (
+    DirectionalBias,
+    InvalidationDirection,
     ResearchLensId,
     StrategicZoneRole,
 )
@@ -18,8 +21,10 @@ from prophex_gateway.models.research import (
     ResearchEvidenceCard,
     ResearchProvenanceEntry,
     ResearchSection,
+    StrategicAnchorCard,
     StrategicZoneBand,
 )
+from prophex_gateway.services.infra.llm_json import parse_llm_json_object
 from prophex_gateway.services.prompt_builder.pop_normalizer import (
     EMPHASIS_BOLD_PATTERN,
     EMPHASIS_TINT_SCAN_PATTERN,
@@ -33,7 +38,6 @@ _BACKTICKED_EXACT_EMPHASIS_RE = re.compile(
     r"`(\*\*[^*\n]+\*\*|(\+\+|--|!!)(?!\s)(?!\2)(?:[^\n]*?\S|\S)\2)`"
 )
 
-_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 _LEADING_HEADING_INDEX_RE = re.compile(
     r"^(?:[①②③④⑤⑥⑦⑧⑨⑩]\s*|(?:维度|章节|第)?[一二三四五六七八九十0-9]+[、.．:：)\s]+)"
 )
@@ -177,15 +181,10 @@ def build_synthesis_prompt(
 
 
 def parse_json_object(raw: str) -> dict[str, object]:
-    cleaned = _FENCE_RE.sub("", raw.strip()).strip()
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start < 0 or end <= start:
-        raise ValueError("Model did not return a JSON object.")
-    parsed = json.loads(cleaned[start : end + 1])
-    if not isinstance(parsed, dict):
-        raise ValueError("Parsed JSON root is not an object.")
-    return parsed
+    try:
+        return dict(parse_llm_json_object(raw, allow_leading_prose=True).payload)
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Model did not return a valid JSON object: {exc}") from exc
 
 
 def clean_section_heading(raw_heading: str) -> str:
@@ -459,3 +458,74 @@ def enforce_research_document_emphasis(
         clean_counter.append(_strip_dangling_emphasis_tokens(cleaned_item))
 
     return clean_title, clean_summary, clean_sections, clean_rows, clean_counter
+
+
+def build_anchor_from_payload(
+    *,
+    raw_anchor: object,
+    research_id: str,
+    symbol: str | None,
+    fallback_title: str,
+    fallback_thesis: str,
+    now: datetime,
+    language: str = "zh-CN",
+) -> StrategicAnchorCard:
+    """将模型输出中的战略基线块规范化为 `StrategicAnchorCard`。"""
+    data = raw_anchor if isinstance(raw_anchor, dict) else {}
+    bias_raw = str(data.get("strategic_bias") or "neutral").strip().lower()
+    bias: DirectionalBias = (
+        "bullish" if bias_raw == "bullish" else "bearish" if bias_raw == "bearish" else "neutral"
+    )
+    valid_days_raw = data.get("valid_days")
+    valid_days = (
+        max(1, min(int(valid_days_raw), 90))
+        if isinstance(valid_days_raw, (int, float)) and not isinstance(valid_days_raw, bool)
+        else 14
+    )
+    inv_price_raw = data.get("invalidation_price")
+    inv_price = (
+        str(inv_price_raw).strip()
+        if inv_price_raw is not None
+        and str(inv_price_raw).strip().lower() not in {"", "null", "none"}
+        else None
+    )
+    inv_dir_raw = str(data.get("invalidation_direction") or "").strip().lower()
+    inv_dir: InvalidationDirection | None = (
+        "below" if inv_dir_raw == "below" else "above" if inv_dir_raw == "above" else None
+    )
+    macro_rule_raw = data.get("invalidation_macro_rule")
+    macro_rule = (
+        str(macro_rule_raw).strip()
+        if macro_rule_raw is not None
+        and str(macro_rule_raw).strip().lower() not in {"", "null", "none"}
+        else None
+    )
+    events_raw = data.get("upcoming_risk_events")
+    events = (
+        [str(x).strip() for x in events_raw if isinstance(x, str) and str(x).strip()][:5]
+        if isinstance(events_raw, list)
+        else []
+    )
+    return StrategicAnchorCard(
+        anchor_id=f"anc_{uuid4().hex[:12]}",
+        research_id=research_id,
+        symbol=symbol,
+        title=strip_emphasis_marks(str(data.get("title") or fallback_title).strip())[:120],
+        regime_label=str(
+            data.get("regime_label") or localize("research.service.anchor.default_regime", language)
+        ).strip()[:36],
+        strategic_bias=bias,
+        thesis=strip_emphasis_marks(str(data.get("thesis") or fallback_thesis).strip())[:1000],
+        key_zones=extract_zones(data.get("key_zones")),
+        upcoming_risk_events=events,
+        invalidation_price=inv_price,
+        invalidation_direction=inv_dir,
+        invalidation_macro_rule=macro_rule,
+        invalidation_summary=strip_emphasis_marks(
+            str(data.get("invalidation_summary") or "").strip()
+        ),
+        expires_at=now + timedelta(days=valid_days),
+        is_active=False,
+        guardrail_status="inactive",
+        updated_at=now,
+    )

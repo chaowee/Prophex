@@ -24,15 +24,23 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Final, cast
+from typing import Final, Literal, cast
 
 from prophex_gateway.contracts.generated import (
     TIMEFRAME_MS,
+    DivergenceKind,
     ExecutionPlanGrade,
     TradeDirection,
 )
 from prophex_gateway.localization import localize
-from prophex_gateway.models.reports import TRADE_SIDES
+from prophex_gateway.models.reports import (
+    TRADE_SIDES,
+    DivergenceOpposesPenaltyReason,
+    ExecutionPlanPenaltyReason,
+    StopDistancePenaltyReason,
+    TargetCrossesPocPenaltyReason,
+    TargetInsideBandPenaltyReason,
+)
 from prophex_gateway.models.technical import DivergenceReading
 from prophex_gateway.services.deterministic.constants import (
     DIVERGENCE_OPPOSITION_MAX_AGE_BARS,
@@ -86,31 +94,18 @@ def _wall_clock_note(bars: int, timeframe: str | None, *, output_language: str =
     return localize("deterministic.wall_clock.months", output_language, n=months)
 
 
-def divergence_opposition(
+def divergence_opposition_detail(
     readings: list[DivergenceReading],
     selected_direction: str,
     timeframe: str | None = None,
     *,
     output_language: str = "zh-CN",
-) -> str | None:
-    """最近的背离与所选方案方向相反时，返回一条分歧提示；否则 `None`。
-
-    三条判据都在这里说清：
-
-    - **方向**：`bearish_regular` 反对做多，`bullish_regular` 反对做空。传进来的 `direction`
-      是**方案自己的**方向（调用点就是这么传的，不传 `selected_direction`）；两者都不是
-      long/short 时不可判，返回 `None`。
-    - **时效**：只有右端距最后一根不超过 `DIVERGENCE_OPPOSITION_MAX_AGE_BARS` 的读数才算
-      "当下的提示"。再往前的那些是历史背景——它们由读数自带的 `bars_since_right` 说出来，
-      不该在这里冒充当下。窗口是 **bar 口径**（裁定）：它衡量的是"最近一条反向背离
-      是否还落在当前结构段内"，bar 数天然随周期缩放；跨周期的呈现缺口由墙钟标注补——
-      周线主周期上"21 根前"读者以为是近期，括号里的"约 5 个月"才是它的真实分量。
-    - **取最新的一条**：两种口径都会给读数，所以同一个右端可能有两份；按 `right_index`
-      最大（最靠右）挑，`kind` 与 `indicator` 一起写进提示里，读者能回去核对。
-    """
+) -> tuple[str, ExecutionPlanPenaltyReason] | None:
     if selected_direction not in TRADE_SIDES:
         return None
-    opposed_kind = "bearish_regular" if selected_direction == "long" else "bullish_regular"
+    opposed_kind: DivergenceKind = (
+        "bearish_regular" if selected_direction == "long" else "bullish_regular"
+    )
     candidates = [
         reading
         for reading in readings
@@ -120,30 +115,81 @@ def divergence_opposition(
     if not candidates:
         return None
     latest = max(candidates, key=lambda reading: reading.right_index)
-    return (
+    text = (
         f"technical.divergence_opposes_plan_direction:"
         f"{opposed_kind}/{latest.indicator}/{latest.pairing_mode}"
         f"@{latest.bars_since_right}bars"
         + _wall_clock_note(latest.bars_since_right, timeframe, output_language=output_language)
     )
+    structured = DivergenceOpposesPenaltyReason(
+        divergence_kind=opposed_kind,
+        indicator=latest.indicator,
+        bars_ago=latest.bars_since_right,
+    )
+    return text, structured
 
 
-def stop_distance_reason(
-    *, entry: float | None, stop: float | None, atr: float | None
+def divergence_opposition(
+    readings: list[DivergenceReading],
+    selected_direction: str,
+    timeframe: str | None = None,
+    *,
+    output_language: str = "zh-CN",
 ) -> str | None:
-    """失效位距离不清晰时的理由；落在带内（或任一项取不到）→ `None`。
+    """最近的背离与所选方案方向相反时，返回一条分歧提示；否则 `None`。"""
+    detail = divergence_opposition_detail(
+        readings, selected_direction, timeframe, output_language=output_language
+    )
+    return detail[0] if detail is not None else None
 
-    取不到 ATR 就**不判**：没有振幅基准时"0.8 倍 ATR"是个编出来的数（`to_float` 对
-    缺失值给 None，不是 0）。
-    """
+
+def _stop_distance_detail(
+    *, entry: float | None, stop: float | None, atr: float | None
+) -> tuple[str, ExecutionPlanPenaltyReason] | None:
     if entry is None or stop is None or atr is None or atr <= 0:
         return None
     multiple = abs(entry - stop) / atr
     low, high = STOP_DISTANCE_ATR_BAND
     if low <= multiple <= high:
         return None
-    side = "too_tight" if multiple < low else "too_wide"
-    return f"plan.structure.stop_distance:{side}:{multiple:.2f}atr"
+    side: Literal["too_tight", "too_wide"] = "too_tight" if multiple < low else "too_wide"
+    mult_str = f"{multiple:.2f}"
+    return (
+        f"plan.structure.stop_distance:{side}:{mult_str}atr",
+        StopDistancePenaltyReason(side=side, atr_multiple=mult_str),
+    )
+
+
+def stop_distance_reason(
+    *, entry: float | None, stop: float | None, atr: float | None
+) -> str | None:
+    """失效位距离不清晰时的理由；落在带内（或任一项取不到）→ `None`。"""
+    detail = _stop_distance_detail(entry=entry, stop=stop, atr=atr)
+    return detail[0] if detail is not None else None
+
+
+def _target_inside_band_detail(
+    *,
+    direction: TradeDirection,
+    target: float | None,
+    band_lower: float | None,
+    band_upper: float | None,
+) -> tuple[str, ExecutionPlanPenaltyReason] | None:
+    if target is None or band_lower is None or band_upper is None:
+        return None
+    if not band_lower < target < band_upper:
+        return None
+    band: Literal["resistance", "support"] = "resistance" if direction == "long" else "support"
+    target_s, low_s, high_s = fmt_price(target), fmt_price(band_lower), fmt_price(band_upper)
+    return (
+        f"plan.structure.target_inside_{band}_band:{target_s}({low_s}..{high_s})",
+        TargetInsideBandPenaltyReason(
+            side=band,
+            target_price=target_s,
+            band_low=low_s,
+            band_high=high_s,
+        ),
+    )
 
 
 def target_inside_band_reason(
@@ -154,14 +200,34 @@ def target_inside_band_reason(
     band_upper: float | None,
 ) -> str | None:
     """目标严格落在阻挡/支撑带内部时的理由；贴边、越带或取不到档位 → `None`。"""
-    if target is None or band_lower is None or band_upper is None:
+    detail = _target_inside_band_detail(
+        direction=direction, target=target, band_lower=band_lower, band_upper=band_upper
+    )
+    return detail[0] if detail is not None else None
+
+
+def _target_blocked_by_poc_detail(
+    *,
+    direction: TradeDirection,
+    entry: float | None,
+    target: float | None,
+    poc: float | None,
+    atr: float | None,
+) -> tuple[str, ExecutionPlanPenaltyReason] | None:
+    if entry is None or target is None or poc is None or atr is None or atr <= 0:
         return None
-    if not band_lower < target < band_upper:
+    blocked = (
+        (poc - entry) >= POC_BLOCK_ENTRY_ATR * atr and (target - poc) >= POC_BLOCK_TARGET_ATR * atr
+        if direction == "long"
+        else (entry - poc) >= POC_BLOCK_ENTRY_ATR * atr
+        and (poc - target) >= POC_BLOCK_TARGET_ATR * atr
+    )
+    if not blocked:
         return None
-    band = "resistance" if direction == "long" else "support"
+    poc_s = fmt_price(poc)
     return (
-        f"plan.structure.target_inside_{band}_band:"
-        f"{fmt_price(target)}({fmt_price(band_lower)}..{fmt_price(band_upper)})"
+        f"plan.structure.target_crosses_poc:{poc_s}",
+        TargetCrossesPocPenaltyReason(poc_price=poc_s),
     )
 
 
@@ -174,17 +240,10 @@ def target_blocked_by_poc_reason(
     atr: float | None,
 ) -> str | None:
     """入场位于突出 POC 一侧（≥0.3 ATR）而 TP1 须硬穿 POC 至另一侧（≥0.5 ATR）时的摩擦扣分理由。"""
-    if entry is None or target is None or poc is None or atr is None or atr <= 0:
-        return None
-    if direction == "long":
-        if (poc - entry) >= POC_BLOCK_ENTRY_ATR * atr and (
-            target - poc
-        ) >= POC_BLOCK_TARGET_ATR * atr:
-            return f"plan.structure.target_crosses_poc:{fmt_price(poc)}"
-        return None
-    if (entry - poc) >= POC_BLOCK_ENTRY_ATR * atr and (poc - target) >= POC_BLOCK_TARGET_ATR * atr:
-        return f"plan.structure.target_crosses_poc:{fmt_price(poc)}"
-    return None
+    detail = _target_blocked_by_poc_detail(
+        direction=direction, entry=entry, target=target, poc=poc, atr=atr
+    )
+    return detail[0] if detail is not None else None
 
 
 def downgrade_grade(grade: ExecutionPlanGrade, steps: int) -> ExecutionPlanGrade:
@@ -196,13 +255,10 @@ def downgrade_grade(grade: ExecutionPlanGrade, steps: int) -> ExecutionPlanGrade
 
 @dataclass(frozen=True)
 class PlanStructurePenalty:
-    """一个方案的结构扣分：`reasons` 是判据说出的原话，`steps` 就是要降的档数。
-
-    步数不另设上限：梯子只有三级，`downgrade_grade` 在 C 处停住，所以三条判据全中
-    最多也只降两档——"0–2 分"是这个梯子的长度，不是又一个要维护的阈值。
-    """
+    """一个方案的结构扣分：`reasons` 进共享观察通道，`structured_reasons` 落方案契约。"""
 
     reasons: tuple[str, ...] = ()
+    structured_reasons: tuple[ExecutionPlanPenaltyReason, ...] = ()
 
     @property
     def steps(self) -> int:
@@ -218,22 +274,25 @@ def plan_structure_penalty(
     target: float | None,
     band_lower: float | None,
     band_upper: float | None,
-    opposition: str | None,
+    opposition_detail: tuple[str, ExecutionPlanPenaltyReason] | None = None,
     poc: float | None = None,
 ) -> PlanStructurePenalty:
-    """结构判据各出一条理由（`None` 的不进列表）。"""
-    reasons = [
-        reason
-        for reason in (
-            stop_distance_reason(entry=entry, stop=stop, atr=atr),
-            target_inside_band_reason(
-                direction=direction, target=target, band_lower=band_lower, band_upper=band_upper
-            ),
-            target_blocked_by_poc_reason(
-                direction=direction, entry=entry, target=target, poc=poc, atr=atr
-            ),
-            opposition,
-        )
-        if reason
-    ]
-    return PlanStructurePenalty(reasons=tuple(reasons))
+    """结构判据各出一条理由（`None` 的不进列表），同时产出结构化记录。"""
+    pairs: list[tuple[str, ExecutionPlanPenaltyReason]] = []
+    for item in (
+        _stop_distance_detail(entry=entry, stop=stop, atr=atr),
+        _target_inside_band_detail(
+            direction=direction, target=target, band_lower=band_lower, band_upper=band_upper
+        ),
+        _target_blocked_by_poc_detail(
+            direction=direction, entry=entry, target=target, poc=poc, atr=atr
+        ),
+    ):
+        if item is not None:
+            pairs.append(item)
+    if opposition_detail is not None:
+        pairs.append(opposition_detail)
+    return PlanStructurePenalty(
+        reasons=tuple(text for text, _ in pairs),
+        structured_reasons=tuple(struct for _, struct in pairs),
+    )

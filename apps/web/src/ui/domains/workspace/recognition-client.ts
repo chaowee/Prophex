@@ -1,5 +1,5 @@
 import type { RecognitionItem, RecognitionScanResponse } from "@/generated/gateway-response-contracts";
-import type { RecognitionScale } from "@/generated/gateway-contracts";
+import type { PriceScale, RecognitionScale } from "@/generated/gateway-contracts";
 import { fetchGatewayJson } from "@/ui/lib/gateway-client";
 
 export type RecognitionItemResponse = RecognitionItem;
@@ -10,6 +10,7 @@ export async function loadRecognitionScan(
     symbol: string;
     timeframe: string;
     scale: RecognitionScale;
+    priceScale?: PriceScale;
   },
   options: { signal?: AbortSignal } = {},
 ): Promise<RecognitionScanPayload> {
@@ -17,6 +18,7 @@ export async function loadRecognitionScan(
     symbol: params.symbol,
     timeframe: params.timeframe,
     scale: params.scale,
+    ...(params.priceScale ? { price_scale: params.priceScale } : {}),
   });
   const envelope = await fetchGatewayJson<{ data: RecognitionScanPayload }>(`/api/v1/recognition?${query.toString()}`, {
     signal: options.signal,

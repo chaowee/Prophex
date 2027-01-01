@@ -23,3 +23,7 @@ function useTaskStatus(): TaskStatusContextValue {
 export function useTaskStatusUpdater(): Dispatch<SetStateAction<WorkspaceTaskStatus>> {
   return useTaskStatus().setStatus;
 }
+
+export function useOptionalTaskStatus(): WorkspaceTaskStatus {
+  return useContext(TaskStatusContext)?.status ?? "idle";
+}

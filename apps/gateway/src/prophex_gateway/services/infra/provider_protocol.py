@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from prophex_gateway.json_types import JSONObject, is_json_object
-from prophex_gateway.services.infra.proxy import redact_proxy_credentials
+from prophex_gateway.services.infra.upstream_errors import classify_httpx_transport_error
 
 SSE_DONE = "[DONE]"
 MAX_ERROR_BODY_BYTES = 16 * 1024
@@ -94,11 +94,8 @@ def classify_http_status(status_code: int, body: str) -> ProviderHttpFailure:
 
 def classify_transport_error(exc: httpx.HTTPError) -> ProviderClientError:
     """传输/代理/超时异常 → 共享错误分类；代理凭据一律脱敏。"""
-    if isinstance(exc, httpx.ProxyError):
-        return ProviderClientError("proxy_error", redact_proxy_credentials(str(exc)))
-    if isinstance(exc, httpx.TimeoutException):
-        return ProviderClientError("request_timeout", str(exc))
-    return ProviderClientError("network_error", redact_proxy_credentials(str(exc)))
+    code, detail = classify_httpx_transport_error(exc)
+    return ProviderClientError(code, detail)
 
 
 def compact_provider_error(exc: ProviderClientError) -> tuple[str, str | None]:

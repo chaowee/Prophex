@@ -428,11 +428,11 @@ def test_delete_is_refused_while_a_turn_is_active(client: TestClient, runtime: A
     assert client.delete(f"/api/v1/chat/sessions/{session_id}", headers=_auth()).status_code == 200
 
 
-def test_stop_without_active_turn_is_409(client: TestClient) -> None:
+def test_stop_without_active_turn_is_idempotent_200(client: TestClient) -> None:
     session_id = _create_session(client)
     response = client.post(f"/api/v1/chat/sessions/{session_id}/stop", headers=_auth())
-    assert response.status_code == 409
-    assert response.json()["error"] == "no_active_turn"
+    assert response.status_code == 200
+    assert response.json()["data"] == {"stopped": False}
 
 
 def test_chat_routes_are_registered_for_the_web(client: TestClient) -> None:

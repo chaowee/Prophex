@@ -44,6 +44,36 @@ export function renderPythonConstantsModule(data) {
     "}",
     "",
     `MIN_PLAN_RR: Final[float] = ${shared.trading.min_plan_rr}`,
+    `TRADING_RISK_MIN_PCT: Final[float] = ${shared.trading.risk_per_trade_min}`,
+    `TRADING_RISK_MAX_PCT: Final[float] = ${shared.trading.risk_per_trade_max}`,
+    `TRADING_RISK_DEFAULT_PCT: Final[int] = ${shared.trading.risk_per_trade_default}`,
+    ...renderTuple("CONDITIONAL_PLAN_SETUP_VALUES", shared.trading.conditional_plan_setups),
+    `ASSET_NOTE_MAX_LENGTH: Final[int] = ${shared.chart_assets.note_max_length}`,
+    ...renderTuple("ALERTABLE_ASSET_KINDS", shared.chart_assets.alertable_kinds),
+    "",
+    `DEFAULT_QUEUE_TIMEOUT_SECONDS: Final[int] = ${shared.workflow_defaults.queue_timeout_seconds}`,
+    `DEFAULT_PROVIDER_REQUEST_TIMEOUT_SECONDS: Final[int] = ${shared.workflow_defaults.provider_request_timeout_seconds}`,
+    `DEFAULT_ANALYSIS_GLOBAL_TIMEOUT_SECONDS: Final[int] = ${shared.workflow_defaults.analysis_global_timeout_seconds}`,
+    `DEFAULT_GATEWAY_SYNC_INTERVAL_SECONDS: Final[int] = ${shared.workflow_defaults.gateway_sync_interval_seconds}`,
+    "",
+    `MARKET_DATA_BARS_MIN: Final[int] = ${shared.market_data.bars_min}`,
+    `MARKET_DATA_BARS_MAX: Final[int] = ${shared.market_data.bars_max}`,
+    "",
+    `CHAT_ATTACHMENT_MAX_BYTES: Final[int] = ${shared.chat_attachments.max_bytes}`,
+    `CHAT_ATTACHMENT_MAX_PER_MESSAGE: Final[int] = ${shared.chat_attachments.max_per_message}`,
+    `CHAT_ATTACHMENT_MAX_TOTAL_BYTES: Final[int] = ${shared.chat_attachments.max_total_bytes}`,
+    `CHAT_ATTACHMENT_MAX_EDGE: Final[int] = ${shared.chat_attachments.max_edge}`,
+    ...renderTuple("CHAT_ATTACHMENT_MIME_TYPES", shared.chat_attachments.mime_types),
+    `CHAT_KLINE_MAX_ROWS: Final[int] = ${shared.chat_tools.kline_max_rows}`,
+    "",
+    `MAX_ANALYSIS_CUSTOM_INDICATORS: Final[int] = ${shared.indicators.max_custom_count}`,
+    `WARMUP_CONVERGENCE_MULTIPLIER: Final[int] = ${shared.indicators.warmup_convergence_multiplier}`,
+    "",
+    `RESEARCH_BREADTH_BULL_MIN_PCT: Final[float] = ${Number(shared.research.breadth_bull_min_pct).toFixed(1)}`,
+    `RESEARCH_BREADTH_BEAR_MAX_PCT: Final[float] = ${Number(shared.research.breadth_bear_max_pct).toFixed(1)}`,
+    `RESEARCH_MIN_ANALOG_HISTORY_DAYS: Final[int] = ${shared.research.min_analog_history_days}`,
+    `RESEARCH_MIN_ANALOG_SAMPLE_COUNT: Final[int] = ${shared.research.min_analog_sample_count}`,
+    `RESEARCH_MACRO_SYNC_FRESH_HOURS: Final[int] = ${shared.research.macro_sync_fresh_hours}`,
     "",
     `WATCHLIST_MAX_SYMBOLS: Final[int] = ${shared.watchlist.max_symbols}`,
     `DEEPSEEK_BASE_URL: Final[str] = ${JSON.stringify(shared.provider.deepseek_base_url)}`,
@@ -86,6 +116,11 @@ export function renderPythonConstantsModule(data) {
   }
   lines.push(...renderTuple("INDICATOR_PRESET_IDS", vocabularies.IndicatorPresetId, "IndicatorPresetId"), "");
   lines.push(...renderTuple("TRADE_DIRECTION_VALUES", vocabularies.TradeDirection), "");
+  lines.push(...renderTuple("PRICE_ALERT_STATUS_VALUES", vocabularies.PriceAlertStatus), "");
+  lines.push(...renderTuple("RECOGNITION_SCALE_VALUES", vocabularies.RecognitionScale), "");
+  lines.push(...renderTuple("RECOGNITION_CATEGORY_VALUES", vocabularies.RecognitionCategory), "");
+  lines.push(...renderTuple("POSITION_ACTION_VALUES", vocabularies.PositionActionKind), "");
+  lines.push(...renderTuple("ANALOG_PRESET_VALUES", vocabularies.AnalogPresetId), "");
   while (lines.at(-1) === "") lines.pop();
   return `${lines.join("\n")}\n`;
 }

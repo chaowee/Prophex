@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import re
 from dataclasses import dataclass, field
 
@@ -23,14 +22,14 @@ from prophex_gateway.models.reports import (
     StructuredLevels,
 )
 from prophex_gateway.models.technical import TechnicalFacts
-from prophex_gateway.services.deterministic.plan_levels import selected_execution_plan
+from prophex_gateway.services.deterministic.plan_resolution import (
+    resolve_resting_plan,
+    resolve_selected_plan,
+)
 from prophex_gateway.services.deterministic.plans import plan_atr, plan_stop_level
 from prophex_gateway.services.deterministic.values import fmt_price, to_float
+from prophex_gateway.services.infra.price_range_parser import parse_price_bounds_float
 
-_RANGE_SPLIT_RE = re.compile(r"\s*(?:–|—|(?<![eE])-(?=\s*\d)|\.\.|~)\s*")
-_POS_NUMBERS_RE = re.compile(
-    r"(?<![A-Za-z0-9_.])((?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)"
-)
 _STALE_PROJECTION_RE = re.compile(
     r"\s*·\s*(?:投影|proj\.?)\s*([+-]?\d+(?:\.\d+)?)\s*$", re.IGNORECASE
 )
@@ -54,37 +53,13 @@ class _LadderCluster:
 
 
 def _parse_range(raw: str | None) -> tuple[float | None, str | None]:
-    if not raw:
+    bounds = parse_price_bounds_float(raw)
+    if bounds is None:
         return None, None
-    parts = [part for part in _RANGE_SPLIT_RE.split(raw.strip()) if part]
-    if len(parts) >= 2:
-        left_m = _POS_NUMBERS_RE.search(parts[0])
-        right_m = _POS_NUMBERS_RE.search(parts[1])
-        left_v = to_float(left_m.group(1)) if left_m is not None else None
-        right_v = to_float(right_m.group(1)) if right_m is not None else None
-        if (
-            left_v is not None
-            and right_v is not None
-            and math.isfinite(left_v)
-            and math.isfinite(right_v)
-            and left_v > 0
-            and right_v > 0
-        ):
-            low, high = min(left_v, right_v), max(left_v, right_v)
-            if abs(high - low) > 1e-9:
-                return (low + high) / 2.0, f"{fmt_price(low)} - {fmt_price(high)}"
-            return low, None
-    matches = [to_float(item) for item in _POS_NUMBERS_RE.findall(raw)]
-    nums = [val for val in matches if val is not None and math.isfinite(val) and val > 0]
-    if not nums:
-        return None, None
-    if len(nums) >= 2:
-        low, high = min(nums[0], nums[1]), max(nums[0], nums[1])
-        mid = (low + high) / 2.0
-        if abs(high - low) > 1e-9:
-            return mid, f"{fmt_price(low)} - {fmt_price(high)}"
-        return low, None
-    return nums[0], None
+    low, high = bounds
+    if abs(high - low) > 1e-12:
+        return (low + high) / 2.0, f"{fmt_price(low)} - {fmt_price(high)}"
+    return low, None
 
 
 def _collect_plan_candidates(
@@ -93,14 +68,14 @@ def _collect_plan_candidates(
 ) -> None:
     if execution_plans is None:
         return
-    active = selected_execution_plan(execution_plans)
+    active, active_map = resolve_selected_plan(execution_plans)
     if active is not None and execution_plans.ruling_state == "actionable_selected":
         _append_plan_and_map(
             plan_entry_hint=active.entry_price_hint,
             plan_entry_zone=active.entry_zone,
             plan_stop=plan_stop_level(active),
             plan_targets=active.targets,
-            plan_map=execution_plans.plan_map,
+            plan_map=active_map or execution_plans.plan_map,
             entry_role="plan_entry",
             stop_role="plan_stop",
             priority=1,
@@ -108,13 +83,10 @@ def _collect_plan_candidates(
         )
         return
 
-    resting_id = execution_plans.resting_plan_id or execution_plans.selected_plan
-    resting_plan = execution_plans.resting_plan or (
-        next((item for item in execution_plans.candidates if item.plan_id == resting_id), None)
-        if resting_id
-        else active
-    )
-    resting_map = execution_plans.resting_plan_map or execution_plans.plan_map
+    resting_plan, resting_map = resolve_resting_plan(execution_plans)
+    if resting_plan is None:
+        resting_plan = active
+        resting_map = active_map or execution_plans.plan_map
     if resting_plan is not None:
         _append_plan_and_map(
             plan_entry_hint=resting_plan.entry_price_hint,

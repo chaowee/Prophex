@@ -7,6 +7,7 @@ from threading import Thread, current_thread
 
 from prophex_gateway.contracts.generated import TaskStatus
 from prophex_gateway.localization import current_output_language, output_language_context
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.protocols import (
     AnalysisOrchestratorProtocol,
     TaskServiceProtocol,
@@ -28,11 +29,13 @@ class TaskExecutor:
         lifecycle: TaskLifecycle,
         persistence: TaskPersistenceCoordinator,
         task_service: TaskServiceProtocol,
+        clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._runtime = runtime
         self._lifecycle = lifecycle
         self._persistence = persistence
         self._task_service = task_service
+        self._clock = clock
         self._orchestrator: AnalysisOrchestratorProtocol | None = None
         self._queue: TaskQueueManager | None = None
 
@@ -43,9 +46,11 @@ class TaskExecutor:
         self._queue = queue
 
     def launch_execution(self, task_id: str) -> None:
-        if self._orchestrator is None:
+        if self._orchestrator is None or self._runtime.shutting_down.is_set():
             return
         with self._runtime.lock:
+            if self._runtime.shutting_down.is_set():
+                return
             existing = self._runtime.worker_threads.get(task_id)
             if existing is not None and existing.is_alive():
                 return
@@ -55,13 +60,15 @@ class TaskExecutor:
 
     def shutdown(self, timeout: float = 1.0) -> None:
         current_ident = current_thread().ident
+        deadline = self._clock.monotonic() + max(0.0, timeout)
         with self._runtime.lock:
             worker_threads = list(self._runtime.worker_threads.values())
         for thread in worker_threads:
             if thread.ident == current_ident:
                 continue
             if thread.is_alive():
-                thread.join(timeout=timeout)
+                remaining = max(0.0, deadline - self._clock.monotonic())
+                thread.join(timeout=remaining)
 
     def _task_language(self, task_id: str) -> str:
         try:

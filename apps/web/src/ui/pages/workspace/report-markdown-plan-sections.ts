@@ -38,7 +38,7 @@ function appendPlanEntryLines(
   if (!plan) return;
   const setup = formatPlanSetup(plan.setup, language);
   const stop = planMap?.stop_loss ?? planStopLevel(plan);
-  const downgrade = formatPlanStructureDowngrade(plan.rationale, language);
+  const downgrade = formatPlanStructureDowngrade(plan.structure_penalty, language);
   const headerLead = isResting
     ? translate("裁决置空立即执行 · 右侧观察预案：", language)
     : translate("本次选定：", language);

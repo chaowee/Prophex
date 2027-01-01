@@ -239,6 +239,7 @@ export function formatPlanTriggerState(
 }
 
 const CURRENT_PRICING_STATE_LABELS: Record<Exclude<PlanCurrentPricingState, "ok">, string> = {
+  outside_entry_zone: "待回踩观察",
   outside_risk_band: "不在风险带内",
   target_reached: "现价已过目标",
   stop_breached: "现价已破止损",

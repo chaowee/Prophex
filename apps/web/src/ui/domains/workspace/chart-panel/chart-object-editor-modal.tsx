@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { ANALYSIS_TIMEFRAMES } from "@/generated/gateway-contracts";
+import { ANALYSIS_TIMEFRAMES, ASSET_NOTE_MAX_LENGTH } from "@/generated/gateway-contracts";
 import { defineZhLabels, useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { formatTimeframeLabel } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button";
@@ -13,7 +13,6 @@ import type { ChartAsset } from "./chart-types";
 import { timeframesAtOrBelow } from "./chart-utils";
 import { DEFAULT_DRAWING_COLOR } from "./drawing-style";
 
-const ASSET_NOTE_MAX_LENGTH = 2000;
 const CHART_COLOURS = rawDesignTokens.color.chart;
 
 const COLOUR_LABELS = defineZhLabels({

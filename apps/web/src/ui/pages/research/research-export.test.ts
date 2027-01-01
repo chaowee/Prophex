@@ -35,6 +35,7 @@ const SAMPLE_DOC: ResearchDocument = {
   ],
   comparison_table: [{ subject: "BTCUSDT", stage: "熊市低位", key_levels: "50000 / 74282", stance: "防守" }],
   counter_evidence: ["日线收盘收复 74282.23"],
+  coordinates: [{ kind: "macro", value: "美联储净流动性 5.77T" }],
   evidence_cards: [
     {
       card_id: "ev_1",

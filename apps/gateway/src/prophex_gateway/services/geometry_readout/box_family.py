@@ -93,11 +93,12 @@ def _risk_reward(
     elif same_side_stop:
         rr = None
         reason = "invalid_stop_side"
+    elif direction is None:
+        rr = None
+        reason = "zero_reward"
     else:
         rr = ratio_value(reward / risk, places=2)
         reason = None
-    if direction is None and reason is None:
-        reason = "zero_reward"
     return (
         {
             "domain": "box",

@@ -18,8 +18,10 @@ export function useAlertSoundMuted(): boolean {
 }
 
 export function writeAlertSoundMuted(muted: boolean): void {
-  writeUiPreference("alert_sound_muted", muted, { userInitiated: true });
-  notifyDesktopStateChanged();
+  // 等待 PUT /ui-preferences/alert_sound_muted 落库后再唤醒 Rust 拉取托盘摘要，消除静音状态竞态窗口。
+  void writeUiPreference("alert_sound_muted", muted, { userInitiated: true }).finally(() => {
+    notifyDesktopStateChanged();
+  });
 }
 
 /** 与 Rust 桌面壳内嵌的是同一份 `apps/web/public/alert-chime.wav`。 */

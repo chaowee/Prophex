@@ -29,6 +29,10 @@ from prophex_gateway.models.prompting import (
 )
 from prophex_gateway.models.report_outcome import ReportPlanOutcome
 from prophex_gateway.models.reports import AnalysisReport, ExecutionPlan, PlanMap
+from prophex_gateway.services.deterministic.plan_resolution import (
+    resolve_resting_plan,
+    resolve_selected_plan,
+)
 
 MAX_THESIS_CHARS: Final = 600
 MAX_THESIS_CHARS_EN: Final = 1200
@@ -111,52 +115,12 @@ def _outcome_card(outcome: ReportPlanOutcome | None) -> ReferenceCardPlanOutcome
 
 
 def selected_plan_for_report(report: AnalysisReport) -> tuple[ExecutionPlan | None, PlanMap | None]:
-    plans = report.execution_plans
-    if plans is None:
-        return None, None
-    plan_map = plans.plan_map
-    plan_id = plan_map.plan_id if plan_map is not None else plans.selected_plan
-    slots = [plan for plan in (plans.long_plan, plans.short_plan) if plan is not None]
-    plan = _find_plan(slots, plan_id)
-    if plan is None and plan_id is not None:
-        plan = _find_plan(plans.candidates, plan_id)
-    if plan is None and plan_map is not None:
-        plan = _find_plan_by_direction(slots, plan_map.direction)
-        if plan is None:
-            plan = _find_plan_by_direction(plans.candidates, plan_map.direction)
-    if plan is None and plan_id is None and plans.selected_direction in ("long", "short"):
-        plan = _find_plan_by_direction(slots, plans.selected_direction)
-        if plan is None:
-            plan = _find_plan_by_direction(plans.candidates, plans.selected_direction)
-    return plan, plan_map
+    return resolve_selected_plan(report.execution_plans)
 
 
 def resting_plan_for_report(report: AnalysisReport) -> tuple[ExecutionPlan | None, PlanMap | None]:
     """解析终审置空立即执行后保留的右侧挂单观察预案（与激活执行方案严格分离）。"""
-    plans = report.execution_plans
-    if plans is None:
-        return None, None
-    resting_map = plans.resting_plan_map
-    if plans.resting_plan is not None:
-        return plans.resting_plan, resting_map
-    resting_id = plans.resting_plan_id or (resting_map.plan_id if resting_map else None)
-    if not resting_id:
-        return None, None
-    slots = [plan for plan in (plans.long_plan, plans.short_plan) if plan is not None]
-    plan = _find_plan(plans.candidates, resting_id) or _find_plan(slots, resting_id)
-    if plan is None:
-        return None, None
-    return plan, resting_map
-
-
-def _find_plan(plans: list[ExecutionPlan], plan_id: str | None) -> ExecutionPlan | None:
-    if plan_id is None:
-        return None
-    return next((plan for plan in plans if plan.plan_id == plan_id), None)
-
-
-def _find_plan_by_direction(plans: list[ExecutionPlan], direction: str) -> ExecutionPlan | None:
-    return next((plan for plan in plans if plan.direction == direction), None)
+    return resolve_resting_plan(report.execution_plans)
 
 
 def _summary_card(

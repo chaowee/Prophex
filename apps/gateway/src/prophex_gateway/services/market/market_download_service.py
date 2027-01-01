@@ -11,8 +11,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from threading import Event, RLock
+from threading import Event
 from typing import Callable
 from uuid import uuid4
 
@@ -44,6 +45,11 @@ from prophex_gateway.services.infra.protocols import (
     MarketArchivePrefetcher,
     MarketDataStoreBackend,
     WatchlistSymbolsProvider,
+)
+from prophex_gateway.services.infra.single_flight_job_registry import (
+    SingleFlightConflictError,
+    SingleFlightJobRegistry,
+    SingleFlightShuttingDownError,
 )
 from prophex_gateway.services.market.coverage_view import MarketCoverageView
 from prophex_gateway.services.market.request_budget import background_budget_pacing
@@ -80,9 +86,21 @@ class DownloadAlreadyRunningError(RuntimeError):
     与行情源无关——这是一次**状态冲突**（409），混进那条映射会把事实说错。
     """
 
-    def __init__(self, job_id: str) -> None:
+    def __init__(self, job_id: str, *, status: DownloadJobStatus = "running") -> None:
         self.job_id = job_id
+        self.status = status
         super().__init__(f"已有下载任务在跑：{job_id}")
+
+
+class DownloadShuttingDownError(RuntimeError):
+    """网关正在停机回收，拒绝启动新的历史下载任务。"""
+
+
+@dataclass
+class _DownloadSlot:
+    job: MarketDownloadJob
+    started_at: datetime
+    worker: BackgroundTaskSlot
 
 
 def _error_text(exc: BaseException) -> str:
@@ -126,15 +144,21 @@ class MarketDownloadService:
         self._coverage_view = MarketCoverageView(
             market_data_store, last_closed=self._last_closed_epoch
         )
-        self._lock = RLock()
-        self._jobs: dict[str, MarketDownloadJob] = {}
+        self._registry: SingleFlightJobRegistry[_DownloadSlot, MarketDownloadJob] = (
+            SingleFlightJobRegistry(
+                snapshot=lambda slot: slot.job.model_copy(deep=True),
+                is_terminal=lambda slot: slot.job.status in _TERMINAL_JOB_STATUSES,
+                max_retained=max_retained_jobs,
+                clock=clock,
+            )
+        )
+        self._lock = self._registry.lock
         #: 每个 `(job_id, symbol, timeframe)` 在**段起点**的缺口，只服务段内读数
         #: （`_refresh_running_entry`）。它刻意**不放在模型上**：`MarketDownloadJob` /
         #: `MarketDownloadEntry` 是 `extra="forbid"` 的 API 契约，键集被测试冻结，加字段等于改契约；
         #: 而基线是本服务自己的一个测量，与调用方无关。
         self._entry_baselines: dict[tuple[str, str, str], int] = {}
         self._entry_initial_records: dict[tuple[str, str, str], CoverageRecord | None] = {}
-        self._workers: dict[str, BackgroundTaskSlot] = {}
 
     def coverage(self) -> list[MarketDataCoverage]:
         """自选每个交易对的逐周期覆盖与库文件占用（顺序即自选顺序）。
@@ -196,21 +220,22 @@ class MarketDownloadService:
         # 顺序就是什么顺序"（一个隐式契约，前端列表换个排法就变了）变成一个确定性的契约（按工作量）。
         entries.sort(key=lambda entry: entry.missing_bars)
         now = self._now_epoch_ms()
+        created_at = _utc(now)
         job = MarketDownloadJob(
             job_id=f"dl_{uuid4().hex[:12]}",
             status="pending",
             entries=entries,
-            created_at=_utc(now),
-            updated_at=_utc(now),
+            created_at=created_at,
+            updated_at=created_at,
         )
-        worker = BackgroundTaskSlot()
-        with self._lock:
-            running_job_id = self._active_job_id_locked()
-            if running_job_id is not None:
-                raise DownloadAlreadyRunningError(running_job_id)
-            self._prune_locked()
-            self._jobs[job.job_id] = job
-            self._workers[job.job_id] = worker
+        slot = _DownloadSlot(job=job, started_at=created_at, worker=BackgroundTaskSlot())
+        try:
+            self._registry.reserve(job.job_id, slot)
+        except SingleFlightShuttingDownError as exc:
+            raise DownloadShuttingDownError("market download service is shutting down") from exc
+        except SingleFlightConflictError as exc:
+            active_job: MarketDownloadJob = exc.active_snapshot
+            raise DownloadAlreadyRunningError(active_job.job_id, status=active_job.status) from exc
         if self._log_service:
             self._log_service.info(
                 _LOG_CATEGORY,
@@ -218,7 +243,25 @@ class MarketDownloadService:
                 f"x {len(normalized_timeframes)} timeframe(s)",
                 job_id=job.job_id,
             )
-        worker.start(lambda: self._run(job.job_id), name=f"market-download-{job.job_id}")
+
+        def on_start_failed(failed_slot: _DownloadSlot, exc: Exception) -> None:
+            failed_slot.job.status = "failed"
+            failed_slot.job.updated_at = _utc(self._now_epoch_ms())
+            for entry in failed_slot.job.entries:
+                if entry.status in {"pending", "running"}:
+                    entry.status = "failed"
+                    entry.error = _error_text(exc)
+
+        try:
+            self._registry.start_worker(
+                job.job_id,
+                slot,
+                lambda: self._run(job.job_id),
+                name=f"market-download-{job.job_id}",
+                on_start_failed=on_start_failed,
+            )
+        except SingleFlightShuttingDownError as exc:
+            raise DownloadShuttingDownError("market download service is shutting down") from exc
         return self.job_progress(job.job_id)
 
     def job_progress(self, job_id: str) -> MarketDownloadJob:
@@ -228,9 +271,10 @@ class MarketDownloadService:
         计数器读起来与卡死没有区别（理由与代价见 `_refresh_running_entry`）。
         """
         with self._lock:
-            job = self._jobs.get(job_id)
-            if job is None:
+            slot = self._registry.get_slot_locked(job_id)
+            if slot is None:
                 raise UnknownDownloadJobError(job_id)
+            job = slot.job
         self._refresh_running_entry(job)
         with self._lock:
             return job.model_copy(deep=True)
@@ -242,7 +286,7 @@ class MarketDownloadService:
         那个正在跑的任务，只能显示"没有下载"而库里正在涨。有了它，重挂的调用方第一件事就是问
         "现在有没有在跑的任务"，然后接管它的进度——这正是 409 那条文案让调用方做的事。
 
-        **判据与闸门、淘汰同源**（`_active_job_id_locked`）：`pending` 也算在跑，因为线程可能
+        **判据与闸门、淘汰同源**（`SingleFlightJobRegistry`）：`pending` 也算在跑，因为线程可能
         还没被调度起来；"非终态"只有一个定义，路由与服务层不各判一套。
 
         **代价如实记在这里**：任务态只在内存里，网关重启后这个方法一律答 `None`。那不是"没有
@@ -250,8 +294,8 @@ class MarketDownloadService:
         （见模块 docstring）。
         """
         with self._lock:
-            job_id = self._active_job_id_locked()
-            job = None if job_id is None else self._jobs.get(job_id)
+            slot = self._registry.active_slot_locked()
+            job = None if slot is None else slot.job
         if job is None:
             return None
         self._refresh_running_entry(job)
@@ -264,13 +308,10 @@ class MarketDownloadService:
         `pending` 也算在跑：线程可能还没被调度起来，但它已经会写这个库。
         闸门的判据与淘汰同源（`_TERMINAL_JOB_STATUSES`），不另立一套终态定义。
         """
-        with self._lock:
-            return {
-                entry.symbol: job.job_id
-                for job in self._jobs.values()
-                if job.status not in _TERMINAL_JOB_STATUSES
-                for entry in job.entries
-            }
+        active = self._registry.active()
+        if active is None:
+            return {}
+        return {entry.symbol: active.job_id for entry in active.entries}
 
     def cancel_download(self, job_id: str) -> MarketDownloadJob:
         """请求取消：只置旗标，线程在两处看到它才收工——**正在取的那一批会取完**。
@@ -284,26 +325,28 @@ class MarketDownloadService:
         立刻把状态改成 cancelled 会是一句谎话：那一次请求的数据还在写入。
         """
         with self._lock:
-            if job_id not in self._jobs:
+            slot = self._registry.get_slot_locked(job_id)
+            if slot is None:
                 raise UnknownDownloadJobError(job_id)
-            self._workers[job_id].cancel()
+            slot.worker.cancel()
         return self.job_progress(job_id)
 
+    def request_shutdown(self) -> None:
+        """进入停机态：拒绝新下载并广播取消旗标，供 `request_server_exit` 与 `shutdown` 共用。"""
+        self._registry.request_shutdown()
+
     def shutdown(self) -> None:
-        """停掉所有在跑的任务（置旗标 + 短暂 join），形状与 `TaskService.shutdown` 一致。"""
-        with self._lock:
-            workers = list(self._workers.values())
-        for worker in workers:
-            worker.cancel()
-        for worker in workers:
-            worker.join(timeout=1)
+        """停掉所有在跑的任务（拒绝新任务 + 广播取消 + 共享截止时间 join）。"""
+        self._registry.request_shutdown()
+        self._registry.join(timeout=2.0)
 
     def _run(self, job_id: str) -> None:
         with self._lock:
-            job = self._jobs.get(job_id)
-            if job is None:  # 只可能在关停竞态下发生
+            slot = self._registry.get_slot_locked(job_id)
+            if slot is None:  # 只可能在关停竞态下发生
                 return
-            cancel = self._workers[job_id].cancel_event
+            job = slot.job
+            cancel = slot.worker.cancel_event
             job.status = "running"
             job.updated_at = _utc(self._now_epoch_ms())
             entries = list(job.entries)
@@ -337,19 +380,14 @@ class MarketDownloadService:
                 job.status = self._terminal_status(
                     job, cancel, cancelled_during_warmup=cancelled_during_warmup
                 )
-        except BaseException as exc:
-            # 崩了要留下理由（段上的原话 + 一条结构化日志），异常照旧抛出去：traceback 是
-            # 本地排查的通道，不该被吞掉。
+        except Exception as exc:
             crashed = _error_text(exc)
             if self._log_service:
                 self._log_service.warning(
                     _LOG_CATEGORY, f"Download thread crashed: {crashed}", job_id=job_id
                 )
-            raise
         finally:
-            # **闸门必须总能释放**：任务停在非终态 = 之后每一次 `start_download` 都被 409 挡住，
-            # 而且**永远不会自愈**（任务态只在内存里，重启之前没有别的路能把它清掉）。这是本闸门
-            # **新引入**的失败模式，所以正常跑完、提前 break、线程崩掉三条路都必须落到终态。
+            # 正常跑完、提前 break、线程异常三条路都必须落到终态并释放单飞槽位。
             with self._lock:
                 if job.status not in _TERMINAL_JOB_STATUSES:
                     job.status = "failed"
@@ -358,6 +396,7 @@ class MarketDownloadService:
                             entry.status = "failed"
                             entry.error = crashed
                 job.updated_at = _utc(self._now_epoch_ms())
+                self._registry.release_active_locked(job_id)
         if self._log_service:
             self._log_service.info(
                 _LOG_CATEGORY,
@@ -690,27 +729,3 @@ class MarketDownloadService:
         if not normalized:
             raise ValueError("symbols 不能为空")
         return normalized
-
-    def _active_job_id_locked(self) -> str | None:
-        """当前**非终态**任务的 id（`pending` 也算在跑）；没有就返回 `None`。调用方必须已持锁。
-
-        判据复用 `_TERMINAL_JOB_STATUSES`，与淘汰用的是同一份终态定义——两处各写一套，闸门与
-        淘汰迟早会各说各话。
-        """
-        for job_id, job in self._jobs.items():
-            if job.status not in _TERMINAL_JOB_STATUSES:
-                return job_id
-        return None
-
-    def _prune_locked(self) -> None:
-        """内存里只留最近 N 个任务（从最旧的终态任务开始淘汰，在跑的绝不淘汰）。
-
-        只看**终态**这一点是闸门的前提：淘汰若能删掉在跑的那个，闸门当场失效（下一次 POST 就会
-        被放行，并发下载又回来了）。所以这里与 `_active_job_id_locked` 共用同一份终态定义。
-        """
-        for job_id in list(self._jobs):
-            if len(self._jobs) < self._max_retained_jobs:
-                return
-            if self._jobs[job_id].status in _TERMINAL_JOB_STATUSES:
-                self._jobs.pop(job_id, None)
-                self._workers.pop(job_id, None)

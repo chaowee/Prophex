@@ -274,4 +274,5 @@ export const EN_COPY_SHELL: Record<string, string> = {
   隐藏到系统托盘: "Hide to system tray",
   "请先在左栏添加一个自选交易对后再在会话中提问。": "Add a watchlist symbol in the left sidebar before asking in chat.",
   "已将 {symbol} 移出自选": "Removed {symbol} from watchlist",
+  "{label}（后台运行中）": "{label} (running in background)",
 };

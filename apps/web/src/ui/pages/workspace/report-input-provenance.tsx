@@ -22,20 +22,6 @@ const ROLE_LABELS: Record<string, string> = {
   asset_timeframe: "资产档",
 };
 
-/** 历史已存报告的旧技术块键名兼容显示表，避免旧快照落入英文原键。 */
-const LEGACY_INPUT_KEY_LABELS: Record<string, string> = {
-  trend_context: "趋势与位置",
-  momentum_context: "动量与背离",
-  volatility_context: "波动与区间",
-  structure_context: "支撑阻力",
-  bollinger: "布林带",
-  ichimoku: "一目均衡表",
-  cci: "CCI",
-  kdj: "KDJ",
-  obv: "OBV 量价确认",
-  vegas_context: "维加斯通道",
-};
-
 /** 报告背景只给 live / cached 出界面名；其余来源照原样念（与改造前一致）。 */
 function sourceLabel(source: string, language: OutputLanguage): string {
   return translate(source === "live" || source === "cached" ? MARKET_DATA_SOURCE_LABELS[source] : source, language);
@@ -140,7 +126,7 @@ function inputBlocks(keys: string[], t: ReturnType<typeof useT>): { label: strin
   if (unknown.length) {
     groups.push({
       label: t("未命名块"),
-      labels: unknown.map((key) => (LEGACY_INPUT_KEY_LABELS[key] ? t(LEGACY_INPUT_KEY_LABELS[key]) : key)),
+      labels: unknown,
     });
   }
   return groups;
@@ -317,14 +303,6 @@ export function InputProvenanceSection({
               <p className="canvas-input__summary">{canvasSummary}</p>
               <CanvasInputRows contentLanguage={contentLanguage} entries={canvasEntries} />
             </>
-          ) : provenance.chart_content?.total ? (
-            <p>
-              {t(
-                "旧报告没有逐条画布账（图表内容共 {count} 条）。",
-                { count: provenance.chart_content.total },
-                provenance.chart_content.total === 1 ? "report.canvas_legacy_total.one" : undefined,
-              )}
-            </p>
           ) : (
             <p>{t("图上没有资产；这不是数据缺失。")}</p>
           )

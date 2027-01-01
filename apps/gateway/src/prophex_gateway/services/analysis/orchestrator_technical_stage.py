@@ -8,7 +8,12 @@ from typing import Any, Literal
 
 from prophex_gateway.models.prompting import AnalysisExecutionContext
 from prophex_gateway.models.tasks import TaskCreateRequest
-from prophex_gateway.models.technical import DerivativeMarketContext, MarketAnalysisSnapshot
+from prophex_gateway.models.technical import (
+    REQUIRED_ANALYSIS_BARS,
+    DerivativeMarketContext,
+    MarketAnalysisSnapshot,
+    required_analysis_bars_for_specs,
+)
 from prophex_gateway.services.analysis import technical_context as tech
 from prophex_gateway.services.analysis.deterministic_analysis_service import (
     DeterministicAnalysisService,
@@ -175,20 +180,34 @@ class TechnicalContextStage:
         should_stop = self._make_should_stop(task_service, task_id, run)
         technical_stage_index = stage_index(run.stage_specs, "technical_facts")
 
+        required_bars = required_analysis_bars_for_specs(request.effective_indicators())
+
         def _load_reference(timeframe: str) -> MarketAnalysisSnapshot:
-            ref_snap = self._market_service.build_snapshot(
-                request.symbol,
-                timeframe=timeframe,
-                output_language=request.output_language,
-                progress_callback=self._stage_progress_cb(
-                    task_service,
-                    task_id,
-                    "technical_facts",
-                    technical_stage_index,
-                    run.total_stages,
-                    fixed_extra={"reference_timeframe": timeframe},
-                ),
-                should_stop=should_stop,
+            progress_cb = self._stage_progress_cb(
+                task_service,
+                task_id,
+                "technical_facts",
+                technical_stage_index,
+                run.total_stages,
+                fixed_extra={"reference_timeframe": timeframe},
+            )
+            ref_snap = (
+                self._market_service.build_snapshot(
+                    request.symbol,
+                    timeframe=timeframe,
+                    output_language=request.output_language,
+                    progress_callback=progress_cb,
+                    should_stop=should_stop,
+                    limit=required_bars,
+                )
+                if required_bars > REQUIRED_ANALYSIS_BARS
+                else self._market_service.build_snapshot(
+                    request.symbol,
+                    timeframe=timeframe,
+                    output_language=request.output_language,
+                    progress_callback=progress_cb,
+                    should_stop=should_stop,
+                )
             )
             return tech.align_snapshot_anchor(snapshot, ref_snap)
 
@@ -267,11 +286,21 @@ class TechnicalContextStage:
             basis_price=snapshot.live_price,
             price_scale=request.price_scale,
         )
+        anchored_reader = getattr(self._market_service, "build_anchored_snapshot", None)
         geometry_readouts = geometry_readouts_for(
             chart_content,
             snapshot=snapshot,
             current_price=snapshot.live_price,
             price_scale=request.price_scale,
+            anchored_snapshot_reader=(
+                (
+                    lambda anchor_time: anchored_reader(
+                        request.symbol, request.timeframe, anchor_time, end_time=window_end
+                    )
+                )
+                if callable(anchored_reader)
+                else None
+            ),
         )
         return SimpleNamespace(
             chart_content=chart_content,

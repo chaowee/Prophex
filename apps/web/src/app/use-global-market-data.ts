@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import type { MarketDownloadScope, OpenMarketDataOptions } from "@/ui/lib/market-data-entry";
 import type { MarketDataCoverageResponse, MarketDownloadJobResponse } from "@/ui/domains/settings/market-data-client";
+import type { MarketDataRuntime } from "@/ui/domains/settings/market-data-runtime-contract";
 
 import type { SidebarMarketDataStatus } from "./app-sidebar-parts";
 import type { MarketDataReadinessSummary } from "./market-data-readiness";
@@ -16,6 +17,7 @@ interface UseGlobalMarketDataOptions {
 }
 
 interface GlobalMarketDataState {
+  runtime: MarketDataRuntime;
   coverage: MarketDataCoverageResponse[] | null;
   activeJob: MarketDownloadJobResponse | null;
   readiness: MarketDataReadinessSummary;
@@ -30,13 +32,10 @@ interface GlobalMarketDataState {
   openModal: (options?: OpenMarketDataOptions) => void;
   startQuickWarmup: (targetSymbols?: readonly string[]) => Promise<void>;
   dismissOnboarding: () => void;
-  handleModalJobChange: (job: MarketDownloadJobResponse | null) => void;
-  handleModalCoverageChange: (coverage: MarketDataCoverageResponse[] | null) => void;
 }
 
 /**
- * 全站单一本地行情库控制器：管理全局 MarketDataModal、后台下载轮询、冷启动未预热检测与一键快速预热。
- * 位于 AppShellView 内部，确保可直接向 NotificationProvider 播报完成与失败通知。
+ * 全站单一本地行情库控制器：持有唯一的 `MarketDataRuntime` 并将同一实例透传给弹窗与研究页。
  */
 export function useGlobalMarketData({
   gatewayConnected,
@@ -44,76 +43,38 @@ export function useGlobalMarketData({
   watchlistSymbols,
   selectedSymbolId,
 }: UseGlobalMarketDataOptions): GlobalMarketDataState {
-  const {
-    coverage,
-    activeJob,
-    readiness,
-    sidebarStatus,
-    showOnboardingStrip,
-    startingQuickWarmup,
-    marketDataVersion,
-    modalOpen,
-    modalFocusSymbol,
-    modalInitialScope,
-    setModalOpen,
-    setCoverage,
-    setActiveJob,
-    setModalFocusSymbol,
-    setModalInitialScope,
-    setStartingQuickWarmup,
-  } = useGlobalMarketDataState({ gatewayConnected, marketLiveReady, watchlistSymbols });
+  const state = useGlobalMarketDataState({ gatewayConnected, marketLiveReady, watchlistSymbols });
 
-  const { openModal, startQuickWarmup, dismissOnboarding, handleModalJobChange, handleModalCoverageChange } =
-    useGlobalMarketDataActions({
-      coverage,
-      setCoverage,
-      setActiveJob,
-      setModalOpen,
-      setModalFocusSymbol,
-      setModalInitialScope,
-      startingQuickWarmup,
-      setStartingQuickWarmup,
-      watchlistSymbols,
-      selectedSymbolId,
-      readiness,
-    });
+  const { openModal, startQuickWarmup, dismissOnboarding } = useGlobalMarketDataActions({
+    runtime: state.runtime,
+    setModalOpen: state.setModalOpen,
+    setModalFocusSymbol: state.setModalFocusSymbol,
+    setModalInitialScope: state.setModalInitialScope,
+    startingQuickWarmup: state.startingQuickWarmup,
+    setStartingQuickWarmup: state.setStartingQuickWarmup,
+    watchlistSymbols,
+    selectedSymbolId,
+    readiness: state.readiness,
+  });
 
   return useMemo(
     () => ({
-      coverage,
-      activeJob,
-      readiness,
-      sidebarStatus,
-      showOnboardingStrip,
-      startingQuickWarmup,
-      marketDataVersion,
-      modalOpen,
-      modalFocusSymbol,
-      modalInitialScope,
-      setModalOpen,
+      runtime: state.runtime,
+      coverage: state.coverage,
+      activeJob: state.activeJob,
+      readiness: state.readiness,
+      sidebarStatus: state.sidebarStatus,
+      showOnboardingStrip: state.showOnboardingStrip,
+      startingQuickWarmup: state.startingQuickWarmup,
+      marketDataVersion: state.marketDataVersion,
+      modalOpen: state.modalOpen,
+      modalFocusSymbol: state.modalFocusSymbol,
+      modalInitialScope: state.modalInitialScope,
+      setModalOpen: state.setModalOpen,
       openModal,
       startQuickWarmup,
       dismissOnboarding,
-      handleModalJobChange,
-      handleModalCoverageChange,
     }),
-    [
-      activeJob,
-      coverage,
-      dismissOnboarding,
-      handleModalCoverageChange,
-      handleModalJobChange,
-      marketDataVersion,
-      modalFocusSymbol,
-      modalInitialScope,
-      modalOpen,
-      openModal,
-      readiness,
-      setModalOpen,
-      sidebarStatus,
-      showOnboardingStrip,
-      startQuickWarmup,
-      startingQuickWarmup,
-    ],
+    [dismissOnboarding, openModal, startQuickWarmup, state],
   );
 }

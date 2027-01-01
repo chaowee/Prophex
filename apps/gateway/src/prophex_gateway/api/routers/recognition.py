@@ -12,6 +12,7 @@ from prophex_gateway.api.deps import (
 from prophex_gateway.api.routers._shared import raise_api_error
 from prophex_gateway.contracts.generated import (
     OutputLanguage,
+    PriceScale,
     RecognitionScale,
 )
 from prophex_gateway.localization import localize
@@ -38,6 +39,7 @@ def scan_recognition(
     symbol: str = Query(..., min_length=2, max_length=20),
     timeframe: str = Query(default="4h", min_length=2, max_length=8),
     scale: RecognitionScale = Query(default="standard"),
+    price_scale: PriceScale = Query(default="linear"),
     market_service: MarketService = Depends(get_market_service),
     recognition_service: RecognitionService = Depends(get_recognition_service),
     indicator_resolver: ChatIndicatorResolver = Depends(get_chat_indicator_resolver),
@@ -66,6 +68,7 @@ def scan_recognition(
         symbol=normalized_symbol,
         timeframe=normalized_tf,
         scale=scale,
+        price_scale=price_scale,
         language=language,
     )
     return DataEnvelope(data=result)

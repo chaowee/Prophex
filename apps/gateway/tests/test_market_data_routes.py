@@ -396,7 +396,7 @@ def test_a_second_download_while_one_is_active_is_a_409_naming_the_running_job(
     assert second.status_code == 409
     body = second.json()
     assert body["error"] == "download_already_running"
-    assert body["detail"] == {"job_id": active_id}
+    assert body["detail"] == {"job_id": active_id, "status": "running"}
     assert active_id in body["message"]
     # 不承诺重试：这句话只说"本次没有开始新的下载 + 拿这个 id 能查到它"。
     assert "重试" not in body["message"]

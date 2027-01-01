@@ -1,3 +1,5 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
 import { formatErrorFact } from "@/ui/lib/gateway-client";
 import { useT, tWarn } from "@/ui/lib/i18n/ui-language";
 import type { MarketDownloadScope } from "@/ui/lib/market-data-entry";
@@ -10,28 +12,21 @@ import {
   MARKET_DATA_BARS_MAX,
   MARKET_DATA_BARS_MIN,
   isMarketDownloadFinished,
-  type MarketDataCoverageResponse,
   type MarketDownloadEntryResponse,
-  type MarketDownloadJobResponse,
   type MarketDownloadJobStatus,
 } from "@/ui/domains/settings/market-data-client";
+import type { MarketDataRuntime } from "@/ui/domains/settings/market-data-runtime-contract";
+import { useMarketDataRuntime } from "@/ui/domains/settings/use-market-data-runtime";
 import { CoverageCard } from "./MarketDataCoverageCard";
 import { MarketDataStorageSection } from "./MarketDataStorageSection";
 import { MarketDownloadProgressSection } from "./MarketDownloadProgressSection";
 import { formatCount } from "./settings-page-utils";
-import { type DepthSelection, type MarketDownloadTimeframeTier } from "./market-data-download-selection";
-import { useMarketDataDownload } from "./use-market-data-download";
-import { useMarketDataEarliestProbe } from "./use-market-data-earliest-probe";
+import {
+  resolveMarketDataDownloadSelection,
+  type DepthSelection,
+  type MarketDownloadTimeframeTier,
+} from "./market-data-download-selection";
 import { useMarketStorage } from "./use-market-storage";
-
-/**
- * 「行情数据」浮层：自选逐条的覆盖/缺口/占用 → 选深度 → 下载 → 看进度（可取消）。
- *
- * 三态纪律与覆盖读数的措辞在 `MarketDataCoverageCard`（那一块连同它的形如"每一句话都要能被
- * 后端数据兑现"的规则一起拆在那里）；本文件只管三件事：读覆盖、选深度、看/取消下载。
- *
- * 本层另有一条规矩：段的 `error` 是**上游原话**，逐字照抄，不翻译也不归纳成一句通用文案。
- */
 
 const DEPTH_OPTIONS: Array<{ label: string; value: DepthSelection }> = [
   { label: "1 年", value: "1y" },
@@ -63,33 +58,111 @@ function depthHint(selection: DepthSelection | null, customBars: string, customB
   return tWarn("从最后一根已关盘 K 线往回取到上游最早。");
 }
 
-/**
- * 重探结果那一行与覆盖卡统一由 `MarketDataCoverageCard` 呈现，本文件只负责弹窗流程。
- */
-
 interface MarketDataModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   focusSymbol?: string | null;
   initialScope?: MarketDownloadScope;
-  onJobChange?: (job: MarketDownloadJobResponse | null) => void;
-  onCoverageChange?: (coverage: MarketDataCoverageResponse[] | null) => void;
+  runtime?: MarketDataRuntime;
 }
 
-export function MarketDataModal({
+export function MarketDataModal(props: MarketDataModalProps) {
+  if (props.runtime) {
+    return <MarketDataModalBody {...props} runtime={props.runtime} />;
+  }
+  return <MarketDataModalStandalone {...props} />;
+}
+
+function MarketDataModalStandalone(props: Omit<MarketDataModalProps, "runtime">) {
+  const runtime = useMarketDataRuntime({ enabled: false, emitNotifications: false });
+  return <MarketDataModalBody {...props} runtime={runtime} />;
+}
+
+function MarketDataModalBody({
   open,
   onOpenChange,
   focusSymbol = null,
   initialScope = "all",
-  onJobChange,
-  onCoverageChange,
-}: MarketDataModalProps) {
-  const state = useMarketDataDownload({ open, focusSymbol, initialScope, onJobChange, onCoverageChange });
-  // 重探会改上游起点那一列，所以每次跑完都重读一遍覆盖：屏幕上不许留着旧的那一套读数。
-  const probe = useMarketDataEarliestProbe({ open, onFinished: () => void state.check() });
-  // 清理一个库之后覆盖读数也要跟着重读：两块读数描述的是同一批文件。
-  const storage = useMarketStorage({ open, onDeleted: () => void state.check() });
-  const { job } = state;
+  runtime,
+}: Omit<MarketDataModalProps, "runtime"> & { runtime: MarketDataRuntime }) {
+  const [scope, setScope] = useState<MarketDownloadScope>(initialScope === "focus" && focusSymbol ? "focus" : "all");
+  const [timeframeTier, setTimeframeTier] = useState<MarketDownloadTimeframeTier>("core");
+  const [depthSelection, setDepthSelection] = useState<DepthSelection | null>(null);
+  const [customBars, setCustomBars] = useState("");
+  const openedRef = useRef(false);
+
+  const {
+    coverage,
+    coverageLoading,
+    coverageError,
+    activeJob: job,
+    activeJobUnknown,
+    starting,
+    cancelling,
+    cancelRequested,
+    adoptedJobId,
+    actionError,
+    syncError,
+    syncing,
+    earliestProbe,
+    refreshCoverage,
+    askActiveJob,
+    startDownload,
+    cancelDownload,
+    syncNow,
+    clearAdopted,
+    startEarliestProbe,
+    cancelEarliestProbe,
+    notifyStorageMutated,
+  } = runtime;
+
+  useEffect(() => {
+    if (open) return;
+    setDepthSelection(null);
+    setCustomBars("");
+    clearAdopted();
+  }, [clearAdopted, open]);
+
+  useEffect(() => {
+    if (!open) {
+      openedRef.current = false;
+      return;
+    }
+    if (openedRef.current) return;
+    openedRef.current = true;
+    setScope(initialScope === "focus" && focusSymbol ? "focus" : "all");
+    setTimeframeTier("core");
+    askActiveJob();
+    void refreshCoverage();
+  }, [askActiveJob, focusSymbol, initialScope, open, refreshCoverage]);
+
+  const selection = useMemo(
+    () =>
+      resolveMarketDataDownloadSelection({
+        coverage,
+        focusSymbol,
+        scope,
+        timeframeTier,
+        depthSelection,
+        customBars,
+        job,
+        starting,
+        cancelling,
+        adoptedJobId,
+      }),
+    [adoptedJobId, cancelling, coverage, customBars, depthSelection, focusSymbol, job, scope, starting, timeframeTier],
+  );
+
+  const handleStart = useCallback(async () => {
+    if (!selection.depth || selection.symbols.length === 0 || selection.timeframes.length === 0) return;
+    await startDownload({
+      symbols: selection.symbols,
+      timeframes: selection.timeframes,
+      depth: selection.depth,
+    });
+  }, [selection.depth, selection.symbols, selection.timeframes, startDownload]);
+
+  const storage = useMarketStorage({ open, onDeleted: () => void notifyStorageMutated() });
   const entries = job?.entries ?? [];
   const finished = job !== null && isMarketDownloadFinished(job.status);
   const runningEntry = entries.find((entry) => entry.status === "running") ?? null;
@@ -117,7 +190,6 @@ export function MarketDataModal({
       onOpenChange={onOpenChange}
       open={open}
       title={t("行情数据")}
-      // 内容只有五百出头，用窄档（620px）：760px 时分区标题行会把「标签」与「动作」撑开近 600px。
       width="narrow"
     >
       <MarketDataStorageSection
@@ -136,34 +208,34 @@ export function MarketDataModal({
       <section className="grid gap-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="m-0 type-title-sm text-text-primary">{t("本地覆盖")}</h3>
-          <Button disabled={state.coverageLoading} onClick={() => void state.check()} size="compact" variant="quiet">
-            {state.coverageLoading ? t("检查中…") : t("检查")}
+          <Button disabled={coverageLoading} onClick={() => void refreshCoverage()} size="compact" variant="quiet">
+            {coverageLoading ? t("检查中…") : t("检查")}
           </Button>
         </div>
-        {state.coverageError ? (
+        {coverageError ? (
           <div className="settings-inspector-empty" role="alert">
             <strong>
-              {state.coverage === null ? t("覆盖情况读取失败") : t("覆盖情况读取失败（下方是上一次读到的结果）")}
+              {coverage === null ? t("覆盖情况读取失败") : t("覆盖情况读取失败（下方是上一次读到的结果）")}
             </strong>
-            <span>{formatErrorFact(state.coverageError)}</span>
+            <span>{formatErrorFact(coverageError)}</span>
           </div>
         ) : null}
-        {state.coverage === null && !state.coverageError ? <CoveragePending /> : null}
-        {state.coverage?.length === 0 ? (
+        {coverage === null && !coverageError ? <CoveragePending /> : null}
+        {coverage?.length === 0 ? (
           <div className="settings-inspector-empty">
             <strong>{t("自选中还没有交易对")}</strong>
             <span>{t("先在侧栏把交易对加入自选，这里才会列出可检查的行情数据。")}</span>
           </div>
         ) : null}
-        {(state.coverage ?? []).length > 0 ? (
+        {(coverage ?? []).length > 0 ? (
           <div className="settings-inspector-panel">
-            {(state.coverage ?? []).map((item) => (
+            {(coverage ?? []).map((item) => (
               <CoverageCard
-                batch={probe.batch}
+                batch={earliestProbe}
                 item={item}
                 key={item.symbol}
-                onCancelProbe={probe.cancel}
-                onProbe={(symbol, timeframes) => void probe.start(symbol, timeframes)}
+                onCancelProbe={cancelEarliestProbe}
+                onProbe={(symbol, timeframes) => void startEarliestProbe(symbol, timeframes)}
               />
             ))}
           </div>
@@ -171,99 +243,94 @@ export function MarketDataModal({
       </section>
 
       <section className="grid gap-2">
-        {state.canScopeFocus && focusSymbol ? (
+        {selection.canScopeFocus && focusSymbol ? (
           <div className="grid gap-1.5">
             <span className="type-label-sm text-text-secondary">{t("下载范围")}</span>
             <SegmentedControl
               ariaLabel={t("下载范围")}
-              onValueChange={(value) => state.selectScope(value as MarketDownloadScope)}
+              onValueChange={(value) => setScope(value as MarketDownloadScope)}
               options={[
                 { label: t("全部自选"), value: "all" },
                 { label: t("仅 {symbol}", { symbol: focusSymbol }), value: "focus" },
               ]}
               size="compact"
-              value={state.scope}
+              value={selection.effectiveScope}
             />
           </div>
         ) : null}
-        {state.hasExtendedTimeframes ? (
+        {selection.hasExtendedTimeframes ? (
           <div className="grid gap-1.5">
             <span className="type-label-sm text-text-secondary">{t("周期档位")}</span>
             <SegmentedControl
               ariaLabel={t("周期档位")}
-              onValueChange={(value) => state.selectTimeframeTier(value as MarketDownloadTimeframeTier)}
+              onValueChange={(value) => setTimeframeTier(value as MarketDownloadTimeframeTier)}
               options={[
                 { label: t("常用大周期"), value: "core" },
                 { label: t("全部周期"), value: "all" },
               ]}
               size="compact"
-              value={state.timeframeTier}
+              value={selection.effectiveTimeframeTier}
             />
             <p className="m-0 type-body-xs text-text-secondary">
-              {state.timeframeTier === "core"
+              {selection.effectiveTimeframeTier === "core"
                 ? t("1h / 4h / 1d / 1w，覆盖研究态势舱与主力分析，下载更快。")
                 : t("含 15m / 30m 等全部 {count} 个周期，适合短线细周期复盘。", {
-                    count: state.allTimeframeCount,
+                    count: selection.allTimeframes.length,
                   })}
             </p>
           </div>
         ) : null}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="m-0 type-title-sm text-text-primary">{t("下载深度")}</h3>
-          <Button
-            aria-busy={state.starting}
-            disabled={!state.canStart}
-            onClick={() => void state.start()}
-            size="compact"
-          >
-            {state.starting ? t("启动中…") : t("开始下载")}
+          <Button aria-busy={starting} disabled={!selection.canStart} onClick={() => void handleStart()} size="compact">
+            {starting ? t("启动中…") : t("开始下载")}
           </Button>
         </div>
         <SegmentedControl
           ariaLabel={t("下载深度")}
-          onValueChange={(value) => state.selectDepth(value as DepthSelection)}
+          onValueChange={(value) => setDepthSelection(value as DepthSelection)}
           options={DEPTH_OPTIONS.map((option) => ({ ...option, label: t(option.label) }))}
           size="default"
-          value={state.depthSelection ?? ""}
+          value={depthSelection ?? ""}
         />
-        {state.depthSelection === "custom" ? (
+        {depthSelection === "custom" ? (
           <TextInput
             className="settings-input"
             label={t("根数")}
             max={MARKET_DATA_BARS_MAX}
             min={MARKET_DATA_BARS_MIN}
-            onChange={(event) => state.updateCustomBars(event.target.value)}
+            onChange={(event) => setCustomBars(event.target.value)}
             step={1}
             type="number"
-            value={state.customBars}
+            value={customBars}
           />
         ) : null}
         <p className="m-0 type-body-xs text-text-secondary">
-          {depthHint(state.depthSelection, state.customBars, state.customBarsValid)}
+          {depthHint(depthSelection, customBars, selection.customBarsValid)}
         </p>
         <p className="m-0 type-body-xs text-text-secondary">
-          {state.symbolCount > 0
-            ? state.scope === "focus" && focusSymbol
+          {selection.symbols.length > 0
+            ? selection.effectiveScope === "focus" && focusSymbol
               ? t("将仅对 {symbol} × {timeframes} 个周期（共 {total} 段）下载所选深度。", {
                   symbol: focusSymbol,
-                  timeframes: state.timeframeCount,
-                  total: state.timeframeCount,
+                  timeframes: selection.timeframes.length,
+                  total: selection.timeframes.length,
                 })
               : t("将对上列 {symbols} 个交易对 × {timeframes} 个周期（共 {total} 段）下载所选深度。", {
-                  symbols: state.symbolCount,
-                  timeframes: state.timeframeCount,
-                  total: state.symbolCount * state.timeframeCount,
+                  symbols: selection.symbols.length,
+                  timeframes: selection.timeframes.length,
+                  total: selection.symbols.length * selection.timeframes.length,
                 })
             : t("覆盖情况出来后才知道要下载哪些交易对。")}
         </p>
-        {state.actionError ? (
+        {actionError ? (
           <p className="settings-feedback settings-feedback--error" role="alert">
-            {formatErrorFact(state.actionError)}
+            {formatErrorFact(actionError)}
           </p>
         ) : null}
       </section>
 
-      {state.activeJobUnknown && !state.jobRunning ? (
+      {activeJobUnknown && !selection.jobRunning ? (
         <p className="m-0 type-body-xs text-text-secondary" role="status">
           {t("这次没读到「有没有下载在跑」——如果确实有一个在跑，它仍在跑。")}
         </p>
@@ -277,13 +344,13 @@ export function MarketDataModal({
           finished={finished}
           runningEntry={runningEntry}
           failedEntries={failedEntries}
-          adoptedRunningJob={state.adoptedRunningJob}
-          cancelRequested={state.cancelRequested}
-          cancelling={state.cancelling}
-          onCancel={() => void state.cancel()}
-          syncError={state.syncError}
-          syncing={state.syncing}
-          onSyncNow={() => void state.syncNow()}
+          adoptedRunningJob={selection.adoptedRunningJob}
+          cancelRequested={cancelRequested}
+          cancelling={cancelling}
+          onCancel={() => void cancelDownload()}
+          syncError={syncError}
+          syncing={syncing}
+          onSyncNow={() => void syncNow()}
         />
       ) : null}
     </Modal>

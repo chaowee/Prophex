@@ -201,6 +201,7 @@ export type PlanSetup =
 export type PlanTriggerState = "waiting" | "triggered" | "failed" | "missed" | "awaiting_retest";
 export type PlanCurrentPricingState =
   | "ok"
+  | "outside_entry_zone"
   | "outside_risk_band"
   | "target_reached"
   | "stop_breached"
@@ -291,6 +292,18 @@ export type ResearchEvidenceChartType =
 export type ResearchProvenanceSourceKind = "local_operator" | "macro_cache" | "deribit" | "web" | "external_sota";
 export type DailyHistoryFillStatus = "ok" | "upstream_unavailable" | "already_sufficient";
 export type LocalizedBias = "long" | "short" | "neutral" | "watch";
+export type UiPreferenceKey =
+  | "alert_sound_muted"
+  | "analysis_custom_indicators"
+  | "analysis_indicator_mode"
+  | "analysis_indicator_preset"
+  | "chart_indicators"
+  | "chart_layer_view"
+  | "chart_right_margin"
+  | "chat_tabs"
+  | "market_data_onboarding"
+  | "workspace_view";
+export type DownloadDepthPreset = "1y" | "3y" | "all";
 export type PriceScale = "linear" | "log";
 
 export const ANALYSIS_TIMEFRAMES = ["15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w"] as const;
@@ -373,6 +386,46 @@ export const REQUIRED_ASSET_ANCHOR_COUNTS: Record<ChartAssetKind, number> = {
   elliott_impulse: 5,
   elliott_correction: 3,
 };
+export const ASSET_NOTE_MAX_LENGTH = 2000;
+export const ALERTABLE_ASSET_KINDS: readonly ChartAssetKind[] = ["horizontal_line", "rectangle", "anchored_vwap"];
+
+export const MIN_PLAN_RR = 1.2;
+export const TRADING_RISK_MIN_PCT = 0.01;
+export const TRADING_RISK_MAX_PCT = 100;
+export const TRADING_RISK_DEFAULT_PCT = 5;
+export const CONDITIONAL_PLAN_SETUPS: readonly PlanSetup[] = ["breakout_retest", "failure_reversal"];
+export const WORKFLOW_DEFAULT_SECONDS = {
+  queue_timeout_seconds: 60,
+  provider_request_timeout_seconds: 1800,
+  analysis_global_timeout_seconds: 7200,
+  gateway_sync_interval_seconds: 30,
+} as const;
+export const MARKET_DATA_BARS_MIN = 2;
+export const MARKET_DATA_BARS_MAX = 1000000;
+export const MARKET_DATA_DEPTH_PRESETS = ["1y", "3y", "all"] as const;
+export const CHAT_ATTACHMENT_MAX_BYTES = 8388608;
+export const CHAT_ATTACHMENT_MAX_PER_MESSAGE = 4;
+export const CHAT_ATTACHMENT_MAX_TOTAL_BYTES = 20971520;
+export const CHAT_ATTACHMENT_MIME_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+export const UI_PREFERENCE_KEYS = [
+  "alert_sound_muted",
+  "analysis_custom_indicators",
+  "analysis_indicator_mode",
+  "analysis_indicator_preset",
+  "chart_indicators",
+  "chart_layer_view",
+  "chart_right_margin",
+  "chat_tabs",
+  "market_data_onboarding",
+  "workspace_view",
+] as const;
+export const MAX_ANALYSIS_CUSTOM_INDICATORS = 16;
+export const WARMUP_CONVERGENCE_MULTIPLIER = 3;
+export const RESEARCH_BREADTH_BULL_MIN_PCT = 65;
+export const RESEARCH_BREADTH_BEAR_MAX_PCT = 35;
+export const RESEARCH_MIN_ANALOG_HISTORY_DAYS = 365;
+export const RESEARCH_MIN_ANALOG_SAMPLE_COUNT = 5;
+export const RESEARCH_MACRO_SYNC_FRESH_HOURS = 12;
 
 export const HARMONIC_BAND_TOLERANCE = 0.02;
 export const HARMONIC_BANDS: Record<HarmonicFamily, Partial<Record<HarmonicRatioKey, readonly [number, number]>>> = {
@@ -448,6 +501,32 @@ export const ANALYSIS_OBJECTIVE_TIMEFRAME_MAP: Record<AnalysisTimeframe, Analysi
   "1d": "1w",
   "3d": "1w",
   "1w": null,
+};
+export const TIMEFRAME_MS_BY_ID: Record<AnalysisTimeframe, number> = {
+  "15m": 900000,
+  "30m": 1800000,
+  "1h": 3600000,
+  "2h": 7200000,
+  "4h": 14400000,
+  "6h": 21600000,
+  "8h": 28800000,
+  "12h": 43200000,
+  "1d": 86400000,
+  "3d": 259200000,
+  "1w": 604800000,
+};
+export const TIMEFRAME_GRID_ORIGIN_MS: Record<AnalysisTimeframe, number> = {
+  "15m": 0,
+  "30m": 0,
+  "1h": 0,
+  "2h": 0,
+  "4h": 0,
+  "6h": 0,
+  "8h": 0,
+  "12h": 0,
+  "1d": 0,
+  "3d": 86400000,
+  "1w": 345600000,
 };
 
 export type TechnicalInputSection = "technical_appendix" | "market_facts";

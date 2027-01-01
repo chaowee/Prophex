@@ -26,9 +26,11 @@ from prophex_gateway.services.infra.coverage import (
     last_closed_epoch,
 )
 from prophex_gateway.services.infra.http_client_pool import HttpClientPool, build_pooled_client
+from prophex_gateway.services.infra.http_security import HttpSecurityError, read_bounded_bytes
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import ArchivePrefetchStoreBackend
-from prophex_gateway.services.infra.proxy import ProxyRuntime, redact_proxy_credentials
+from prophex_gateway.services.infra.proxy import ProxyRuntime
+from prophex_gateway.services.infra.upstream_errors import classify_httpx_transport_error
 from prophex_gateway.services.market_store.fetch import MAX_PAGE_SIZE
 
 DEFAULT_ARCHIVE_BASE_URL: Final[str] = "https://data.binance.vision"
@@ -212,31 +214,50 @@ class BinanceVisionArchiveClient:
                 f"{self._base_url}/data/futures/um/monthly/klines/"
                 f"{symbol}/{timeframe}/{symbol}-{timeframe}-{year:04d}-{month:02d}.zip"
             )
+            raw_zip: bytes | None = None
+            status_code: int | None = None
             try:
-                with self._pool.lease() as client:
-                    response = client.get(url)
-            except httpx.HTTPError as exc:
+                with self._pool.lease_for_url(
+                    self._proxy_runtime,
+                    url,
+                    force_pool=self._client_factory is not None,
+                    timeout=httpx.Timeout(_CONNECT_TIMEOUT, read=_READ_TIMEOUT),
+                ) as (client, _is_direct):
+                    with client.stream("GET", url) as response:
+                        status_code = response.status_code
+                        if response.is_success:
+                            raw_zip = read_bounded_bytes(
+                                response, max_bytes=_MAX_ZIP_BYTES, fail_on_overflow=True
+                            )
+            except HttpSecurityError as exc:
                 self._warn(
                     symbol,
                     f"Archive fetch aborted ({timeframe} {year:04d}-{month:02d}): "
-                    f"{redact_proxy_credentials(str(exc))}",
+                    f"{exc.detail or exc.code}",
                 )
                 break
-            if response.status_code == 404:
+            except httpx.HTTPError as exc:
+                _code, detail = classify_httpx_transport_error(exc)
+                self._warn(
+                    symbol,
+                    f"Archive fetch aborted ({timeframe} {year:04d}-{month:02d}): {detail}",
+                )
+                break
+            if status_code == 404:
                 # 月初 1-2 日上月月报可能尚未发布，仅对紧邻上月宽限跳过一次；更早月份 404 说明未上线。
                 if not seen_data and (year, month) == grace_ym:
                     continue
                 break
-            if not response.is_success:
+            if raw_zip is None:
                 self._warn(
                     symbol,
                     f"Archive fetch aborted ({timeframe} {year:04d}-{month:02d}): "
-                    f"HTTP {response.status_code}",
+                    f"HTTP {status_code}",
                 )
                 break
             try:
                 points = parse_vision_kline_zip(
-                    response.content,
+                    raw_zip,
                     timeframe=timeframe,
                     start_epoch=start_epoch,
                     end_epoch=effective_end,

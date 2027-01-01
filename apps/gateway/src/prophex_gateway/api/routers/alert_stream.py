@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import MutableMapping
 from typing import Any
 
@@ -74,6 +75,10 @@ async def alert_stream(
                 event_task = None
                 if event is not None:
                     await websocket.send_json(event)
+                if client_queue.closed:
+                    with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+                        await websocket.close(code=1001)
+                    return
             if receive_task in done:
                 try:
                     incoming = receive_task.result()

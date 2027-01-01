@@ -217,6 +217,10 @@ export const MOCK_DOC: ResearchDocument = {
   ],
   comparison_table: [{ subject: "BTCUSDT", stage: "测试支撑", key_levels: "61000 / 64000", stance: "++回踩低吸++" }],
   counter_evidence: ["若跌破 61000 则结构转弱"],
+  coordinates: [
+    { kind: "macro", value: "美联储净流动性 5.77T" },
+    { kind: "invalidation", value: "BTCUSDT 61000" },
+  ],
   evidence_cards: [
     {
       card_id: "ev_macro",

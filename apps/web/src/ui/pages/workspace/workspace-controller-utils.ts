@@ -1,4 +1,4 @@
-import { CHART_REQUEST_MAX_LIMIT } from "@/generated/gateway-contracts";
+import { CHART_REQUEST_MAX_LIMIT, WARMUP_CONVERGENCE_MULTIPLIER } from "@/generated/gateway-contracts";
 import type { ChartIndicatorInstance } from "@/ui/domains/workspace/chart-panel";
 
 import type { MarketChartResponse } from "@/ui/domains/workspace/market-client";
@@ -40,9 +40,6 @@ export function chartWindowBars(warmupBars: number): number {
   return CHART_DISPLAY_LIMIT + Math.max(0, warmupBars) + CHART_WINDOW_MARGIN;
 }
 
-/** 指标预热倍数：EMA 从首根播种、递归收敛，1 × period 只够产出第一个值，且端值明显有偏。 */
-const WARMUP_PERIOD_MULTIPLIER = 3;
-
 /**
  * 首次与刷新取多少根：显示窗口 + 指标预热（往左滚出来的历史本身就是新视口的预热）。
  * 上限与网关路由的 `le=1000` 成对存在（超了会被 422 挡下）。
@@ -65,7 +62,7 @@ export function computeWarmupBars(instances: readonly ChartIndicatorInstance[]):
       if (Number.isFinite(value) && value > maxParam) maxParam = value;
     }
   }
-  return WARMUP_PERIOD_MULTIPLIER * maxParam;
+  return WARMUP_CONVERGENCE_MULTIPLIER * maxParam;
 }
 
 /** 裁剪时保留哪一端。 */

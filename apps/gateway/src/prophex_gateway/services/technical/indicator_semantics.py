@@ -258,7 +258,12 @@ def _eval_flow_indicator(
             line_reading("cvd_window_ratio", ratio_s, digits=4),
         ]
         if ma_win is not None:
-            lines.append(line_reading(f"ma_cvd{ma_win}", ma_s, digits=2))
+            # 累计曲线绝对值随窗口起点零点平移，输出 (cum - ma) 相对偏离以保持严格平移不变性。
+            cvd_vs_ma = [
+                (c - m) if (c is not None and m is not None) else None
+                for c, m in zip(cum_s, ma_s, strict=True)
+            ]
+            lines.append(line_reading(f"cvd_vs_ma{ma_win}", cvd_vs_ma, digits=2))
         if any(v is not None for v in cum_s):
             divergence_map[f"cvd({ma_win})" if ma_win is not None else "cvd"] = cum_s
     elif t == "obv":
@@ -274,9 +279,12 @@ def _eval_flow_indicator(
             )
         ]
         if ma_win is not None and f"ma_obv{ma_win}" in inp.raw_map:
-            lines.append(
-                line_reading(f"ma_obv{ma_win}", inp.raw_map[f"ma_obv{ma_win}"][0], digits=2)
-            )
+            ma_obv = inp.raw_map[f"ma_obv{ma_win}"][0]
+            obv_vs_ma = [
+                (o - m) if (o is not None and m is not None) else None
+                for o, m in zip(obv_raw, ma_obv, strict=True)
+            ]
+            lines.append(line_reading(f"obv_vs_ma{ma_win}", obv_vs_ma, digits=2))
         divergence_map[f"obv({ma_win})" if ma_win is not None else "obv"] = obv_raw
     else:
         pvt_raw = inp.raw_map["pvt"][0]

@@ -23,6 +23,8 @@ from prophex_gateway.models.prompting import (
 from prophex_gateway.models.reports import (
     CONDITIONAL_PLAN_SETUPS,
     ExecutionPlan,
+    ExecutionPlanPenaltyAction,
+    ExecutionPlanStructurePenalty,
     PlanTargetRef,
 )
 from prophex_gateway.models.technical import (
@@ -36,11 +38,12 @@ from prophex_gateway.services.deterministic.constants import (
 )
 from prophex_gateway.services.deterministic.plan_quality import (
     PlanStructurePenalty,
-    divergence_opposition,
+    divergence_opposition_detail,
     downgrade_grade,
     plan_structure_penalty,
 )
 from prophex_gateway.services.deterministic.values import fmt_price, fmt_rr, rr_meets_min, to_float
+from prophex_gateway.services.infra.price_range_parser import parse_price_bounds_float
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +142,7 @@ def plan_structure_penalty_for(
         poc=poc_wall,
         # 按**方案自己的**方向判，不按 `selected_direction` 判：两个方案各自被独立看一眼。
         # 方向选择读的是降档之后的 (评级, rr)，所以这一条从不自己指定方向。
-        opposition=divergence_opposition(
+        opposition_detail=divergence_opposition_detail(
             technical_facts.divergence_readings,
             direction,
             timeframe=technical_facts.timeframe,
@@ -181,18 +184,22 @@ def finalize_actionable_plan(
 
 
 def apply_structure_penalty(plan: ExecutionPlan, penalty: PlanStructurePenalty) -> ExecutionPlan:
-    """把扣分落到方案上：降档 + 理由写进 `rationale`；已在末档 C 时记为同档结构警示。"""
+    """把扣分落到方案上：降档并写入结构化 `structure_penalty`，不向 `rationale` 拼接编码文本。"""
     if penalty.steps == 0:
         return plan
     downgraded = downgrade_grade(plan.grade, penalty.steps)
-    base = plan.rationale or ""
-    if downgraded == plan.grade:
-        rationale = f"{base} Structure caution {plan.grade}: {', '.join(penalty.reasons)}."
-    else:
-        rationale = (
-            f"{base} Structure downgrade {plan.grade}->{downgraded}: {', '.join(penalty.reasons)}."
-        )
-    return plan.model_copy(update={"grade": downgraded, "rationale": rationale})
+    action: ExecutionPlanPenaltyAction = "caution" if downgraded == plan.grade else "downgrade"
+    return plan.model_copy(
+        update={
+            "grade": downgraded,
+            "structure_penalty": ExecutionPlanStructurePenalty(
+                action=action,
+                from_grade=plan.grade,
+                to_grade=downgraded,
+                reasons=list(penalty.structured_reasons),
+            ),
+        }
+    )
 
 
 def _range_setup(
@@ -484,12 +491,19 @@ def _with_current_pricing(
                 "current_pricing_state": state,
             }
         )
+    pricing_state: PlanCurrentPricingState = "ok"
+    entry_bounds = parse_price_bounds_float(plan.entry_zone)
+    if entry_bounds is not None:
+        zone_low, zone_high = entry_bounds
+        buffer = 0.25 * atr if atr is not None and atr > 0 else zone_low * 0.005
+        if price < zone_low - buffer or price > zone_high + buffer:
+            pricing_state = "outside_entry_zone"
     return plan.model_copy(
         update={
             "current_price": formatted_price,
             "current_rr": fmt_rr(gap.trigger_rr),
             "current_grade": gap.trigger_grade,
-            "current_pricing_state": "ok",
+            "current_pricing_state": pricing_state,
         }
     )
 

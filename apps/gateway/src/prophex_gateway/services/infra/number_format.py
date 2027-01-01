@@ -9,7 +9,10 @@ Vegas 通道坍塌及提示词摆动极值失真的根因；同时对常规中�
 from __future__ import annotations
 
 import math
+from decimal import ROUND_HALF_UP, Decimal
 from typing import overload
+
+from prophex_gateway.contracts.generated import MIN_PLAN_RR
 
 
 def adaptive_decimals(value: float, *, min_digits: int = 4, max_digits: int = 10) -> int:
@@ -71,3 +74,20 @@ def round_adaptive_price(value: float) -> float:
         return round(value, 5)
     decimals = min(10, max(6, -math.floor(math.log10(magnitude)) + 3))
     return round(value, decimals)
+
+
+def fmt_rr(value: float | Decimal) -> str:
+    """报告与仓位共用的两位小数盈亏比印法。"""
+    if isinstance(value, Decimal):
+        return format(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), "f")
+    return f"{value:.2f}"
+
+
+def printed_rr(value: float | Decimal) -> float:
+    """读者在报告里看到的两位小数盈亏比；门槛、评级与显示都读这一个值。"""
+    return float(fmt_rr(value))
+
+
+def rr_meets_min(value: float | Decimal, minimum: float = MIN_PLAN_RR) -> bool:
+    """按两位打印精度判断是否达到最低盈亏比，避免“显示 1.20 却判低于 1.2”。"""
+    return printed_rr(value) >= minimum

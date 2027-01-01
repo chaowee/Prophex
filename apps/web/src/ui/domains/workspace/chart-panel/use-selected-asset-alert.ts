@@ -1,6 +1,6 @@
 import { useCallback, useRef } from "react";
 
-import type { AnalysisTimeframe, ChartAssetKind } from "@/generated/gateway-contracts";
+import { ALERTABLE_ASSET_KINDS, type AnalysisTimeframe, type ChartAssetKind } from "@/generated/gateway-contracts";
 import type { KLineData } from "klinecharts";
 import { createPriceAlert, deletePriceAlert, usePriceAlerts } from "@/ui/lib/alerts-client";
 import { gatewayErrorFact, keyFact, type MessageFact } from "@/ui/lib/gateway-client";
@@ -11,7 +11,7 @@ import { formatAnchorPrice } from "./chart-panel-runtime";
 import type { ChartAsset } from "./chart-types";
 import { parseTimeframeMs } from "./chart-utils";
 
-const ALERTABLE_KINDS: ReadonlySet<ChartAssetKind> = new Set(["horizontal_line", "rectangle", "anchored_vwap"]);
+const ALERTABLE_KINDS: ReadonlySet<ChartAssetKind> = new Set(ALERTABLE_ASSET_KINDS);
 
 export function isAlertableAsset(asset: Pick<ChartAsset, "kind">): boolean {
   return ALERTABLE_KINDS.has(asset.kind);
@@ -65,11 +65,14 @@ export function useSelectedAssetAlert({
       priceLow = selectedAsset.anchors[0]?.price ?? null;
       priceHigh = priceLow;
     } else if (selectedAsset.kind === "rectangle") {
-      const p0 = Number(selectedAsset.anchors[0]?.price ?? "");
-      const p1 = Number(selectedAsset.anchors[1]?.price ?? "");
-      if (Number.isFinite(p0) && Number.isFinite(p1) && p0 > 0 && p1 > 0) {
-        priceLow = formatAnchorPrice(Math.min(p0, p1), dataPricePrecision);
-        priceHigh = formatAnchorPrice(Math.max(p0, p1), dataPricePrecision);
+      const raw0 = selectedAsset.anchors[0]?.price?.trim() ?? "";
+      const raw1 = selectedAsset.anchors[1]?.price?.trim() ?? "";
+      const p0 = Number(raw0);
+      const p1 = Number(raw1);
+      if (raw0 && raw1 && Number.isFinite(p0) && Number.isFinite(p1) && p0 > 0 && p1 > 0) {
+        // 保留锚点原始 Decimal 字符串，与后端 `extract_asset_bounds` 拖动同步精度一致。
+        priceLow = p0 <= p1 ? raw0 : raw1;
+        priceHigh = p0 <= p1 ? raw1 : raw0;
         condition = "enter_zone";
       }
     } else if (selectedAsset.kind === "anchored_vwap") {

@@ -39,6 +39,8 @@ TEXT_ZH: dict[str, str] = {
     "research.router.not_found": "未找到对应的{entity}（{entity_id}）。",
     "research.router.shutting_down": "网关正在关闭，暂不接受新的研究同步任务。",
     "research.router.sync_active": "已有研究同步任务正在运行。",
+    "research.router.run_shutting_down": "网关正在关闭，暂不接受新的战略研究任务。",
+    "research.router.run_active": "已有战略研究任务正在运行。",
     "validation.trailing_punctuation_regex": " (?=[，。；：！？、）)])",
     "report.asset_note_parentheses": "（{note}）",
 }
@@ -83,6 +85,10 @@ TEXT_EN: dict[str, str] = {
         "Gateway is shutting down and cannot start a new research sync job."
     ),
     "research.router.sync_active": "A research sync job is already running.",
+    "research.router.run_shutting_down": (
+        "Gateway is shutting down and cannot start a new strategic research run."
+    ),
+    "research.router.run_active": "A strategic research run is already running.",
     "validation.trailing_punctuation_regex": " (?=[,.;:!?)）\\]])",
     "report.asset_note_parentheses": "({note})",
 }

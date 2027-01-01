@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { GlobalResearchRuntime } from "@/ui/domains/research/research-runtime-contract";
 import type { OpenMarketDataOptions } from "@/ui/lib/market-data-entry";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { formatTimestampOrDash } from "@/ui/lib/presentation";
-import { Button } from "@/ui/primitives/button";
 import { ConfirmDialog } from "@/ui/primitives/confirm/ConfirmDialog";
 
 import { ResearchCockpitView } from "./ResearchCockpitView";
 import { ResearchExternalAiModal } from "./ResearchExternalAiModal";
 import { ResearchMemoView } from "./ResearchMemoView";
+import { ResearchStatusBanners } from "./ResearchStatusBanners";
 import type { ResearchSidebarSyncPayload } from "./research-controller-types";
 import { useResearchController } from "./use-research-controller";
+import { useResearchRuntime } from "./use-research-runtime";
 
 interface ResearchPageProps {
   watchlistSymbols?: string[];
@@ -18,6 +20,7 @@ interface ResearchPageProps {
   marketRuntimeAlert?: string | null;
   marketLiveReady?: boolean;
   marketDataVersion?: number;
+  researchRuntime?: GlobalResearchRuntime;
   showColdWarmupStrip?: boolean;
   coldSymbols?: readonly string[];
   marketDataJobRunning?: boolean;
@@ -31,12 +34,25 @@ interface ResearchPageProps {
   onAskInChat?: (researchId: string, symbol: string | null) => void;
 }
 
-export function ResearchPage({
+export function ResearchPage(props: ResearchPageProps) {
+  if (props.researchRuntime) {
+    return <ResearchPageBody {...props} researchRuntime={props.researchRuntime} />;
+  }
+  return <ResearchPageStandalone {...props} />;
+}
+
+function ResearchPageStandalone(props: Omit<ResearchPageProps, "researchRuntime">) {
+  const runtime = useResearchRuntime({ enabled: true });
+  return <ResearchPageBody {...props} researchRuntime={runtime} />;
+}
+
+function ResearchPageBody({
   watchlistSymbols = [],
   selectedResearchId = null,
   marketRuntimeAlert = null,
   marketLiveReady = false,
   marketDataVersion = 0,
+  researchRuntime,
   showColdWarmupStrip = false,
   coldSymbols = [],
   marketDataJobRunning = false,
@@ -48,7 +64,7 @@ export function ResearchPage({
   onAddAndInspectSymbol,
   onInspectSymbol,
   onAskInChat,
-}: ResearchPageProps) {
+}: Omit<ResearchPageProps, "researchRuntime"> & { researchRuntime: GlobalResearchRuntime }) {
   const t = useT();
   const language = useUiLanguage();
   const [importOpen, setImportOpen] = useState(false);
@@ -76,6 +92,7 @@ export function ResearchPage({
     language,
     selectedResearchId,
     marketDataVersion,
+    researchRuntime,
     onSidebarSync: handleControllerSidebarSync,
   });
 
@@ -109,34 +126,19 @@ export function ResearchPage({
   return (
     <div className="research-studio" data-testid="research-page">
       <div className="research-studio__main" ref={mainRef} tabIndex={-1}>
-        {ctrl.notice ? (
-          <div
-            className={`research-notice research-notice--${ctrl.notice.tone}`}
-            role={ctrl.notice.tone === "error" ? "alert" : "status"}
-          >
-            <span>{ctrl.notice.text}</span>
-            <Button size="dense" variant="quiet" onClick={ctrl.dismissNotice}>
-              {t("关闭")}
-            </Button>
-          </div>
-        ) : null}
-
-        {isRunning && ctrl.runStatus ? (
-          <div className="research-run-banner" role="status">
-            <span className="shimmer-text">
-              {t("正在生成研究备忘录：{detail}", { detail: ctrl.runStatus.detail ?? ctrl.runStatus.stage })}
-              {ctrl.runPollError ? ` · ${t("进度获取失败，正在重试")}` : ""}
-            </span>
-            <Button
-              size="dense"
-              variant="quiet"
-              disabled={ctrl.cancellingRun}
-              onClick={() => void ctrl.handleCancelRun()}
-            >
-              {ctrl.cancellingRun ? t("正在取消…") : t("取消研究")}
-            </Button>
-          </div>
-        ) : null}
+        <ResearchStatusBanners
+          isRunning={isRunning}
+          runStatus={ctrl.runStatus}
+          runPollError={ctrl.runPollError}
+          cancellingRun={ctrl.cancellingRun}
+          onCancelRun={() => void ctrl.handleCancelRun()}
+          scanningBreadth={ctrl.scanningBreadth}
+          fillingDaily={ctrl.fillingDaily}
+          syncJob={ctrl.syncJob}
+          syncPollError={ctrl.syncPollError}
+          syncCancelling={ctrl.syncCancelling}
+          onCancelSyncJob={() => void ctrl.handleCancelSyncJob()}
+        />
 
         <div className="research-studio__canvas">
           {ctrl.activeDocLoading && !ctrl.activeDoc ? (

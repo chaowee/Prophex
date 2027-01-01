@@ -38,7 +38,7 @@ pnpm gateway:dev   # 拉起网关（Python 环境由受管运行时准备）
 - 所有上游客户端（Binance REST/WebSocket、DeepSeek 推理、Chat 流、Search/Fetch）共用一份系统代理解析：环境变量优先，其次 Windows 系统代理。没有应用内代理设置。
 - 系统代理是外部事实，`ProxyRuntime` 对它**即查即读**（注册表/环境读取是微秒级的）：出口变了就换一代。`HttpClientPool` 按代际持有 `httpx.Client`，借出前发现代际变了就自动重建；行情流也在每一拍比对代际、自己退场重建——先起网关后开代理，行情与模型在一个重试周期内自愈，不需要重启或手动重连。在飞请求等自己释放后才关闭旧连接。
 - 冷却只由上游限流（418/429）触发，记在**发生错误的那次请求实际使用的出口**上：出口指纹变了冷却自动失效。同一出口仍处于限流冷却时，重连与刷新返回当前等待时间，不假装恢复；瞬时失败（超时/网络错误）不记账——重试的节拍属于后台刷新线与显式重连。
-- `POST /api/v1/network/reconnect` 的职责是"马上生效"：立刻强刷一次代理解析（无条件换代）、让行情流断开重连、重新取证并探测模型连通，不等下一个自然节拍。行情取证是单飞的：并发调用共享同一次在途尝试；快照端点单次尝试，用户自己就是重试。
+- `POST /api/v1/network/reconnect` 的职责是"马上生效"：立刻强刷一次代理解析（无条件换代）、清除宏观源地区受限冷却、让行情流断开重连、重新取证并探测模型连通，不等下一个自然节拍。行情取证是单飞的：并发调用共享同一次在途尝试；快照端点单次尝试，用户自己就是重试。
 - 已知边界：TUN 模式的代理不改系统代理注册表，出口指纹恒为 direct——TUN 隧道起来后行情按既有节拍（刷新线 30 秒）自愈；仅"直连时已被 418/429 封禁"这一罕见组合需要等冷却自然过期。
 - 行情流除上游断开外，还有静默 watchdog：连接在但超过门槛没有帧即断开重连。用户重连与代理代际变化也会让旧 socket 主动退场。
 - 模型连通性同样有**服务端节拍**（30 秒一轮零 token 的 GET /models），不依赖前端开着：断网后 `runtime_status` 会自己走完 connected → failed，而不是等下一次人为探测；同一调用配置下若推理级探测已确认失败（如余额不足或拒绝访问），目录节拍成功不会覆盖该失败结论。探测回写只在状态/清单/错误码变化时落库，节拍不带来写放大。`encryption.key` 同理按外部事实对待——加解密**每次操作现读**，运行期换掉 key 文件后下一次持久化就用新钥。
@@ -93,7 +93,7 @@ pnpm check
 - `macro/`：独立 `macro-data.db` 宏观（含 FRED 美联储净流动性 `WALCL - WTREGEN - RRPONTSYD` 与 `T10Y2Y` 利差）、Yahoo Finance 双主机跨资产同步（附 FRED 核心美股与 Stooq CSV 尽力冷备）与 Deribit 期权墙公共接口同步、按源冷却与地区受限隔离（451/403/429）、跨资产相关性迁移与宏观体制分类（`macro_service`）
 - `market/`：行情服务、同出口限流预算与前后台节拍调度（`request_budget`）、流与双通道静默看门狗（`stream_health`）及客户端队列合并（`stream_client_queue`）、显式下载与 `15m/30m/1h` Binance Vision 月度静态归档预取加速（`binance_vision_archive`）、情绪增量采集与自选预热、同窗免 451 镜像优先现货订单流对照（`spot_perp_flow`）、品种目录
 - `market_store/`：按交易对分文件的行情库（K 线、覆盖台账、已核实空段、衍生品网格序列与快照；LRU 连接池、只读连接与按标的写锁）。`observed_coverage` 从实际 K 线派生缺口/理由，`window_coverage` 提供窗口完整性读数，`coverage_facts` 是台账/空段事实的读写；一次性对账 CLI 位于网关顶层 `market_reconcile_cli.py`（`reconcile.py` 只保留对账逻辑）
-- `report/`：四章战术报告装配、按日单调归档编号（`PX-TA`）、纵向空间价位尺聚合（`price_ladder`）、输入溯源、选定方案事后 K 线回放核验（`report_outcome_service`）、用户主观执行决定印章读时水合、存量报告读时兼容净化（`report_read_sanitizer`）、数值与资产标识脱敏审计、按语言生成的确定性文案
+- `report/`：四章战术报告装配、按日单调归档编号（`PX-TA`）、纵向空间价位尺聚合（`price_ladder`）、输入溯源、选定方案事后 K 线回放核验（`report_outcome_service`）、用户主观执行决定印章读时水合、数值与资产标识脱敏审计、按语言生成的确定性文案
 - `recognition/`：基于本地已收盘 K 线的确定性趋势线与通道、水平支阻与斐波那契、突出筹码峰、70% 价值区与高量带、波段极值锚定 VWAP 回测、经典反转与收敛形态、8 族标准谐波（含投影反转区）、BOLL/KC 波动率挤压带、常规与顺势隐性背离、关键位门控 K 线信号与跨维价格带共振（`recognition_service`）
 - `research/`：战略研究态势舱（免模型脉搏、大周期坐标与异动推荐课题）、全维战略大盘研报与专项编排、按日单调归档编号（`PX-SR`）、与战术报告同构的行内语义强调预算执法、战略基线卡机械失效护栏评估，以及外部 SOTA 双向事实快照与校验导入桥（`research_service`、`strategic_anchor_service`、`cockpit_service`、`context_bridge`；配套便携命令行 `research_cli.py`）
 - `research_facts/`：长周期筹码分布（POC/VAH/VAL/LVN）、亚欧美 UTC 时段主动流、历史条件样本基率（含覆盖天数与样本门槛）、内存瞬时全市场广度漏斗（零落盘）、纯数学持仓动作模拟器与个人历史报告复盘聚合（`research_facts_service`）
@@ -103,7 +103,7 @@ pnpm check
 - `technical/`：客观价格结构底座、统一 35 项参数化技术指标算子与结构化读数、常规背离与信号事件
 - `trading/`：仓位计算与自选管理
 - `system/`：系统就绪探针聚合（`readiness_service`）与诊断包导出（`diagnostics_export_service`）
-- `infra/`：SQLite 存储引擎与分域仓储辅助（`storage_engine`、`storage_*_repository`、`storage_reports`、`storage_chat`、`storage_tasks`、`storage_research`）、显式时钟（`clock`）、并发原语（`single_flight`、`background_slot`）、按日单调归档编号分配器（`document_serial`）、AES-GCM 加密（`encryption`）、结构化持久流日志、provider 目录与流式角色推理（`provider_persona_stream`）、量级自适应数值格式（`number_format`）、代理解析（`proxy`）、client 代际池（`http_client_pool`）、跨服务协议
+- `infra/`：SQLite 存储引擎与分域仓储辅助（`storage_engine`、`storage_*_repository`、`storage_reports`、`storage_chat`、`storage_tasks`、`storage_research`）、显式时钟（`clock`）、并发与受控后台原语（`single_flight`、`single_flight_job_registry`、`background_slot`、`cancellable_pool`、`periodic_worker`）、原子写盘（`atomic_io`）、按日单调归档编号分配器（`document_serial`）、AES-GCM 加密（`encryption`）、结构化持久流日志、共享 LLM 客户端与协议（`provider_client`、`provider_protocol`、`provider_persona_stream`、`llm_json`、`llm_retry`、`http_security`、`upstream_errors`）、量级自适应数值与区间解析（`number_format`、`price_range_parser`）、代理解析（`proxy`）、client 代际池（`http_client_pool`）、跨服务协议
 - `chat/`：会话、只读本地数据/复盘核验/持仓演练/战略研究与交易辅助工具（`tool_trading`、`tool_research`）、联网工具、原生异步 SSE 流、有界 LRU 增量事件投影与上下文压缩
 - `deterministic/`：确定性分析内核、先验参考箱体（`prior_box`）与手绘画布关键位候选方案（`canvas_plans`）
 - `geometry_readout/`：几何读数（箱体 / 扇形 / 线与锚定 VWAP / 形态）

@@ -1,7 +1,7 @@
 import { registerIndicator, type IndicatorFigure, type KLineData } from "klinecharts";
 
 import type { ProphexKLineData } from "./chart-types";
-import { rollingSma } from "./prophex-extra-indicators";
+import { emaSeries, rollingSma } from "./prophex-extra-indicators";
 import {
   buildChannelFigures,
   chartPalette,
@@ -17,22 +17,6 @@ import { calcRsiSeries, registerProphexParityIndicators, wilderSeeded } from "./
  * 现代合约盘口/波动/动量自研指标组（与后端 `indicator_spec_series.py` 逐根同源）：
  * `prophexVwap`、`prophexKc`、`prophexDc`、`prophexStochRsi`、`prophexMfi`、`prophexCvd`。
  */
-
-function emaNumbers(values: number[], period: number): Array<number | undefined> {
-  const n = Math.max(1, Math.round(period));
-  if (values.length < n) return values.map(() => undefined);
-  const alpha = 2 / (n + 1);
-  const out: Array<number | undefined> = new Array(values.length).fill(undefined);
-  let sum = 0;
-  for (let i = 0; i < n; i += 1) sum += values[i]!;
-  let prev = sum / n;
-  out[n - 1] = prev;
-  for (let i = n; i < values.length; i += 1) {
-    prev = prev * (1 - alpha) + alpha * values[i]!;
-    out[i] = prev;
-  }
-  return out;
-}
 
 export function calcVwap(
   dataList: KLineData[],
@@ -80,7 +64,7 @@ export function calcKc(dataList: KLineData[], calcParams: number[]): Array<{ up?
   const period = Math.max(1, Math.round(calcParams[0] ?? 20));
   const mult = Math.max(0.1, calcParams[1] ?? 1.5);
   const closes = dataList.map((bar) => bar.close);
-  const midSeries = emaNumbers(closes, period);
+  const midSeries = emaSeries(closes, period);
   const tr: Array<number | undefined> = dataList.map((bar, i) => {
     if (i === 0) return bar.high - bar.low;
     const prevClose = dataList[i - 1]!.close;

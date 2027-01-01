@@ -66,13 +66,16 @@ def read_fact_snapshot(
     service: FactMarket,
     symbol: str,
     timeframe: str,
+    *,
+    limit: int = ANALYSIS_WINDOW_BARS,
 ) -> FactSnapshot:
     """源 live 时从本地库读、否则走 `local_only` —— 两条分支都不补数，空库才 503。"""
+    effective_limit = max(ANALYSIS_WINDOW_BARS, limit)
     if service.current_live_source() == "live":
         chart = service.get_chart_window(
             symbol,
             timeframe=timeframe,
-            limit=ANALYSIS_WINDOW_BARS,
+            limit=effective_limit,
             include_forming=False,
             fill=False,
         )
@@ -80,7 +83,7 @@ def read_fact_snapshot(
         chart = read_chart_window(
             symbol=symbol,
             timeframe=timeframe,
-            limit=ANALYSIS_WINDOW_BARS,
+            limit=effective_limit,
             end_time=None,
             response_source="cached",
             store=service._market_data_store,

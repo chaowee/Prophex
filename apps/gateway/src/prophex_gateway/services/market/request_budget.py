@@ -92,6 +92,10 @@ class BinanceRequestBudget:
         self._egress_fingerprint: str | None = None
         self._lock = threading.Lock()
 
+    @property
+    def per_minute(self) -> int:
+        return self._per_minute
+
     def _sync_egress_locked(self, egress_fingerprint: str | None, now: float) -> None:
         if egress_fingerprint is None:
             return

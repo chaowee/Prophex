@@ -6,7 +6,11 @@ from decimal import Decimal, InvalidOperation
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from prophex_gateway.contracts import SHARED_CONSTANTS
-from prophex_gateway.contracts.generated import ChartAssetKind, VisibilityMode
+from prophex_gateway.contracts.generated import (
+    ASSET_NOTE_MAX_LENGTH,
+    ChartAssetKind,
+    VisibilityMode,
+)
 from prophex_gateway.models.symbols import parse_symbol
 
 REQUIRED_ASSET_ANCHOR_COUNTS: dict[str, int] = dict(
@@ -41,7 +45,7 @@ class ChartAssetPayload(BaseModel):
     kind: ChartAssetKind
     anchors: list[ChartAnchor] = Field(min_length=1, max_length=8)
     style: dict[str, object] = Field(default_factory=dict)
-    note: str | None = Field(default=None, max_length=2000)
+    note: str | None = Field(default=None, max_length=ASSET_NOTE_MAX_LENGTH)
     visibility_mode: VisibilityMode = "all"
     visibility_timeframes: list[str] = Field(default_factory=list, max_length=12)
     visibility_start_at: datetime | None = None
@@ -63,7 +67,7 @@ class ChartAssetCreateRequest(BaseModel):
     kind: ChartAssetKind
     anchors: list[ChartAnchor] = Field(min_length=1, max_length=8)
     style: dict[str, object] = Field(default_factory=dict)
-    note: str | None = Field(default=None, max_length=2000)
+    note: str | None = Field(default=None, max_length=ASSET_NOTE_MAX_LENGTH)
     visibility_mode: VisibilityMode = "all"
     visibility_timeframes: list[str] = Field(default_factory=list, max_length=12)
     visibility_start_at: datetime | None = None
@@ -82,6 +86,7 @@ class ChartAssetCreateRequest(BaseModel):
             self.visibility_start_at,
             self.visibility_end_at,
             style=self.style,
+            visibility_mode=self.visibility_mode,
             visibility_timeframes=self.visibility_timeframes,
         )
         return self
@@ -95,7 +100,7 @@ class ChartAssetUpdateRequest(BaseModel):
     kind: ChartAssetKind
     anchors: list[ChartAnchor] = Field(min_length=1, max_length=8)
     style: dict[str, object] = Field(default_factory=dict)
-    note: str | None = Field(default=None, max_length=2000)
+    note: str | None = Field(default=None, max_length=ASSET_NOTE_MAX_LENGTH)
     visibility_mode: VisibilityMode = "all"
     visibility_timeframes: list[str] = Field(default_factory=list, max_length=12)
     visibility_start_at: datetime | None = None
@@ -110,6 +115,7 @@ class ChartAssetUpdateRequest(BaseModel):
             self.visibility_start_at,
             self.visibility_end_at,
             style=self.style,
+            visibility_mode=self.visibility_mode,
             visibility_timeframes=self.visibility_timeframes,
         )
         return self
@@ -144,6 +150,7 @@ def _validate_drawable_asset(
     visibility_end_at: datetime | None,
     *,
     style: dict[str, object] | None = None,
+    visibility_mode: VisibilityMode = "all",
     visibility_timeframes: list[str] | None = None,
 ) -> None:
     """创建与更新共用同一套可画校验：锚点数/正价格 + 可见周期枚举 + 样式字典大小 + 可见区间。"""
@@ -151,6 +158,8 @@ def _validate_drawable_asset(
     _validate_visibility_range(visibility_start_at, visibility_end_at)
     if style is not None and len(style) > MAX_STYLE_ENTRIES:
         raise ValueError("chart_asset_style_too_large")
+    if visibility_mode == "timeframe_restricted" and not visibility_timeframes:
+        raise ValueError("chart_asset_visibility_timeframes_required")
     if visibility_timeframes is not None and any(
         tf not in VALID_VISIBILITY_TIMEFRAMES for tf in visibility_timeframes
     ):

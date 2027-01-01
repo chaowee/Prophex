@@ -608,7 +608,7 @@ def _oscillator_spec_series(
     if t == "roc":
         n, m = int(p[0]), int(p[1])
         r, mr = _roc(closes, n, m)
-        return {"roc": (r, n), "ma_roc": (mr, n + m - 1)}
+        return {"roc": (r, n + 1), "ma_roc": (mr, n + m)}
     if t == "mtm":
         n, m = int(p[0]), int(p[1])
         mv, mmv = _mtm(closes, n, m)

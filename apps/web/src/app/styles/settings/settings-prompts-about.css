@@ -190,6 +190,62 @@
   padding: var(--space-14);
 }
 
+.settings-about-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-6);
+}
+
+.settings-external-cta {
+  @apply type-control-sm;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-6);
+  height: var(--control-height-base);
+  padding: 0 var(--space-12);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--light-text-2);
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-duration-hover) var(--motion-easing-hover),
+    border-color var(--motion-duration-hover) var(--motion-easing-hover),
+    color var(--motion-duration-hover) var(--motion-easing-hover);
+}
+
+.settings-external-cta:hover {
+  background: var(--ink-hover);
+  color: var(--light-text);
+}
+
+.settings-external-cta:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.settings-external-cta--primary {
+  border-color: var(--btn-solid-bg);
+  background: var(--btn-solid-bg);
+  color: var(--background-50);
+}
+
+.settings-external-cta--primary:hover {
+  border-color: var(--btn-solid-hover);
+  background: var(--btn-solid-hover);
+  color: var(--background-50);
+}
+
+/* 深底控件键盘焦点采用内侧白环，避免与背景同色。 */
+.settings-external-cta--primary:focus-visible {
+  outline: 2px solid var(--background-50);
+  outline-offset: -3px;
+}
+
 .settings-release-notes {
   position: relative;
   display: grid;

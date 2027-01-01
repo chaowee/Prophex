@@ -26,36 +26,6 @@ def build_pooled_client(
     return proxy_runtime.build_client(timeout=timeout, target_url=target_url)
 
 
-@contextmanager
-def lease_client_for_url(
-    pool: HttpClientPool,
-    proxy_runtime: ProxyRuntime,
-    target_url: str,
-    *,
-    force_pool: bool = False,
-    timeout: httpx.Timeout | None = None,
-) -> Iterator[tuple[httpx.Client, bool]]:
-    """为一次请求按目标 URL 选出口；目标 URL 与默认出口不同时临时建专用 client。
-
-    `force_pool=True` 用于测试替身或自定义 transport：强制借代际池并标直连。
-    """
-    if force_pool:
-        with pool.lease() as pooled:
-            yield pooled, True
-        return
-    default_plan = proxy_runtime.current()
-    target_plan = proxy_runtime.current_for(target_url)
-    if target_plan.egress_fingerprint != default_plan.egress_fingerprint:
-        dedicated = proxy_runtime.build_client(timeout=timeout, target_url=target_url)
-        try:
-            yield dedicated, target_plan.is_direct
-        finally:
-            dedicated.close()
-        return
-    with pool.lease() as pooled:
-        yield pooled, target_plan.is_direct
-
-
 @dataclass(eq=False)
 class _Generation:
     client: httpx.Client
@@ -86,6 +56,7 @@ class HttpClientPool:
         self._built_at_generation = generation() if generation is not None else None
         self._current = _Generation(factory())
         self._retired: set[_Generation] = set()
+        self._ephemeral: set[httpx.Client] = set()
         self._generation = 1
         self._closed = False
 
@@ -123,6 +94,42 @@ class HttpClientPool:
                     close_client = generation.client
             if close_client is not None:
                 close_client.close()
+
+    @contextmanager
+    def lease_for_url(
+        self,
+        proxy_runtime: ProxyRuntime,
+        target_url: str,
+        *,
+        force_pool: bool = False,
+        timeout: httpx.Timeout | None = None,
+    ) -> Iterator[tuple[httpx.Client, bool]]:
+        """按目标 URL 租借 client；出口与默认计划不同时建可停机中断的临时 client。"""
+        if force_pool:
+            with self.lease() as pooled:
+                yield pooled, True
+            return
+        default_plan = proxy_runtime.current()
+        target_plan = proxy_runtime.current_for(target_url)
+        if target_plan.egress_fingerprint != default_plan.egress_fingerprint:
+            with self._lock:
+                if self._closed:
+                    raise RuntimeError("http_client_pool_closed")
+            dedicated = proxy_runtime.build_client(timeout=timeout, target_url=target_url)
+            with self._lock:
+                if self._closed:
+                    dedicated.close()
+                    raise RuntimeError("http_client_pool_closed")
+                self._ephemeral.add(dedicated)
+            try:
+                yield dedicated, target_plan.is_direct
+            finally:
+                with self._lock:
+                    self._ephemeral.discard(dedicated)
+                dedicated.close()
+            return
+        with self.lease() as pooled:
+            yield pooled, target_plan.is_direct
 
     def reconfigure(self, factory: Callable[[], httpx.Client] | None = None) -> int:
         """换一代 client；构造失败不动旧代，调用方可以保持上一份可用连接。"""
@@ -170,5 +177,9 @@ class HttpClientPool:
             self._closed = True
             generations = [self._current, *self._retired]
             self._retired.clear()
+            ephemeral = list(self._ephemeral)
+            self._ephemeral.clear()
         for generation in generations:
             generation.client.close()
+        for client in ephemeral:
+            client.close()

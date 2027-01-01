@@ -5,6 +5,7 @@ import threading
 from typing import Protocol
 
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.upstream_errors import classify_upstream_error_text
 
 
 class RateLimitErrorView(Protocol):
@@ -94,17 +95,18 @@ def localized_refresh_reason(error: str | None) -> str | None:
         return None
     if error == "binance_snapshot_unavailable":
         return "Binance snapshot unavailable"
-    if error == "http_451":
+    kind = classify_upstream_error_text(error)
+    if kind == "region_restricted_451" and error == "http_451":
         return "Binance region restricted (HTTP 451)"
-    if error == "http_403":
+    if kind == "region_restricted_403" and error == "http_403":
         return "Binance access forbidden (HTTP 403)"
-    if re.fullmatch(r"http_5\d\d", error):
+    if kind == "server_error" and re.fullmatch(r"http_5\d\d", error):
         return f"Binance upstream error (HTTP {error.removeprefix('http_')})"
-    if error.startswith("network_error"):
+    if kind == "network_error":
         return "Binance live probe network_error"
-    if error.startswith("proxy_error"):
+    if kind == "proxy_error":
         return "Binance live probe proxy_error"
-    if error.startswith("request_timeout"):
+    if kind == "request_timeout":
         return "Binance live probe request_timeout"
     if error.startswith("binance_rate_limited"):
         return error.replace("_", " ")

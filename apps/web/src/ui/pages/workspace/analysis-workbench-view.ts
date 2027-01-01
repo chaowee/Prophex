@@ -41,7 +41,9 @@ export function buildAnalysisWorkbenchView(input: {
       : "";
   // 那一步的 N/M **由折叠后的这几格数出来**：网关的 `total_stages` 数的是没折叠的轮次阶段
   // （`long_round_1`、`short_round_1`、`judge_round_1`…各算一个），照它写就会和上面那行对不上。
-  const progressSteps = task ? buildAnalysisSteps(task.workflow_snapshot, task.stage_progress, language) : [];
+  const progressSteps = task
+    ? buildAnalysisSteps(task.workflow_snapshot, task.stage_progress, language, { taskActive: running })
+    : [];
   // 降级按 label 拆输入/内容；data_gathering 是输入降级，其余是内容降级。
   // 用 label 数而不是折叠后的步骤数：同一轮的两个降级论证折进一格时，
   // "2 步降级"仍然是两个真实阶段，不能因为界面折叠少算一个。

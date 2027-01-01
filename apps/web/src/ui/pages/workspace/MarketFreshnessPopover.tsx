@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 
 import { useT } from "@/ui/lib/i18n/ui-language";
+import { usePopoverDismiss } from "@/ui/lib/use-popover-dismiss";
 import { Button } from "@/ui/primitives/button";
 
 import type { MarketFreshnessPopoverContent } from "./market-freshness";
@@ -33,26 +34,15 @@ export function MarketFreshnessPopover({
 
   useEffect(() => {
     rootRef.current?.focus();
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (rootRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
-      onClose();
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-      triggerRef.current?.focus();
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [onClose, triggerRef]);
+  }, []);
+
+  usePopoverDismiss({
+    insideRefs: [rootRef, triggerRef],
+    onDismiss: onClose,
+    escapeCapture: true,
+    stopEscapePropagation: true,
+    returnFocusRef: triggerRef,
+  });
 
   return (
     <div

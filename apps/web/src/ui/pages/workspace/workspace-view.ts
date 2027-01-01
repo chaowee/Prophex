@@ -58,9 +58,13 @@ export function writeWorkspaceView(patch: Partial<Pick<WorkspaceViewPreference, 
   ) {
     return;
   }
-  writeUiPreference("workspace_view", {
-    version: WORKSPACE_VIEW_VERSION,
-    symbol: nextSymbol,
-    chartTimeframe: nextTimeframe,
-  });
+  void writeUiPreference(
+    "workspace_view",
+    {
+      version: WORKSPACE_VIEW_VERSION,
+      symbol: nextSymbol,
+      chartTimeframe: nextTimeframe,
+    },
+    { userInitiated: true },
+  );
 }

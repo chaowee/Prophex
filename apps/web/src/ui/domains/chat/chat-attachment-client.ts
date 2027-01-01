@@ -4,7 +4,8 @@
  * Authorization 同等位置的头，不进 URL。blob URL 缓存在模块里，由面板卸载时统一释放。
  */
 
-import { gatewayAuthHeaders } from "@/ui/lib/gateway-client";
+import { createTimedAbortSignal } from "@/ui/lib/abort-signals";
+import { gatewayAuthHeaders, unpackGatewayError } from "@/ui/lib/gateway-client";
 import { tWarn } from "@/ui/lib/i18n/ui-language";
 import { getGatewayOrigin } from "@/ui/lib/runtime-config";
 
@@ -12,8 +13,8 @@ import type { ChatAttachmentModel } from "@/generated/gateway-response-contracts
 
 async function errorMessage(response: Response, fallback: string): Promise<string> {
   const body: unknown = await response.json().catch(() => ({}));
-  const message = (body as { message?: unknown }).message;
-  return typeof message === "string" && message.length > 0 ? message : fallback;
+  const { message } = unpackGatewayError(body, fallback);
+  return message.length > 0 ? message : fallback;
 }
 
 /** 上传失败一律用这个类型：调用方据此把错误留在输入区，而不是再弹全局 banner。 */
@@ -41,44 +42,12 @@ function uploadFailure(error: unknown): ChatAttachmentUploadError {
 const ATTACHMENT_UPLOAD_TIMEOUT_MS = 60_000;
 const ATTACHMENT_READ_TIMEOUT_MS = 30_000;
 
-function withTimeoutSignal(
-  timeoutMs: number,
-  externalSignal?: AbortSignal,
-): {
-  signal: AbortSignal;
-  timedOut: () => boolean;
-  cleanup: () => void;
-} {
-  const controller = new AbortController();
-  let didTimeout = false;
-  const timer = window.setTimeout(() => {
-    didTimeout = true;
-    controller.abort();
-  }, timeoutMs);
-  const onExternalAbort = () => controller.abort();
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      controller.abort();
-    } else {
-      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
-    }
-  }
-  return {
-    signal: controller.signal,
-    timedOut: () => didTimeout,
-    cleanup: () => {
-      window.clearTimeout(timer);
-      externalSignal?.removeEventListener("abort", onExternalAbort);
-    },
-  };
-}
-
 export async function uploadChatAttachment(
   sessionId: string,
   file: File,
   signal?: AbortSignal,
 ): Promise<ChatAttachmentModel> {
-  const timeout = withTimeoutSignal(ATTACHMENT_UPLOAD_TIMEOUT_MS, signal);
+  const timeout = createTimedAbortSignal(ATTACHMENT_UPLOAD_TIMEOUT_MS, signal);
   try {
     let response: Response;
     try {
@@ -124,7 +93,7 @@ export function loadChatAttachmentUrl(attachmentId: string): Promise<string> {
   const cached = attachmentUrlCache.get(attachmentId);
   if (cached) return cached;
   const promise = (async () => {
-    const timeout = withTimeoutSignal(ATTACHMENT_READ_TIMEOUT_MS);
+    const timeout = createTimedAbortSignal(ATTACHMENT_READ_TIMEOUT_MS);
     try {
       let response: Response;
       try {

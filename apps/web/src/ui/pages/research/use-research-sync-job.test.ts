@@ -7,6 +7,7 @@ import * as researchClient from "@/ui/domains/research/research-client";
 import type { ResearchCockpitResponse, ResearchSyncJob } from "@/generated/gateway-response-contracts";
 import { useResearchController } from "./use-research-controller";
 import { useResearchRunPolling } from "./use-research-run-polling";
+import { useResearchRuntime } from "./use-research-runtime";
 import { useResearchSyncJob } from "./use-research-sync-job";
 
 function makeJob(overrides: Partial<ResearchSyncJob> = {}): ResearchSyncJob {
@@ -331,7 +332,10 @@ describe("useResearchController refresh race guard", () => {
           }),
       );
 
-    const { result } = renderHook(() => useResearchController({ language: "zh-CN" }));
+    const { result } = renderHook(() => {
+      const researchRuntime = useResearchRuntime({ enabled: false });
+      return useResearchController({ language: "zh-CN", researchRuntime });
+    });
     act(() => result.current.setFocusSymbol("ETHUSDT"));
 
     // 第二个请求（ETHUSDT）先返回，第一个请求（BTCUSDT）后返回：旧响应必须被丢弃

@@ -38,6 +38,7 @@ import {
 export function useWorkspaceController({
   selectedSymbolId,
   isActive,
+  tacticalRuntime,
   warmupBars,
   indicatorInstances = EMPTY_INSTANCES,
   gatewayFailure = null,
@@ -72,11 +73,12 @@ export function useWorkspaceController({
     group: taskState,
     task,
     setTask,
+    registerTask,
     isStarting,
     setIsStarting,
     isCancelling,
     setIsCancelling,
-  } = useWorkspaceTask({ selectedSymbolId, onTaskSettled: reportRail.handleTaskSettled });
+  } = useWorkspaceTask({ selectedSymbolId, tacticalRuntime, onTaskSettled: reportRail.handleTaskSettled });
   const indicatorMode = useAnalysisIndicatorMode();
   const setIndicatorMode = useCallback((mode: IndicatorMode) => {
     writeAnalysisIndicatorMode(mode);
@@ -109,6 +111,7 @@ export function useWorkspaceController({
     setIsStarting,
     setReferenceReportId: reportRail.setReferenceReportId,
     setTask,
+    registerTask,
     task,
   });
 

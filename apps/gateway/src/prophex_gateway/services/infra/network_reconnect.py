@@ -53,6 +53,7 @@ class NetworkReconnectService:
         alert_service: _AlertService,
         market_stream_service: _MarketStreamService,
         readiness_provider: Callable[[], _ReadinessProbe | None],
+        macro_cooldown_resetter: Callable[[], int] | None = None,
         log_service: LogService | None = None,
     ) -> None:
         self._proxy_runtime = proxy_runtime
@@ -60,12 +61,23 @@ class NetworkReconnectService:
         self._alert_service = alert_service
         self._market_stream_service = market_stream_service
         self._readiness_provider = readiness_provider
+        self._macro_cooldown_resetter = macro_cooldown_resetter
         self._log_service = log_service
 
     def reconnect(self) -> NetworkReconnectResponse:
         previous = self._proxy_runtime.current()
         plan = self._proxy_runtime.refresh()
         egress_changed = plan.egress_fingerprint != previous.egress_fingerprint
+        # 同端口切换代理出口节点时指纹不变，但上游地区受限状态已变：重连时统一解除宏观地区冷却。
+        if self._macro_cooldown_resetter is not None:
+            try:
+                self._macro_cooldown_resetter()
+            except Exception as exc:
+                if self._log_service is not None:
+                    self._log_service.warning(
+                        "gateway.network",
+                        f"Failed to reset macro region cooldowns on reconnect: {exc}",
+                    )
         market = self._market_service.reconnect()
         if market.status == "ok":
             self._alert_service.evaluate_startup_gaps()

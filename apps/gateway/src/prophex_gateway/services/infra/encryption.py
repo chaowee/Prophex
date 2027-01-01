@@ -2,17 +2,16 @@ from __future__ import annotations
 
 import base64
 import binascii
-import contextlib
 import json
 import os
 import sqlite3
-import tempfile
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from prophex_gateway.local_runtime_permissions import ensure_owner_can_replace, restrict_to_owner
+from prophex_gateway.local_runtime_permissions import ensure_owner_can_replace
+from prophex_gateway.services.infra.atomic_io import atomic_write_text
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import SettingsStorage
 
@@ -203,22 +202,16 @@ def resolve_encryption_key(
                 "If you intentionally want to discard the old key, export/back up your settings first, "
                 "then remove the stored encrypted configuration before starting fresh."
             )
-        # 开发环境：生成新密钥并写入文件（首次启动无密钥属正常场景）
+        # 开发环境：生成新密钥并原子写入文件（首次启动无密钥属正常场景）
         key = os.urandom(32)
         key_file = state_dir / "encryption.key"
-        key_file.parent.mkdir(parents=True, exist_ok=True)
-        # 原子写：先写同目录临时文件再 os.replace，避免半写空文件落盘后把 key 判成缺失。
-        fd, tmp_path = tempfile.mkstemp(dir=key_file.parent, prefix=".tmp-", suffix=".key")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(base64.b64encode(key).decode())
-            os.replace(tmp_path, key_file)
-        except OSError:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp_path)
-            raise
-        # 收成本账户读写（Unix 0600；Windows 走 icacls，授权是 modify 而不是只读——与 `.token` 同一记调用）。
-        restrict_to_owner(key_file)
+        atomic_write_text(
+            key_file,
+            base64.b64encode(key).decode(),
+            suffix=".key",
+            recover_owner_acl=True,
+            restrict_owner=True,
+        )
         return key
     raise RuntimeError(
         "PROPHEX_ENCRYPTION_KEY not set and no encryption.key file found. "

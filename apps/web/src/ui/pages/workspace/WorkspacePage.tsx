@@ -4,6 +4,7 @@ import type { OpenMarketDataOptions } from "@/ui/lib/market-data-entry";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { ChartPanel } from "@/ui/domains/workspace/chart-panel";
 import type { ChartIndicatorInstance } from "@/ui/domains/workspace/chart-panel";
+import type { TacticalTaskRuntime } from "@/ui/domains/workspace/tactical-task-runtime-contract";
 import {
   useIndicatorPreference,
   writeIndicatorPreference,
@@ -38,6 +39,8 @@ interface WorkspacePageProps {
   selectedSymbolId: string;
   /** 选中交易对的自选快照：面板第一帧的就绪种子；缺省 null 时按未知处理。 */
   symbolSeed?: SymbolReadinessSeed | null;
+  /** 壳层战术任务运行时；独立单测缺省时由控制器本地实例化。 */
+  tacticalRuntime?: TacticalTaskRuntime;
   isActive?: boolean;
   /** 网关失败的原因：`auth` = 本地 token 不被接受，`unreachable` = 够不着；`null` = 这一轮没有失败结论。 */
   gatewayFailure?: WorkspaceGatewayFailure;
@@ -72,6 +75,7 @@ interface WorkspacePageProps {
 function WorkspacePageComponent({
   selectedSymbolId,
   symbolSeed = null,
+  tacticalRuntime,
   isActive = true,
   openReportId = null,
   onOpenReport = () => undefined,
@@ -103,6 +107,7 @@ function WorkspacePageComponent({
   const { market, chartAssets, reports, task, analysis, ui } = useWorkspaceController({
     isActive,
     selectedSymbolId,
+    tacticalRuntime,
     warmupBars,
     indicatorInstances,
     gatewayFailure,

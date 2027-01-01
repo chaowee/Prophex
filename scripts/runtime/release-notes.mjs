@@ -160,6 +160,7 @@ export function renderReleaseMarkdown(entries, rawVersion) {
     `- **解压即用**：下载下方 \`${zipName}\` 解压至任意可写目录（勿放 \`C:\\Program Files\`），双击 \`Prophex.exe\` 即可启动，无需安装 Node.js 或 Python。`,
     "- **数据与升级**：所有数据保存在同级 `data/` 目录；升级前先右键托盘「退出 Prophex」，将旧 `data/` 完整备份并复制到新版目录同级即可。",
     "- **SmartScreen 提示**：本开源版本未购置商业代码签名证书；首次运行如遇 Windows SmartScreen 提示，核对 `SHA256SUMS.txt` 一致后点「更多信息 → 仍要运行」。",
+    "- **支持开源**：如果 Prophex 帮到了你的看盘与复盘，欢迎前往 [GitHub 仓库](https://github.com/chaowee/Prophex) 点一颗 ⭐ Star，或在 [Discussions](https://github.com/chaowee/Prophex/discussions) 分享使用反馈。",
   );
   return `${lines.join("\n")}\n`;
 }

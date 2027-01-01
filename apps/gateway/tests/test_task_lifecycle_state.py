@@ -129,7 +129,7 @@ def test_create_task_refuses_when_the_analysis_model_is_missing_from_models() ->
     error = exc_info.value
     assert getattr(error, "status_code", None) == 409
     assert "model_unavailable" in json.dumps(error.detail, ensure_ascii=False)
-    task_service.try_enqueue.assert_not_called()
+    task_service.create_task.assert_not_called()
 
 
 def test_active_task_lookup_is_case_insensitive_for_workbench_recovery() -> None:

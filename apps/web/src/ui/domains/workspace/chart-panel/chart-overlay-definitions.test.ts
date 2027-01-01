@@ -174,11 +174,18 @@ describe("custom chart overlays", () => {
         { value: 110, timestamp: 600_000 },
       ]),
     ).toBe("+10.00 (10.00%) · 10 根 · 10 分");
-    // 一端不在数据里：时间读数整个缺席——"没量出来"不是 0。
+    // 跨周期中间时间戳按包含它的 K 线归位，未来锚点按周期步距外推（与后端 Bars.index_for 同口径）。
     expect(
       labelAt([
         { value: 100, timestamp: 0 },
         { value: 110, timestamp: 999_999 },
+      ]),
+    ).toBe("+10.00 (10.00%) · 16 根 · 16 分");
+    // 起点早于已加载窗口首根时返回无时间读数——缺前置数据不猜。
+    expect(
+      labelAt([
+        { value: 100, timestamp: -60_000 },
+        { value: 110, timestamp: 600_000 },
       ]),
     ).toBe("+10.00 (10.00%)");
   });

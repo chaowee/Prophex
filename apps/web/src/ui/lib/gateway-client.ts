@@ -1,6 +1,7 @@
 import { currentUiLanguage, tStatic, tWarn } from "@/ui/lib/i18n/ui-language";
 import type { OutputLanguage } from "@/generated/gateway-contracts";
 import { getGatewayOrigin, getLocalToken } from "@/ui/lib/runtime-config";
+import { createTimedAbortSignal, isAbortLike, sleepWithSignal, toAbortError } from "./abort-signals";
 
 type GatewayErrorKind = "network" | "auth" | "not_found" | "server" | "parse" | "unknown";
 
@@ -54,6 +55,7 @@ function serializeFactValue(value: unknown, seen: WeakSet<object>): unknown {
       message: value.message,
       status: value.status,
       kind: value.kind,
+      errorCode: value.errorCode,
     };
   }
   if (value instanceof GatewayTimeoutError) {
@@ -161,21 +163,28 @@ const GATEWAY_ERROR_MESSAGES = {
 export class GatewayRequestError extends Error {
   status?: number;
   detail?: unknown;
+  errorCode?: string;
   kind: GatewayErrorKind;
 
   constructor(
     message: string,
-    { status, kind, detail }: { status?: number; kind: GatewayErrorKind; detail?: unknown },
+    {
+      status,
+      kind,
+      detail,
+      errorCode,
+    }: { status?: number; kind: GatewayErrorKind; detail?: unknown; errorCode?: string },
   ) {
     super(message);
     this.name = "GatewayRequestError";
     this.status = status;
     this.kind = kind;
     this.detail = detail;
+    this.errorCode = errorCode;
   }
 }
 
-class GatewayTimeoutError extends Error {
+export class GatewayTimeoutError extends Error {
   timeoutMs: number;
 
   constructor(message: string, { timeoutMs }: { timeoutMs: number }) {
@@ -226,11 +235,22 @@ function getGatewayHeaders(initHeaders?: HeadersInit, { json = true }: { json?: 
   return applyGatewayAuth(headers);
 }
 
-function mapGatewayErrorKind(status?: number): GatewayErrorKind {
+export function mapGatewayErrorKind(status?: number): GatewayErrorKind {
   if (status === 401 || status === 403) return "auth";
   if (status === 404) return "not_found";
   if (typeof status === "number" && status >= 500) return "server";
   return "unknown";
+}
+
+/** 从网关 409 冲突错误信封中提取活跃单飞任务 ID（`job_id` / `run_id` / `task_id` / `turn_id`）。 */
+export function extractGatewayConflictId(
+  error: unknown,
+  field: "job_id" | "run_id" | "task_id" | "turn_id",
+): string | null {
+  if (!(error instanceof GatewayRequestError) || error.status !== 409) return null;
+  if (!isRecord(error.detail)) return null;
+  const raw = error.detail[field];
+  return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -251,7 +271,10 @@ export function isLocalizedDisplayMessage(value: string, language: OutputLanguag
   return /[a-z]/.test(value) && value.includes(" ");
 }
 
-function unpackGatewayError(body: unknown, fallback: string): { message: string; detail?: unknown } {
+export function unpackGatewayError(
+  body: unknown,
+  fallback: string,
+): { message: string; detail?: unknown; errorCode?: string } {
   const outer = isRecord(body) ? body : {};
   // FastAPI wraps HTTPException.detail once. Our API error envelope is the
   // nested value, while validation errors keep their detail at the outer level.
@@ -259,6 +282,7 @@ function unpackGatewayError(body: unknown, fallback: string): { message: string;
   return {
     message: typeof nested.message === "string" ? nested.message : fallback,
     detail: nested.detail ?? outer.detail,
+    errorCode: typeof nested.error === "string" ? nested.error : undefined,
   };
 }
 
@@ -323,34 +347,6 @@ export function describeGatewayError(error: unknown, subject = "Gateway"): strin
   return GATEWAY_ERROR_MESSAGES.unavailable(subject);
 }
 
-function isAbortLike(value: unknown): boolean {
-  return typeof value === "object" && value !== null && (value as { name?: unknown }).name === "AbortError";
-}
-
-function toAbortError(cause?: unknown): DOMException | Error {
-  if (isAbortLike(cause)) {
-    return cause as DOMException | Error;
-  }
-  return new DOMException("The operation was aborted.", "AbortError");
-}
-
-function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) {
-    return Promise.reject(toAbortError(signal.reason));
-  }
-  return new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(toAbortError(signal?.reason));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 export async function fetchGatewayJson<T>(
   path: string,
   init?: RequestInit & {
@@ -398,14 +394,11 @@ async function _performFetchAttempt<T>(
   timeoutMs: number,
   externalSignal?: AbortSignal,
 ): Promise<T> {
-  const timeoutController = new AbortController();
-  const timeoutTimer = setTimeout(() => timeoutController.abort(), timeoutMs);
-  const combinedSignal = externalSignal ? anySignal([externalSignal, timeoutController.signal]) : null;
-  const requestSignal = combinedSignal?.signal ?? timeoutController.signal;
+  const timed = createTimedAbortSignal(timeoutMs, externalSignal);
   try {
     const response = await fetch(buildGatewayUrl(path), {
       ...requestInit,
-      signal: requestSignal,
+      signal: timed.signal,
       headers: getGatewayHeaders(requestInit.headers),
     });
     if (!response.ok) {
@@ -416,13 +409,12 @@ async function _performFetchAttempt<T>(
     if (externalSignal?.aborted) {
       throw toAbortError(err);
     }
-    if (timeoutController.signal.aborted) {
+    if (timed.timedOut()) {
       throw new GatewayTimeoutError(GATEWAY_ERROR_MESSAGES.timeout("Gateway"), { timeoutMs });
     }
     throw err;
   } finally {
-    clearTimeout(timeoutTimer);
-    combinedSignal?.cleanup();
+    timed.cleanup();
   }
 }
 
@@ -436,36 +428,6 @@ async function _handleHttpError(response: Response): Promise<never> {
     status: response.status,
     kind: mapGatewayErrorKind(response.status),
     detail: error.detail,
+    errorCode: error.errorCode,
   });
-}
-
-interface CombinedAbortSignal {
-  signal: AbortSignal;
-  cleanup: () => void;
-}
-
-function anySignal(signals: AbortSignal[]): CombinedAbortSignal {
-  const controller = new AbortController();
-  const handlers = new Map<AbortSignal, () => void>();
-  const cleanup = () => {
-    for (const [signal, handler] of handlers) {
-      signal.removeEventListener("abort", handler);
-    }
-    handlers.clear();
-  };
-  const abortFrom = (signal: AbortSignal) => {
-    controller.abort(signal.reason);
-    cleanup();
-  };
-
-  for (const signal of signals) {
-    if (signal.aborted) {
-      abortFrom(signal);
-      break;
-    }
-    const handler = () => abortFrom(signal);
-    handlers.set(signal, handler);
-    signal.addEventListener("abort", handler, { once: true });
-  }
-  return { signal: controller.signal, cleanup };
 }

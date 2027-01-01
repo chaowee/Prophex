@@ -7,6 +7,7 @@ import { formatMarketDiagnosticDetail } from "@/ui/lib/market-diagnostics";
 import { formatDiagnosticsCheckLabel } from "@/ui/lib/presentation";
 import { Button } from "@/ui/primitives/button";
 import { InteractiveRow } from "@/ui/primitives/interactive-row";
+import { useOptionalTaskStatus } from "@/ui/streams/task-status-context";
 
 import { SETTINGS_SECTIONS, type SettingsSectionId } from "@/ui/lib/settings-sections";
 import type { AppMode } from "./app-mode";
@@ -71,6 +72,7 @@ interface AppSidebarRuntimeProps {
 
 interface AppSidebarResearchProps {
   researchSidebar?: ResearchSidebarProps;
+  researchBusy?: boolean;
   showWarmupCard?: boolean;
   startingQuickWarmup?: boolean;
   onQuickWarmup?: () => void;
@@ -100,11 +102,15 @@ export const AppSidebar = memo(function AppSidebar({ navigation, watchlist, runt
   } = runtime;
   const {
     researchSidebar,
+    researchBusy = false,
     showWarmupCard = false,
     startingQuickWarmup = false,
     onQuickWarmup,
     onDismissWarmup,
   } = research;
+  const workspaceTaskStatus = useOptionalTaskStatus();
+  const workspaceBusy =
+    workspaceTaskStatus === "running" || workspaceTaskStatus === "cancelling" || workspaceTaskStatus === "recovering";
   const runtimeAlertDetail = runtimeAlert
     ? (formatMarketDiagnosticDetail(runtimeAlert, language) ?? runtimeAlert)
     : null;
@@ -189,6 +195,7 @@ export const AppSidebar = memo(function AppSidebar({ navigation, watchlist, runt
       <div className="sidebar__utility" role="group" aria-label={t("辅助入口")}>
         {UTILITY_ITEMS.map((item) => {
           const isActive = mode === item.id || (item.id === "workspace" && mode === "report");
+          const isBusy = (item.id === "workspace" && workspaceBusy) || (item.id === "research" && researchBusy);
           return (
             <Button
               key={item.id}
@@ -196,9 +203,12 @@ export const AppSidebar = memo(function AppSidebar({ navigation, watchlist, runt
               variant="ghost"
               size="default"
               aria-current={isActive ? "page" : undefined}
+              data-busy={isBusy ? "true" : undefined}
+              title={isBusy ? t("{label}（后台运行中）", { label: t(item.label) }) : undefined}
               onClick={() => onModeChange(item.id)}
             >
               {t(item.label)}
+              {isBusy ? <span className="utility-link__dot" aria-hidden="true" /> : null}
             </Button>
           );
         })}

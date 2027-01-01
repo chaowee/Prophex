@@ -257,9 +257,9 @@ class ProxyRuntime:
             return httpx.Client(timeout=client_timeout, trust_env=False)
         return httpx.Client(timeout=client_timeout, trust_env=False, proxy=plan.url)
 
-    def websocket_proxy(self) -> str | None:
-        """websockets 的 proxy 参数：计划直连时显式给 `None`，不回落 env。"""
-        return self.current().url
+    def websocket_proxy(self, target_url: str | None = None) -> str | None:
+        """websockets 的 proxy 参数：按目标 URL 解析 `NO_PROXY` 与回环绕行，计划直连时返回 `None`。"""
+        return self.current_for(target_url).url
 
 
 def redact_proxy_credentials(value: str) -> str:

@@ -688,10 +688,14 @@ def test_research_emphasis_budget_enforcement_and_prompt_contract() -> None:
 
 def test_clean_heading_and_web_search_hygiene_filters() -> None:
     from prophex_gateway.services.research.research_prompts import clean_section_heading
-    from prophex_gateway.services.research.research_service import (
-        _is_noisy_foreign_web_item,
-        _sanitize_web_snippet,
-        _web_story_dedup_key,
+    from prophex_gateway.services.research.research_web_helpers import (
+        is_noisy_foreign_web_item as _is_noisy_foreign_web_item,
+    )
+    from prophex_gateway.services.research.research_web_helpers import (
+        sanitize_web_snippet as _sanitize_web_snippet,
+    )
+    from prophex_gateway.services.research.research_web_helpers import (
+        web_story_dedup_key as _web_story_dedup_key,
     )
 
     assert clean_section_heading("① 宏观水龙头与流动性") == "宏观水龙头与流动性"

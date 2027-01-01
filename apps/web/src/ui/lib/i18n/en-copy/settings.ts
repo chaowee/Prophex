@@ -96,6 +96,12 @@ export const EN_COPY_SETTINGS: Record<string, string> = {
   免责声明: "Disclaimer",
   // --- 关于 ---
   "关于 Prophex": "About Prophex",
+  开源仓库: "Open-source repository",
+  "若 Prophex 帮到了你的看盘与复盘，欢迎去仓库点一颗 Star 支持开源迭代。":
+    "If Prophex helps your charting and review, consider starring the repository on GitHub.",
+  "在 GitHub 点 Star": "Star on GitHub",
+  问题反馈: "Issues",
+  版本下载: "Releases",
   版本迭代说明: "Release notes",
   "历史版本（{count}）": "Version history ({count})",
   "正在读取版本…": "Reading the version…",

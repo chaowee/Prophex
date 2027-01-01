@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { logger } from "@/ui/lib/logger";
+import { usePollScheduler } from "@/ui/lib/use-polling";
 import { loadMarketChart, type MarketChartResponse } from "@/ui/domains/workspace/market-client";
 import { healRequest, type WindowCoverage } from "./chart-window-coverage";
 
@@ -8,6 +9,7 @@ import { healRequest, type WindowCoverage } from "./chart-window-coverage";
 const HEAL_COOLDOWN_MS = 30_000;
 
 type Options = {
+  isActive?: boolean;
   symbol: string;
   timeframe: string;
   /** 屏上这一串点的对账结果（`chart-window-coverage`）：可补的那几段从这里读。 */
@@ -27,10 +29,19 @@ type Options = {
  * 退避按 `symbol:timeframe` 与当前缺口签名（`endTime|limit`）双键作用域：
  * - 切换交易对/周期互不阻塞；
  * - 长缺口补完一页后 `requestKey` 缩减，立即衔接到下一页；
- * - 上游暂不可用导致同一 `requestKey` 停留原地时，进入 30s 退避并挂定时器到点自动重跑；
+ * - 上游暂不可用导致同一 `requestKey` 停留原地时，通过共享 `usePollScheduler` 挂 30s 退避；
+ * - 非激活页签、页面隐藏或网关离线时自动暂停，避免无效后台补洞；
  * - 行情源由受阻恢复时，立刻清空退避重跑补洞。
  */
-export function useChartGapHeal({ symbol, timeframe, coverage, sourceUnavailable = false, applySlice }: Options): void {
+export function useChartGapHeal({
+  isActive = true,
+  symbol,
+  timeframe,
+  coverage,
+  sourceUnavailable = false,
+  applySlice,
+}: Options): void {
+  const scheduler = usePollScheduler();
   const cooldownsRef = useRef(new Map<string, { key: string; until: number }>());
   const prevUnavailableRef = useRef<boolean | undefined>(sourceUnavailable);
   const applySliceRef = useRef(applySlice);
@@ -54,22 +65,29 @@ export function useChartGapHeal({ symbol, timeframe, coverage, sourceUnavailable
   }, [sourceUnavailable]);
 
   useEffect(() => {
-    if (sourceUnavailable) return;
+    if (!isActive || sourceUnavailable) return;
     if (!symbol || requestEndTime === undefined || requestLimit === undefined) return;
     const scopeKey = `${symbol}:${timeframe}`;
     const existing = cooldownsRef.current.get(scopeKey);
     const now = Date.now();
     if (existing && existing.key === requestKey && now < existing.until) {
-      const timer = window.setTimeout(() => {
-        setRetryTick((current) => current + 1);
-      }, existing.until - now);
-      return () => window.clearTimeout(timer);
+      return scheduler.scheduleTimeout(
+        () => {
+          setRetryTick((current) => current + 1);
+        },
+        existing.until - now,
+        { pauseWhenHidden: true, pauseWhenGatewayOffline: true, runOnResume: true },
+      );
     }
     const until = now + HEAL_COOLDOWN_MS;
     cooldownsRef.current.set(scopeKey, { key: requestKey, until });
-    const retryTimer = window.setTimeout(() => {
-      setRetryTick((current) => current + 1);
-    }, HEAL_COOLDOWN_MS);
+    const cancelRetry = scheduler.scheduleTimeout(
+      () => {
+        setRetryTick((current) => current + 1);
+      },
+      HEAL_COOLDOWN_MS,
+      { pauseWhenHidden: true, pauseWhenGatewayOffline: true, runOnResume: true },
+    );
     const controller = new AbortController();
     void loadMarketChart(symbol, timeframe, {
       limit: requestLimit,
@@ -85,8 +103,8 @@ export function useChartGapHeal({ symbol, timeframe, coverage, sourceUnavailable
         }
       });
     return () => {
-      window.clearTimeout(retryTimer);
+      cancelRetry();
       controller.abort();
     };
-  }, [requestKey, requestEndTime, requestLimit, retryTick, sourceUnavailable, symbol, timeframe]);
+  }, [isActive, requestKey, requestEndTime, requestLimit, retryTick, scheduler, sourceUnavailable, symbol, timeframe]);
 }

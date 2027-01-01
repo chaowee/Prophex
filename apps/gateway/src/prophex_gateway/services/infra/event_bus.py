@@ -43,6 +43,7 @@ class EventBus:
         ] = deque()
         self._writer: Thread | None = None
         self._closing = False
+        self._closed = False
         self._now = now or clock.now
 
     def append(
@@ -60,7 +61,7 @@ class EventBus:
                 payload=payload or {},
             )
             dumped = event.model_dump(mode="json")
-            if self._storage is None:
+            if self._storage is None or self._closed:
                 self._commit_locked(event, dumped)
                 return event
             future: Future[None] = Future()
@@ -81,6 +82,8 @@ class EventBus:
         return event
 
     def _ensure_writer_locked(self) -> None:
+        if self._closed:
+            return
         if self._writer is not None and self._writer.is_alive():
             return
         self._closing = False
@@ -91,6 +94,7 @@ class EventBus:
 
     def shutdown(self, timeout: float | None = 5.0) -> None:
         with self._condition:
+            self._closed = True
             writer = self._writer
             if writer is None:
                 return
@@ -101,7 +105,6 @@ class EventBus:
         with self._condition:
             if not writer.is_alive():
                 self._writer = None
-                self._closing = False
 
     def _writer_loop(self) -> None:
         while True:

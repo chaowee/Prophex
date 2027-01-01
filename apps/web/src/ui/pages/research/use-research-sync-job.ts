@@ -17,6 +17,7 @@ import type { ResearchSyncJob } from "@/generated/gateway-response-contracts";
 const SYNC_POLL_BACKOFF_MS = [1_000, 2_000, 4_000] as const;
 
 interface UseResearchSyncJobOptions {
+  enabled?: boolean;
   onTerminal?: (job: ResearchSyncJob) => void | Promise<void>;
   onAdopted?: (job: ResearchSyncJob) => void;
   onLost?: (jobId: string) => void;
@@ -25,8 +26,10 @@ interface UseResearchSyncJobOptions {
 }
 
 export function useResearchSyncJob(options: UseResearchSyncJobOptions = {}) {
+  const enabled = options.enabled ?? true;
   const [job, setJob] = useState<ResearchSyncJob | null>(null);
   const [starting, setStarting] = useState(false);
+  const [startingKind, setStartingKind] = useState<ResearchSyncJobKind | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [pollError, setPollError] = useState(false);
 
@@ -56,8 +59,9 @@ export function useResearchSyncJob(options: UseResearchSyncJobOptions = {}) {
     onPollErrorChange: setPollError,
   });
 
-  // 挂载时自动探测并接管网关上正在运行的研究同步任务；卸载只清定时器，绝不取消后台任务。
+  // 挂载或网关恢复连接时自动探测并接管运行中的研究同步任务；卸载只清定时器，绝不取消后台任务。
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     void getActiveResearchSyncJob({ signal: controller.signal })
       .then((active) => {
@@ -75,13 +79,14 @@ export function useResearchSyncJob(options: UseResearchSyncJobOptions = {}) {
     return () => {
       controller.abort();
     };
-  }, [mountedRef, startPolling]);
+  }, [enabled, mountedRef, startPolling]);
 
   const startJob = useCallback(
     async (payload: { kind: ResearchSyncJobKind; symbol?: string | null; force?: boolean }) => {
       if (startingRef.current) return null;
       startingRef.current = true;
       setStarting(true);
+      setStartingKind(payload.kind);
       setPollError(false);
       try {
         const started = await startResearchSyncJob(payload);
@@ -123,7 +128,10 @@ export function useResearchSyncJob(options: UseResearchSyncJobOptions = {}) {
         return null;
       } finally {
         startingRef.current = false;
-        if (mountedRef.current) setStarting(false);
+        if (mountedRef.current) {
+          setStarting(false);
+          setStartingKind(null);
+        }
       }
     },
     [mountedRef, notifyTerminalOnce, startPolling, stopPolling],
@@ -162,6 +170,7 @@ export function useResearchSyncJob(options: UseResearchSyncJobOptions = {}) {
     job,
     isActive,
     starting,
+    startingKind,
     cancelling,
     pollError,
     startJob,

@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from threading import Lock
 from typing import Final
 from uuid import uuid4
 
@@ -25,11 +24,15 @@ from prophex_gateway.models.research_sync import (
     ResearchSyncJobSource,
 )
 from prophex_gateway.services.infra.background_slot import (
-    BackgroundTaskGroup,
     BackgroundTaskSlot,
 )
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
+from prophex_gateway.services.infra.single_flight_job_registry import (
+    SingleFlightConflictError,
+    SingleFlightJobRegistry,
+    SingleFlightShuttingDownError,
+)
 from prophex_gateway.services.macro.macro_service import MacroProgressStatus, MacroService
 from prophex_gateway.services.research.cockpit_service import ResearchCockpitService
 from prophex_gateway.services.research.context_bridge import ResearchContextBridgeService
@@ -49,7 +52,6 @@ _TERMINAL_STATUSES: Final[frozenset[ResearchSyncJobStatus]] = frozenset(
 _SOURCE_TERMINAL_STATUSES: Final[frozenset[ResearchSyncJobSourceStatus]] = frozenset(
     {"ok", "skipped", "error", "cancelled"}
 )
-_MAX_RETAINED_JOBS: Final[int] = 40
 _LOG_CATEGORY: Final[str] = "gateway.research_sync"
 
 
@@ -106,11 +108,11 @@ class SyncJobService:
         self._log = log_service
         self._clock = clock
         self._now_fn = now_fn or clock.now
-        self._lock = Lock()
-        self._jobs: dict[str, _SyncJobSlot] = {}
-        self._active_job_id: str | None = None
-        self._task_group = BackgroundTaskGroup(clock=clock)
-        self._shutting_down = False
+        self._registry = SingleFlightJobRegistry[_SyncJobSlot, ResearchSyncJob](
+            snapshot=self._snapshot,
+            is_terminal=lambda slot: slot.status in _TERMINAL_STATUSES,
+            clock=clock,
+        )
 
     def start(self, request: ResearchSyncJobRequest, *, language: str = "zh-CN") -> ResearchSyncJob:
         now = self._now_fn().astimezone(UTC)
@@ -121,48 +123,41 @@ class SyncJobService:
         else:
             symbol = raw_sym or None
 
-        with self._lock:
-            if self._shutting_down:
-                raise ResearchSyncShuttingDownError("research sync service is shutting down")
-            if self._active_job_id is not None:
-                existing = self._jobs.get(self._active_job_id)
-                if existing is not None and existing.status not in _TERMINAL_STATUSES:
-                    raise ResearchSyncConflictError(self._snapshot(existing))
-                self._active_job_id = None
+        job_id = f"rsj_{uuid4().hex[:12]}"
+        sources: list[ResearchSyncJobSource] = []
+        if request.kind == "macro":
+            sources = [
+                ResearchSyncJobSource(source=src, status="pending") for src in _MACRO_SOURCES
+            ]
+            total = len(_MACRO_SOURCES)
+        elif request.kind == "daily_history":
+            total = 3
+        else:
+            total = 1
 
-            self._prune_old_jobs_locked()
-            job_id = f"rsj_{uuid4().hex[:12]}"
-            sources: list[ResearchSyncJobSource] = []
-            if request.kind == "macro":
-                sources = [
-                    ResearchSyncJobSource(source=src, status="pending") for src in _MACRO_SOURCES
-                ]
-                total = len(_MACRO_SOURCES)
-            elif request.kind == "daily_history":
-                total = 3
-            else:
-                total = 1
-
-            slot = _SyncJobSlot(
-                job_id=job_id,
-                kind=request.kind,
-                symbol=symbol,
-                force=request.force,
-                status="queued",
-                stage="queued",
-                detail=localize("research.sync.waiting", language),
-                progress_done=0,
-                progress_total=total,
-                sources=sources,
-                result=None,
-                error_code=None,
-                error_detail=None,
-                started_at=now,
-                updated_at=now,
-            )
-            self._jobs[job_id] = slot
-            self._active_job_id = job_id
-            snap = self._snapshot(slot)
+        slot = _SyncJobSlot(
+            job_id=job_id,
+            kind=request.kind,
+            symbol=symbol,
+            force=request.force,
+            status="queued",
+            stage="queued",
+            detail=localize("research.sync.waiting", language),
+            progress_done=0,
+            progress_total=total,
+            sources=sources,
+            result=None,
+            error_code=None,
+            error_detail=None,
+            started_at=now,
+            updated_at=now,
+        )
+        try:
+            snap = self._registry.reserve(job_id, slot)
+        except SingleFlightShuttingDownError as exc:
+            raise ResearchSyncShuttingDownError("research sync service is shutting down") from exc
+        except SingleFlightConflictError as exc:
+            raise ResearchSyncConflictError(exc.active_snapshot) from exc
 
         if self._log is not None:
             self._log.info(
@@ -172,78 +167,58 @@ class SyncJobService:
                 kind=request.kind,
                 symbol=symbol,
             )
+
+        def on_start_failed(failed_slot: _SyncJobSlot, exc: Exception) -> None:
+            failed_slot.status = "failed"
+            failed_slot.stage = "done"
+            failed_slot.error_code = "worker_start_failed"
+            failed_slot.error_detail = str(exc)
+            failed_slot.detail = str(exc)
+            failed_slot.updated_at = self._now_fn().astimezone(UTC)
+
         try:
-            self._task_group.start(
-                slot.worker,
+            self._registry.start_worker(
+                job_id,
+                slot,
                 lambda: self._run_worker(slot, language),
                 name=f"research-sync-{job_id}",
+                on_start_failed=on_start_failed,
             )
-        except Exception as exc:
-            with self._lock:
-                if self._active_job_id == job_id:
-                    self._active_job_id = None
-                slot.status = "failed"
-                slot.stage = "done"
-                slot.error_code = "worker_start_failed"
-                slot.error_detail = str(exc)
-                slot.detail = str(exc)
-                slot.updated_at = self._now_fn().astimezone(UTC)
-            raise
+        except SingleFlightShuttingDownError as exc:
+            raise ResearchSyncShuttingDownError("research sync service is shutting down") from exc
         return snap
 
     def get(self, job_id: str) -> ResearchSyncJob:
-        with self._lock:
-            slot = self._jobs.get(job_id)
-            if slot is None:
-                raise KeyError(job_id)
-            return self._snapshot(slot)
+        return self._registry.get(job_id)
 
     def active(self) -> ResearchSyncJob | None:
-        with self._lock:
-            if self._active_job_id is None:
-                return None
-            slot = self._jobs.get(self._active_job_id)
-            if slot is None or slot.status in _TERMINAL_STATUSES:
-                self._active_job_id = None
-                return None
-            return self._snapshot(slot)
+        return self._registry.active()
 
     def cancel(self, job_id: str, *, language: str = "zh-CN") -> ResearchSyncJob:
         now = self._now_fn().astimezone(UTC)
-        with self._lock:
-            slot = self._jobs.get(job_id)
+        with self._registry.lock:
+            slot = self._registry.get_slot_locked(job_id)
             if slot is None:
                 raise KeyError(job_id)
             if slot.status in _TERMINAL_STATUSES:
-                return self._snapshot(slot)
+                return self._registry.snapshot_locked(slot)
             slot.worker.cancel()
             slot.detail = localize("research.sync.cancelling", language)
             slot.updated_at = now
-            return self._snapshot(slot)
+            return self._registry.snapshot_locked(slot)
 
     def active_daily_history_symbols(self) -> dict[str, str]:
-        with self._lock:
-            if self._active_job_id is None:
-                return {}
-            slot = self._jobs.get(self._active_job_id)
-            if (
-                slot is None
-                or slot.kind != "daily_history"
-                or slot.status in _TERMINAL_STATUSES
-                or not slot.symbol
-            ):
+        with self._registry.lock:
+            slot = self._registry.active_slot_locked()
+            if slot is None or slot.kind != "daily_history" or not slot.symbol:
                 return {}
             return {slot.symbol: slot.job_id}
 
     def request_shutdown(self) -> None:
-        with self._lock:
-            self._shutting_down = True
-            for slot in self._jobs.values():
-                if slot.status not in _TERMINAL_STATUSES:
-                    slot.worker.cancel()
+        self._registry.request_shutdown()
 
     def join_workers(self, *, timeout: float = 2.0) -> None:
-        self._task_group.join(timeout=timeout)
+        self._registry.join(timeout=timeout)
 
     def _run_worker(self, slot: _SyncJobSlot, language: str) -> None:
         with output_language_context(language):
@@ -252,7 +227,7 @@ class SyncJobService:
     def _run_worker_inner(self, slot: _SyncJobSlot, language: str) -> None:
         started_mono = self._clock.monotonic()
         try:
-            with self._lock:
+            with self._registry.lock:
                 if slot.worker.cancelled:
                     self._mark_cancelled_locked(slot, language=language)
                     return
@@ -266,8 +241,8 @@ class SyncJobService:
             else:
                 self._run_daily_history(slot, language=language)
         except Exception as exc:
-            with self._lock:
-                if slot.worker.cancelled or self._shutting_down:
+            with self._registry.lock:
+                if slot.worker.cancelled or self._registry.shutting_down:
                     self._mark_cancelled_locked(slot, language=language)
                 else:
                     slot.status = "failed"
@@ -276,7 +251,9 @@ class SyncJobService:
                     slot.error_detail = str(exc)
                     slot.detail = str(exc)
                     slot.updated_at = self._now_fn().astimezone(UTC)
-            if self._log is not None and not (slot.worker.cancelled or self._shutting_down):
+            if self._log is not None and not (
+                slot.worker.cancelled or self._registry.shutting_down
+            ):
                 self._log.warning(
                     _LOG_CATEGORY,
                     f"Research sync job failed unexpectedly: {exc}",
@@ -285,11 +262,10 @@ class SyncJobService:
                 )
         finally:
             duration_ms = int((self._clock.monotonic() - started_mono) * 1000)
-            with self._lock:
+            with self._registry.lock:
                 final_status = slot.status
                 final_err = slot.error_code
-                if self._active_job_id == slot.job_id:
-                    self._active_job_id = None
+                self._registry.release_active_locked(slot.job_id)
             if self._log is not None:
                 if final_status == "failed":
                     self._log.warning(
@@ -320,7 +296,7 @@ class SyncJobService:
             error_code: str | None,
         ) -> None:
             now = self._now_fn().astimezone(UTC)
-            with self._lock:
+            with self._registry.lock:
                 for idx, item in enumerate(slot.sources):
                     if item.source == source:
                         slot.sources[idx] = ResearchSyncJobSource(
@@ -347,20 +323,20 @@ class SyncJobService:
             progress=on_progress,
         )
         if slot.worker.cancelled:
-            with self._lock:
+            with self._registry.lock:
                 self._mark_cancelled_locked(slot, language=language)
             return
 
-        with self._lock:
+        with self._registry.lock:
             all_error = bool(slot.sources) and all(s.status == "error" for s in slot.sources)
         if not all_error:
             self._refresh_context_bundle(symbol=sym, language=language)
         if slot.worker.cancelled:
-            with self._lock:
+            with self._registry.lock:
                 self._mark_cancelled_locked(slot, language=language)
             return
 
-        with self._lock:
+        with self._registry.lock:
             all_error = bool(slot.sources) and all(s.status == "error" for s in slot.sources)
             all_fresh = bool(slot.sources) and all(
                 s.status == "skipped" and s.detail == "fresh" for s in slot.sources
@@ -397,7 +373,7 @@ class SyncJobService:
             stage: BreadthProgressStage, done: int, total: int, current_sym: str | None
         ) -> None:
             now = self._now_fn().astimezone(UTC)
-            with self._lock:
+            with self._registry.lock:
                 slot.stage = stage
                 slot.progress_done = done
                 slot.progress_total = max(1, total)
@@ -426,24 +402,24 @@ class SyncJobService:
                 progress=on_progress,
             )
         except MarketBreadthCancelled:
-            with self._lock:
+            with self._registry.lock:
                 self._mark_cancelled_locked(slot, language=language)
             return
 
         if slot.worker.cancelled:
-            with self._lock:
+            with self._registry.lock:
                 self._mark_cancelled_locked(slot, language=language)
             return
 
         if summary.status == "ok":
             self._refresh_context_bundle(symbol=sym, language=language)
         if slot.worker.cancelled:
-            with self._lock:
+            with self._registry.lock:
                 self._mark_cancelled_locked(slot, language=language)
             return
 
         now = self._now_fn().astimezone(UTC)
-        with self._lock:
+        with self._registry.lock:
             slot.result = ResearchSyncJobResult(breadth=summary)
             slot.stage = "done"
             if summary.status != "ok":
@@ -462,7 +438,7 @@ class SyncJobService:
 
         def on_progress(done: int, total: int) -> None:
             now = self._now_fn().astimezone(UTC)
-            with self._lock:
+            with self._registry.lock:
                 slot.stage = "daily_history"
                 slot.progress_done = done
                 slot.progress_total = max(1, total)
@@ -484,24 +460,24 @@ class SyncJobService:
                 progress=on_progress,
             )
         except DailyHistoryFillCancelled:
-            with self._lock:
+            with self._registry.lock:
                 self._mark_cancelled_locked(slot, language=language)
             return
 
         if slot.worker.cancelled:
-            with self._lock:
+            with self._registry.lock:
                 self._mark_cancelled_locked(slot, language=language)
             return
 
         if res.status in {"ok", "already_sufficient"}:
             self._refresh_context_bundle(symbol=sym, language=language)
         if slot.worker.cancelled:
-            with self._lock:
+            with self._registry.lock:
                 self._mark_cancelled_locked(slot, language=language)
             return
 
         now = self._now_fn().astimezone(UTC)
-        with self._lock:
+        with self._registry.lock:
             slot.result = ResearchSyncJobResult(daily_history=res)
             slot.stage = "done"
             if res.status == "upstream_unavailable":
@@ -527,7 +503,7 @@ class SyncJobService:
             slot.updated_at = now
 
     def _refresh_context_bundle(self, *, symbol: str, language: str) -> None:
-        if self._shutting_down:
+        if self._registry.shutting_down:
             return
         try:
             cockpit = self._cockpit.build_cockpit(symbol=symbol, language=language)
@@ -551,15 +527,8 @@ class SyncJobService:
             if item.status not in _SOURCE_TERMINAL_STATUSES:
                 slot.sources[idx] = item.model_copy(update={"status": "cancelled"})
 
-    def _prune_old_jobs_locked(self) -> None:
-        if len(self._jobs) < _MAX_RETAINED_JOBS:
-            return
-        terminal = [item for item in self._jobs.values() if item.status in _TERMINAL_STATUSES]
-        terminal.sort(key=lambda item: item.started_at)
-        for item in terminal[:10]:
-            self._jobs.pop(item.job_id, None)
-
-    def _snapshot(self, slot: _SyncJobSlot) -> ResearchSyncJob:
+    @staticmethod
+    def _snapshot(slot: _SyncJobSlot) -> ResearchSyncJob:
         return ResearchSyncJob(
             job_id=slot.job_id,
             kind=slot.kind,

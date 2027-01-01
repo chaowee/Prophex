@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { ChartAssetKind, RecognitionCategory, RecognitionScale } from "@/generated/gateway-contracts";
+import type { ChartAssetKind, PriceScale, RecognitionCategory, RecognitionScale } from "@/generated/gateway-contracts";
 import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import type {
@@ -10,6 +10,7 @@ import type {
   ChartViewportFocusRequest,
   RecognitionPreviewOverlay,
 } from "@/ui/domains/workspace/chart-panel";
+import { useChartLayerView } from "@/ui/domains/workspace/chart-panel/chart-layers-hidden";
 import { EMPTY_RECOGNITION_PREVIEWS } from "@/ui/domains/workspace/chart-panel/chart-types";
 
 import {
@@ -98,10 +99,13 @@ export function useWorkspaceRecognition({
   onCreateAsset: (draft: ChartAssetDraft) => void;
 }): WorkspaceRecognitionGroup {
   const language = useUiLanguage();
+  const layerView = useChartLayerView();
+  const priceScale = layerView.yAxisMode === "log" ? "log" : "linear";
   const [scale, setScale] = useState<RecognitionScale>("standard");
   const [categoryFilter, setCategoryFilter] = useState<RecognitionFilter>("all");
   const [previewGroup, setPreviewGroup] = useState(false);
   const [scan, setScan] = useState<RecognitionScanPayload | null>(null);
+  const [scanPriceScale, setScanPriceScale] = useState<PriceScale | null>(null);
   const [loadState, setLoadState] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [loadError, setLoadError] = useState<ErrorFact | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
@@ -113,12 +117,12 @@ export function useWorkspaceRecognition({
   const focusTokenRef = useRef(0);
   const requestGenRef = useRef(0);
 
-  // 切币种或切周期时清空单条聚焦态，避免旧周期选中项残留
+  // 切币种、切周期、切尺度或切对数/线性坐标时清空单条聚焦态，避免旧选中项残留
   useEffect(() => {
     setHoveredItemId(null);
     selectedItemIdRef.current = null;
     setSelectedItemId(null);
-  }, [selectedSymbolId, timeframe, scale]);
+  }, [selectedSymbolId, timeframe, scale, priceScale]);
 
   useEffect(() => {
     if (!isRecognitionActive || !selectedSymbolId) return;
@@ -127,10 +131,11 @@ export function useWorkspaceRecognition({
     setLoadState("loading");
     setLoadError(null);
 
-    void loadRecognitionScan({ symbol: selectedSymbolId, timeframe, scale }, { signal: controller.signal })
+    void loadRecognitionScan({ symbol: selectedSymbolId, timeframe, scale, priceScale }, { signal: controller.signal })
       .then((payload) => {
         if (!controller.signal.aborted && requestGenRef.current === generation) {
           setScan(payload);
+          setScanPriceScale(priceScale);
           setLoadState("success");
           setLoadError(null);
         }
@@ -145,19 +150,20 @@ export function useWorkspaceRecognition({
     return () => {
       controller.abort();
     };
-  }, [closedBarKey, isRecognitionActive, language, reloadToken, scale, selectedSymbolId, timeframe]);
+  }, [closedBarKey, isRecognitionActive, language, priceScale, reloadToken, scale, selectedSymbolId, timeframe]);
 
   const activeScan = useMemo(() => {
     if (
       !scan ||
       scan.symbol.toUpperCase() !== selectedSymbolId.toUpperCase() ||
       scan.timeframe !== timeframe ||
-      scan.scale !== scale
+      scan.scale !== scale ||
+      scanPriceScale !== priceScale
     ) {
       return null;
     }
     return scan;
-  }, [scan, scale, selectedSymbolId, timeframe]);
+  }, [priceScale, scan, scanPriceScale, scale, selectedSymbolId, timeframe]);
 
   const countsByCategory = useMemo<Record<RecognitionFilter, number>>(() => {
     const counts: Record<RecognitionFilter, number> = {

@@ -45,11 +45,14 @@ class StreamSubscriptionHub:
 
     def clear(self) -> None:
         with self._lock:
+            queues = list(self._queues.values())
             self._subscriptions.clear()
             self._queues.clear()
             self._latest_tickers.clear()
             self._latest_klines.clear()
             self._last_closed_klines.clear()
+        for client_queue in queues:
+            client_queue.close()
 
     def open_client(self, connection_event: StreamEvent) -> tuple[str, StreamClientQueue]:
         client_id = uuid.uuid4().hex

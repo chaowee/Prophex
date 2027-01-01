@@ -32,7 +32,7 @@ import * as marketDataClient from "@/ui/domains/settings/market-data-client";
 import { SettingsPage } from "./SettingsPage";
 import { formatTimestampOrDash as formatTimestamp } from "@/ui/lib/presentation";
 import { makeSettings } from "@/ui/domains/settings/settings-response-test-helper";
-import { useMarketDataDownload } from "./use-market-data-download";
+import { useMarketDataRuntime } from "@/ui/domains/settings/use-market-data-runtime";
 import { useSettingsPageController } from "./use-settings-page-controller";
 import { useSettingsPageData } from "./use-settings-page-data";
 import type { DiagnosticsSummaryResponse, SettingsDataResponse } from "@/ui/domains/settings/settings-client";
@@ -138,7 +138,10 @@ describe("SettingsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
 
     await waitFor(() =>
-      expect(actions.testModel).toHaveBeenCalledWith(expect.objectContaining({ api_key: "sk-draft-key" })),
+      expect(actions.testModel).toHaveBeenCalledWith(
+        expect.objectContaining({ api_key: "sk-draft-key" }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
     );
     expect(actions.saveSettings).not.toHaveBeenCalled();
     expect((screen.getByLabelText("DeepSeek API 密钥") as HTMLInputElement).value).toBe("sk-draft-key");
@@ -554,9 +557,10 @@ describe("SettingsPage · 关于", () => {
 
     await waitFor(() => expect(actions.loadMigrations).toHaveBeenCalled());
     const versionRow = screen.getByText("当前版本").closest(".settings-action-row");
-    expect(within(versionRow as HTMLElement).getByText("0.4.2")).toBeTruthy();
+    expect(within(versionRow as HTMLElement).getByText("0.4.3")).toBeTruthy();
 
     expect(screen.getByText("版本迭代说明")).toBeTruthy();
+    expect(screen.getByText("v0.4.3")).toBeTruthy();
     expect(screen.getByText("v0.4.2")).toBeTruthy();
     expect(screen.getByText("v0.4.1")).toBeTruthy();
     expect(screen.getByText("v0.4.0")).toBeTruthy();
@@ -570,15 +574,27 @@ describe("SettingsPage · 关于", () => {
 
     const history = container.querySelector<HTMLDetailsElement>(".settings-release-notes__history");
     expect(history?.open).toBe(false);
+    expect(within(history as HTMLElement).getByText("v0.4.2")).toBeTruthy();
     expect(within(history as HTMLElement).getByText("v0.4.1")).toBeTruthy();
     expect(within(history as HTMLElement).getByText("v0.4.0")).toBeTruthy();
     expect(within(history as HTMLElement).getByText("v0.3.0")).toBeTruthy();
-    fireEvent.click(within(history as HTMLElement).getByText("历史版本（5）"));
+    fireEvent.click(within(history as HTMLElement).getByText("历史版本（6）"));
     expect(history?.open).toBe(true);
 
     expect(screen.queryByRole("button", { name: "保存更改" })).toBeNull();
     expect(screen.queryByRole("button", { name: "保存设置" })).toBeNull();
     expect(screen.queryByRole("button", { name: "恢复全部默认" })).toBeNull();
+
+    const starLink = screen.getByTestId("about-github-star-link") as HTMLAnchorElement;
+    expect(starLink.getAttribute("href")).toBe("https://github.com/chaowee/Prophex");
+    expect(starLink.getAttribute("target")).toBe("_blank");
+    expect(starLink.getAttribute("rel")).toContain("noopener");
+    expect(screen.getByRole("link", { name: "问题反馈" }).getAttribute("href")).toBe(
+      "https://github.com/chaowee/Prophex/issues",
+    );
+    expect(screen.getByRole("link", { name: "版本下载" }).getAttribute("href")).toBe(
+      "https://github.com/chaowee/Prophex/releases",
+    );
   });
 
   it("renders the three sponsor channels with the verified BEP20 address", async () => {
@@ -754,28 +770,31 @@ describe("SettingsPage · 数据与下载轮询韧性", () => {
           updated_at: "2026-08-01T00:00:04Z",
         });
 
-      const { result } = renderHook(() => useMarketDataDownload({ open: true }));
+      const { result } = renderHook(() => useMarketDataRuntime({ enabled: true }));
       await act(async () => {
         await Promise.resolve();
         await Promise.resolve();
       });
-      act(() => result.current.selectDepth("1y"));
       await act(async () => {
-        await result.current.start();
+        await result.current.startDownload({
+          symbols: ["BTCUSDT"],
+          timeframes: ["1h"],
+          depth: { preset: "1y" },
+        });
       });
-      expect(result.current.job?.status).toBe("running");
+      expect(result.current.activeJob?.status).toBe("running");
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2_000);
       });
       expect(result.current.syncError).not.toBeNull();
-      expect(result.current.job?.status).toBe("running");
+      expect(result.current.activeJob?.status).toBe("running");
 
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(2_000);
+        await vi.advanceTimersByTimeAsync(3_000);
       });
       expect(result.current.syncError).toBeNull();
-      expect(result.current.job?.status).toBe("done");
+      expect(result.current.activeJob?.status).toBe("done");
     } finally {
       vi.useRealTimers();
     }

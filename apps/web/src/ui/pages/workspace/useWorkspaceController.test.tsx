@@ -360,7 +360,7 @@ describe("useWorkspaceController", () => {
     });
     expect(result.current.ui.researchTab).toBe("analysis");
 
-    expect(mocks.loadTask).toHaveBeenCalledWith("t1");
+    expect(mocks.loadTask).toHaveBeenCalledWith("t1", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     const pollsAfterMount = mocks.loadTask.mock.calls.length;
     expect(pollsAfterMount).toBeGreaterThan(0);
     expect(detailReads("r1")).toBe(1);

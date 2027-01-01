@@ -11,6 +11,8 @@ from statistics import median
 from typing import Final
 
 from prophex_gateway.contracts.generated import (
+    RESEARCH_MIN_ANALOG_HISTORY_DAYS,
+    RESEARCH_MIN_ANALOG_SAMPLE_COUNT,
     AnalogPresetId,
 )
 from prophex_gateway.localization import localize
@@ -24,8 +26,8 @@ from prophex_gateway.services.infra.value_parsing import (
     as_utc_datetime,
 )
 
-MIN_HISTORY_DAYS: Final[int] = 365
-MIN_SAMPLE_COUNT: Final[int] = 5
+MIN_HISTORY_DAYS: Final[int] = RESEARCH_MIN_ANALOG_HISTORY_DAYS
+MIN_SAMPLE_COUNT: Final[int] = RESEARCH_MIN_ANALOG_SAMPLE_COUNT
 _COOLDOWN_BARS: Final[int] = 20
 
 

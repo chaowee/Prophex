@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { AnalogPresetId } from "@/generated/gateway-contracts";
-import { formatErrorFact, gatewayErrorFact } from "@/ui/lib/gateway-client";
+import { gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { useOptionalNotify } from "@/ui/notifications/notification-contract";
 import {
   listResearchDocuments,
@@ -39,7 +39,8 @@ export function useResearchDataState({
   const [updatingAnchor, setUpdatingAnchor] = useState(false);
   const [importingExternal, setImportingExternal] = useState(false);
   const [snapshotDir, setSnapshotDir] = useState<string | null>(null);
-  const [notice, setNotice] = useState<ResearchNotice | null>(null);
+
+  const [documentsLoaded, setDocumentsLoaded] = useState(false);
 
   const refreshSeqRef = useRef(0);
   const refreshAbortRef = useRef<AbortController | null>(null);
@@ -47,16 +48,13 @@ export function useResearchDataState({
   const syncJobActiveRef = useRef(false);
 
   const reportFeedback = useCallback(
-    (tone: ResearchNotice["tone"], text: string, key = "research-action") => {
-      if (notify) {
-        if (tone === "error" || tone === "warning") {
-          notify.error(text, { key, scope: "research" });
-        } else {
-          notify.success(text, { key, scope: "research" });
-        }
-        return;
+    (tone: ResearchNotice["tone"], message: string | ErrorFact, key = "research-action") => {
+      if (!notify) return;
+      if (tone === "error" || tone === "warning") {
+        notify.error(message, { key, scope: "research" });
+      } else {
+        notify.success(message, { key, scope: "research" });
       }
-      setNotice({ tone, text });
     },
     [notify],
   );
@@ -83,7 +81,7 @@ export function useResearchDataState({
         setCockpit(data);
       } catch (err) {
         if (seq !== refreshSeqRef.current || controller.signal.aborted || isAbortError(err)) return;
-        reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "研究态势舱")), "research-cockpit");
+        reportFeedback("error", gatewayErrorFact(err, "研究态势舱"), "research-cockpit");
       } finally {
         if (seq === refreshSeqRef.current) {
           setCockpitLoading(false);
@@ -98,7 +96,9 @@ export function useResearchDataState({
       const items = await listResearchDocuments();
       setDocuments(items);
     } catch (err) {
-      reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "研究列表")), "research-docs");
+      reportFeedback("error", gatewayErrorFact(err, "研究列表"), "research-docs");
+    } finally {
+      setDocumentsLoaded(true);
     }
   }, [reportFeedback]);
 
@@ -128,7 +128,7 @@ export function useResearchDataState({
         setActiveDoc(doc);
       } catch (err) {
         if (seq !== openDocSeqRef.current) return;
-        reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "研究备忘录")), "research-open");
+        reportFeedback("error", gatewayErrorFact(err, "研究备忘录"), "research-open");
       } finally {
         if (seq === openDocSeqRef.current) {
           setActiveDocLoading(false);
@@ -139,12 +139,14 @@ export function useResearchDataState({
   );
 
   useEffect(() => {
+    // 列表首轮拉取尚未完成或详情正在加载时不向上同步，避免切入研究页瞬间刷空侧栏或回写旧选中项。
+    if (!documentsLoaded || activeDocLoading) return;
     onSidebarSync?.({
       documents,
       activeDocId: activeDoc?.research_id ?? null,
       activeAnchor: cockpit?.active_anchor ?? null,
     });
-  }, [activeDoc?.research_id, cockpit?.active_anchor, documents, onSidebarSync]);
+  }, [activeDoc?.research_id, activeDocLoading, cockpit?.active_anchor, documents, documentsLoaded, onSidebarSync]);
 
   return {
     focusSymbol,
@@ -170,8 +172,6 @@ export function useResearchDataState({
     setImportingExternal,
     snapshotDir,
     setSnapshotDir,
-    notice,
-    setNotice,
     refreshCockpit,
     refreshDocuments,
     openDocument,

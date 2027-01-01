@@ -3,19 +3,27 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from statistics import median
 from typing import Literal, Protocol
 
 from prophex_gateway.contracts.generated import (
+    RESEARCH_BREADTH_BEAR_MAX_PCT,
+    RESEARCH_BREADTH_BULL_MIN_PCT,
     MarketBreadthTag,
 )
 from prophex_gateway.localization import localize
 from prophex_gateway.models.research import MarketBreadthCandidate, MarketBreadthSummary
 from prophex_gateway.services.infra.cache_utils import TTLLRUCache
+from prophex_gateway.services.infra.cancellable_pool import (
+    CancellableWaitCancelled,
+    iter_completed_cancellable,
+    wait_future_cancellable,
+)
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.single_flight import SingleFlightGate, WaitOutcome
+from prophex_gateway.services.infra.upstream_errors import classify_upstream_error_text
 from prophex_gateway.services.infra.value_parsing import as_finite_float
 from prophex_gateway.services.market.binance_client import BinanceClientError
 from prophex_gateway.services.market.spot_perp_flow import compute_spot_perp_flow
@@ -33,9 +41,9 @@ class MarketBreadthCancelled(RuntimeError):
 
 
 def _localize_regime_note(advancing_pct: float, language: str) -> str:
-    if advancing_pct >= 65.0:
+    if advancing_pct >= RESEARCH_BREADTH_BULL_MIN_PCT:
         return localize("research.facts.breadth.regime.broad", language)
-    if advancing_pct <= 35.0:
+    if advancing_pct <= RESEARCH_BREADTH_BEAR_MAX_PCT:
         return localize("research.facts.breadth.regime.defensive", language)
     return localize("research.facts.breadth.regime.mixed", language)
 
@@ -65,11 +73,10 @@ class BreadthMarketClient(Protocol):
 def _classify_binance_error(
     exc: BinanceClientError,
 ) -> Literal["upstream_unavailable", "region_restricted", "rate_limited"]:
-    code = (exc.code or "").lower()
-    detail = (exc.detail or "").lower()
-    if "451" in code or "451" in detail or "restricted" in detail or "403" in code:
+    kind = classify_upstream_error_text(exc.code, exc.detail)
+    if kind in {"region_restricted_451", "region_restricted_403"}:
         return "region_restricted"
-    if "429" in code or "418" in code or "rate" in code:
+    if kind == "rate_limited":
         return "rate_limited"
     return "upstream_unavailable"
 
@@ -132,6 +139,7 @@ def _load_market_universe(
     pool: ThreadPoolExecutor,
     *,
     now: datetime,
+    should_stop: Callable[[], bool] | None = None,
 ) -> tuple[
     dict[str, dict[str, object]],
     dict[str, dict[str, str]],
@@ -140,8 +148,10 @@ def _load_market_universe(
     try:
         tickers_fut = pool.submit(client.get_ticker_24h)
         premiums_fut = pool.submit(client.get_all_premium_index)
-        tickers = tickers_fut.result()
-        premiums = premiums_fut.result()
+        tickers = wait_future_cancellable(tickers_fut, cancel_check=should_stop)
+        premiums = wait_future_cancellable(premiums_fut, cancel_check=should_stop)
+    except CancellableWaitCancelled as exc:
+        raise MarketBreadthCancelled("breadth_scan_cancelled") from exc
     except BinanceClientError as exc:
         return (
             {},
@@ -255,16 +265,18 @@ def _fetch_daily_klines(
         _raise_if_cancelled(should_stop)
         batch = fetch_daily_syms[offset : offset + _MAX_FETCH_WORKERS]
         futures = [pool.submit(_fetch_daily, sym) for sym in batch]
-        for fut in as_completed(futures):
-            _raise_if_cancelled(should_stop)
-            sym_key, rows, err = fut.result()
-            if rows is not None:
-                daily_by_sym[sym_key] = rows
-            elif err is not None:
-                daily_errors[sym_key] = err
-            done_daily += 1
-            if progress is not None:
-                progress("daily", done_daily, total_daily, sym_key)
+        try:
+            for fut in iter_completed_cancellable(futures, cancel_check=should_stop):
+                sym_key, rows, err = fut.result()
+                if rows is not None:
+                    daily_by_sym[sym_key] = rows
+                elif err is not None:
+                    daily_errors[sym_key] = err
+                done_daily += 1
+                if progress is not None:
+                    progress("daily", done_daily, total_daily, sym_key)
+        except CancellableWaitCancelled as exc:
+            raise MarketBreadthCancelled("market breadth scan cancelled") from exc
     _raise_if_cancelled(should_stop)
     return daily_by_sym, daily_errors
 
@@ -425,8 +437,10 @@ def _attach_spot_perp_states(
         for cand in candidates[:top_count]
     ]
     for idx, flow_fut in enumerate(flow_futs):
-        _raise_if_cancelled(should_stop)
-        flow_state = flow_fut.result()
+        try:
+            flow_state = wait_future_cancellable(flow_fut, cancel_check=should_stop)
+        except CancellableWaitCancelled as exc:
+            raise MarketBreadthCancelled("market breadth scan cancelled") from exc
         if flow_state is not None:
             candidates[idx] = candidates[idx].model_copy(update={"spot_perp_state": flow_state})
 
@@ -541,7 +555,9 @@ class MarketBreadthScanner:
         pool = ThreadPoolExecutor(max_workers=_MAX_FETCH_WORKERS)
         aborted = False
         try:
-            tickers, premiums, universe_error = _load_market_universe(client, pool, now=now)
+            tickers, premiums, universe_error = _load_market_universe(
+                client, pool, now=now, should_stop=should_stop
+            )
             if universe_error is not None:
                 return universe_error
             _raise_if_cancelled(should_stop)

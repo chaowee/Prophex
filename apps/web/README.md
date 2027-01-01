@@ -16,7 +16,7 @@ Web 是 Prophex 的主界面（React 19 + TypeScript + Vite + KLineCharts 10）�
 ```text
 src/app/                    应用外壳、页面装配、按域组织的全局样式
 src/generated/              由网关 OpenAPI 与 shared_constants.json 自动生成的跨端契约
-src/ui/domains/             跨页面领域模块：analysis（离线卡与分析阶段）、chat（会话客户端与流类型）、report（报告客户端、导出、强调解析与数字格式）、research（研究客户端）、settings（设置与行情数据客户端）、trading-profile（交易偏好）、workspace（工作台 API 客户端与 chart-panel K 线画布）
+src/ui/domains/             跨页面领域模块：analysis（离线卡与分析阶段）、chat（会话客户端与流类型）、report（报告客户端、导出、强调解析与数字格式）、research（研究客户端与壳层运行时契约）、settings（响应式设置存储、设置与行情数据客户端及壳层下载运行时）、trading-profile（交易偏好）、workspace（工作台 API 客户端、壳层战术任务运行时、方案设防 Hook 与 chart-panel K 线画布）
 src/ui/domains/workspace/chart-panel/ K 线画布、与后端同口径的自定义指标、20 类绘图叠加层（含锚定 VWAP）、本机触价提醒浮层、报告方案只读投影
 src/ui/pages/workspace/     工作台页面、会话面板、报告视图与控制器
 src/ui/pages/research/      战略研究工作台（0-Token 态势舱、SVG 证据图、备忘录与战略基线卡）

@@ -13,6 +13,7 @@ from prophex_gateway.models.settings import DeepSeekModelSettings, ModelProbeReq
 from prophex_gateway.models.system import DiagnosticCheck
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
+from prophex_gateway.services.infra.periodic_worker import PeriodicWorker
 from prophex_gateway.services.infra.provider_catalog import (
     fallback_models,
     filter_supported_models,
@@ -57,8 +58,12 @@ class ReadinessService:
         # 不得把推理失败（如余额不足 402、模型拒绝 403、输出形状异常）冲回 connected。
         self._inference_failure: tuple[tuple[str, str, str, str, str], str | None] | None = None
         self._model_probe_lock = threading.Lock()
-        self._probe_thread: threading.Thread | None = None
         self._stop_probe_event = threading.Event()
+        self._probe_worker = PeriodicWorker(
+            name="model-probe-beat",
+            target=self._probe_beat_loop,
+            stop_event=self._stop_probe_event,
+        )
 
     @property
     def runtime_mode(self) -> str:
@@ -89,23 +94,11 @@ class ReadinessService:
         分析。写库有变更抑制（`_sync_persisted_model_status`），这一拍不带来写放大。
         **先等一拍再探**：启动时的一次性探测已经给过当前状态，节拍不重复。
         """
-        if self._probe_thread is not None and self._probe_thread.is_alive():
-            return
-        self._stop_probe_event.clear()
-        self._probe_thread = threading.Thread(
-            target=self._probe_beat_loop, name="model-probe-beat", daemon=True
-        )
-        self._probe_thread.start()
+        self._probe_worker.start()
 
     def shutdown(self) -> None:
         """停节拍线程；**join 超时就不丢引用**（同形纪律见 `MarketService` 的刷新线）。"""
-        self._stop_probe_event.set()
-        thread = self._probe_thread
-        if thread is None:
-            return
-        thread.join(timeout=2)
-        if not thread.is_alive():
-            self._probe_thread = None
+        self._probe_worker.stop(timeout=2.0)
 
     def _probe_beat_loop(self) -> None:
         while not self._stop_probe_event.is_set():

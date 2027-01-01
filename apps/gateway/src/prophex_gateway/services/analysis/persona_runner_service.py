@@ -11,12 +11,17 @@ from typing import Any, Callable
 
 import httpx
 
-from prophex_gateway.json_types import JSONObject, is_json_object
+from prophex_gateway.json_types import JSONObject
 from prophex_gateway.localization import output_language_context
 from prophex_gateway.models.prompting import PromptBuildResult
 from prophex_gateway.models.settings import DeepSeekModelSettings
 from prophex_gateway.services.infra.cache_utils import TTLLRUCache
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.llm_json import parse_llm_json_object
+from prophex_gateway.services.infra.llm_retry import (
+    is_retryable_llm_error,
+    wait_retry_backoff,
+)
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.provider_persona_stream import PersonaStreamCancelled
 from prophex_gateway.services.infra.provider_registry_service import (
@@ -45,15 +50,6 @@ _CACHE_MODEL_FIELDS = (
     "thinking_level",
     "output_format",
 )
-
-
-@dataclass(frozen=True)
-class _ProviderJson:
-    """一次 provider 正文解析的结果：载荷 + 被容忍的外层包装。"""
-
-    payload: JSONObject
-    fenced: bool = False
-    trailing_chars: int = 0
 
 
 @dataclass
@@ -128,7 +124,6 @@ class PersonaRunnerService:
     """Run every persona through the configured DeepSeek model."""
 
     _MAX_PROVIDER_RETRIES = 2
-    _RETRYABLE_PROVIDER_ERRORS = ("http_429", "http_5", "network_error", "request_timeout")
 
     def __init__(
         self,
@@ -352,19 +347,18 @@ class PersonaRunnerService:
                 raise
             except (ProviderRegistryError, RuntimeError, httpx.HTTPError) as exc:
                 last_error = exc
-                if attempt >= self._MAX_PROVIDER_RETRIES or not self._is_retryable_provider_error(
-                    exc
-                ):
+                if attempt >= self._MAX_PROVIDER_RETRIES or not is_retryable_llm_error(exc):
                     break
-                backoff_deadline = self._clock.monotonic() + float(2**attempt)
-                while self._clock.monotonic() < backoff_deadline:
-                    if cancel_check is not None and cancel_check():
-                        raise PersonaStreamCancelled("cancelled") from exc
-                    if deadline_at is not None and self._clock.monotonic() >= deadline_at:
-                        raise TimeoutError() from exc
-                    self._clock.sleep(
-                        min(0.1, max(0.0, backoff_deadline - self._clock.monotonic()))
-                    )
+                outcome = wait_retry_backoff(
+                    float(2**attempt),
+                    cancel_check=cancel_check,
+                    deadline_at=deadline_at,
+                    clock=self._clock,
+                )
+                if outcome == "cancelled":
+                    raise PersonaStreamCancelled("cancelled") from exc
+                if outcome == "timeout":
+                    raise TimeoutError() from exc
                 continue
             try:
                 data = self._normalize_provider_output(
@@ -413,63 +407,13 @@ class PersonaRunnerService:
         return f"{prompt.full_prompt}\n\n=== CORRECTION HINTS ===\n{hints_text}\n"
 
     @staticmethod
-    def _parse_provider_output(raw_output: str) -> _ProviderJson:
-        """把 provider 正文读成**一个** JSON 对象。
-
-        容忍两类模型包装，因为它们不改变对象本身：单层 Markdown 围栏、第一个完整对象
-        之后的解释文字/第二个对象。两类都只记 INFO（由调用方写），不算降级、不重试。
-        边界刻意不扩大到"从散文里抠 JSON"：正文开头不是 JSON 仍按坏格式失败。
-
-        真正不可恢复的（截断、坏 JSON、数组/标量）继续抛错；`finish_reason=length`
-        的压缩提示仍只应出现在这些真截断上。
-        """
-        text = raw_output.strip().lstrip("\ufeff")
-        fenced = text.startswith("```")
-        fence_tail = ""
-        if fenced:
-            body = text[3:].lstrip()
-            for tag in ("json", "JSON", "javascript", "JS"):
-                if body.startswith(tag):
-                    body = body[len(tag) :].lstrip()
-                    break
-            closing = body.rfind("```")
-            if closing < 0:
-                raise ValueError("provider_json_markdown_fence")
-            text = body[:closing].strip()
-            fence_tail = body[closing + 3 :].strip()
-
-        payload, end = json.JSONDecoder().raw_decode(text)
-        if not is_json_object(payload):
-            raise ValueError("provider_invalid_json_shape")
-        trailing = text[end:].strip()
-        if fence_tail:
-            trailing = f"{trailing}\n{fence_tail}".strip()
-        return _ProviderJson(payload=payload, fenced=fenced, trailing_chars=len(trailing))
-
-    @staticmethod
-    def _contains_replacement_char(value: object) -> bool:
-        if isinstance(value, str):
-            return "\ufffd" in value
-        if isinstance(value, dict):
-            return any(
-                PersonaRunnerService._contains_replacement_char(k)
-                or PersonaRunnerService._contains_replacement_char(v)
-                for k, v in value.items()
-            )
-        if isinstance(value, list):
-            return any(PersonaRunnerService._contains_replacement_char(item) for item in value)
-        return False
-
-    @staticmethod
     def _normalize_provider_output(
         prompt: PromptBuildResult,
         raw_output: str,
         *,
         clock: Clock = SYSTEM_CLOCK,
     ) -> JSONObject:
-        parsed = PersonaRunnerService._parse_provider_output(raw_output)
-        if PersonaRunnerService._contains_replacement_char(parsed.payload):
-            raise ValueError("provider_text_corrupted_replacement_char")
+        parsed = parse_llm_json_object(raw_output)
         if parsed.fenced or parsed.trailing_chars:
             logger.info(
                 "provider_json_tolerated persona=%s fenced=%s trailing_chars=%d",
@@ -505,7 +449,3 @@ class PersonaRunnerService:
             degraded_reason=reason,
         )
         return result
-
-    def _is_retryable_provider_error(self, exc: Exception) -> bool:
-        error_text = str(exc).lower()
-        return any(token in error_text for token in self._RETRYABLE_PROVIDER_ERRORS)

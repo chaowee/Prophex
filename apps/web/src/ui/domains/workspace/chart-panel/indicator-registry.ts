@@ -1,6 +1,6 @@
 import { registerIndicator, type IndicatorFigure, type KLineData } from "klinecharts";
 
-import { registerProphexExtraIndicators } from "./prophex-extra-indicators";
+import { emaSeries, registerProphexExtraIndicators } from "./prophex-extra-indicators";
 import {
   buildChannelFigures,
   chartPalette,
@@ -20,22 +20,6 @@ import { registerProphexModernIndicators } from "./prophex-modern-indicators";
  * - `prophexAtr`：Wilder ATR(14)；
  * - `prophexIchimoku`：一目均衡表 (9, 26, 52)，先行带 A/B 做 26 根前向位移。
  */
-
-function emaSeries(values: number[], period: number): Array<number | undefined> {
-  const n = Math.max(1, Math.round(period));
-  if (values.length < n) return values.map(() => undefined);
-  const alpha = 2 / (n + 1);
-  const out: Array<number | undefined> = new Array(values.length).fill(undefined);
-  let sum = 0;
-  for (let i = 0; i < n; i += 1) sum += values[i]!;
-  let prev = sum / n;
-  out[n - 1] = prev;
-  for (let i = n; i < values.length; i += 1) {
-    prev = prev * (1 - alpha) + alpha * values[i]!;
-    out[i] = prev;
-  }
-  return out;
-}
 
 export function calcSuperTrend(
   dataList: KLineData[],

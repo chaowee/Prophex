@@ -1,12 +1,18 @@
-/** 图片选择的前置校验与附件预算常量（与网关 `services/chat/attachments.py` 同值；服务端仍是权威）。 */
+/** 图片选择的前置校验与附件预算常量（直接引用自动生成的网关契约真源）。 */
 
+import {
+  CHAT_ATTACHMENT_MAX_BYTES,
+  CHAT_ATTACHMENT_MAX_PER_MESSAGE,
+  CHAT_ATTACHMENT_MAX_TOTAL_BYTES,
+  CHAT_ATTACHMENT_MIME_TYPES,
+  type OutputLanguage,
+} from "@/generated/gateway-contracts";
 import { currentUiLanguage, translate } from "@/ui/lib/i18n/ui-language";
-import type { OutputLanguage } from "@/generated/gateway-contracts";
 
-export const MAX_CHAT_ATTACHMENT_BYTES = 8 * 1024 * 1024;
-export const MAX_CHAT_ATTACHMENTS = 4;
-export const MAX_CHAT_ATTACHMENTS_TOTAL_BYTES = 20 * 1024 * 1024;
-export const CHAT_ATTACHMENT_MIME_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+export const MAX_CHAT_ATTACHMENT_BYTES = CHAT_ATTACHMENT_MAX_BYTES;
+export const MAX_CHAT_ATTACHMENTS = CHAT_ATTACHMENT_MAX_PER_MESSAGE;
+export const MAX_CHAT_ATTACHMENTS_TOTAL_BYTES = CHAT_ATTACHMENT_MAX_TOTAL_BYTES;
+export { CHAT_ATTACHMENT_MIME_TYPES };
 
 const MIME_LABEL = "PNG、JPEG、WebP";
 

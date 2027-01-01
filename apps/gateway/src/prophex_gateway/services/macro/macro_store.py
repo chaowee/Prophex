@@ -17,26 +17,33 @@ from prophex_gateway.models.research import (
     DeribitOptionWallSnapshot,
     MacroSourceStatusItem,
 )
-
-
-def _parse_iso_opt(value: object) -> datetime | None:
-    if not isinstance(value, str) or not value.strip():
-        return None
-    parsed = datetime.fromisoformat(value)
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+from prophex_gateway.services.infra.cache_utils import TTLLRUCache
+from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.value_parsing import as_utc_datetime
 
 
 class MacroDataStore:
-    """隔离于业务库与行情库的只读宏观缓存：单写锁 + WAL + 优雅关闭。"""
+    """隔离于业务库与行情库的只读宏观缓存：PRAGMA user_version 迁移、单写锁 + WAL + 有界读缓存。"""
 
-    def __init__(self, database_file: Path | str) -> None:
+    SCHEMA_VERSION = 1
+    _SERIES_CACHE_MAX_ENTRIES = 128
+
+    def __init__(self, database_file: Path | str, *, clock: Clock = SYSTEM_CLOCK) -> None:
         self._database_file = Path(database_file)
         self._lock = RLock()
         self._conn: sqlite3.Connection | None = None
         self._closed = False
-        self._series_cache: dict[tuple[str, str, int], list[tuple[str, float]]] = {}
+        self._series_cache: TTLLRUCache[list[tuple[str, float]]] = TTLLRUCache(
+            max_size=self._SERIES_CACHE_MAX_ENTRIES,
+            ttl_seconds=float("inf"),
+            clock=clock,
+        )
         self._status_cache: dict[str, MacroSourceStatusItem] = {}
         self._option_wall_cache: dict[str, DeribitOptionWallSnapshot | None] = {}
+
+    @property
+    def database_file(self) -> Path:
+        return self._database_file
 
     def _clear_read_caches(self) -> None:
         self._series_cache.clear()
@@ -56,6 +63,23 @@ class MacroDataStore:
             conn.execute("PRAGMA temp_store = MEMORY")
             conn.execute("PRAGMA cache_size = -16000")
             conn.execute("PRAGMA busy_timeout = 5000")
+            try:
+                self._apply_migrations(conn)
+            except Exception:
+                conn.rollback()
+                conn.close()
+                raise
+            self._conn = conn
+
+    def _apply_migrations(self, conn: sqlite3.Connection) -> None:
+        row = conn.execute("PRAGMA user_version").fetchone()
+        current_version = int(row[0]) if row is not None else 0
+        if current_version > self.SCHEMA_VERSION:
+            raise RuntimeError(
+                f"Unsupported macro-data.db schema version {current_version} "
+                f"(max supported: {self.SCHEMA_VERSION})"
+            )
+        if current_version < 1:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS macro_series_points (
@@ -85,10 +109,10 @@ class MacroDataStore:
                     captured_at TEXT NOT NULL,
                     payload_json TEXT NOT NULL
                 );
+                PRAGMA user_version = 1;
                 """
             )
             conn.commit()
-            self._conn = conn
 
     def close(self) -> None:
         with self._lock:
@@ -117,7 +141,7 @@ class MacroDataStore:
         series_id: str,
         limit: int = 400,
     ) -> list[tuple[str, float]]:
-        cache_key = (source, series_id, limit)
+        cache_key = f"{source}:{series_id}:{limit}"
         with self._lock:
             cached = self._series_cache.get(cache_key)
             if cached is not None:
@@ -138,7 +162,7 @@ class MacroDataStore:
                 (source, series_id, limit),
             ).fetchall()
             result = [(str(row["trade_date"]), float(row["value"])) for row in rows]
-            self._series_cache[cache_key] = result
+            self._series_cache.set(cache_key, result)
             return list(result)
 
     def _upsert_source_status_in_conn(
@@ -316,20 +340,45 @@ class MacroDataStore:
     ) -> None:
         with self._lock:
             conn = self._require_conn()
-            self._upsert_source_status_in_conn(
-                conn,
-                source=source,
-                health=health,
-                updated_at=updated_at,
-                last_success_at=last_success_at,
-                latest_data_date=latest_data_date,
-                last_error_code=last_error_code,
-                last_error_detail=last_error_detail,
-                egress_fingerprint=egress_fingerprint,
-                cooldown_until=cooldown_until,
-            )
-            conn.commit()
-            self._status_cache.pop(source, None)
+            try:
+                self._upsert_source_status_in_conn(
+                    conn,
+                    source=source,
+                    health=health,
+                    updated_at=updated_at,
+                    last_success_at=last_success_at,
+                    latest_data_date=latest_data_date,
+                    last_error_code=last_error_code,
+                    last_error_detail=last_error_detail,
+                    egress_fingerprint=egress_fingerprint,
+                    cooldown_until=cooldown_until,
+                )
+                conn.commit()
+                self._status_cache.pop(source, None)
+            except Exception:
+                conn.rollback()
+                raise
+
+    def clear_region_restricted_cooldowns(self, updated_at: datetime) -> int:
+        """清除全部因地区受限记下的冷却时间戳，供显式网络重连（含同端口换节点）后立刻重试。"""
+        iso_now = updated_at.astimezone(UTC).isoformat()
+        with self._lock:
+            conn = self._require_conn()
+            try:
+                cursor = conn.execute(
+                    """
+                    UPDATE macro_source_status
+                    SET cooldown_until = NULL, updated_at = ?
+                    WHERE health = 'region_restricted' AND cooldown_until IS NOT NULL
+                    """,
+                    (iso_now,),
+                )
+                conn.commit()
+                self._status_cache.clear()
+                return int(cursor.rowcount or 0)
+            except Exception:
+                conn.rollback()
+                raise
 
     def get_source_status(self, source: ResearchUpstreamSource) -> MacroSourceStatusItem:
         with self._lock:
@@ -348,7 +397,7 @@ class MacroDataStore:
                 item = MacroSourceStatusItem(
                     source=source,
                     health=health_val,
-                    last_success_at=_parse_iso_opt(row["last_success_at"]),
+                    last_success_at=as_utc_datetime(row["last_success_at"]),
                     latest_data_date=(
                         str(row["latest_data_date"]) if row["latest_data_date"] else None
                     ),
@@ -356,7 +405,7 @@ class MacroDataStore:
                     last_error_detail=(
                         str(row["last_error_detail"]) if row["last_error_detail"] else None
                     ),
-                    cooldown_until=_parse_iso_opt(row["cooldown_until"]),
+                    cooldown_until=as_utc_datetime(row["cooldown_until"]),
                 )
             self._status_cache[source] = item
             return item

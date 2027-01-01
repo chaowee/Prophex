@@ -17,6 +17,7 @@ from prophex_gateway.contracts.generated import (
     IndicatorMode,
     PositionActionKind,
     PriceAlertStatus,
+    PriceScale,
     RecognitionScale,
     TradeDirection,
 )
@@ -222,7 +223,9 @@ class ChatMarketReader(Protocol):
         """`(价格时刻, 24h 统计快照时刻)`：流式覆盖时价格比 REST 统计新，分开给。"""
         ...
 
-    def build_fact_snapshot(self, symbol: str, timeframe: str = "1h") -> FactSnapshot: ...
+    def build_fact_snapshot(
+        self, symbol: str, timeframe: str = "1h", *, limit: int | None = None
+    ) -> FactSnapshot: ...
 
     def cached_derivatives_context(self, symbol: str) -> DerivativesSnapshot | None: ...
 
@@ -263,6 +266,7 @@ class ChatRecognitionScanner(Protocol):
         timeframe: str,
         candles: Sequence[MarketSnapshotCandle],
         scale: RecognitionScale = "standard",
+        price_scale: PriceScale = "linear",
         language: str = "zh-CN",
         extra_indicators: Sequence[IndicatorSpec] = (),
         now_ms: int | None = None,

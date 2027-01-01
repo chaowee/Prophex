@@ -1,68 +1,73 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, type SetStateAction } from "react";
 
 import { logger } from "@/ui/lib/logger";
 import { usePollScheduler } from "@/ui/lib/use-polling";
 import { useTaskStatusUpdater } from "@/ui/streams/task-status-context";
 import { loadTaskEvents, type TaskResponse } from "@/ui/domains/workspace/task-client";
+import type { TacticalTaskRuntime } from "@/ui/domains/workspace/tactical-task-runtime-contract";
+import { useTacticalTaskRuntime } from "@/ui/domains/workspace/use-tactical-task-runtime";
 import { useTaskEvents } from "./use-task-events";
 import { isActiveTask, toWorkspaceTaskStatus } from "./workspace-controller-utils";
 import { useWorkspaceTaskPolling } from "./use-workspace-task-polling";
 import { useWorkspaceTaskProbe } from "./use-workspace-task-probe";
 
 /**
- * 分析任务域：探测进行中的任务、轮询它的进度与过程事件、启动/取消那两个在飞旗标。
- *
- * 它与报告域只有一条接触面——任务落地时说"这份报告该重读了"（`onTaskSettled`），
- * 报告缓存长什么样、列表怎么刷新都不归它管。
+ * 工作台当前标的任务视图：消费壳层单一 `TacticalTaskRuntime`，负责前台过程事件流、
+ * 首次活跃探测以及终态报告落地回调（`onTaskSettled`）。
  */
 export function useWorkspaceTask({
   selectedSymbolId,
+  tacticalRuntime,
   onTaskSettled,
 }: {
   selectedSymbolId: string;
-  /** 任务到终态且写出了报告：作废那格详情并重读列表；完成态自动切往报告页签呈现新报告。 */
+  tacticalRuntime?: TacticalTaskRuntime;
   onTaskSettled: (reportId: string, status: TaskResponse["status"]) => void;
 }) {
   const scheduler = usePollScheduler();
   const setTaskStatus = useTaskStatusUpdater();
-  const [task, setTask] = useState<TaskResponse | null>(null);
+  const fallbackRuntime = useTacticalTaskRuntime({
+    focusedSymbolId: selectedSymbolId,
+    foregroundMounted: !tacticalRuntime,
+  });
+  const runtime = tacticalRuntime ?? fallbackRuntime;
+  const runtimeRef = useRef(runtime);
+  runtimeRef.current = runtime;
+
   const selectedSymbolRef = useRef(selectedSymbolId);
   selectedSymbolRef.current = selectedSymbolId;
+  const symbolTask = runtime.tasksBySymbol[selectedSymbolId] ?? null;
   const currentTaskIdRef = useRef<string | null>(null);
-  currentTaskIdRef.current = task?.task_id ?? null;
-  // 过程事件那份状态在 `use-task-events`：累积上限、切任务清空，以及"这次没读到"那个独立旗标。
-  const { taskEvents, taskEventsUnavailable, sinceSeqRef, resetForTask, absorb, markUnavailable } = useTaskEvents();
-  const [startingSymbols, setStartingSymbols] = useState<Set<string>>(() => new Set());
-  const [cancellingTaskIds, setCancellingTaskIds] = useState<Set<string>>(() => new Set());
-  const isStarting = startingSymbols.has(selectedSymbolId);
-  const isCancelling = Boolean(task && cancellingTaskIds.has(task.task_id));
+  currentTaskIdRef.current = symbolTask?.task_id ?? null;
+
+  const setTask = useCallback((action: SetStateAction<TaskResponse | null>) => {
+    const activeRuntime = runtimeRef.current;
+    const symbol = selectedSymbolRef.current;
+    const current = activeRuntime.tasksBySymbol[symbol] ?? null;
+    const next = typeof action === "function" ? action(current) : action;
+    if (next === null) {
+      activeRuntime.clearSymbolTask(symbol);
+    } else {
+      activeRuntime.registerTask(next);
+    }
+  }, []);
 
   const setIsStarting = useCallback((active: boolean, symbol = selectedSymbolRef.current) => {
-    setStartingSymbols((current) => {
-      if (active === current.has(symbol)) return current;
-      const next = new Set(current);
-      if (active) next.add(symbol);
-      else next.delete(symbol);
-      return next;
-    });
+    runtimeRef.current.setSymbolStarting(symbol, active);
   }, []);
 
   const setIsCancelling = useCallback((active: boolean, taskId?: string) => {
-    const resolvedId = taskId ?? "";
-    if (!resolvedId) return;
-    setCancellingTaskIds((current) => {
-      if (active === current.has(resolvedId)) return current;
-      const next = new Set(current);
-      if (active) next.add(resolvedId);
-      else next.delete(resolvedId);
-      return next;
-    });
+    if (taskId) runtimeRef.current.setTaskCancelling(taskId, active);
   }, []);
+
+  const { taskEvents, taskEventsUnavailable, sinceSeqRef, resetForTask, absorb, markUnavailable } = useTaskEvents();
+  const isStarting = runtime.startingSymbols.has(selectedSymbolId);
+  const isCancelling = Boolean(symbolTask && runtime.cancellingTaskIds.has(symbolTask.task_id));
 
   const { taskProbeSymbol, taskProbeNotice } = useWorkspaceTaskProbe({ selectedSymbolId, setTask, scheduler });
   const { taskPollNotice, eventsPollInFlightRef } = useWorkspaceTaskPolling({
     selectedSymbolId,
-    task,
+    task: symbolTask,
     setTask,
     resetForTask,
     absorb,
@@ -72,13 +77,16 @@ export function useWorkspaceTask({
   });
   const settledTaskIdRef = useRef<string | null>(null);
   const failedEventsTaskIdRef = useRef<string | null>(null);
+  const hasAnyActive = runtime.activeSymbols.length > 0 || runtime.startingSymbols.size > 0;
 
   useEffect(() => {
-    setTaskStatus(toWorkspaceTaskStatus(task));
-  }, [setTaskStatus, task]);
+    const currentStatus = toWorkspaceTaskStatus(symbolTask);
+    setTaskStatus(currentStatus === "running" || hasAnyActive ? "running" : currentStatus);
+  }, [hasAnyActive, setTaskStatus, symbolTask]);
+
+  useEffect(() => () => setTaskStatus("idle"), [setTaskStatus]);
 
   useEffect(() => {
-    setTask(null);
     resetForTask();
     settledTaskIdRef.current = null;
     failedEventsTaskIdRef.current = null;
@@ -86,28 +94,22 @@ export function useWorkspaceTask({
 
   useEffect(() => {
     if (
-      task &&
-      task.symbol === selectedSymbolId &&
-      !isActiveTask(task) &&
-      task.report_id &&
-      (task.status === "completed" || task.status === "failed" || task.status === "cancelled") &&
-      settledTaskIdRef.current !== task.task_id
+      symbolTask &&
+      !isActiveTask(symbolTask) &&
+      symbolTask.report_id &&
+      (symbolTask.status === "completed" || symbolTask.status === "failed" || symbolTask.status === "cancelled") &&
+      settledTaskIdRef.current !== symbolTask.task_id
     ) {
-      settledTaskIdRef.current = task.task_id;
-      onTaskSettled(task.report_id, task.status);
+      settledTaskIdRef.current = symbolTask.task_id;
+      onTaskSettled(symbolTask.report_id, symbolTask.status);
     }
-  }, [onTaskSettled, selectedSymbolId, task]);
+  }, [onTaskSettled, symbolTask]);
 
   useEffect(() => {
-    if (
-      !task ||
-      task.symbol !== selectedSymbolId ||
-      task.status !== "failed" ||
-      failedEventsTaskIdRef.current === task.task_id
-    ) {
+    if (!symbolTask || symbolTask.status !== "failed" || failedEventsTaskIdRef.current === symbolTask.task_id) {
       return;
     }
-    const failedTaskId = task.task_id;
+    const failedTaskId = symbolTask.task_id;
     failedEventsTaskIdRef.current = failedTaskId;
     let disposed = false;
     void Promise.resolve(loadTaskEvents(failedTaskId, sinceSeqRef.current))
@@ -120,16 +122,10 @@ export function useWorkspaceTask({
     return () => {
       disposed = true;
     };
-  }, [absorb, markUnavailable, selectedSymbolId, sinceSeqRef, task]);
+  }, [absorb, markUnavailable, sinceSeqRef, symbolTask]);
 
-  /**
-   * 过程事件那行「这次没读到」的就地重试。
-   *
-   * 轮询每 `TASK_POLL_INTERVAL_MS` 本来就会再试一次，但失败期间那一行**没有任何出路**，
-   * 而"再问一次"恰恰是最常见的处置。失败时什么都不做：那一格的旗标本来就还立着（`absorb` 成功才清它）。
-   */
   const retryTaskEvents = useCallback(() => {
-    const id = task && (isActiveTask(task) || task.status === "failed") ? task.task_id : null;
+    const id = symbolTask && (isActiveTask(symbolTask) || symbolTask.status === "failed") ? symbolTask.task_id : null;
     if (id === null || eventsPollInFlightRef.current) return;
     const requestSymbol = selectedSymbolRef.current;
     eventsPollInFlightRef.current = true;
@@ -144,17 +140,18 @@ export function useWorkspaceTask({
       .finally(() => {
         eventsPollInFlightRef.current = false;
       });
-  }, [absorb, eventsPollInFlightRef, sinceSeqRef, task]);
+  }, [absorb, eventsPollInFlightRef, sinceSeqRef, symbolTask]);
 
   return {
-    task,
+    task: symbolTask,
     setTask,
+    registerTask: runtime.registerTask,
     isStarting,
     setIsStarting,
     isCancelling,
     setIsCancelling,
     group: {
-      task,
+      task: symbolTask,
       taskConfirmed: taskProbeSymbol === selectedSymbolId,
       taskProbeNotice,
       taskPollNotice,
@@ -163,7 +160,7 @@ export function useWorkspaceTask({
       retryTaskEvents,
       isStarting,
       isCancelling,
-      isRunning: isActiveTask(task),
+      isRunning: isActiveTask(symbolTask),
     },
   };
 }

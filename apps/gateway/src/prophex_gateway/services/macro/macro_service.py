@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Event, Lock
 from typing import Final, Literal, Protocol
 
 from prophex_gateway.contracts.generated import (
+    RESEARCH_MACRO_SYNC_FRESH_HOURS,
     ResearchSourceHealth,
     ResearchUpstreamSource,
 )
@@ -20,6 +21,11 @@ from prophex_gateway.models.research import (
     MacroMetricReading,
     MacroRegimeSnapshot,
     MacroSourceStatusItem,
+)
+from prophex_gateway.services.infra.cancellable_pool import (
+    CancellableWaitCancelled,
+    iter_completed_cancellable,
+    sleep_cancellable,
 )
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
@@ -46,7 +52,7 @@ from prophex_gateway.services.macro.macro_clients import (
 )
 from prophex_gateway.services.macro.macro_store import MacroDataStore
 
-_SYNC_FRESH_HOURS: Final[int] = 12
+_SYNC_FRESH_HOURS: Final[int] = RESEARCH_MACRO_SYNC_FRESH_HOURS
 _COOLDOWN_MINUTES_RATE_LIMIT: Final[int] = 15
 _COOLDOWN_MINUTES_REGION: Final[int] = 30
 _DEFAULT_YAHOO_PACE_SECONDS: Final[float] = 0.25
@@ -139,11 +145,8 @@ def _primary_error(
 def _latest_staged_date(
     staged_points: Mapping[str, list[tuple[str, float]]],
 ) -> str | None:
-    latest_date: str | None = None
-    for pts in staged_points.values():
-        if pts and (latest_date is None or pts[-1][0] > latest_date):
-            latest_date = pts[-1][0]
-    return latest_date
+    dates = [pts[-1][0] for pts in staged_points.values() if pts]
+    return max(dates) if dates else None
 
 
 def _collect_fred_points(
@@ -187,17 +190,20 @@ def _collect_fred_points(
                 break
             batch = all_series_ids[offset : offset + 4]
             futures = [pool.submit(_fetch_fred_series, sid) for sid in batch]
-            for fut in as_completed(futures):
-                if _is_stopped(should_stop):
-                    cancelled = True
-                    break
-                series_id, pts, err = fut.result()
-                completed_count += 1
-                _emit_progress(progress, "fred", "running", f"FRED {completed_count}/{total}", None)
-                if pts:
-                    staged_points[series_id] = pts
-                elif err is not None:
-                    errors_by_id[series_id] = err
+            try:
+                for fut in iter_completed_cancellable(futures, cancel_check=should_stop):
+                    series_id, pts, err = fut.result()
+                    completed_count += 1
+                    _emit_progress(
+                        progress, "fred", "running", f"FRED {completed_count}/{total}", None
+                    )
+                    if pts:
+                        staged_points[series_id] = pts
+                    elif err is not None:
+                        errors_by_id[series_id] = err
+            except CancellableWaitCancelled:
+                cancelled = True
+                break
             if cancelled:
                 break
     finally:
@@ -223,8 +229,7 @@ def _fetch_yahoo_ticker(
     ticker_err: MacroUpstreamError | None = None
     if not state.yahoo_blocked:
         if state.yahoo_attempts > 0 and pace_seconds > 0:
-            sleep_fn(pace_seconds)
-            if _is_stopped(should_stop):
+            if sleep_cancellable(pace_seconds, cancel_check=should_stop, sleep_fn=sleep_fn):
                 return [], None, True
         state.yahoo_attempts += 1
         try:
@@ -341,6 +346,19 @@ class MacroService:
             hours=_SYNC_FRESH_HOURS
         )
 
+    def _external_statuses(self) -> list[MacroSourceStatusItem]:
+        return [self._store.get_source_status(src) for src in ("fred", "yahoo", "deribit")]
+
+    def clear_region_restricted_cooldowns(self) -> int:
+        """清除宏观源的地区受限冷却，允许同端口切换代理出口节点后立即重试。"""
+        return self._store.clear_region_restricted_cooldowns(self._now_fn().astimezone(UTC))
+
+    def _acquire_sync_lock(self, should_stop: Callable[[], bool] | None) -> bool:
+        while not self._sync_lock.acquire(timeout=0.1):
+            if should_stop is not None and should_stop():
+                return False
+        return True
+
     def sync_sources(
         self,
         *,
@@ -353,11 +371,14 @@ class MacroService:
         targets: list[ResearchUpstreamSource] = list(
             dict.fromkeys(sources if sources else ("fred", "yahoo", "deribit"))
         )
-        with self._sync_lock:
+        if not self._acquire_sync_lock(should_stop):
             for src in targets:
-                if should_stop is not None and should_stop():
-                    if progress is not None:
-                        progress(src, "cancelled", None, None)
+                _emit_progress(progress, src, "cancelled", None, None)
+            return self._external_statuses()
+        try:
+            for src in targets:
+                if _is_stopped(should_stop):
+                    _emit_progress(progress, src, "cancelled", None, None)
                     continue
                 if src == "fred":
                     self._sync_fred(force=force, should_stop=should_stop, progress=progress)
@@ -365,13 +386,11 @@ class MacroService:
                     self._sync_yahoo(force=force, should_stop=should_stop, progress=progress)
                 elif src == "deribit":
                     self._sync_deribit(
-                        currency=currency,
-                        force=force,
-                        should_stop=should_stop,
-                        progress=progress,
+                        currency=currency, force=force, should_stop=should_stop, progress=progress
                     )
-        external_sources: tuple[ResearchUpstreamSource, ...] = ("fred", "yahoo", "deribit")
-        return [self._store.get_source_status(src) for src in external_sources]
+        finally:
+            self._sync_lock.release()
+        return self._external_statuses()
 
     def _record_failure(self, source: ResearchUpstreamSource, exc: MacroUpstreamError) -> None:
         now = self._now_fn().astimezone(UTC)

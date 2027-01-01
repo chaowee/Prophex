@@ -2,6 +2,7 @@ import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { formatDirectionLabel, formatTimeframeLabel } from "@/ui/lib/presentation";
 import { EmphasisText } from "@/ui/domains/report/report-emphasis";
 
+import type { ReportUserDecisionResponse } from "@/generated/gateway-response-contracts";
 import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
 import { formatPlanRulingState } from "./report-quality-labels";
 import { formatReportConfidence } from "./report-structure-labels";
@@ -27,6 +28,7 @@ export function ReportHeroVerdict({
   report,
   outcomeState,
   onRetryOutcome,
+  onDecisionUpdated,
   rulingState,
   primaryTimeframe,
   degradedCopy,
@@ -34,6 +36,7 @@ export function ReportHeroVerdict({
   report: ReportRecordResponse;
   outcomeState: OutcomeLoadState;
   onRetryOutcome: () => void;
+  onDecisionUpdated?: (decision: ReportUserDecisionResponse | null) => void;
   rulingState: string | null;
   primaryTimeframe: string | null;
   degradedCopy: string | null;
@@ -96,7 +99,11 @@ export function ReportHeroVerdict({
         ) : null}
         <div className="report-page__verdict-footer">
           <ReportOutcomeSection onRetry={onRetryOutcome} state={outcomeState} variant="inline" />
-          <ReportDecisionStamp reportId={report.report_id} initialDecision={report.user_decision} />
+          <ReportDecisionStamp
+            reportId={report.report_id}
+            initialDecision={report.user_decision}
+            onUpdated={onDecisionUpdated}
+          />
           {report.summary ? (
             <p className="report-page__note">
               {t("置信度是模型自评的把握度，不是概率；与「数据明细」里各方的自评不可横向比较。")}

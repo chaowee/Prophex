@@ -17,6 +17,23 @@ import {
  * - `prophexSar`：按初始趋势播种且多空双向对称重置加速因子的抛物线转向 `SAR`。
  */
 
+/** 标准 SMA 播种的指数移动平均（EMA），供 MACD、EMA 与 KC 共享同一算法实现。 */
+export function emaSeries(values: number[], period: number): Array<number | undefined> {
+  const n = Math.max(1, Math.round(period));
+  if (values.length < n) return values.map(() => undefined);
+  const alpha = 2 / (n + 1);
+  const out: Array<number | undefined> = new Array(values.length).fill(undefined);
+  let sum = 0;
+  for (let i = 0; i < n; i += 1) sum += values[i]!;
+  let prev = sum / n;
+  out[n - 1] = prev;
+  for (let i = n; i < values.length; i += 1) {
+    prev = prev * (1 - alpha) + alpha * values[i]!;
+    out[i] = prev;
+  }
+  return out;
+}
+
 export function rollingSma(values: Array<number | undefined>, period: number): Array<number | undefined> {
   const n = Math.max(1, Math.round(period));
   const out: Array<number | undefined> = new Array(values.length).fill(undefined);

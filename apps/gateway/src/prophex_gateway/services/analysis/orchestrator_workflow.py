@@ -10,7 +10,12 @@ from prophex_gateway.models.prompting import (
 )
 from prophex_gateway.models.reports import TRADE_SIDES, AnalysisReport
 from prophex_gateway.models.tasks import TaskCreateRequest
-from prophex_gateway.models.technical import DerivativeMarketContext, MarketAnalysisSnapshot
+from prophex_gateway.models.technical import (
+    REQUIRED_ANALYSIS_BARS,
+    DerivativeMarketContext,
+    MarketAnalysisSnapshot,
+    required_analysis_bars_for_specs,
+)
 from prophex_gateway.services.analysis.deterministic_analysis_service import (
     DeterministicAnalysisService,
 )
@@ -209,12 +214,24 @@ class AnalysisWorkflowStages:
         gather_progress = self._stage_progress_cb(
             task_service, task_id, "data_gathering", data_stage_index, total_stages
         )
-        snapshot = self._market_service.build_snapshot(
-            request.symbol,
-            timeframe=request.timeframe,
-            output_language=request.output_language,
-            should_stop=stop_gather,
-            progress_callback=gather_progress,
+        required_bars = required_analysis_bars_for_specs(request.effective_indicators())
+        snapshot = (
+            self._market_service.build_snapshot(
+                request.symbol,
+                timeframe=request.timeframe,
+                output_language=request.output_language,
+                should_stop=stop_gather,
+                progress_callback=gather_progress,
+                limit=required_bars,
+            )
+            if required_bars > REQUIRED_ANALYSIS_BARS
+            else self._market_service.build_snapshot(
+                request.symbol,
+                timeframe=request.timeframe,
+                output_language=request.output_language,
+                should_stop=stop_gather,
+                progress_callback=gather_progress,
+            )
         )
         if self._abort_pre_context(task_service, task_id, request, run):
             return None

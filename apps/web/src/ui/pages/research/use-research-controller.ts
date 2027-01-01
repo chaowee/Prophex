@@ -1,6 +1,5 @@
-import { useCallback } from "react";
-
 import type { OutputLanguage } from "@/generated/gateway-contracts";
+import type { GlobalResearchRuntime } from "@/ui/domains/research/research-runtime-contract";
 import type { ResearchSidebarSyncPayload } from "./research-controller-types";
 import { useResearchDataState } from "./use-research-data-state";
 import { useResearchDocumentActions } from "./use-research-document-actions";
@@ -11,11 +10,13 @@ export function useResearchController({
   language,
   selectedResearchId = null,
   marketDataVersion = 0,
+  researchRuntime,
   onSidebarSync,
 }: {
   language: OutputLanguage;
   selectedResearchId?: string | null;
   marketDataVersion?: number;
+  researchRuntime: GlobalResearchRuntime;
   onSidebarSync?: (payload: ResearchSidebarSyncPayload) => void;
 }) {
   const data = useResearchDataState({ onSidebarSync });
@@ -26,7 +27,6 @@ export function useResearchController({
     refreshDocuments,
     openDocument,
     reportFeedback,
-    setNotice,
     syncJobActiveRef,
     focusSymbol,
     analogPreset,
@@ -50,11 +50,10 @@ export function useResearchController({
     lookbackDays,
     webEnabled: data.webEnabled,
     language,
+    researchRuntime,
     refreshCockpit,
     refreshDocuments,
     openDocument,
-    reportFeedback,
-    setNotice,
     syncJobActiveRef,
   });
 
@@ -72,8 +71,6 @@ export function useResearchController({
     setImportingExternal: data.setImportingExternal,
     setSnapshotDir: data.setSnapshotDir,
   });
-
-  const dismissNotice = useCallback(() => setNotice(null), [setNotice]);
 
   return {
     focusSymbol: data.focusSymbol,
@@ -95,8 +92,6 @@ export function useResearchController({
     updatingAnchor: data.updatingAnchor,
     importingExternal: data.importingExternal,
     snapshotDir: data.snapshotDir,
-    notice: data.notice,
-    dismissNotice,
     refreshCockpit: data.refreshCockpit,
     openDocument: data.openDocument,
     ...syncRun,

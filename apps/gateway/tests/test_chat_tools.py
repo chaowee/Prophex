@@ -73,7 +73,9 @@ class FakeMarketService:
     def live_symbol_ticker_times(self, symbol: str) -> tuple[datetime | None, datetime | None]:
         return self.ticker_observed_at, self.snapshot_observed_at
 
-    def build_fact_snapshot(self, symbol: str, timeframe: str = "1h") -> FactSnapshot:
+    def build_fact_snapshot(
+        self, symbol: str, timeframe: str = "1h", *, limit: int | None = None
+    ) -> FactSnapshot:
         if self.snapshot is None:
             raise ValueError("market_unavailable")
         return FactSnapshot(snapshot=self.snapshot, data_source="cached", refreshed_at=None)

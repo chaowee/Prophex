@@ -39,10 +39,31 @@ class StreamClientQueue:
         self._clock = clock
         self._items: deque[StreamEvent] = deque()
         self._cond = threading.Condition()
+        self._closed = False
         self._async_waiter: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
+
+    @property
+    def closed(self) -> bool:
+        with self._cond:
+            return self._closed
+
+    def close(self) -> None:
+        """标记队列关闭并立即唤醒全部同步/异步等待者。"""
+        with self._cond:
+            self._closed = True
+            self._cond.notify_all()
+            waiter = self._async_waiter
+        if waiter is not None:
+            loop, signal = waiter
+            try:
+                loop.call_soon_threadsafe(signal.set)
+            except RuntimeError:
+                return
 
     def put_nowait(self, event: StreamEvent) -> None:
         with self._cond:
+            if self._closed:
+                return
             if not self._coalesce_locked(event):
                 if len(self._items) >= self._maxsize:
                     self._evict_one_locked()
@@ -111,6 +132,8 @@ class StreamClientQueue:
         deadline = None if timeout is None else self._clock.monotonic() + max(0.0, timeout)
         with self._cond:
             while not self._items:
+                if self._closed:
+                    raise queue.Empty
                 if deadline is None:
                     self._cond.wait()
                 else:
@@ -126,6 +149,8 @@ class StreamClientQueue:
         with self._cond:
             if self._items:
                 return self._items.popleft()
+            if self._closed:
+                return None
             self._async_waiter = (loop, signal)
         try:
             await asyncio.wait_for(signal.wait(), timeout=timeout)

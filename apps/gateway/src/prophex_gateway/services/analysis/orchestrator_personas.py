@@ -42,6 +42,10 @@ from prophex_gateway.services.analysis.workflow_stages import (
     stage_index,
 )
 from prophex_gateway.services.evidence.payloads import build_shared_inputs
+from prophex_gateway.services.infra.cancellable_pool import (
+    CancellableWaitCancelled,
+    wait_future_cancellable,
+)
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.prompt_builder.prompt_builder_service import PromptBuilderService
@@ -346,9 +350,33 @@ class AnalysisPersonaExecutor:
                     summaries_snapshot=summaries_snapshot,
                 )
 
-        with ThreadPoolExecutor(max_workers=len(wave)) as pool:
+        def _should_cancel() -> bool:
+            return (
+                req.task_service.should_cancel(req.task_id)
+                or run.timeout_event.is_set()
+                or is_task_service_shutting_down(req.task_service)
+            )
+
+        pool = ThreadPoolExecutor(max_workers=len(wave))
+        aborted = False
+        try:
             futures = [pool.submit(_worker, step) for step in wave]
-            outcomes = [future.result() for future in futures]
+            outcomes = []
+            for future in futures:
+                try:
+                    outcomes.append(
+                        wait_future_cancellable(
+                            future, cancel_check=_should_cancel, clock=self._clock
+                        )
+                    )
+                except CancellableWaitCancelled:
+                    aborted = True
+                    return req.completed_stages
+        except BaseException:
+            aborted = True
+            raise
+        finally:
+            pool.shutdown(wait=not aborted, cancel_futures=aborted)
 
         completed_stages = req.completed_stages
         for step, (effective_prompt, persona_result, parse_retried) in zip(

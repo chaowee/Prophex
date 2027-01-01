@@ -41,7 +41,11 @@ export const SettingsPage = memo(function SettingsPage({
   const controller = useSettingsPageController({ activeSection, onRuntimeSync });
   const t = useT();
   const isMutating =
-    controller.busyAction === "save" || controller.busyAction === "reset" || controller.busyAction === "clear";
+    controller.busyAction === "save" ||
+    controller.busyAction === "reset" ||
+    controller.busyAction === "clear" ||
+    controller.busyAction === "test" ||
+    controller.busyAction === "models";
   useEffect(() => {
     onUnsavedChange?.(controller.hasUnsavedChanges);
   }, [controller.hasUnsavedChanges, onUnsavedChange]);

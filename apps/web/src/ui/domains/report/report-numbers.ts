@@ -16,7 +16,7 @@ const NUMERIC = /^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
 /** 区间拆分：两侧都得是纯数值才算区间，`-104.17` 与 `1.2e-5` 不会被误拆。 */
 const RANGE =
-  /^\s*([+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*([-–—])\s*([+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*$/;
+  /^\s*([+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*([-–—~]|\.\.)\s*([+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*$/;
 
 const PLAIN_MAGNITUDE = /^\d+(?:\.\d+)?$/;
 const SCIENTIFIC_MAGNITUDE = /^(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/;
@@ -116,7 +116,7 @@ export function formatReportRange(raw: string | null | undefined): string {
   return `${formatReportNumber(start)} – ${formatReportNumber(end)}`;
 }
 
-const RANGE_SEPARATOR = /\s*(?:–|—|\.\.|~)\s*|-(?=\s*\d)/;
+const RANGE_SEPARATOR = /\s*(?:–|—|\.\.|~)\s*|(?<![eE])-(?=\s*\d)/;
 
 /**
  * 报告页唯一的“入场区 / 观察区”解析：区间 → 单值 → 可选的 hint 回退。
@@ -130,8 +130,20 @@ export function parseReportPriceRange(
   const text = (raw ?? "").replace(/,/g, "").trim();
   if (!text) return singlePrice(fallback);
   const whole = RANGE.exec(text);
-  if (whole) return [whole[1]!.replace(/,/g, ""), whole[3]!.replace(/,/g, "")];
-  if (NUMERIC.test(text)) return [text, text];
+  if (whole) {
+    const startText = whole[1]!.replace(/,/g, "");
+    const endText = whole[3]!.replace(/,/g, "");
+    const startVal = Number(startText);
+    const endVal = Number(endText);
+    if (Number.isFinite(startVal) && Number.isFinite(endVal) && startVal > 0 && endVal > 0) {
+      return startVal <= endVal ? [startText, endText] : [endText, startText];
+    }
+    return singlePrice(fallback);
+  }
+  if (NUMERIC.test(text)) {
+    const numericVal = Number(text);
+    return Number.isFinite(numericVal) && numericVal > 0 ? [text, text] : singlePrice(fallback);
+  }
   const parts = text
     .split(RANGE_SEPARATOR)
     .map((part) => Number(part.trim()))

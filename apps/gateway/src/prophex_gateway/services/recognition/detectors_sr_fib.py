@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 from prophex_gateway.contracts.generated import (
@@ -458,15 +459,30 @@ def _detect_major_fibonacci(
         return None, []
 
     upswing = min_l_idx < max_h_idx
+    use_log = (
+        ctx.price_scale == "log"
+        and max_h > 0
+        and min_l > 0
+        and ctx.last_close > 0
+        and max_h > min_l
+    )
     if upswing:
         # 上涨驱动段 L → H 后的回调：anchor 0 = 100% 起点 L，anchor 1 = 0% 终点 H
-        retracement = (max_h - ctx.last_close) / amplitude
+        retracement = (
+            (math.log(max_h) - math.log(ctx.last_close)) / (math.log(max_h) - math.log(min_l))
+            if use_log
+            else (max_h - ctx.last_close) / amplitude
+        )
         origin_idx, origin_price = min_l_idx, min_l
         extreme_price = max_h
         direction: DirectionalBias = "bullish"
     else:
         # 下跌驱动段 H → L 后的反弹：anchor 0 = 100% 起点 H，anchor 1 = 0% 终点 L
-        retracement = (ctx.last_close - min_l) / amplitude
+        retracement = (
+            (math.log(ctx.last_close) - math.log(min_l)) / (math.log(max_h) - math.log(min_l))
+            if use_log
+            else (ctx.last_close - min_l) / amplitude
+        )
         origin_idx, origin_price = max_h_idx, max_h
         extreme_price = min_l
         direction = "bearish"
@@ -474,9 +490,14 @@ def _detect_major_fibonacci(
     if not (0.33 <= retracement <= 0.70):
         return None, []
 
+    def _fib_price(ratio: float) -> float:
+        if use_log:
+            return float(extreme_price * ((origin_price / extreme_price) ** ratio))
+        return float(extreme_price + (origin_price - extreme_price) * ratio)
+
     key_ratios = (0.382, 0.5, 0.618)
     nearest_ratio = min(key_ratios, key=lambda r: abs(retracement - r))
-    nearest_price = extreme_price + (origin_price - extreme_price) * nearest_ratio
+    nearest_price = _fib_price(nearest_ratio)
     dist_atr = abs(ctx.last_close - nearest_price) / atr
     state: RecognitionState = "testing" if dist_atr <= 0.55 else "active"
     fresh_zh, fresh_en = freshness_labels(state, 0)
@@ -537,7 +558,7 @@ def _detect_major_fibonacci(
     )
     fib_zones = [
         KeyLevelZone(
-            price=extreme_price + (origin_price - extreme_price) * r,
+            price=_fib_price(r),
             label_zh=f"波段斐波 {r}",
             label_en=f"Swing Fib {r}",
             category="sr_fib",

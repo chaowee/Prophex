@@ -14,6 +14,7 @@ from prophex_gateway.models.research import (
     VolumeProfileSummary,
     VolumeProfileZoneBand,
 )
+from prophex_gateway.services.infra.number_format import adaptive_decimals
 from prophex_gateway.services.infra.value_parsing import (
     as_finite_float,
     as_utc_datetime,
@@ -27,6 +28,10 @@ from prophex_gateway.services.market.volume_profile_core import (
 
 _MIN_BARS = 14
 _DEFAULT_BUCKETS = 32
+
+
+def _round_profile_price(value: float) -> float:
+    return round(value, adaptive_decimals(value, min_digits=6, max_digits=10))
 
 
 def _parse_profile_rows(
@@ -178,9 +183,9 @@ def compute_volume_profile(
         b_hi = b_lo + step
         buckets.append(
             VolumeProfileBucket(
-                price_low=round(b_lo, 6),
-                price_high=round(b_hi, 6),
-                price_mid=round((b_lo + b_hi) / 2, 6),
+                price_low=_round_profile_price(b_lo),
+                price_high=_round_profile_price(b_hi),
+                price_mid=_round_profile_price((b_lo + b_hi) / 2),
                 base_volume=round(base_vols[idx], 4),
                 quote_volume=round(quote_vols[idx], 2),
                 share_pct=round(base_vols[idx] / total_vol * 100.0, 2),
@@ -208,10 +213,10 @@ def compute_volume_profile(
         bars_scanned=len(parsed),
         start_at=parsed[0][0],
         end_at=parsed[-1][0],
-        current_price=round(ref_price, 6),
-        poc_price=round(poc_price, 6),
-        vah_price=round(vah_price, 6),
-        val_price=round(val_price, 6),
+        current_price=_round_profile_price(ref_price),
+        poc_price=_round_profile_price(poc_price),
+        vah_price=_round_profile_price(vah_price),
+        val_price=_round_profile_price(val_price),
         hvn_bands=hvn_bands[:4],
         lvn_bands=lvn_bands[:4],
         current_in_lvn=in_lvn,

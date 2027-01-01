@@ -15,6 +15,12 @@ import httpx
 from prophex_gateway.json_types import JSONObject
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.http_client_pool import HttpClientPool
+from prophex_gateway.services.infra.http_security import (
+    HttpSecurityError,
+    read_bounded_bytes,
+    verify_connected_endpoint,
+    verify_custom_endpoint_dns,
+)
 from prophex_gateway.services.infra.provider_protocol import (
     MAX_ERROR_BODY_BYTES,
     SSE_DONE,
@@ -31,6 +37,7 @@ from prophex_gateway.services.infra.provider_protocol import (
 from prophex_gateway.services.infra.proxy import ProxyRuntime
 
 _DEFAULT_CONNECT_RETRY_DELAY_SECONDS = 0.5
+_MAX_NON_SSE_BODY_BYTES = 8 * 1024 * 1024
 
 
 class ProviderClient:
@@ -49,11 +56,13 @@ class ProviderClient:
         self._default_timeout = default_timeout
         self._clock = clock
         self._lock = threading.Lock()
-        self._direct_clients: set[httpx.Client] = set()
-        self._closed = False
         self._pool = HttpClientPool(
             self._build_client, generation=lambda: self._proxy_runtime.generation
         )
+
+    @property
+    def http_pool(self) -> HttpClientPool:
+        return self._pool
 
     def _build_client(self) -> httpx.Client:
         if self._client_factory is not None:
@@ -71,41 +80,22 @@ class ProviderClient:
 
     def close(self) -> None:
         self._pool.close()
-        with self._lock:
-            self._closed = True
-            active_direct = list(self._direct_clients)
-            self._direct_clients.clear()
-        for client in active_direct:
-            client.close()
+
+    @property
+    def _enforce_endpoint_security(self) -> bool:
+        return self._client_factory is None and self._transport is None
 
     @contextmanager
-    def _lease_for_url(self, target_url: str) -> Iterator[httpx.Client]:
-        if self._client_factory is not None or self._transport is not None:
-            with self._pool.lease() as pooled:
-                yield pooled
-            return
-        default_plan = self._proxy_runtime.current()
-        target_plan = self._proxy_runtime.current_for(target_url)
-        if target_plan.egress_fingerprint != default_plan.egress_fingerprint:
-            with self._lock:
-                if self._closed:
-                    raise RuntimeError("http_client_pool_closed")
-                timeout = self._default_timeout
-            direct_client = self._proxy_runtime.build_client(timeout=timeout, target_url=target_url)
-            with self._lock:
-                if self._closed:
-                    direct_client.close()
-                    raise RuntimeError("http_client_pool_closed")
-                self._direct_clients.add(direct_client)
-            try:
-                yield direct_client
-            finally:
-                with self._lock:
-                    self._direct_clients.discard(direct_client)
-                direct_client.close()
-            return
-        with self._pool.lease() as pooled:
-            yield pooled
+    def _lease_for_url(self, target_url: str) -> Iterator[tuple[httpx.Client, bool]]:
+        with self._lock:
+            timeout = self._default_timeout
+        with self._pool.lease_for_url(
+            self._proxy_runtime,
+            target_url,
+            force_pool=not self._enforce_endpoint_security,
+            timeout=timeout,
+        ) as leased:
+            yield leased
 
     def request_json(
         self,
@@ -117,28 +107,44 @@ class ProviderClient:
         content: bytes | str | None = None,
         timeout: float | httpx.Timeout | None = None,
     ) -> JSONObject:
-        """普通（非流式）JSON 请求；非成功状态与传输异常统一分类。"""
+        """普通（非流式）JSON 请求；带自定义端点 SSRF 校验、体积上限与统一错误分类。"""
         key = _clean_api_key(api_key)
         if not key:
             raise ProviderClientError("api_key_missing")
+        if self._enforce_endpoint_security:
+            try:
+                verify_custom_endpoint_dns(base_url)
+            except HttpSecurityError as exc:
+                raise ProviderClientError(exc.code, exc.detail) from exc
         url = f"{base_url.rstrip('/')}{path}"
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         request_timeout = normalize_request_timeout(timeout)
         try:
-            with self._lease_for_url(url) as client:
-                response = client.request(
+            with self._lease_for_url(url) as (client, is_direct):
+                with client.stream(
                     method,
                     url,
                     content=content,
                     headers=headers,
                     timeout=request_timeout,
-                )
+                    follow_redirects=False,
+                ) as response:
+                    if self._enforce_endpoint_security:
+                        verify_connected_endpoint(base_url, response, is_direct=is_direct)
+                    if response.is_success:
+                        raw = read_bounded_bytes(
+                            response, max_bytes=_MAX_NON_SSE_BODY_BYTES, fail_on_overflow=True
+                        ).decode("utf-8", errors="replace")
+                        return parse_json_object_response(raw)
+                    err_body = _read_bounded_error_body(response)
+                    failure = classify_http_status(response.status_code, err_body)
+                    raise ProviderClientError(
+                        failure.code, failure.detail, status_code=failure.status_code
+                    )
+        except HttpSecurityError as exc:
+            raise ProviderClientError(exc.code, exc.detail) from exc
         except httpx.HTTPError as exc:
             raise classify_transport_error(exc) from exc
-        if response.is_success:
-            return parse_json_object_response(response.text)
-        failure = classify_http_status(response.status_code, response.text)
-        raise ProviderClientError(failure.code, failure.detail, status_code=failure.status_code)
 
     def stream_completion(
         self,
@@ -160,6 +166,11 @@ class ProviderClient:
             raise ProviderClientError("api_key_missing")
         if cancel_check is not None and cancel_check():
             raise ProviderStreamCancelled()
+        if self._enforce_endpoint_security:
+            try:
+                verify_custom_endpoint_dns(base_url)
+            except HttpSecurityError as exc:
+                raise ProviderClientError(exc.code, exc.detail) from exc
         url = f"{base_url.rstrip('/')}{path}"
         headers = {
             "Authorization": f"Bearer {key}",
@@ -169,10 +180,12 @@ class ProviderClient:
         attempts_left = connect_retries + 1
         while True:
             try:
-                with self._lease_for_url(url) as client:
+                with self._lease_for_url(url) as (client, is_direct):
                     return self._stream_once(
                         client,
+                        base_url=base_url,
                         url=url,
+                        is_direct=is_direct,
                         payload=payload,
                         headers=headers,
                         timeout=timeout,
@@ -180,6 +193,8 @@ class ProviderClient:
                         on_text_delta=on_text_delta,
                         on_thinking_delta=on_thinking_delta,
                     )
+            except HttpSecurityError as exc:
+                raise ProviderClientError(exc.code, exc.detail) from exc
             except httpx.ConnectError as exc:
                 # 连接阶段失败 = 请求没有出去，重试不会重复工具调用。
                 attempts_left -= 1
@@ -193,7 +208,9 @@ class ProviderClient:
         self,
         client: httpx.Client,
         *,
+        base_url: str,
         url: str,
+        is_direct: bool,
         payload: Mapping[str, object],
         headers: dict[str, str],
         timeout: httpx.Timeout,
@@ -203,7 +220,11 @@ class ProviderClient:
     ) -> ParsedCompletion:
         # 流式读必须走真流：`client.post()` 会把整份 SSE body 下载完才返回第一行，
         # 停止旗标与增量回调都退化为“下载完才生效”——已流出的正文也就无从保留。
-        with client.stream("POST", url, json=payload, headers=headers, timeout=timeout) as response:
+        with client.stream(
+            "POST", url, json=payload, headers=headers, timeout=timeout, follow_redirects=False
+        ) as response:
+            if self._enforce_endpoint_security:
+                verify_connected_endpoint(base_url, response, is_direct=is_direct)
             if response.status_code != 200:
                 body = _read_bounded_error_body(response)
                 failure = classify_http_status(response.status_code, body)
@@ -212,7 +233,9 @@ class ProviderClient:
                 )
             content_type = (response.headers.get("Content-Type") or "").lower()
             if "text/event-stream" not in content_type:
-                raw_body = response.read().decode("utf-8", errors="replace")
+                raw_body = read_bounded_bytes(
+                    response, max_bytes=_MAX_NON_SSE_BODY_BYTES, fail_on_overflow=True
+                ).decode("utf-8", errors="replace")
                 if _looks_like_sse(raw_body):
                     return parse_sse_stream(
                         iter(raw_body.splitlines()),

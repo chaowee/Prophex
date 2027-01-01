@@ -47,10 +47,8 @@ MARKET_STORE_BUSY = "market_store_busy"
 PROMPT_TEMPLATES_ARE_NOT_EDITABLE = "prompt_templates_are_not_editable"
 BASE_URL_CHANGED_REQUIRES_API_KEY = "base_url_changed_requires_api_key"
 
-# Chat 会话的三句话：同一会话同时只允许一个进行中的 turn（409）；
-# 停止一个不存在的 turn 也是 409；会话不存在是 404。
+# Chat 会话错误码：同一会话同时只允许一个进行中的 turn（409）；会话不存在是 404。
 CHAT_TURN_ACTIVE = "turn_active"
-CHAT_NO_ACTIVE_TURN = "no_active_turn"
 CHAT_SESSION_NOT_FOUND = "chat_session_not_found"
 CHAT_TURN_NOT_FOUND = "chat_turn_not_found"
 CHAT_TURN_NOT_LATEST = "chat_turn_not_latest"
@@ -59,3 +57,6 @@ CHAT_INVALID_CONTENT = "invalid_content"
 CHAT_EVENT_FORMAT_UNSUPPORTED = "chat_event_format_unsupported"
 CHAT_ATTACHMENT_NOT_FOUND = "chat_attachment_not_found"
 CHAT_ATTACHMENT_FILE_MISSING = "chat_attachment_file_missing"
+
+# 网关已进入停机回收态，不再接收新的异步后台作业或对话回合（HTTP 503）。
+GATEWAY_SHUTTING_DOWN = "gateway_shutting_down"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from prophex_gateway.contracts.generated import IndicatorMode, RecognitionScale
+from prophex_gateway.contracts.generated import IndicatorMode, PriceScale, RecognitionScale
 from prophex_gateway.models.recognition import RecognitionScanResponse
 from prophex_gateway.models.technical import IndicatorSpec
 from prophex_gateway.services.market.market_service import MarketService
@@ -23,6 +23,7 @@ def scan_local_market(
     symbol: str,
     timeframe: str,
     scale: RecognitionScale = "standard",
+    price_scale: PriceScale = "linear",
     language: str = "zh-CN",
 ) -> RecognitionScanResponse:
     try:
@@ -38,6 +39,7 @@ def scan_local_market(
         timeframe=timeframe,
         candles=candles,
         scale=scale,
+        price_scale=price_scale,
         language=language,
         extra_indicators=extra_specs,
         live_price=live_price,

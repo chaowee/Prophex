@@ -5,7 +5,7 @@ import { translate, useT } from "@/ui/lib/i18n/ui-language";
 import { formatDirectionLabel, formatTimeframeLabel } from "@/ui/lib/presentation";
 
 import type { ExecutionPlan, ExecutionPlans, PlanMap } from "@/generated/gateway-response-contracts";
-import { formatReportNumber, formatReportRange, parseReportPriceRange } from "@/ui/domains/report/report-numbers";
+import { formatReportNumber, formatReportRange } from "@/ui/domains/report/report-numbers";
 import { isPlanAwaitingTrigger, resolveRestingWatchPlan, resolveSelectedExecutionPlan } from "./report-plan-box";
 import { planStopLevel } from "./report-plan-levels";
 import {
@@ -18,24 +18,7 @@ import {
 } from "./report-quality-labels";
 import { formatRrTag } from "./report-structure-labels";
 
-function parseFinitePrice(raw: string | null | undefined): number | null {
-  if (!raw) return null;
-  const num = Number(raw.replace(/,/g, "").trim());
-  return Number.isFinite(num) && num > 0 ? num : null;
-}
-
-function isOutsideZone(candidate: ExecutionPlan): boolean {
-  const live = parseFinitePrice(candidate.current_price);
-  if (live === null || !candidate.entry_zone) return false;
-  const bounds = parseReportPriceRange(candidate.entry_zone);
-  if (!bounds) return false;
-  const low = Number(bounds[0]);
-  const high = Number(bounds[1]);
-  if (!Number.isFinite(low) || !Number.isFinite(high)) return false;
-  return live < low * 0.995 || live > high * 1.005;
-}
-
-/** 结合新字段与旧报告价格事实，诚实判定候选方案在分析时现价下的可执行状态。 */
+/** 依据后端结构化 `trigger_state` 与 `current_pricing_state` 呈现候选方案状态。 */
 function candidateLiveStatusLabel(candidate: ExecutionPlan, language: OutputLanguage): string {
   const triggerLabel = formatPlanTriggerState(candidate.trigger_state, language);
   if (triggerLabel) return triggerLabel;
@@ -49,32 +32,13 @@ function candidateLiveStatusLabel(candidate: ExecutionPlan, language: OutputLang
     }
     return translate("{status}（{reason}）", language, { status: explicitState, reason: gradeLabel });
   }
-
-  const live = parseFinitePrice(candidate.current_price);
-  const stop = parseFinitePrice(planStopLevel(candidate));
-  const target = parseFinitePrice(candidate.selected_target ?? candidate.targets[0]);
-  if (live !== null) {
-    if (
-      stop !== null &&
-      ((candidate.direction === "long" && live <= stop) || (candidate.direction === "short" && live >= stop))
-    ) {
-      return formatCurrentPricingState("stop_breached", language) ?? gradeLabel;
-    }
-    if (
-      target !== null &&
-      ((candidate.direction === "long" && live >= target) || (candidate.direction === "short" && live <= target))
-    ) {
-      return formatCurrentPricingState("target_reached", language) ?? gradeLabel;
-    }
-    if (candidate.current_grade === "watch") {
-      return translate("{status}（{reason}）", language, {
-        status: formatPlanGrade("watch", language),
-        reason: gradeLabel,
-      });
-    }
+  if (candidate.current_grade === "watch") {
+    return translate("{status}（{reason}）", language, {
+      status: formatPlanGrade("watch", language),
+      reason: gradeLabel,
+    });
   }
-
-  return isOutsideZone(candidate) ? `${gradeLabel}` : gradeLabel;
+  return gradeLabel;
 }
 
 export function PlanTargetLadderTable({
@@ -158,15 +122,7 @@ export function CandidateMenuDetails({ plans, language }: { plans: ExecutionPlan
                 ? restingActive
                 : rawCandidate;
           const awaiting = isPlanAwaitingTrigger(candidate);
-          const baseStatusLabel = candidateLiveStatusLabel(candidate, language);
-          const gradeLabel = formatPlanGrade(candidate.grade, language);
-          const statusLabel =
-            !candidate.trigger_state &&
-            candidate.status === "actionable" &&
-            baseStatusLabel === gradeLabel &&
-            isOutsideZone(candidate)
-              ? t("{status}（{reason}）", { status: t("待回踩观察"), reason: gradeLabel })
-              : baseStatusLabel;
+          const statusLabel = candidateLiveStatusLabel(candidate, language);
           const stop = planStopLevel(candidate);
           const displayTarget = candidate.selected_target ?? candidate.targets[0] ?? null;
           const detailParts = [

@@ -13,6 +13,7 @@ from prophex_gateway.contracts.generated import (
 from prophex_gateway.json_types import JSONObject
 from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.settings import DeepSeekModelSettings
+from prophex_gateway.services.infra.llm_json import parse_llm_json_object
 from prophex_gateway.services.infra.provider_catalog import (
     DEFAULT_DEEPSEEK_MAX_TOKENS,
     fallback_models,
@@ -90,9 +91,11 @@ class DeepSeekProviderClient:
         *,
         proxy_runtime: ProxyRuntime | None = None,
         client_factory: Callable[[], httpx.Client] | None = None,
+        provider_client: ProviderClient | None = None,
     ) -> None:
         self.request_timeout_seconds = float(app_settings.provider_request_timeout_seconds)
-        self._provider = ProviderClient(
+        self._owns_provider = provider_client is None
+        self._provider = provider_client or ProviderClient(
             proxy_runtime=proxy_runtime,
             client_factory=client_factory,
             default_timeout=httpx.Timeout(self.request_timeout_seconds),
@@ -103,7 +106,8 @@ class DeepSeekProviderClient:
         self._provider.update_default_timeout(httpx.Timeout(timeout_seconds))
 
     def shutdown(self) -> None:
-        self._provider.close()
+        if self._owns_provider:
+            self._provider.close()
 
     def invoke_completion(
         self,
@@ -168,8 +172,7 @@ class DeepSeekProviderClient:
                 language="en-US",
                 timeout_seconds=PROBE_TIMEOUT,
             )
-            if not isinstance(json.loads(raw), dict):
-                raise ProviderRegistryError("probe_invalid_shape")
+            parse_llm_json_object(raw)
             # A successful inference proves the configured model is usable. An optional
             # missing /models endpoint must not turn that result into a failed check,
             # whereas an explicit catalogue with zero supported DeepSeek models is a failure.

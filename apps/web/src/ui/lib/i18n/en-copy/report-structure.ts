@@ -9,8 +9,6 @@ export const EN_COPY_REPORT_STRUCTURE: Record<string, string> = {
   "第一目标需穿越突出筹码峰 {poc}": "TP1 crosses prominent POC wall at {poc}",
   看跌常规背离: "bearish regular divergence",
   看涨常规背离: "bullish regular divergence",
-  看跌顺势隐性背离: "bearish hidden divergence",
-  看涨顺势隐性背离: "bullish hidden divergence",
   "MACD 柱": "MACD histogram",
   "MACD 柱体": "MACD histogram",
   "MACD 快线": "MACD line",
@@ -131,8 +129,6 @@ export const EN_COPY_REPORT_STRUCTURE: Record<string, string> = {
   "report.quality_issues_summary.one_other": "{total} quality issue · {warning} warnings (see the details)",
   "report.quality_issues_summary.other_one": "{total} quality issues · {warning} warning (see the details)",
   "report.canvas_summary.one": "{total} entry · {readable} with usable readings · {cited} cited by roles",
-  "report.canvas_legacy_total.one":
-    "This older report has no per-item canvas ledger ({count} chart-content entry in total).",
   "report.divergence_opposes.one": "Recent opposing {kind} ({indicator}, {bars} bar ago)",
   盘中异动警示: "Intrabar regime shock",
   盘中已击穿: "Intrabar breached",

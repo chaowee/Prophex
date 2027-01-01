@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import logging
-import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -14,49 +12,26 @@ import httpx
 
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.http_client_pool import HttpClientPool, build_pooled_client
-from prophex_gateway.services.infra.proxy import ProxyRuntime, redact_proxy_credentials
+from prophex_gateway.services.infra.proxy import ProxyRuntime
 from prophex_gateway.services.market.binance_payloads import (
     kline_point_from_row,
     long_short_ratio_items,
-    retry_after_seconds,
     sorted_by_timestamp,
     taker_ratio_items,
+)
+from prophex_gateway.services.market.binance_transport import (
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_RETRY_BACKOFF_BASE,
+    BinanceClientError,
+    BinanceHttpTransport,
 )
 from prophex_gateway.services.market.refresh_backoff import MarketRefreshBackoff
 from prophex_gateway.services.market.request_budget import (
     BinanceRequestBudget,
     FuturesDataWindowBudget,
-    current_pacing_policy,
-    parse_http_server_ceiling_ms,
 )
 
-logger = logging.getLogger(__name__)
-
-_DEFAULT_MAX_RETRIES = 3
-_DEFAULT_RETRY_BACKOFF_BASE = 1.0
-
-
-class _ThreadResponseMeta(threading.local):
-    server_ceiling_ms: int | None = None
-
-
-class BinanceClientError(RuntimeError):
-    def __init__(
-        self,
-        code: str,
-        detail: str | None = None,
-        *,
-        retry_after_seconds: float | None = None,
-        egress_fingerprint: str | None = None,
-    ) -> None:
-        self.code = code
-        self.detail = detail
-        self.retry_after_seconds = retry_after_seconds
-        # 发生这次错误的那次请求实际使用的出口。退避记账归因到它，而不是记账时刻的
-        # 出口——出口在请求飞行中切换时，旧出口的失败不能记到新出口头上。payload
-        # 校验类错误没有出口语义（上游已经应答），保持 None。
-        self.egress_fingerprint = egress_fingerprint
-        super().__init__(f"{code}:{detail}" if detail else code)
+__all__ = ["BinanceClient", "BinanceClientError", "BinanceMarketProbe"]
 
 
 @dataclass
@@ -81,221 +56,9 @@ def _ratio_rows(data: dict[str, Any] | list[Any], error_code: str) -> list[dict[
     return [row for row in data if isinstance(row, dict)]
 
 
-class BinanceHttpTransport:
-    """Binance REST 传输层：请求预算、限流冷却、重试与非成功状态的统一出口。"""
-
-    def __init__(
-        self,
-        *,
-        base_url: str,
-        pool: HttpClientPool,
-        proxy_runtime: ProxyRuntime,
-        refresh_backoff: MarketRefreshBackoff,
-        request_budget: BinanceRequestBudget,
-        futures_data_budget: FuturesDataWindowBudget,
-        clock: Clock = SYSTEM_CLOCK,
-    ) -> None:
-        self._base_url = base_url
-        self._pool = pool
-        self._proxy_runtime = proxy_runtime
-        self._refresh_backoff = refresh_backoff
-        self._request_budget = request_budget
-        self._futures_data_budget = futures_data_budget
-        self._clock = clock
-        self._thread_meta = _ThreadResponseMeta()
-
-    @property
-    def server_ceiling_ms(self) -> int | None:
-        return self._thread_meta.server_ceiling_ms
-
-    def _reconcile_headers(
-        self, response: httpx.Response, *, egress_fingerprint: str | None = None
-    ) -> None:
-        self._thread_meta.server_ceiling_ms = parse_http_server_ceiling_ms(
-            response.headers.get("Date")
-        )
-        raw_used = (response.headers.get("X-MBX-USED-WEIGHT-1M") or "").strip()
-        if raw_used.isdigit():
-            self._request_budget.reconcile_used_weight(
-                int(raw_used), egress_fingerprint=egress_fingerprint
-            )
-
-    def _attempt_get(
-        self, url: str, weight: int, *, is_futures_data: bool = False
-    ) -> tuple[httpx.Response | None, BinanceClientError | None]:
-        """一次上游 GET：出口限流冷却与预算前置把关；超时/网络/代理/非成功状态折成 `BinanceClientError`。
-
-        每个错误都带上**这次尝试使用的出口**指纹（见 `BinanceClientError`）。
-        非可重试的 4xx 仍然立即抛——那不是"再试就好"，而是调用方写错了。代理错误
-        同样不重试：代理不在时重试只是白等，等用户把系统代理打开后由重连重建连接。
-        """
-        egress = self._proxy_runtime.current().egress_fingerprint
-        active_cooldown = self._refresh_backoff.retry_after_seconds(egress)
-        if active_cooldown is not None:
-            raise BinanceClientError(
-                "http_429",
-                retry_after_seconds=active_cooldown,
-                egress_fingerprint=egress,
-            )
-        pacing = current_pacing_policy()
-        if not self._request_budget.acquire(
-            weight,
-            wait=pacing.wait,
-            should_stop=pacing.should_stop,
-            reserve=pacing.reserve,
-            egress_fingerprint=egress,
-        ):
-            code = (
-                "request_cancelled"
-                if pacing.should_stop is not None and pacing.should_stop()
-                else "local_rate_budget_exhausted"
-            )
-            raise BinanceClientError(code, f"weight={weight}", egress_fingerprint=egress)
-        if is_futures_data and not self._futures_data_budget.acquire(
-            wait=pacing.wait,
-            should_stop=pacing.should_stop,
-            reserve=pacing.futures_reserve,
-            egress_fingerprint=egress,
-        ):
-            code = (
-                "request_cancelled"
-                if pacing.should_stop is not None and pacing.should_stop()
-                else "local_rate_budget_exhausted"
-            )
-            raise BinanceClientError(code, "futures_data_5m", egress_fingerprint=egress)
-        try:
-            with self._pool.lease() as client:
-                response = client.get(url)
-        except httpx.ProxyError as exc:
-            return None, BinanceClientError(
-                "proxy_error", redact_proxy_credentials(str(exc)), egress_fingerprint=egress
-            )
-        except httpx.TimeoutException:
-            return None, BinanceClientError("request_timeout", egress_fingerprint=egress)
-        except (httpx.NetworkError, httpx.RemoteProtocolError):
-            return None, BinanceClientError("network_error", egress_fingerprint=egress)
-        except httpx.HTTPError as exc:
-            # 其余 httpx 族（DecodingError / LocalProtocolError / TooManyRedirects…）
-            # 同属"这轮取数失败"：折进 network_error，不裸抛成 500。
-            return None, BinanceClientError(
-                "network_error", redact_proxy_credentials(str(exc)), egress_fingerprint=egress
-            )
-        self._reconcile_headers(response, egress_fingerprint=egress)
-        if response.is_success:
-            return response, None
-        # Upstream response bodies may contain arbitrary text. These errors are shown in local
-        # diagnostics, so preserve the actionable status code without retaining the remote body.
-        banned_detail: str | None = None
-        if response.status_code in {418, 429}:
-            ban_match = re.search(r"banned until\s+(\d+)", response.text[:512], flags=re.IGNORECASE)
-            if ban_match is not None:
-                banned_detail = f"banned until {ban_match.group(1)}"
-        error = BinanceClientError(
-            f"http_{response.status_code}",
-            detail=banned_detail,
-            retry_after_seconds=retry_after_seconds(response),
-            egress_fingerprint=egress,
-        )
-        if response.status_code in {418, 429}:
-            self._refresh_backoff.record(error)
-        if 400 <= response.status_code < 500:
-            raise error
-        return None, error
-
-    def _get_with_retry(
-        self,
-        url: str,
-        weight: int,
-        *,
-        attempts: int = _DEFAULT_MAX_RETRIES,
-        is_futures_data: bool = False,
-    ) -> httpx.Response:
-        last_exc: BinanceClientError | None = None
-        for attempt in range(attempts):
-            response, error = self._attempt_get(url, weight, is_futures_data=is_futures_data)
-            if response is not None:
-                return response
-            last_exc = error
-            if error is not None and error.code == "proxy_error":
-                raise error
-            if attempt < attempts - 1:
-                wait = _DEFAULT_RETRY_BACKOFF_BASE * (2**attempt)
-                # 中间重试不是结论：最终失败由调用方记一条 WARNING。每跳一次都刷
-                # WARNING 会让诊断日志在断网时被同一条消息淹没（实测 1.9 万条/19 天）。
-                logger.debug(
-                    "Binance API call failed (attempt %d/%d), retrying in %.1fs: %s",
-                    attempt + 1,
-                    attempts,
-                    wait,
-                    last_exc,
-                )
-                self._clock.sleep(wait)
-        raise last_exc or BinanceClientError("request_failed")
-
-    def request(
-        self,
-        path: str,
-        params: dict[str, Any] | None = None,
-        *,
-        allow_empty_list: bool = False,
-        attempts: int = _DEFAULT_MAX_RETRIES,
-    ) -> dict[str, Any] | list[Any]:
-        """取一次上游并返回解析后的 JSON；失败一律以 `BinanceClientError` 的原话抛出。
-
-        重试次数由调用方按语义挑：**数据端点**（K 线分页、情绪那些）保留瞬时重试，
-        一次抖动在调用内自愈；**取证/快照端点**（exchangeInfo、全量 ticker）单次尝试
-        ——它们只服务健康取证与快照维护，节拍本来就由刷新线与显式重连管着，用户点
-        "重试连接"时用户自己就是重试。
-
-        `allow_empty_list=True` **只给那些"空窗口"是合法答案的端点**（目前只有 K 线，见
-        `get_klines`）：`[]` 在那里读作"这个窗口里上游一根都没有"，不是"上游没给东西"。
-        其余端点保持严判（`None` / `""` / `[]` 都算 `empty_payload`）——把这条判据整体放宽会让
-        ticker / exchangeInfo 那类端点拿着一个空结果继续往下走，各自编一个结论出来。
-        """
-        self._thread_meta.server_ceiling_ms = None
-        weight = self.request_weight(path, params)
-        query = urlencode(params) if params else ""
-        url = f"{self._base_url}{path}" + (f"?{query}" if query else "")
-        response = self._get_with_retry(
-            url,
-            weight,
-            attempts=attempts,
-            is_futures_data=path.startswith("/futures/data/"),
-        )
-        try:
-            result = response.json()
-        except json.JSONDecodeError as exc:
-            raise BinanceClientError("invalid_json_response") from exc
-        if result in (None, ""):
-            raise BinanceClientError("empty_payload")
-        # 空列表是**按端点**放行的，不是整体放宽：见 `request` 的参数说明。
-        if result == [] and not allow_empty_list:
-            raise BinanceClientError("empty_payload")
-        if not isinstance(result, (dict, list)):
-            raise BinanceClientError("invalid_payload_shape")
-        return result
-
-    @staticmethod
-    def request_weight(path: str, params: dict[str, Any] | None) -> int:
-        if path == "/fapi/v1/ticker/24hr":
-            return 1 if params and params.get("symbol") else 40
-        if path == "/fapi/v1/premiumIndex":
-            return 1 if params and params.get("symbol") else 10
-        if path in {"/fapi/v1/klines", "/fapi/v1/premiumIndexKlines"}:
-            limit = int(params.get("limit", 0)) if params else 0
-            if limit < 100:
-                return 1
-            if limit < 500:
-                return 2
-            if limit <= 1000:
-                return 5
-            return 10
-        return 1
-
-
 class BinanceClient:
-    MAX_RETRIES = _DEFAULT_MAX_RETRIES
-    RETRY_BACKOFF_BASE = _DEFAULT_RETRY_BACKOFF_BASE
+    MAX_RETRIES = DEFAULT_MAX_RETRIES
+    RETRY_BACKOFF_BASE = DEFAULT_RETRY_BACKOFF_BASE
     CONNECT_TIMEOUT = 10.0
     READ_TIMEOUT = 30.0
     REQUEST_WEIGHT_BUDGET_PER_MINUTE = 600
@@ -348,6 +111,8 @@ class BinanceClient:
             request_budget=self._request_budget,
             futures_data_budget=futures_data_budget
             or FuturesDataWindowBudget(clock=clock.monotonic, sleeper=clock.sleep),
+            force_pool=self._client_factory is not None,
+            default_timeout=httpx.Timeout(self.CONNECT_TIMEOUT, read=self.READ_TIMEOUT),
             clock=clock,
         )
 
@@ -373,7 +138,7 @@ class BinanceClient:
         params: dict[str, Any] | None = None,
         *,
         allow_empty_list: bool = False,
-        attempts: int = _DEFAULT_MAX_RETRIES,
+        attempts: int = DEFAULT_MAX_RETRIES,
     ) -> dict[str, Any] | list[Any]:
         return self._transport.request(
             path, params, allow_empty_list=allow_empty_list, attempts=attempts
@@ -496,49 +261,18 @@ class BinanceClient:
         with self._spot_symbols_lock:
             if symbol in self._unsupported_spot_symbols:
                 return []
-        egress = self._proxy_runtime.current().egress_fingerprint
-        pacing = current_pacing_policy()
-        if not self._request_budget.acquire(
-            2,
-            wait=pacing.wait,
-            should_stop=pacing.should_stop,
-            reserve=pacing.reserve,
-            egress_fingerprint=egress,
-        ):
-            raise BinanceClientError(
-                "local_rate_budget_exhausted", "spot_klines", egress_fingerprint=egress
-            )
         query = urlencode({"symbol": symbol, "interval": interval, "limit": str(limit)})
-        candidates = [self._spot_base_url]
+        candidates = [f"{self._spot_base_url}/api/v3/klines?{query}"]
         if self._spot_fallback_base_url is not None:
-            candidates.append(self._spot_fallback_base_url)
-        response: httpx.Response | None = None
-        last_error: BinanceClientError | None = None
-        for host in candidates:
-            url = f"{host}/api/v3/klines?{query}"
-            try:
-                with self._pool.lease() as client:
-                    candidate_response = client.get(url, timeout=httpx.Timeout(5.0, read=8.0))
-            except httpx.HTTPError as exc:
-                last_error = BinanceClientError(
-                    "spot_network_error",
-                    redact_proxy_credentials(str(exc)),
-                    egress_fingerprint=egress,
-                )
-                continue
-            if candidate_response.status_code == 400:
-                with self._spot_symbols_lock:
-                    if len(self._unsupported_spot_symbols) < 512:
-                        self._unsupported_spot_symbols.add(symbol)
-                return []
-            if candidate_response.is_success:
-                response = candidate_response
-                break
-            last_error = BinanceClientError(
-                f"spot_http_{candidate_response.status_code}", egress_fingerprint=egress
-            )
+            candidates.append(f"{self._spot_fallback_base_url}/api/v3/klines?{query}")
+        response = self._transport.request_spot(
+            candidates, weight=2, timeout=httpx.Timeout(5.0, read=8.0)
+        )
         if response is None:
-            raise last_error or BinanceClientError("spot_network_error", egress_fingerprint=egress)
+            with self._spot_symbols_lock:
+                if len(self._unsupported_spot_symbols) < 512:
+                    self._unsupported_spot_symbols.add(symbol)
+            return []
         try:
             data = response.json()
         except json.JSONDecodeError as exc:

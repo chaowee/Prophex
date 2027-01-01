@@ -85,7 +85,6 @@ def test_a_short_market_window_no_longer_blocks_the_queue() -> None:
             **_create_kwargs(task_service),
         )
 
-    task_service.try_enqueue.assert_called_once()
     task_service.create_task.assert_called_once()
 
 

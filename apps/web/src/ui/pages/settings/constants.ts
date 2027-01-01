@@ -1,14 +1,13 @@
-import { GATEWAY_FIELD_BOUNDS } from "@/generated/gateway-contracts";
+import { GATEWAY_FIELD_BOUNDS, WORKFLOW_DEFAULT_SECONDS } from "@/generated/gateway-contracts";
 
-// 数值行的限值与文案：`title` / `description` 供面板渲染与「已修正到」通知共用。
-// 上界及同步间隔区间直接引用 OpenAPI 自动生成的 `GATEWAY_FIELD_BOUNDS`，消除手工抄写分叉。
+// 数值行的限值与默认值直接引用自动生成的网关契约真源，消除手工抄写分叉。
 export const WORKFLOW_TIMEOUT_LIMITS = {
   queue_timeout_seconds: {
     min: GATEWAY_FIELD_BOUNDS.queue_timeout_seconds.min,
     max: GATEWAY_FIELD_BOUNDS.queue_timeout_seconds.max,
     step: 10,
-    fallback: 60,
-    recommended: "60",
+    fallback: WORKFLOW_DEFAULT_SECONDS.queue_timeout_seconds,
+    recommended: String(WORKFLOW_DEFAULT_SECONDS.queue_timeout_seconds),
     title: "排队超时（秒）",
     description: "",
   },
@@ -16,8 +15,8 @@ export const WORKFLOW_TIMEOUT_LIMITS = {
     min: GATEWAY_FIELD_BOUNDS.provider_request_timeout_seconds.min,
     max: GATEWAY_FIELD_BOUNDS.provider_request_timeout_seconds.max,
     step: 10,
-    fallback: 1800,
-    recommended: "1800",
+    fallback: WORKFLOW_DEFAULT_SECONDS.provider_request_timeout_seconds,
+    recommended: String(WORKFLOW_DEFAULT_SECONDS.provider_request_timeout_seconds),
     title: "DeepSeek 请求超时（秒）",
     description: "单次调用",
   },
@@ -25,8 +24,8 @@ export const WORKFLOW_TIMEOUT_LIMITS = {
     min: GATEWAY_FIELD_BOUNDS.analysis_global_timeout_seconds.min,
     max: GATEWAY_FIELD_BOUNDS.analysis_global_timeout_seconds.max,
     step: 60,
-    fallback: 7200,
-    recommended: "7200",
+    fallback: WORKFLOW_DEFAULT_SECONDS.analysis_global_timeout_seconds,
+    recommended: String(WORKFLOW_DEFAULT_SECONDS.analysis_global_timeout_seconds),
     title: "分析全局超时（秒）",
     description: "硬截止",
   },
@@ -39,8 +38,8 @@ export const SYSTEM_INTERVAL_LIMITS = {
     min: GATEWAY_FIELD_BOUNDS.gateway_sync_interval_seconds.min,
     max: GATEWAY_FIELD_BOUNDS.gateway_sync_interval_seconds.max,
     step: 5,
-    fallback: 30,
-    recommended: "30",
+    fallback: WORKFLOW_DEFAULT_SECONDS.gateway_sync_interval_seconds,
+    recommended: String(WORKFLOW_DEFAULT_SECONDS.gateway_sync_interval_seconds),
     title: "网关状态同步间隔（秒）",
     description: "侧栏自选与诊断状态的后台同步周期",
   },

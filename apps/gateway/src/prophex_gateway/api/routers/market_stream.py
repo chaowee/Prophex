@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Mapping
 
@@ -114,6 +115,10 @@ async def market_stream(
                 event = event_task.result()
                 if event is not None:
                     await websocket.send_json(event)
+                if client_queue.closed:
+                    with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+                        await websocket.close(code=1001)
+                    return
     except WebSocketDisconnect:
         return
     finally:

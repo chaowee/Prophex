@@ -340,8 +340,9 @@ interface UseBackoffJobPollerOptions<T> {
   isTerminal: (job: T) => boolean;
   onUpdate: (job: T) => void;
   onTerminal: (job: T) => void | Promise<void>;
-  onNotFound: (jobId: string) => void;
+  onNotFound: (jobId: string, error?: unknown) => void;
   onPollErrorChange?: (hasError: boolean) => void;
+  onPollError?: (error: unknown) => void;
 }
 
 /**
@@ -398,7 +399,7 @@ export function useBackoffJobPoller<T>(options: UseBackoffJobPollerOptions<T>) {
         if (!mountedRef.current || generationRef.current !== generation) return;
         const controller = new AbortController();
         abortRef.current = controller;
-        const { backoffMs, fetchJob, isTerminal, onUpdate, onTerminal, onNotFound, onPollErrorChange } =
+        const { backoffMs, fetchJob, isTerminal, onUpdate, onTerminal, onNotFound, onPollErrorChange, onPollError } =
           optionsRef.current;
         let terminalJob: T | null = null;
         try {
@@ -418,10 +419,11 @@ export function useBackoffJobPoller<T>(options: UseBackoffJobPollerOptions<T>) {
           if (error instanceof GatewayRequestError && error.status === 404) {
             stopPolling();
             onPollErrorChange?.(false);
-            onNotFound(jobId);
+            onNotFound(jobId, error);
             return;
           }
           onPollErrorChange?.(true);
+          onPollError?.(error);
           const nextIndex = Math.min(backoffIndexRef.current + 1, backoffMs.length - 1);
           backoffIndexRef.current = nextIndex;
           scheduleNext(backoffMs[nextIndex] ?? backoffMs[0]);

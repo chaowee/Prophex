@@ -34,29 +34,35 @@ export function resolveSubBarCoordinates(
 ): Point[] {
   if (coordinates.length < 2) return coordinates;
   const periodMs = periodMsFromChart(chart);
-  const barWidth = typeof chart?.getBarSpace === "function" ? chart.getBarSpace().bar : 8;
-  const spanPx = Math.max(6, barWidth * 0.8);
+  const barSpace = typeof chart?.getBarSpace === "function" ? chart.getBarSpace() : null;
+  // 与后端 `anchor_pair_slope` 同口径：按完整单根步距 `bar` 映射时间占比，不做 0.8× 压缩导致斜率偏陡。
+  const spanPx = Math.max(6, barSpace ? barSpace.bar : 8);
   const result = coordinates.map((coord) => ({ ...coord }));
+  const visited = new Set<number>();
 
   for (let i = 0; i < result.length; i += 1) {
+    if (visited.has(i)) continue;
     const ti = points[i]?.timestamp;
     if (!Number.isFinite(ti)) continue;
     const samePixelGroup: number[] = [i];
     for (let j = i + 1; j < result.length; j += 1) {
+      if (visited.has(j)) continue;
       const tj = points[j]?.timestamp;
-      if (Number.isFinite(tj) && Math.abs(result[j]!.x - result[i]!.x) < 0.5 && tj !== ti) {
+      if (Number.isFinite(tj) && Math.abs(result[j]!.x - result[i]!.x) < 0.5) {
         samePixelGroup.push(j);
       }
     }
+    for (const idx of samePixelGroup) visited.add(idx);
     if (samePixelGroup.length < 2) continue;
     const timestamps = samePixelGroup.map((idx) => points[idx]!.timestamp!);
     const minTs = Math.min(...timestamps);
     const maxTs = Math.max(...timestamps);
+    if (maxTs <= minTs) continue;
     const denom = periodMs && periodMs > maxTs - minTs ? periodMs : Math.max(1, maxTs - minTs);
     const centerTs = (minTs + maxTs) / 2;
     const baseX = result[i]!.x;
     for (const idx of samePixelGroup) {
-      const offsetRatio = Math.max(-0.45, Math.min(0.45, (points[idx]!.timestamp! - centerTs) / denom));
+      const offsetRatio = Math.max(-0.5, Math.min(0.5, (points[idx]!.timestamp! - centerTs) / denom));
       result[idx] = { x: baseX + offsetRatio * spanPx, y: result[idx]!.y };
     }
   }

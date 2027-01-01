@@ -42,6 +42,7 @@ type Options = {
   setIsStarting: (active: boolean, symbol?: string) => void;
   setReferenceReportId: Dispatch<SetStateAction<string>>;
   setTask: Dispatch<SetStateAction<TaskResponse | null>>;
+  registerTask?: (task: TaskResponse) => void;
   task: TaskResponse | null;
 };
 
@@ -109,6 +110,7 @@ export function useWorkspaceAnalysisActions(options: Options) {
     setIsStarting,
     setReferenceReportId,
     setTask,
+    registerTask,
     task,
   } = options;
   const notify = useNotify();
@@ -187,24 +189,29 @@ export function useWorkspaceAnalysisActions(options: Options) {
       // 说的必须是"没读回状态"，不是"启动失败"——后者会让用户以为什么都没发生，然后重复提交。
       try {
         const nextTask = await loadTask(created.task_id);
-        if (selectedSymbolIdRef.current === targetSymbol) {
+        if (registerTask) {
+          registerTask(nextTask);
+        } else if (selectedSymbolIdRef.current === targetSymbol) {
           setTask(nextTask);
         }
       } catch (cause) {
         const seededStatus = created.status ?? "queued";
-        if (selectedSymbolIdRef.current === targetSymbol && (seededStatus === "queued" || seededStatus === "running")) {
+        if (seededStatus === "queued" || seededStatus === "running") {
           const snapshot = created.workflow_snapshot ?? workflow;
-          // 首帧读详情失败仍为任务建立本地占位条目，让轮询回路自动接管并在网关恢复后补齐真状态。
-          setTask(
-            buildSeededTask({
-              taskId: created.task_id,
-              symbol: targetSymbol,
-              outputLanguage: created.output_language ?? outputLanguage,
-              status: seededStatus,
-              snapshot,
-              nowIso: new Date().toISOString(),
-            }),
-          );
+          // 首帧读详情失败仍为任务建立本地占位条目，无论中途是否切标的都由壳层轮询接管补齐真状态。
+          const seeded = buildSeededTask({
+            taskId: created.task_id,
+            symbol: targetSymbol,
+            outputLanguage: created.output_language ?? outputLanguage,
+            status: seededStatus,
+            snapshot,
+            nowIso: new Date().toISOString(),
+          });
+          if (registerTask) {
+            registerTask(seeded);
+          } else if (selectedSymbolIdRef.current === targetSymbol) {
+            setTask(seeded);
+          }
         }
         // 通知存事实：句子在视口按当前界面语言组装（原因也是事实，嵌套解析）。
         notify.error(
@@ -240,6 +247,7 @@ export function useWorkspaceAnalysisActions(options: Options) {
     positionState,
     referenceReportId,
     referenceTimeframes,
+    registerTask,
     selectedSymbolId,
     setIsStarting,
     setTask,
@@ -254,7 +262,9 @@ export function useWorkspaceAnalysisActions(options: Options) {
     setIsCancelling(true, targetTaskId);
     try {
       const cancelled = await cancelTask(targetTaskId);
-      if (selectedSymbolIdRef.current === targetSymbol) {
+      if (registerTask) {
+        registerTask(cancelled);
+      } else if (selectedSymbolIdRef.current === targetSymbol) {
         setTask(cancelled);
       }
       notify.dismissByKey("analysis.cancel");
@@ -266,7 +276,7 @@ export function useWorkspaceAnalysisActions(options: Options) {
     } finally {
       setIsCancelling(false, targetTaskId);
     }
-  }, [isCancelling, notify, selectedSymbolId, setIsCancelling, setTask, task]);
+  }, [isCancelling, notify, registerTask, selectedSymbolId, setIsCancelling, setTask, task]);
   return {
     workflow,
     selectReferenceReport,

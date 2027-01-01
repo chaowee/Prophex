@@ -9,22 +9,11 @@ from typing import cast
 from test_plan_candidates import _assessments, _facts, _window
 
 from prophex_gateway.models.prompting import AnalysisExecutionContext, DeterministicAnalysisBundle
-from prophex_gateway.models.report_provenance import (
-    ReportCanvasEvidence,
-    ReportCanvasEvidenceEntry,
-    ReportInputProvenance,
-)
 from prophex_gateway.models.reports import (
     AnalysisReport,
     ExecutionPlan,
     ExecutionPlans,
     PlanTargetRef,
-    PriceLadderItem,
-    QualityIssue,
-    ReportDigest,
-    ReportSummary,
-    SegmentBox,
-    SegmentContext,
     StructuredLevels,
 )
 from prophex_gateway.models.technical import (
@@ -48,7 +37,6 @@ from prophex_gateway.services.deterministic.wide_plans import build_trend_plan
 from prophex_gateway.services.deterministic.wide_targets import TargetCandidate, measured_moves
 from prophex_gateway.services.prompt_builder.output_contract import _build_schema_for_persona
 from prophex_gateway.services.report.report_number_audit import audit_report_numbers
-from prophex_gateway.services.report.report_read_sanitizer import sanitize_loaded_report
 from prophex_gateway.services.technical.signal_event_service import build_signal_events
 
 
@@ -291,9 +279,14 @@ def test_counter_trend_continuation_downgrades_to_watch_and_c_grade_uses_caution
     )
     penalty = plan_structure_penalty_for(plan=base_c, technical_facts=facts_with_poc)
     penalized = apply_structure_penalty(base_c, penalty)
-    assert penalized.rationale is not None
-    assert "Structure caution C:" in penalized.rationale
-    assert "C->C" not in penalized.rationale
+    assert penalized.structure_penalty is not None
+    assert penalized.structure_penalty.action == "caution"
+    assert penalized.structure_penalty.from_grade == "C"
+    assert penalized.structure_penalty.to_grade == "C"
+    assert any(
+        r.kind == "target_crosses_poc" and r.poc_price == "105.0000"
+        for r in penalized.structure_penalty.reasons
+    )
 
 
 def test_signal_events_respect_trend_regime_and_volatility_scales_by_timeframe() -> None:
@@ -392,84 +385,6 @@ def test_number_audit_supports_percent_and_bps_and_schema_gates_historical_compa
     assert numbers.get("0.000437") == "info"
 
 
-def test_report_read_sanitizer_heals_replacement_chars_false_history_and_corrupt_canvas_ladder() -> (
-    None
-):
-    legacy = AnalysisReport(
-        report_id="rpt_legacy",
-        task_id="task_legacy",
-        symbol="BTCUSDT",
-        status="completed",
-        created_at=datetime(2026, 11, 28, tzinfo=UTC),
-        updated_at=datetime(2026, 11, 28, tzinfo=UTC),
-        live_price="59571.90",
-        summary=ReportSummary(
-            direction="neutral", confidence="45%", thesis="1 小时筹码峰 59,817\ufffd\ufffd住现价。"
-        ),
-        digest=ReportDigest(
-            market_structure=["筹码峰 59,817\ufffd\ufffd形成争夺。"],
-            historical_comparison_summary="本轮上游四方无分歧（实际无被引用报告）。",
-        ),
-        reference=None,
-        structured_levels=StructuredLevels(invalidation_level="76168.80"),
-        segment_context=SegmentContext(
-            timeframe="1d",
-            box=SegmentBox(window=20, lower="73333.00", upper="76168.80"),
-            poc_wall_price="64105.90",
-        ),
-        provenance=ReportInputProvenance(
-            primary_timeframe="1d",
-            canvas_evidence=ReportCanvasEvidence(
-                entries=[
-                    ReportCanvasEvidenceEntry(
-                        asset_id="ray_1",
-                        kind="ray",
-                        readout="geometry",
-                        readout_status="ok",
-                        note="[1h 识别] MACD_HISTOGRAM(12,26,9) 常规底背离",
-                        readout_summary="线价 58321.40 · 距现价 2.14% · 上方",
-                        range_text="2.14 - 58321.40",
-                    )
-                ]
-            ),
-        ),
-        price_ladder=[
-            PriceLadderItem(price="59571.90", roles=["live_price"], distance_pct=0.0, side="at"),
-            PriceLadderItem(
-                price="29161.77",
-                range_text="2.14 - 58321.40",
-                roles=["canvas_level"],
-                distance_pct=-51.05,
-                side="below",
-            ),
-        ],
-        quality_issues=[
-            QualityIssue(
-                type="text",
-                severity="warning",
-                detail="原文含 \ufffd 字符",
-                location="final_report",
-            )
-        ],
-    )
-
-    healed = sanitize_loaded_report(legacy)
-    assert healed.summary is not None and "\ufffd" not in healed.summary.thesis
-    assert healed.digest is not None and healed.digest.market_structure is not None
-    assert "\ufffd" not in healed.digest.market_structure[0]
-    assert healed.digest.historical_comparison_summary is None
-    assert "\ufffd" not in healed.quality_issues[0].detail
-    assert healed.provenance is not None
-    entry = healed.provenance.canvas_evidence.entries[0]
-    assert entry.range_text is None
-    assert entry.reference_price == "58321.4000"
-    assert entry.readout_summary == "线价 58321.40 · 距现价 2.14% · 现价在线上方"
-    assert entry.note == "[1h 识别] MACD 柱体(12,26,9) 常规底背离"
-    canvas_rung = next(item for item in healed.price_ladder if "canvas_level" in item.roles)
-    assert canvas_rung.range_text is None
-    assert float(canvas_rung.price) == 58321.40
-
-
 def test_resting_plan_for_report_prefers_recalculated_resting_plan_over_stale_candidate() -> None:
     from prophex_gateway.services.report.reference_card import resting_plan_for_report
 
@@ -543,47 +458,3 @@ def test_price_ladder_parses_commas_scientific_notation_and_keeps_all_fallback_t
     )
     roles = {role for item in ladder for role in item.roles}
     assert {"plan_tp1", "plan_tp2", "plan_runner"} <= roles
-
-
-def test_sanitizer_fixes_micro_coin_canvas_range_indicator_tokens_and_persona_views() -> None:
-    from prophex_gateway.models.reports import PersonaView, PersonaViewPoint
-
-    legacy = AnalysisReport(
-        report_id="rpt_micro_1",
-        task_id="tsk_micro_1",
-        symbol="PEPEUSDT",
-        status="completed",
-        live_price="0.00001200",
-        price_ladder=[
-            PriceLadderItem(
-                price="1.25",
-                range_text="2.50 - 0.00001180",
-                roles=["canvas_level"],
-                label_hint="macd_histogram 关键位",
-                distance_pct=0.0,
-                side="above",
-            )
-        ],
-        persona_views=[
-            PersonaView(
-                persona="Judge",
-                direction="neutral",
-                summary_short="短评\ufffd内容",
-                key_points=[PersonaViewPoint(point="要点\ufffd", evidence="证据\ufffd")],
-                risks=["风险\ufffd"],
-                reasoning="理由\ufffd",
-            )
-        ],
-    )
-
-    healed = sanitize_loaded_report(legacy)
-    rung = healed.price_ladder[0]
-    assert rung.range_text is None
-    assert abs(float(rung.price) - 0.0000118) < 1e-10
-    assert rung.label_hint is not None and "macd_histogram" not in rung.label_hint
-    view = healed.persona_views[0]
-    assert view.summary_short == "短评内容"
-    assert view.key_points[0].point == "要点"
-    assert view.key_points[0].evidence == "证据"
-    assert view.risks == ["风险"]
-    assert view.reasoning == "理由"

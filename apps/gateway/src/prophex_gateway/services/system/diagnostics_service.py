@@ -23,6 +23,7 @@ from prophex_gateway.models.system import (
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.protocols import StreamDeliveryProvider
 from prophex_gateway.services.infra.proxy import ProxyRuntime
+from prophex_gateway.services.infra.upstream_errors import classify_upstream_error_text
 from prophex_gateway.services.settings.settings_service import SettingsService
 from prophex_gateway.services.system.readiness_service import ReadinessService
 
@@ -41,6 +42,7 @@ class DiagnosticsService:
         stream_delivery: StreamDeliveryProvider,
         proxy_runtime: ProxyRuntime,
         market_error_source: Callable[[], str | None] | None = None,
+        macro_database_file: str | None = None,
         clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._settings_service = settings_service
@@ -49,12 +51,13 @@ class DiagnosticsService:
         self._state_dir = state_dir
         self._migration_state = migration_state
         self._database_file = database_file
+        self._macro_database_file = macro_database_file
         self._log_file = log_file
         self._stream_delivery = stream_delivery
         self._proxy_runtime = proxy_runtime
         self._market_error_source = market_error_source
         self._local_check_lock = threading.Lock()
-        self._db_check_cache: tuple[float, tuple[int, int], str] | None = None
+        self._db_check_cache: tuple[float, tuple[tuple[int, int], ...], str] | None = None
         self._state_dir_ok_at: float | None = None
 
     @property
@@ -193,14 +196,22 @@ class DiagnosticsService:
                 reason="unaccessible",
                 detail=resolve_error_message("database_storage_fail", language),
             )
-        try:
-            stat = db_path.stat()
-            file_sig = (stat.st_mtime_ns, stat.st_size)
-        except OSError:
-            file_sig = (-1, -1)
+        check_paths = [db_path]
+        if self._macro_database_file:
+            macro_path = Path(self._macro_database_file)
+            if macro_path.exists():
+                check_paths.append(macro_path)
+        sigs: list[tuple[int, int]] = []
+        for path in check_paths:
+            try:
+                stat = path.stat()
+                sigs.append((stat.st_mtime_ns, stat.st_size))
+            except OSError:
+                sigs.append((-1, -1))
+        file_sig = tuple(sigs)
         now_mono = self._clock.monotonic()
         verdict: str | None = None
-        if not force and file_sig != (-1, -1):
+        if not force and all(sig != (-1, -1) for sig in file_sig):
             with self._local_check_lock:
                 cached = self._db_check_cache
             if (
@@ -210,14 +221,19 @@ class DiagnosticsService:
             ):
                 verdict = cached[2]
         if verdict is None:
-            try:
-                encoded = quote(db_path.resolve().as_posix(), safe="/:")
-                uri = f"file:{encoded}?mode=ro"
-                with closing(sqlite3.connect(uri, uri=True, timeout=2.0)) as conn:
-                    row = conn.execute("PRAGMA quick_check(1)").fetchone()
-                    verdict = str(row[0]).strip().lower() if row else "unknown"
-            except sqlite3.DatabaseError:
-                verdict = "corrupt"
+            verdict = "ok"
+            for path in check_paths:
+                try:
+                    encoded = quote(path.resolve().as_posix(), safe="/:")
+                    uri = f"file:{encoded}?mode=ro"
+                    with closing(sqlite3.connect(uri, uri=True, timeout=2.0)) as conn:
+                        row = conn.execute("PRAGMA quick_check(1)").fetchone()
+                        single = str(row[0]).strip().lower() if row else "unknown"
+                except sqlite3.DatabaseError:
+                    single = "corrupt"
+                if single != "ok":
+                    verdict = single
+                    break
             with self._local_check_lock:
                 self._db_check_cache = (now_mono, file_sig, verdict)
         if verdict != "ok":
@@ -271,16 +287,16 @@ class DiagnosticsService:
             )
         )
         raw_error = self._market_error_source() if self._market_error_source is not None else None
-        lowered = (raw_error or "").strip().lower()
-        if lowered:
-            if lowered.startswith("proxy_error"):
-                detail = raw_error.partition(":")[2].strip() or raw_error if raw_error else ""
+        kind = classify_upstream_error_text(raw_error)
+        if raw_error and raw_error.strip():
+            if kind == "proxy_error":
+                detail = raw_error.partition(":")[2].strip() or raw_error
                 return DiagnosticCheck(
                     check_id="market_network",
                     status="fail",
                     detail=resolve_error_message("proxy_error", language, detail=detail),
                 )
-            if "http_451" in lowered or "http 451" in lowered:
+            if kind == "region_restricted_451":
                 return DiagnosticCheck(
                     check_id="market_network",
                     status="attention",
@@ -288,7 +304,7 @@ class DiagnosticsService:
                         "market_network_blocked_451", language, egress=egress_label
                     ),
                 )
-            if "http_403" in lowered or "http 403" in lowered:
+            if kind == "region_restricted_403":
                 return DiagnosticCheck(
                     check_id="market_network",
                     status="attention",
@@ -296,12 +312,7 @@ class DiagnosticsService:
                         "market_network_blocked", language, egress=egress_label, reason="HTTP 403"
                     ),
                 )
-            if (
-                lowered.startswith("request_timeout")
-                or lowered.startswith("network_error")
-                or "live probe request_timeout" in lowered
-                or "live probe network_error" in lowered
-            ):
+            if kind in {"request_timeout", "network_error"}:
                 key = (
                     "market_network_direct_unreachable"
                     if plan.is_direct

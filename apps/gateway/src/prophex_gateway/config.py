@@ -4,13 +4,13 @@ import logging
 import os
 import secrets
 import sys
-import tempfile
 from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
-from prophex_gateway.local_runtime_permissions import ensure_owner_can_replace, restrict_to_owner
+from prophex_gateway.local_runtime_permissions import ensure_owner_can_replace
 from prophex_gateway.models.settings import DEFAULT_PROVIDER_REQUEST_TIMEOUT_SECONDS
+from prophex_gateway.services.infra.atomic_io import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -207,28 +207,16 @@ class AppSettings(BaseModel):
 
         token = secrets.token_hex(16)
         try:
-            state_dir.mkdir(parents=True, exist_ok=True)
-            # 原子写：先写同目录临时文件再 os.replace，避免半写状态把空/截断 token 落盘
-            # （与 discovery.json 的 _write_discovery_record 风格一致）。
-            fd, tmp_path = tempfile.mkstemp(dir=state_dir, prefix=".tmp-", suffix=".token")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    f.write(token)
-                try:
-                    os.replace(tmp_path, token_file)
-                except PermissionError:
-                    if not ensure_owner_can_replace(token_file):
-                        raise
-                    os.replace(tmp_path, token_file)
-            except OSError:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    logger.debug("Failed to clean up tmp file: %s", tmp_path)
-                raise
-            # 收成本账户读写（Unix 0600；Windows 走 icacls，授权是 modify 而不是只读——
-            # 这一份是会被重写的，只读会让下一轮写不进去）。
-            restrict_to_owner(token_file)
+            atomic_write_text(
+                token_file,
+                token,
+                suffix=".token",
+                recover_owner_acl=True,
+                restrict_owner=True,
+                on_cleanup_error=lambda tmp, _exc: logger.debug(
+                    "Failed to clean up tmp file: %s", tmp
+                ),
+            )
             print(f"[Prophex] Generated local token written to: {token_file}", file=sys.stderr)
         except OSError as exc:
             print(
@@ -276,7 +264,7 @@ class AppSettings(BaseModel):
             {
                 "host": os.getenv("PROPHEX_HOST", "127.0.0.1"),
                 "port": _env_int("PROPHEX_PORT", 18432),
-                "version": os.getenv("PROPHEX_VERSION", "0.4.2"),
+                "version": os.getenv("PROPHEX_VERSION", "0.4.3"),
                 "app_name": os.getenv("PROPHEX_APP_NAME", "Prophex Gateway"),
                 "environment": environment,
                 "token": os.getenv("PROPHEX_LOCAL_TOKEN"),

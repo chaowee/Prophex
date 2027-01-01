@@ -19,23 +19,24 @@ from prophex_gateway.error_codes import MARKET_LIVE_UNAVAILABLE
 from prophex_gateway.localization import resolve_error_message
 from prophex_gateway.models.common import ApiError
 from prophex_gateway.models.symbols import normalize_symbol_code, parse_symbol
+from prophex_gateway.services.infra.upstream_errors import classify_upstream_error_text
 
 _RATE_LIMIT_RETRY_PATTERN = re.compile(r"binance_rate_limited_retry_after_(\d+)s", re.IGNORECASE)
 
 
 def _market_unavailable_message(cause: BaseException | None, language: OutputLanguage) -> str:
     detail = str(cause or "").strip()
-    lowered = detail.lower()
-    if "http_451" in lowered or "http 451" in lowered:
+    kind = classify_upstream_error_text(detail)
+    if kind == "region_restricted_451":
         return resolve_error_message("market_region_restricted_451", language)
-    if "http_403" in lowered or "http 403" in lowered:
+    if kind == "region_restricted_403":
         return resolve_error_message("market_access_forbidden_403", language)
     matched = _RATE_LIMIT_RETRY_PATTERN.search(detail)
     if matched is not None:
         return resolve_error_message(
             "market_rate_limited_retry", language, seconds=matched.group(1)
         )
-    if "http_418" in lowered or "http_429" in lowered or "rate_limited" in lowered:
+    if kind == "rate_limited":
         return resolve_error_message("market_rate_limited", language)
     return resolve_error_message("market_live_unavailable", language)
 

@@ -18,6 +18,7 @@ from prophex_gateway.contracts.generated import (
     MarketDataSource,
 )
 from prophex_gateway.services.infra.log_service import LogService
+from prophex_gateway.services.infra.periodic_worker import PeriodicWorker
 from prophex_gateway.services.market.request_budget import background_budget_pacing
 
 DEFAULT_DERIVATIVES_WARMUP_INTERVAL_SECONDS = 3600.0
@@ -50,7 +51,11 @@ class DerivativesWarmupService:
         self._pace_seconds = max(pace_seconds, 0.0)
         self._initial_delay_seconds = max(initial_delay_seconds, 0.0)
         self._stop_event = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._worker = PeriodicWorker(
+            name="derivatives-watchlist-warmup",
+            target=self._run_loop,
+            stop_event=self._stop_event,
+        )
 
     def warm_symbol(
         self,
@@ -112,26 +117,11 @@ class DerivativesWarmupService:
 
     def start(self) -> None:
         """启动后台自选衍生品预热线程（幂等）。"""
-        if self._thread is not None and self._thread.is_alive():
-            return
-        self._stop_event.clear()
-        self._thread = threading.Thread(
-            target=self._run_loop,
-            name="derivatives-watchlist-warmup",
-            daemon=True,
-        )
-        self._thread.start()
+        self._worker.start()
 
     def shutdown(self) -> None:
         """发出停止信号并等待预热线程受控退出。"""
-        self._stop_event.set()
-        thread = self._thread
-        if thread is None:
-            return
-        if thread.ident != threading.current_thread().ident and thread.is_alive():
-            thread.join(timeout=2)
-        if not thread.is_alive():
-            self._thread = None
+        self._worker.stop(timeout=2.0)
 
     def _run_loop(self) -> None:
         if self._initial_delay_seconds > 0 and self._stop_event.wait(self._initial_delay_seconds):

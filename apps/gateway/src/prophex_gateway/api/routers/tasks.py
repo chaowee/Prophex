@@ -16,7 +16,7 @@ from prophex_gateway.contracts.generated import (
     OutputLanguage,
     TaskStatus,
 )
-from prophex_gateway.error_codes import QUEUE_FULL, TASK_ALREADY_ACTIVE
+from prophex_gateway.error_codes import GATEWAY_SHUTTING_DOWN, QUEUE_FULL, TASK_ALREADY_ACTIVE
 from prophex_gateway.localization import resolve_error_message
 from prophex_gateway.models.common import DataEnvelope
 from prophex_gateway.models.tasks import (
@@ -31,7 +31,11 @@ from prophex_gateway.services.infra.event_bus import EventBus
 from prophex_gateway.services.report.report_service import ReportService
 from prophex_gateway.services.settings.settings_service import SettingsService
 from prophex_gateway.services.system.readiness_service import ReadinessService
-from prophex_gateway.services.task.task_service import TaskAlreadyActiveError, TaskService
+from prophex_gateway.services.task.task_service import (
+    TaskAlreadyActiveError,
+    TaskService,
+    TaskShuttingDownError,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["tasks"], dependencies=[Depends(require_local_token)])
 
@@ -112,14 +116,17 @@ def create_task(
             error_code, detail = blocker
             raise_api_error(409, error_code, detail)
 
-    decision, _reason = task_service.try_enqueue()
-    if decision == "rejected":
-        raise_api_error(429, QUEUE_FULL, resolve_error_message("queue_full", language))
-
     try:
         result = task_service.create_task(payload)
+    except TaskShuttingDownError as exc:
+        raise_api_error(
+            503,
+            GATEWAY_SHUTTING_DOWN,
+            resolve_error_message("gateway_shutting_down", language),
+            cause=exc,
+        )
     except TaskAlreadyActiveError as exc:
-        active = task_service.find_active_task_for_symbol(payload.symbol)
+        active = exc.active_task or task_service.find_active_task_for_symbol(payload.symbol)
         raise_api_error(
             409,
             TASK_ALREADY_ACTIVE,

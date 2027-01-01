@@ -32,7 +32,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from decimal import InvalidOperation, Overflow
 from typing import Any, Final, get_args
 
@@ -80,6 +81,7 @@ def geometry_readouts_for(
     snapshot: MarketAnalysisSnapshot | None,
     current_price: str | None = None,
     price_scale: PriceScale = "linear",
+    anchored_snapshot_reader: Callable[[datetime], MarketAnalysisSnapshot | None] | None = None,
 ) -> list[dict[str, Any]]:
     """图上的手画资产 → 读数列表（顺序跟着 `chart_content` 不变）。
 
@@ -109,12 +111,32 @@ def geometry_readouts_for(
             "as_of": bars.as_of,
             "basis": dict(basis_block),
         }
+        eval_bars = bars
         anchors, reason = parse_anchors(
             obj,
             kind,
-            bars,
+            eval_bars,
             allow_projection=kind in TIME_BASED_KINDS,
         )
+        # Anchored VWAP 锚点早于主分析窗口首根时，从本地行情库按 [anchor_time, last_closed] 重读完整区间。
+        if (
+            kind == "anchored_vwap"
+            and anchors is not None
+            and anchors[0].index is None
+            and anchors[0].time is not None
+            and anchors[0].time < eval_bars.times[0]
+            and anchored_snapshot_reader is not None
+        ):
+            ext_snapshot = anchored_snapshot_reader(anchors[0].time)
+            ext_bars = bars_from_snapshot(
+                ext_snapshot, current_price=current_price, price_scale=price_scale
+            )
+            if ext_bars is not None:
+                ext_anchors, ext_reason = parse_anchors(obj, kind, ext_bars, allow_projection=True)
+                if ext_anchors is not None and ext_anchors[0].index is not None:
+                    eval_bars = ext_bars
+                    anchors = ext_anchors
+                    reason = ext_reason
         if anchors is None:
             assert reason is not None
             entry.update(
@@ -127,7 +149,7 @@ def geometry_readouts_for(
             readouts.append(entry)
             continue
         try:
-            values, reason, flags = READERS[kind](anchors, bars)
+            values, reason, flags = READERS[kind](anchors, eval_bars)
         except (InvalidOperation, Overflow):
             values, reason, flags = {}, "numeric_overflow", ReaderFlags()
         entry.update(

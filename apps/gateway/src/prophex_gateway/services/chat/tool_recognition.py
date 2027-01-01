@@ -8,6 +8,7 @@ from typing import Any, cast
 from prophex_gateway.contracts.generated import (
     TIMEFRAME_MS,
     IndicatorMode,
+    PriceScale,
     RecognitionScale,
 )
 from prophex_gateway.models.chart_objects import normalize_chart_symbol
@@ -31,6 +32,7 @@ def scan_chart_recognition_tool(
     recognition_service: ChatRecognitionScanner | None,
     chart_indicators_resolver: Callable[[], tuple[IndicatorMode, list[IndicatorSpec]]]
     | None = None,
+    price_scale_resolver: Callable[[], PriceScale] | None = None,
     language: str = "zh-CN",
 ) -> ChatToolOutcome:
     symbol = normalize_chart_symbol(require_str(args, "symbol"))
@@ -68,11 +70,18 @@ def scan_chart_recognition_tool(
     if chart_indicators_resolver is not None:
         _, extra_specs = chart_indicators_resolver()
 
+    raw_price_scale = args.get("price_scale")
+    if raw_price_scale in {"linear", "log"}:
+        price_scale = cast(PriceScale, raw_price_scale)
+    else:
+        price_scale = price_scale_resolver() if price_scale_resolver is not None else "linear"
+
     scan_res = recognition_service.scan(
         symbol=symbol,
         timeframe=timeframe,
         candles=candles,
         scale=scale,
+        price_scale=price_scale,
         language=language,
         extra_indicators=extra_specs,
     )

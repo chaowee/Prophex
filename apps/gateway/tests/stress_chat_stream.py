@@ -31,6 +31,7 @@ from prophex_gateway.services.chat.session_store import ChatSessionStore
 from prophex_gateway.services.chat.turn_bus import (
     ChatSseItem,
     ChatStreamOverflow,
+    ChatSubscriberQueue,
 )
 from prophex_gateway.services.infra.storage import SQLiteStorage
 
@@ -55,7 +56,7 @@ def _live_factory(clock: Clock) -> Callable[[str], ChatLiveAttempt]:
 
 
 def _drain(
-    subscriber: queue.Queue[ChatSseItem | None | ChatStreamOverflow],
+    subscriber: ChatSubscriberQueue,
 ) -> tuple[list[ChatSseEvent], bool]:
     events: list[ChatSseEvent] = []
     overflowed = False

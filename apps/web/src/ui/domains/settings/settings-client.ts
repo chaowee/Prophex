@@ -1,3 +1,4 @@
+import type { ThinkingLevel } from "@/generated/gateway-contracts";
 import type {
   DeepSeekModelSettings_Output,
   DiagnosticsExportResponse,
@@ -10,9 +11,15 @@ import type {
   SystemLogEntry,
 } from "@/generated/gateway-response-contracts";
 import { fetchGatewayJson } from "@/ui/lib/gateway-client";
-import { logger } from "@/ui/lib/logger";
+import {
+  ensureSettingsStoreBound,
+  expireSettingsSnapshotFreshness,
+  getFreshSettingsSnapshot,
+  publishSettingsSnapshot,
+  resetSettingsStore,
+} from "./settings-store";
 
-export type ThinkingLevel = "off" | "low" | "high" | "max";
+export type { ThinkingLevel };
 
 export type DeepSeekModelResponse = DeepSeekModelSettings_Output;
 export type PromptTemplateResponse = PromptTemplateSettings;
@@ -32,53 +39,24 @@ export type RuntimeStatusResponse = RuntimeStatus;
 export type SettingsUpdatePayload = Omit<SettingsDataResponse, "prompt_templates" | "capabilities">;
 
 const SETTINGS_COALESCE_WINDOW_MS = 1_500;
-const SETTINGS_CHANNEL_NAME = "prophex:settings";
 let inFlightSettingsRequest: Promise<SettingsDataResponse> | null = null;
-let cachedSettingsRecord: { data: SettingsDataResponse; expiresAt: number } | null = null;
 let settingsInvalidationBound = false;
-let settingsBroadcastChannel: BroadcastChannel | null | undefined;
-
-function getSettingsBroadcastChannel(): BroadcastChannel | null {
-  if (settingsBroadcastChannel !== undefined) return settingsBroadcastChannel;
-  if (typeof BroadcastChannel === "undefined" || typeof window === "undefined") {
-    settingsBroadcastChannel = null;
-    return null;
-  }
-  try {
-    const channel = new BroadcastChannel(SETTINGS_CHANNEL_NAME);
-    channel.onmessage = (event: MessageEvent<{ type?: unknown; settings?: unknown }>) => {
-      if (event.data?.type === "settings-updated") {
-        invalidateSettingsCache();
-        window.dispatchEvent(new CustomEvent("prophex:settings-updated", { detail: event.data.settings ?? null }));
-      }
-    };
-    settingsBroadcastChannel = channel;
-  } catch {
-    settingsBroadcastChannel = null;
-  }
-  return settingsBroadcastChannel;
-}
-
-function broadcastSettingsUpdate(settings: SettingsDataResponse): void {
-  try {
-    getSettingsBroadcastChannel()?.postMessage({ type: "settings-updated", settings });
-  } catch (error: unknown) {
-    logger.debug("broadcast settings update failed", { error: String(error) });
-  }
-}
 
 function ensureSettingsInvalidationListeners(): void {
+  ensureSettingsStoreBound();
   if (settingsInvalidationBound || typeof window === "undefined") return;
   settingsInvalidationBound = true;
-  getSettingsBroadcastChannel();
-  window.addEventListener("prophex:settings-updated", invalidateSettingsCache);
+  // 只有模型健康跃迁与测试重置才需要失效缓存重读；保存/重置/跨标签更新直接写入完整快照，不自毁缓存。
   window.addEventListener("prophex:model-status-updated", invalidateSettingsCache);
-  window.addEventListener("prophex:test-reset", invalidateSettingsCache);
+  window.addEventListener("prophex:test-reset", () => {
+    invalidateSettingsCache();
+    resetSettingsStore();
+  });
 }
 
 function invalidateSettingsCache(): void {
   inFlightSettingsRequest = null;
-  cachedSettingsRecord = null;
+  expireSettingsSnapshotFreshness();
 }
 
 function withCallerSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -107,17 +85,21 @@ export async function loadSettings(options?: { signal?: AbortSignal; force?: boo
   const { signal, force = false } = options ?? {};
   if (force) {
     invalidateSettingsCache();
-  } else if (cachedSettingsRecord && Date.now() < cachedSettingsRecord.expiresAt) {
-    return withCallerSignal(Promise.resolve(cachedSettingsRecord.data), signal);
+  } else {
+    const fresh = getFreshSettingsSnapshot();
+    if (fresh) {
+      return withCallerSignal(Promise.resolve(fresh), signal);
+    }
   }
   if (!inFlightSettingsRequest) {
     const request = fetchGatewayJson<{ data: SettingsDataResponse }>("/api/v1/settings")
       .then((envelope) => {
         if (inFlightSettingsRequest === request) {
-          cachedSettingsRecord = {
-            data: envelope.data,
-            expiresAt: Date.now() + SETTINGS_COALESCE_WINDOW_MS,
-          };
+          publishSettingsSnapshot(envelope.data, {
+            ttlMs: SETTINGS_COALESCE_WINDOW_MS,
+            broadcast: false,
+            dispatchWindowEvent: false,
+          });
         }
         return envelope.data;
       })
@@ -139,8 +121,11 @@ export async function saveSettings(payload: SettingsUpdatePayload, options?: { s
       ...options,
     })
   ).data;
-  cachedSettingsRecord = { data: next, expiresAt: Date.now() + SETTINGS_COALESCE_WINDOW_MS };
-  broadcastSettingsUpdate(next);
+  publishSettingsSnapshot(next, {
+    ttlMs: SETTINGS_COALESCE_WINDOW_MS,
+    broadcast: true,
+    dispatchWindowEvent: true,
+  });
   return next;
 }
 
@@ -149,8 +134,11 @@ export async function resetSettings(options?: { signal?: AbortSignal }) {
   const next = (
     await fetchGatewayJson<{ data: SettingsDataResponse }>("/api/v1/settings/reset", { method: "POST", ...options })
   ).data;
-  cachedSettingsRecord = { data: next, expiresAt: Date.now() + SETTINGS_COALESCE_WINDOW_MS };
-  broadcastSettingsUpdate(next);
+  publishSettingsSnapshot(next, {
+    ttlMs: SETTINGS_COALESCE_WINDOW_MS,
+    broadcast: true,
+    dispatchWindowEvent: true,
+  });
   return next;
 }
 /**

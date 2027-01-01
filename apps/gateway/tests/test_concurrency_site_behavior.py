@@ -262,7 +262,8 @@ def test_research_service_run_worker_cancels_and_joins() -> None:
     assert run.status == "running"
     assert service.started.wait(timeout=2.0)
     cancelled = service.cancel_run(run.run_id)
-    assert cancelled.status == "cancelled"
+    assert cancelled.status == "running"
+    assert cancelled.stage == "cancelling"
     service.release.set()
     service.join_workers(timeout=2.0)
     final = service.get_run(run.run_id)

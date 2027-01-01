@@ -17,6 +17,7 @@ from prophex_gateway.models.research import (
     MacroRegimeSnapshot,
     MarketBreadthSummary,
     ResearchCockpitResponse,
+    ResearchCoordinateItem,
     ResearchEvidenceCard,
     ResearchProvenanceEntry,
     ResearchSuggestedTopic,
@@ -422,3 +423,72 @@ class ResearchCockpitService:
                 cards.append(build_report_diff_evidence(diff, language=language))
 
         return cards, provenance
+
+    def build_lens_coordinates(
+        self,
+        *,
+        lens: ResearchLensId,
+        symbol: str,
+        analog_preset: AnalogPresetId = "extreme_oversold_volume",
+        lookback_days: int = 180,
+        language: str = "zh-CN",
+    ) -> list[ResearchCoordinateItem]:
+        """直接从结构化宏观、筹码与历史基率对象提炼研报顶层坐标，彻底避免前端正则刮取文案。"""
+        sym = symbol.upper()
+        coords: list[ResearchCoordinateItem] = []
+
+        if lens in {"panoramic_macro", "macro_regime", "market_rotation", "custom_deep_dive"}:
+            macro = self._facts.macro_regime(language=language)
+            valued_metrics = [
+                m for m in macro.metrics if m.value is not None and str(m.value).strip() != ""
+            ]
+            headline_metric = next(
+                (m for m in valued_metrics if m.series_id in {"FED_NET_LIQ", "DFII10", "WALCL"}),
+                valued_metrics[0] if valued_metrics else None,
+            )
+            if headline_metric is not None:
+                unit = (
+                    f" {headline_metric.unit}"
+                    if headline_metric.unit and headline_metric.unit != "%"
+                    else (headline_metric.unit or "")
+                )
+                coords.append(
+                    ResearchCoordinateItem(
+                        kind="macro",
+                        value=f"{headline_metric.label} {headline_metric.value}{unit}",
+                    )
+                )
+            elif macro.summary:
+                coords.append(ResearchCoordinateItem(kind="macro", value=macro.summary))
+
+        if lens != "market_rotation":
+            vp = self._facts.volume_profile(sym, lookback_days=lookback_days)
+            if vp.status == "ok" and vp.poc_price is not None:
+                coords.append(
+                    ResearchCoordinateItem(
+                        kind="volume_profile",
+                        value=f"POC {fmt_price(vp.poc_price)}",
+                    )
+                )
+
+        if lens in {"panoramic_macro", "structure_base_rate", "custom_deep_dive"}:
+            analogs = self._facts.historical_analogs(sym, preset=analog_preset, language=language)
+            if analogs.status == "ok" and analogs.sample_count > 0:
+                win = (
+                    f"{analogs.win_rate_30d_pct:.0f}%"
+                    if analogs.win_rate_30d_pct is not None
+                    else "--"
+                )
+                med = (
+                    f"{analogs.median_return_30d_pct:+.1f}%"
+                    if analogs.median_return_30d_pct is not None
+                    else "--"
+                )
+                val = (
+                    f"30D win {win} · med {med} (N={analogs.sample_count})"
+                    if is_english_output(language)
+                    else f"30日胜率 {win} · 中位 {med}（N={analogs.sample_count}）"
+                )
+                coords.append(ResearchCoordinateItem(kind="historical_analogs", value=val))
+
+        return coords

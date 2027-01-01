@@ -3,11 +3,12 @@ from __future__ import annotations
 import json
 import logging
 import os
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from typing import Callable, cast
+
+import httpx
 
 from prophex_gateway.config import AppSettings
 from prophex_gateway.local_runtime_core import (
@@ -44,9 +45,11 @@ from prophex_gateway.services.chat.search import DeepSeekWebClient
 from prophex_gateway.services.chat.session_store import ChatSessionStore
 from prophex_gateway.services.chat.tools import ChatToolRegistry
 from prophex_gateway.services.chat.turn_bus import ChatEventBroker, ChatTurnRegistry
+from prophex_gateway.services.infra.atomic_io import atomic_write_text
 from prophex_gateway.services.infra.event_bus import EventBus
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.network_reconnect import NetworkReconnectService
+from prophex_gateway.services.infra.provider_client import ProviderClient
 from prophex_gateway.services.infra.provider_registry_service import DeepSeekProviderClient
 from prophex_gateway.services.infra.proxy import ProxyRuntime
 from prophex_gateway.services.infra.storage import SQLiteStorage
@@ -144,6 +147,8 @@ class GatewayRuntime:
         self.diagnostics_service: DiagnosticsService | None = None
         self.diagnostics_export_service: DiagnosticsExportService | None = None
         self._server_exit_trigger: Callable[[], None] | None = None
+        self._shutdown_event = Event()
+        self._started = False
         self._is_shut_down = False
 
     def _init_market_services(self) -> None:
@@ -210,6 +215,9 @@ class GatewayRuntime:
             alert_service=self.alert_service,
             market_stream_service=self.market_stream_service,
             readiness_provider=lambda: self.readiness_service,
+            macro_cooldown_resetter=lambda: (
+                self.research.macro_service.clear_region_restricted_cooldowns()
+            ),
             log_service=self.log_service,
         )
         self.chart_asset_service.set_lifecycle_callbacks(
@@ -267,8 +275,14 @@ class GatewayRuntime:
         self.technical_analysis_service = TechnicalAnalysisService()
         self.deterministic_analysis_service = DeterministicAnalysisService()
         self.prompt_builder_service = PromptBuilderService()
+        self.shared_provider_client = ProviderClient(
+            proxy_runtime=self.proxy_runtime,
+            default_timeout=httpx.Timeout(float(settings.provider_request_timeout_seconds)),
+        )
         self.provider_registry_service = DeepSeekProviderClient(
-            settings, proxy_runtime=self.proxy_runtime
+            settings,
+            proxy_runtime=self.proxy_runtime,
+            provider_client=self.shared_provider_client,
         )
         self.persona_runner_service = PersonaRunnerService(
             executor_max_workers=settings.persona_executor_max_workers,
@@ -291,8 +305,14 @@ class GatewayRuntime:
         )
         self.chat_turn_registry = ChatTurnRegistry()
         self.chat_event_broker = ChatEventBroker()
-        self.chat_provider_client = DeepSeekChatClient(proxy_runtime=self.proxy_runtime)
-        self.chat_web_client = DeepSeekWebClient(proxy_runtime=self.proxy_runtime)
+        self.chat_provider_client = DeepSeekChatClient(
+            proxy_runtime=self.proxy_runtime,
+            provider_client=self.shared_provider_client,
+        )
+        self.chat_web_client = DeepSeekWebClient(
+            proxy_runtime=self.proxy_runtime,
+            pool=self.shared_provider_client.http_pool,
+        )
         self.chat_prompt_source = ChatPromptSource()
         self.research: ResearchSubsystem = build_research_subsystem(
             cast(ResearchRuntimeHost, self),
@@ -312,22 +332,31 @@ class GatewayRuntime:
     def request_server_exit(self) -> bool:
         if self._server_exit_trigger is None:
             return False
-        # 先向在途 SSE / 行情流发送收口哨兵，打破 Uvicorn 等待 HTTP 流结束才能进 lifespan 的环形死锁。
-        self.chat_turn_registry.cancel_all()
+        self._shutdown_event.set()
+        # 先向全部异步作业与在途 SSE / WebSocket 流广播停机准入与退出哨兵，
+        # 打破 Uvicorn 等待长连接结束才能进 lifespan 的环形死锁。
+        self.task_service.request_shutdown()
+        self.market_download_service.request_shutdown()
+        self.chat_turn_registry.request_shutdown()
         self.chat_event_broker.close_all()
         self.research.request_shutdown()
         self.market_stream_service.stop()
+        self.alert_event_channel.close_all()
         self.alert_service.shutdown()
         self._server_exit_trigger()
         return True
 
     def startup(self) -> None:
+        if self._started and not self._is_shut_down:
+            return
         # 运行锁是第一件事：同一 state 目录同时只允许一个网关写库。dev 与 managed
         # 共库时由它互斥（见 serve.py 对 GatewayLockError 的处理）。
+        self._shutdown_event.clear()
         self._is_shut_down = False
         self._gateway_lock = acquire_gateway_lock(self.settings.paths.state_dir)
         try:
             self._startup_locked()
+            self._started = True
         except BaseException:
             self.shutdown()
             raise
@@ -372,6 +401,7 @@ class GatewayRuntime:
             state_dir=str(self.settings.paths.state_dir),
             migration_state=migration_state,
             database_file=str(self.settings.paths.database_file),
+            macro_database_file=str(self.settings.paths.macro_database_file),
             log_file=str(self.settings.paths.log_file),
             stream_delivery=self.market_stream_service,
             proxy_runtime=self.proxy_runtime,
@@ -382,6 +412,7 @@ class GatewayRuntime:
             self.settings_service,
             self.log_service,
         )
+        self.alert_service.start_stream_worker()
         self.market_stream_service.start()
         # Chat 装配的后半段（settings_service 已就绪）：工具注册表、agent loop，
         # 以及崩溃遗留 open turn 的启动收口。
@@ -423,6 +454,9 @@ class GatewayRuntime:
                         None
                         if self.settings_service is None
                         else self.settings_service.chat_web_credentials()
+                    ),
+                    stream_idle_timeout_resolver=lambda: float(
+                        settings_service.workflow_defaults().provider_request_timeout_seconds
                     ),
                 ),
             ),
@@ -474,15 +508,20 @@ class GatewayRuntime:
     def shutdown(self) -> None:
         if self._is_shut_down:
             return
+        self._shutdown_event.set()
         self._is_shut_down = True
+        self._started = False
         self.log_service.info("gateway.runtime", "Runtime shutting down")
-        # 1. 先发出全部后台服务与线程的停止/取消信号并唤醒 SSE 订阅队列。
+        # 1. 先发出全部后台服务与线程的停止/取消信号并唤醒 SSE / WebSocket 订阅队列。
         if self.readiness_service is not None:
             self.readiness_service.shutdown()
-        self.chat_turn_registry.cancel_all()
+        self.task_service.request_shutdown()
+        self.market_download_service.request_shutdown()
+        self.chat_turn_registry.request_shutdown()
         self.chat_event_broker.close_all()
         self.research.request_shutdown()
         self.market_stream_service.stop()
+        self.alert_event_channel.close_all()
         self.alert_service.shutdown()
         # 2. 立即关闭上游 HTTP 连接池，使阻塞在网络读上的分析/会话工作线程快速中断返回。
         if self.binance_client is not None:
@@ -491,6 +530,7 @@ class GatewayRuntime:
         self.provider_registry_service.shutdown()
         self.chat_provider_client.close()
         self.chat_web_client.close()
+        self.shared_provider_client.close()
         # 3. 回收任务、下载、多角色执行池、研究后台线程、行情刷新与会话线程。
         self.task_service.shutdown()
         self.market_download_service.shutdown()
@@ -526,21 +566,15 @@ class GatewayRuntime:
         if self.discovery is None:
             return
         path = self.settings.paths.discovery_file
-        path.parent.mkdir(parents=True, exist_ok=True)
         content = json.dumps(
             self.discovery.model_dump(mode="json", exclude={"token"}), ensure_ascii=True, indent=2
         )
-        fd, tmp_path = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".json")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(content)
-            os.replace(tmp_path, path)
-        except OSError:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                logger.debug("Failed to clean up tmp file: %s", tmp_path)
-            raise
+        atomic_write_text(
+            path,
+            content,
+            suffix=".json",
+            on_cleanup_error=lambda tmp, _exc: logger.debug("Failed to clean up tmp file: %s", tmp),
+        )
 
     def _remove_discovery_record(self) -> None:
         try:
@@ -552,6 +586,8 @@ class GatewayRuntime:
 
     def _run_background_full_probe(self) -> None:
         try:
+            if self._shutdown_event.is_set():
+                return
             if self.readiness_service is None:
                 self.log_service.warning(
                     "gateway.runtime",
@@ -559,8 +595,11 @@ class GatewayRuntime:
                 )
                 return
             self.readiness_service.refresh(full_probe=True)
+            if self._shutdown_event.is_set():
+                return
             self.alert_service.evaluate_startup_gaps()
-        except (OSError, RuntimeError) as exc:
-            self.log_service.error(
-                "gateway.runtime", f"Background full readiness probe failed: {exc}"
-            )
+        except Exception as exc:
+            if not self._shutdown_event.is_set():
+                self.log_service.error(
+                    "gateway.runtime", f"Background full readiness probe failed: {exc}"
+                )

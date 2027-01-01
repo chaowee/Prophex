@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from prophex_gateway.contracts import SHARED_CONSTANTS
 from prophex_gateway.contracts.generated import (
     ANALYSIS_TIMEFRAMES,
+    MAX_ANALYSIS_CUSTOM_INDICATORS,
     AnalysisTimeframe,
     CoreWorkflowStep,
     IndicatorMode,
@@ -23,7 +24,6 @@ from prophex_gateway.localization import normalize_output_language
 from prophex_gateway.models.percent import STRICT_DECIMAL_PATTERN, readable_percent
 from prophex_gateway.models.symbols import parse_symbol
 from prophex_gateway.models.technical import (
-    MAX_ANALYSIS_CUSTOM_INDICATORS,
     IndicatorSpec,
     resolve_preset_indicator_specs,
 )

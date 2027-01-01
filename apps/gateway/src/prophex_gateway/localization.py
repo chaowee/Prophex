@@ -237,7 +237,7 @@ _ERROR_MESSAGES_ZH: dict[str, str] = {
     "chat_invalid_content": "编辑后的消息不能为空",
     "chat_turn_not_latest_edit": "只能编辑当前最后一条轮次；更早轮次之后已有新问题。",
     "chat_turn_not_editable": "这一轮没有可编辑的用户消息。",
-    "chat_no_active_turn": "会话当前没有进行中的生成",
+    "gateway_shutting_down": "网关正在退出，暂不接收新的后台任务或会话请求。",
     "chat_stream_overflow": "连接积压，正在从日志续传。",
     # --- 附件上传（services/chat/attachments.py，路由按 code 取） ---
     "image_empty": "图片是空文件。",
@@ -434,7 +434,7 @@ _ERROR_MESSAGES_EN: dict[str, str] = {
     "chat_invalid_content": "The edited message cannot be empty.",
     "chat_turn_not_latest_edit": "Only the latest turn can be edited; newer questions already follow earlier ones.",
     "chat_turn_not_editable": "This turn has no editable user message.",
-    "chat_no_active_turn": "The session has no generation in progress.",
+    "gateway_shutting_down": "Gateway is shutting down and cannot accept new background jobs or chat turns.",
     "chat_stream_overflow": "The connection fell behind; resuming from the persisted log.",
     "image_empty": "The image is an empty file.",
     "image_too_large": "The image exceeds {max_mb} MB; crop or compress it before sending.",

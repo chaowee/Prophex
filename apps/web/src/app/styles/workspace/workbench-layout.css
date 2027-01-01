@@ -12,11 +12,13 @@
   min-height: 0;
 }
 
-.workspace-page-layer--workbench {
+.workspace-page-layer--workbench,
+.workspace-page-layer--research {
   display: none;
 }
 
-.workspace-page-layer--workbench.is-active {
+.workspace-page-layer--workbench.is-active,
+.workspace-page-layer--research.is-active {
   display: block;
 }
 

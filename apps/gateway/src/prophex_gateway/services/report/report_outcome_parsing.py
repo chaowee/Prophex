@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -18,10 +17,10 @@ from prophex_gateway.models.reports import (
     PlanMap,
 )
 from prophex_gateway.services.infra.price_decimal import finite_decimal
+from prophex_gateway.services.infra.price_range_parser import parse_price_bounds_decimal
 from prophex_gateway.services.infra.time_utils import datetime_to_epoch_ms, iso_to_epoch_ms
 
 _R_QUANTUM = Decimal("0.01")
-_RANGE_SPLIT_RE = re.compile(r"\s*(?:–|—|-(?=\s*\d)|\.\.|~)\s*")
 
 
 @dataclass(frozen=True)
@@ -108,17 +107,8 @@ def format_r(value: Decimal) -> str:
 
 
 def parse_entry_bounds(entry_zone: str | None, fallback: Decimal) -> tuple[Decimal, Decimal]:
-    if not entry_zone or not entry_zone.strip():
-        return fallback, fallback
-    raw = entry_zone.strip().replace(",", "")
-    parts = [p.strip() for p in _RANGE_SPLIT_RE.split(raw) if p.strip()]
-    decimals = [d for p in parts if (d := finite_decimal(p)) is not None and d > 0]
-    if not decimals:
-        single = finite_decimal(raw)
-        if single is not None and single > 0:
-            return single, single
-        return fallback, fallback
-    return min(decimals), max(decimals)
+    bounds = parse_price_bounds_decimal(entry_zone, fallback=fallback)
+    return bounds if bounds is not None else (fallback, fallback)
 
 
 def _profitable(direction: TradeDirection, price: Decimal, entry: Decimal) -> bool:

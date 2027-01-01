@@ -23,14 +23,20 @@ from typing import Any
 from urllib.parse import unquote
 from uuid import uuid4
 
+from prophex_gateway.contracts.generated import (
+    CHAT_ATTACHMENT_MAX_BYTES,
+    CHAT_ATTACHMENT_MAX_EDGE,
+    CHAT_ATTACHMENT_MAX_PER_MESSAGE,
+    CHAT_ATTACHMENT_MAX_TOTAL_BYTES,
+)
 from prophex_gateway.models.chat import ChatAttachmentModel
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.protocols import StorageConnections
 
-MAX_IMAGE_BYTES = 8 * 1024 * 1024
-MAX_IMAGES_PER_MESSAGE = 4
-MAX_TOTAL_IMAGE_BYTES = 20 * 1024 * 1024
-MAX_IMAGE_EDGE = 8192
+MAX_IMAGE_BYTES = CHAT_ATTACHMENT_MAX_BYTES
+MAX_IMAGES_PER_MESSAGE = CHAT_ATTACHMENT_MAX_PER_MESSAGE
+MAX_TOTAL_IMAGE_BYTES = CHAT_ATTACHMENT_MAX_TOTAL_BYTES
+MAX_IMAGE_EDGE = CHAT_ATTACHMENT_MAX_EDGE
 ORPHAN_MAX_AGE_SECONDS = 24 * 60 * 60
 
 logger = logging.getLogger(__name__)

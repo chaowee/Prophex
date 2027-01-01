@@ -1,11 +1,9 @@
 import { Check, Download, RotateCcw, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { MAX_ANALYSIS_CUSTOM_INDICATORS } from "@/generated/gateway-contracts";
 import { useT } from "@/ui/lib/i18n/ui-language";
-import {
-  MAX_ANALYSIS_CUSTOM_INDICATORS,
-  dedupeIndicatorSpecs,
-} from "@/ui/domains/workspace/chart-panel/analysis-indicator-preferences";
+import { dedupeIndicatorSpecs } from "@/ui/domains/workspace/chart-panel/analysis-indicator-preferences";
 import {
   DEFAULT_INDICATOR_PARAMS,
   INDICATOR_CONFIG,

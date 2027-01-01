@@ -2,55 +2,66 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
-from threading import Lock
+from datetime import UTC, datetime
 from typing import Protocol
-from urllib.parse import urlparse
 from uuid import uuid4
 
 from prophex_gateway.contracts.generated import (
-    DirectionalBias,
-    InvalidationDirection,
     ResearchRunStatus,
 )
 from prophex_gateway.json_types import JSONObject
 from prophex_gateway.localization import localize, output_language_context
 from prophex_gateway.models.research import (
+    ResearchCoordinateItem,
     ResearchDocument,
     ResearchDocumentSummaryItem,
     ResearchEvidenceCard,
     ResearchProvenanceEntry,
     ResearchRunRequest,
     ResearchRunStatusResponse,
-    StrategicAnchorCard,
 )
 from prophex_gateway.models.settings import DeepSeekModelSettings
 from prophex_gateway.services.infra.background_slot import (
-    BackgroundTaskGroup,
     BackgroundTaskSlot,
 )
+from prophex_gateway.services.infra.cancellable_pool import (
+    CancellableWaitCancelled,
+    wait_future_cancellable,
+)
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.llm_retry import is_retryable_llm_error, wait_retry_backoff
 from prophex_gateway.services.infra.log_service import LogService
+from prophex_gateway.services.infra.provider_persona_stream import PersonaStreamCancelled
 from prophex_gateway.services.infra.provider_registry_service import (
     CompletionResult,
     ProviderRegistryError,
 )
+from prophex_gateway.services.infra.single_flight_job_registry import (
+    SingleFlightConflictError,
+    SingleFlightJobRegistry,
+    SingleFlightShuttingDownError,
+)
 from prophex_gateway.services.infra.storage_research import ResearchRepository
-from prophex_gateway.services.prompt_builder.pop_normalizer import strip_emphasis_marks
 from prophex_gateway.services.research.cockpit_service import ResearchCockpitService
 from prophex_gateway.services.research.research_prompts import (
     audit_research_provenance,
+    build_anchor_from_payload,
     build_synthesis_prompt,
     enforce_research_document_emphasis,
     extract_branches,
     extract_comparison_rows,
     extract_sections,
-    extract_zones,
     parse_json_object,
+)
+from prophex_gateway.services.research.research_web_helpers import (
+    append_web_sources,
+    is_noisy_foreign_web_item,
+    sanitize_web_snippet,
+    web_story_dedup_key,
 )
 
 
@@ -91,72 +102,25 @@ class _RunSlot:
     worker: BackgroundTaskSlot = field(default_factory=BackgroundTaskSlot)
 
 
-_FOREIGN_NOISE_SCRIPT_RE = re.compile(
-    r"[\u0400-\u04ff\u0590-\u06ff\u0e00-\u0e7f\u1ea0-\u1ef9\u0102\u0103\u0110\u0111\u01a0\u01a1\u01af\u01b0\u3040-\u30ff\uac00-\ud7af]"
-)
-_FOREIGN_LOCALE_SEGMENT_RE = re.compile(
-    r"/(?:uk|ru|vi|vietnamese|es|pt|tr|ar|id|ko|ja|fr|de|pl|th|it|nl)/",
-    re.IGNORECASE,
-)
-_LATEX_NOISE_RE = re.compile(
-    r"\\+[a-zA-Z]+(?:\{[^{}]*\})*|\\+[()$[\]]|\*{2,}|_{2,}|`+|\s*#{1,6}\s+"
-)
-
-
-def _is_noisy_foreign_web_item(title: str, snippet: str, url: str) -> bool:
-    if _FOREIGN_NOISE_SCRIPT_RE.search(title) or _FOREIGN_NOISE_SCRIPT_RE.search(snippet):
-        return True
-    return bool(_FOREIGN_LOCALE_SEGMENT_RE.search(url))
-
-
-def _sanitize_web_snippet(raw: str) -> str:
-    cleaned = _LATEX_NOISE_RE.sub(" ", raw)
-    return re.sub(r"\s+", " ", cleaned).strip()
-
-
-def _web_story_dedup_key(url: str, title: str) -> str:
-    parsed = urlparse(url)
-    parts = [seg for seg in parsed.path.split("/") if seg]
-    if parts:
-        slug = re.sub(r"[^a-z0-9-]+", "", parts[-1].lower())
-        if len(slug) >= 12:
-            return f"slug:{slug}"
-    return f"title:{re.sub(r'[^a-z0-9\u4e00-\u9fff]+', '', title.lower())[:48]}"
-
-
-def _append_web_sources(
-    cards: list[ResearchEvidenceCard],
-    provenance: list[ResearchProvenanceEntry],
-    web_snippets: list[dict[str, str]],
-    web_prov: list[ResearchProvenanceEntry],
-    *,
-    now: datetime,
-    language: str,
-) -> None:
-    provenance.extend(web_prov)
-    if web_snippets:
-        cards.append(
-            ResearchEvidenceCard(
-                card_id="ev_web_sources",
-                kind="web_evidence",
-                title=localize("research.service.web.title", language),
-                summary=localize(
-                    "research.service.web.summary",
-                    language,
-                    count=len(web_snippets),
-                ),
-                as_of=now,
-                source_label=localize("research.service.web.source_label", language),
-                facts=[
-                    f"{s['title']} ({s['published_at']}): {s['snippet'][:140]}"
-                    for s in web_snippets
-                ],
-            )
-        )
-
-
 class _ResearchRunCancelled(RuntimeError):
     """研究任务在阶段边界检测到取消信号，不落库也不消耗归档号。"""
+
+
+class ResearchRunConflictError(RuntimeError):
+    """全局已有运行中的战略研究任务，调用方应接管当前任务而非并发新建。"""
+
+    def __init__(self, active_run: ResearchRunStatusResponse) -> None:
+        self.active_run = active_run
+        super().__init__(f"research run already active: {active_run.run_id}")
+
+
+class ResearchRunShuttingDownError(RuntimeError):
+    """网关正在关闭，不再接收新的战略研究任务。"""
+
+
+_RUN_TERMINAL_STATUSES: frozenset[ResearchRunStatus] = frozenset(
+    {"completed", "failed", "cancelled"}
+)
 
 
 class ResearchService:
@@ -180,10 +144,13 @@ class ResearchService:
         self._model_resolver = model_resolver
         self._web = web_searcher
         self._log = log_service
+        self._clock = clock
         self._now_fn = now_fn or clock.now
-        self._runs_lock = Lock()
-        self._runs: dict[str, _RunSlot] = {}
-        self._task_group = BackgroundTaskGroup(clock=clock)
+        self._registry = SingleFlightJobRegistry[_RunSlot, ResearchRunStatusResponse](
+            snapshot=self._slot_to_response,
+            is_terminal=lambda slot: slot.status in _RUN_TERMINAL_STATUSES,
+            clock=clock,
+        )
 
     def list_documents(
         self, *, symbol: str | None = None, limit: int = 50, offset: int = 0
@@ -215,51 +182,64 @@ class ResearchService:
             started_at=now,
             updated_at=now,
         )
-        with self._runs_lock:
-            if len(self._runs) > 40:
-                oldest = sorted(self._runs.values(), key=lambda item: item.started_at)[:10]
-                for item in oldest:
-                    if item.status != "running":
-                        self._runs.pop(item.run_id, None)
-            self._runs[run_id] = slot
-            response = self._slot_to_response(slot)
+        try:
+            response = self._registry.reserve(run_id, slot)
+        except SingleFlightShuttingDownError as exc:
+            raise ResearchRunShuttingDownError("research service is shutting down") from exc
+        except SingleFlightConflictError as exc:
+            raise ResearchRunConflictError(exc.active_snapshot) from exc
 
-        self._task_group.start(slot.worker, lambda: self._run_worker(slot, request))
+        def on_start_failed(failed_slot: _RunSlot, exc: Exception) -> None:
+            failed_slot.status = "failed"
+            failed_slot.stage = "failed"
+            failed_slot.error = str(exc)
+            failed_slot.updated_at = self._now_fn().astimezone(UTC)
+
+        try:
+            self._registry.start_worker(
+                run_id,
+                slot,
+                lambda: self._run_worker(slot, request),
+                name=f"research-run-{run_id}",
+                on_start_failed=on_start_failed,
+            )
+        except SingleFlightShuttingDownError as exc:
+            raise ResearchRunShuttingDownError("research service is shutting down") from exc
         return response
 
+    def get_active_run(self) -> ResearchRunStatusResponse | None:
+        return self._registry.active()
+
     def get_run(self, run_id: str) -> ResearchRunStatusResponse:
-        with self._runs_lock:
-            slot = self._runs.get(run_id)
-            if slot is None:
-                raise KeyError(run_id)
-            return self._slot_to_response(slot)
+        return self._registry.get(run_id)
 
     def cancel_run(self, run_id: str) -> ResearchRunStatusResponse:
-        with self._runs_lock:
-            slot = self._runs.get(run_id)
+        with self._registry.lock:
+            slot = self._registry.get_slot_locked(run_id)
             if slot is None:
                 raise KeyError(run_id)
             slot.worker.cancel()
             if slot.status == "running":
-                slot.status = "cancelled"
-                slot.stage = "cancelled"
+                # 仅标记正在取消，单飞锁留待工作线程退出落账终态后释放，避免并发重叠跑出两份研报。
+                slot.stage = "cancelling"
                 slot.updated_at = self._now_fn().astimezone(UTC)
-            return self._slot_to_response(slot)
+            return self._registry.snapshot_locked(slot)
 
     def cancel_all(self) -> None:
         now = self._now_fn().astimezone(UTC)
-        with self._runs_lock:
-            for slot in self._runs.values():
-                slot.worker.cancel()
-                if slot.status == "running":
-                    slot.status = "cancelled"
-                    slot.stage = "cancelled"
-                    slot.updated_at = now
+
+        def on_cancel(slot: _RunSlot) -> None:
+            slot.status = "cancelled"
+            slot.stage = "cancelled"
+            slot.updated_at = now
+
+        self._registry.request_shutdown(on_cancel=on_cancel)
 
     def join_workers(self, *, timeout: float = 2.0) -> None:
-        self._task_group.join(timeout=timeout)
+        self._registry.join(timeout=timeout)
 
-    def _slot_to_response(self, slot: _RunSlot) -> ResearchRunStatusResponse:
+    @staticmethod
+    def _slot_to_response(slot: _RunSlot) -> ResearchRunStatusResponse:
         return ResearchRunStatusResponse(
             run_id=slot.run_id,
             status=slot.status,
@@ -281,7 +261,7 @@ class ResearchService:
         research_id: str | None = None,
         error: str | None = None,
     ) -> None:
-        with self._runs_lock:
+        with self._registry.lock:
             if (slot.status == "cancelled" or slot.worker.cancelled) and status != "cancelled":
                 return
             if status is not None:
@@ -293,6 +273,8 @@ class ResearchService:
             if error is not None:
                 slot.error = error
             slot.updated_at = self._now_fn().astimezone(UTC)
+            if slot.status in _RUN_TERMINAL_STATUSES:
+                self._registry.release_active_locked(slot.run_id)
 
     def _run_worker(self, slot: _RunSlot, request: ResearchRunRequest) -> None:
         with output_language_context(request.output_language):
@@ -366,17 +348,17 @@ class ResearchService:
                 break
             if not isinstance(item, dict):
                 continue
-            title = _sanitize_web_snippet(str(item.get("title") or ""))
+            title = sanitize_web_snippet(str(item.get("title") or ""))
             url = str(item.get("url") or "").strip()
-            snippet = _sanitize_web_snippet(str(item.get("snippet") or item.get("summary") or ""))[
+            snippet = sanitize_web_snippet(str(item.get("snippet") or item.get("summary") or ""))[
                 :320
             ]
             pub = str(item.get("published_at") or item.get("date") or "").strip() or None
             if not title or not url:
                 continue
-            if _is_noisy_foreign_web_item(title, snippet, url):
+            if is_noisy_foreign_web_item(title, snippet, url):
                 continue
-            dedup_key = _web_story_dedup_key(url, title)
+            dedup_key = web_story_dedup_key(url, title)
             if dedup_key in seen_keys:
                 continue
             seen_keys.add(dedup_key)
@@ -417,8 +399,10 @@ class ResearchService:
             web_pool = ThreadPoolExecutor(max_workers=1)
             aborted = False
             try:
+                web_ctx = copy_context()
                 web_fut: Future[tuple[list[dict[str, str]], list[ResearchProvenanceEntry]]] = (
                     web_pool.submit(
+                        web_ctx.run,
                         self._collect_web,
                         model=model,
                         query=web_q,
@@ -446,7 +430,12 @@ class ResearchService:
                             request.output_language,
                         ),
                     )
-                web_snippets, web_prov = web_fut.result()
+                try:
+                    web_snippets, web_prov = wait_future_cancellable(
+                        web_fut, cancel_check=cancel_check, clock=self._clock
+                    )
+                except CancellableWaitCancelled as exc:
+                    raise _ResearchRunCancelled("cancelled") from exc
             except BaseException:
                 aborted = True
                 raise
@@ -526,7 +515,7 @@ class ResearchService:
             and request.lens in {"panoramic_macro", "structure_base_rate", "custom_deep_dive"}
             else None
         )
-        anchor = self._build_anchor_from_payload(
+        anchor = build_anchor_from_payload(
             raw_anchor=parsed.get("anchor"),
             research_id=research_id,
             symbol=anchor_symbol,
@@ -538,6 +527,23 @@ class ResearchService:
 
         if cancel_check is not None and cancel_check():
             raise _ResearchRunCancelled("cancelled")
+        coordinates = list(
+            self._cockpit.build_lens_coordinates(
+                lens=request.lens,
+                symbol=sym,
+                analog_preset=request.analog_preset,
+                lookback_days=request.lookback_days,
+                language=request.output_language,
+            )
+        )
+        if anchor.invalidation_price:
+            target = anchor.symbol or "BTCUSDT"
+            coordinates.append(
+                ResearchCoordinateItem(
+                    kind="invalidation",
+                    value=f"{target} {anchor.invalidation_price}",
+                )
+            )
         doc = ResearchDocument(
             research_id=research_id,
             lens=request.lens,
@@ -553,6 +559,7 @@ class ResearchService:
             comparison_table=comp_rows,
             counter_evidence=counter_ev,
             evidence_cards=cards,
+            coordinates=coordinates[:4],
             drill_rounds=[],
             next_branches=next_branches,
             provenance=provenance,
@@ -604,7 +611,7 @@ class ResearchService:
         )
 
         if request.web_enabled:
-            _append_web_sources(
+            append_web_sources(
                 cards,
                 provenance,
                 web_snippets,
@@ -629,15 +636,29 @@ class ResearchService:
             web_snippets=web_snippets,
             language=request.output_language,
         )
-        try:
-            completion = self._llm.invoke_completion(
-                model,
-                prompt=prompt,
-                language=request.output_language,
-                cancel_check=cancel_check,
-            )
-        except ProviderRegistryError as exc:
-            raise RuntimeError(f"provider_error: {exc.detail or exc.code}") from exc
+        completion: CompletionResult | None = None
+        for attempt in range(3):
+            try:
+                completion = self._llm.invoke_completion(
+                    model,
+                    prompt=prompt,
+                    language=request.output_language,
+                    cancel_check=cancel_check,
+                )
+                break
+            except PersonaStreamCancelled as exc:
+                raise _ResearchRunCancelled("cancelled") from exc
+            except ProviderRegistryError as exc:
+                if attempt >= 2 or not is_retryable_llm_error(exc):
+                    raise RuntimeError(f"provider_error: {exc.detail or exc.code}") from exc
+                if (
+                    wait_retry_backoff(
+                        float(2**attempt), cancel_check=cancel_check, clock=self._clock
+                    )
+                    == "cancelled"
+                ):
+                    raise _ResearchRunCancelled("cancelled") from exc
+        assert completion is not None
         return self._assemble_document(
             completion,
             request=request,
@@ -649,79 +670,4 @@ class ResearchService:
             prompt_symbol=prompt_symbol,
             now=now,
             cancel_check=cancel_check,
-        )
-
-    @staticmethod
-    def _build_anchor_from_payload(
-        *,
-        raw_anchor: object,
-        research_id: str,
-        symbol: str | None,
-        fallback_title: str,
-        fallback_thesis: str,
-        now: datetime,
-        language: str = "zh-CN",
-    ) -> StrategicAnchorCard:
-        data = raw_anchor if isinstance(raw_anchor, dict) else {}
-        bias_raw = str(data.get("strategic_bias") or "neutral").strip().lower()
-        bias: DirectionalBias = (
-            "bullish"
-            if bias_raw == "bullish"
-            else "bearish"
-            if bias_raw == "bearish"
-            else "neutral"
-        )
-        valid_days_raw = data.get("valid_days")
-        valid_days = (
-            max(1, min(int(valid_days_raw), 90))
-            if isinstance(valid_days_raw, (int, float)) and not isinstance(valid_days_raw, bool)
-            else 14
-        )
-        inv_price_raw = data.get("invalidation_price")
-        inv_price = (
-            str(inv_price_raw).strip()
-            if inv_price_raw is not None
-            and str(inv_price_raw).strip().lower() not in {"", "null", "none"}
-            else None
-        )
-        inv_dir_raw = str(data.get("invalidation_direction") or "").strip().lower()
-        inv_dir: InvalidationDirection | None = (
-            "below" if inv_dir_raw == "below" else "above" if inv_dir_raw == "above" else None
-        )
-        macro_rule_raw = data.get("invalidation_macro_rule")
-        macro_rule = (
-            str(macro_rule_raw).strip()
-            if macro_rule_raw is not None
-            and str(macro_rule_raw).strip().lower() not in {"", "null", "none"}
-            else None
-        )
-        events_raw = data.get("upcoming_risk_events")
-        events = (
-            [str(x).strip() for x in events_raw if isinstance(x, str) and str(x).strip()][:5]
-            if isinstance(events_raw, list)
-            else []
-        )
-        return StrategicAnchorCard(
-            anchor_id=f"anc_{uuid4().hex[:12]}",
-            research_id=research_id,
-            symbol=symbol,
-            title=strip_emphasis_marks(str(data.get("title") or fallback_title).strip())[:120],
-            regime_label=str(
-                data.get("regime_label")
-                or localize("research.service.anchor.default_regime", language)
-            ).strip()[:36],
-            strategic_bias=bias,
-            thesis=strip_emphasis_marks(str(data.get("thesis") or fallback_thesis).strip())[:1000],
-            key_zones=extract_zones(data.get("key_zones")),
-            upcoming_risk_events=events,
-            invalidation_price=inv_price,
-            invalidation_direction=inv_dir,
-            invalidation_macro_rule=macro_rule,
-            invalidation_summary=strip_emphasis_marks(
-                str(data.get("invalidation_summary") or "").strip()
-            ),
-            expires_at=now + timedelta(days=valid_days),
-            is_active=False,
-            guardrail_status="inactive",
-            updated_at=now,
         )

@@ -178,6 +178,7 @@ class MarketStreamService:
     def stop(self) -> None:
         self._stop.set()
         self._changed.set()
+        self._hub.clear()
         self._close_active_connection()
         if self._thread is not None:
             self._thread.join(timeout=3)
@@ -209,6 +210,8 @@ class MarketStreamService:
 
     def open_client(self) -> tuple[str, StreamClientQueue]:
         with self._lock:
+            if self._stop.is_set():
+                raise ConnectionError("market_stream_stopped")
             return self._hub.open_client(connection_event(self._status, clock=self._clock))
 
     def close_client(self, client_id: str) -> None:
@@ -338,7 +341,7 @@ class MarketStreamService:
 
         with connect(
             url,
-            proxy=self._proxy_runtime.websocket_proxy(),
+            proxy=self._proxy_runtime.websocket_proxy(url),
             open_timeout=10,
             close_timeout=2,
         ) as connection:

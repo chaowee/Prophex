@@ -66,8 +66,7 @@ export function useWorkspaceMarketData({
     viewportAtLatestRef,
     trimmedRightEdgeRef,
   } = store;
-  const { outputLanguage, availableModels, chatVisionModels, defaultModel, settingsLoadFailed, retryLoadSettings } =
-    useGatewaySettings({ gatewayFailure });
+  const gatewaySettings = useGatewaySettings({ gatewayFailure });
   const { applyLivePrice, detail, livePriceStore, marketError, refreshDetail } =
     useMarketSymbolDetail(selectedSymbolId);
   const { status: sharedStreamStatus, subscribeChart, resubscribe: resubscribeStream } = useMarketStream();
@@ -184,13 +183,15 @@ export function useWorkspaceMarketData({
   });
 
   const windowCoverage = chart?.windowCoverage ?? EMPTY_WINDOW_COVERAGE;
+  const applyGapHealSlice = (response: Parameters<typeof mergeWindow>[1]) =>
+    setChart((current) => mergeWindow(current, response, { budget: chartWindowBars(warmupBarsRef.current) }));
   useChartGapHeal({
+    isActive,
     symbol: selectedSymbolId,
     timeframe,
     coverage: windowCoverage,
     sourceUnavailable: gapSourceUnavailable,
-    applySlice: (response) =>
-      setChart((current) => mergeWindow(current, response, { budget: chartWindowBars(warmupBarsRef.current) })),
+    applySlice: applyGapHealSlice,
   });
 
   return {
@@ -203,11 +204,7 @@ export function useWorkspaceMarketData({
     hasNewerBars: !viewportAtLatest || hasTrimmedRightEdge,
     hasTrimmedRightEdge,
     historyUnlockToken,
-    availableModels,
-    chatVisionModels,
-    defaultModel,
-    settingsLoadFailed,
-    retryLoadSettings,
+    ...gatewaySettings,
     isLoading,
     isLoadingHistory,
     loadNewerBars,
@@ -215,7 +212,6 @@ export function useWorkspaceMarketData({
     prepareReturnToLatest,
     returnToLatest,
     marketError,
-    outputLanguage,
     refreshChart,
     refreshDetail,
     retryChartFailure,

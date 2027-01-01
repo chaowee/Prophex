@@ -15,12 +15,15 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 
+def parse_iso_datetime(value: str) -> datetime:
+    """解析 ISO 8601 时间戳（兼容尾随 `Z`），无时区输入统一按 UTC 解释。"""
+    parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
 def iso_to_epoch_ms(value: str) -> int:
     """ISO 字符串 → epoch 毫秒。**无时区的输入按 UTC 解释**（上游给的都带 tz，这条是兜底）。"""
-    parsed = datetime.fromisoformat(value)
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return int(parsed.timestamp() * 1000)
+    return int(parse_iso_datetime(value).timestamp() * 1000)
 
 
 def epoch_ms_to_iso(value: int) -> str:

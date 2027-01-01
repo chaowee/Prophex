@@ -21,6 +21,22 @@ const MAX_PORT_CANDIDATES: u16 = 10;
 const READY_MARKER: &str = "PROPHEX_GATEWAY_READY";
 const READY_TIMEOUT_SECS: u64 = 45;
 
+fn resolve_base_port() -> u16 {
+    std::env::var("PROPHEX_PORT")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u16>().ok())
+        .filter(|&port| port > 0)
+        .unwrap_or(DEFAULT_PORT)
+}
+
+fn resolve_max_port_candidates() -> u16 {
+    std::env::var("PROPHEX_MAX_GATEWAY_PORT_CANDIDATES")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u16>().ok())
+        .map(|count| count.clamp(1, 64))
+        .unwrap_or(MAX_PORT_CANDIDATES)
+}
+
 pub type WatchdogExhaustedCallback = Arc<dyn Fn(ErrorPayload) + Send + Sync>;
 
 #[derive(Clone, Debug)]
@@ -99,10 +115,12 @@ impl GatewayManager {
         paths.ensure_ready()?;
 
         on_stage(BootStage::StartingGateway);
-        let port = find_available_port(DEFAULT_PORT, MAX_PORT_CANDIDATES).ok_or_else(|| {
+        let base_port = resolve_base_port();
+        let max_candidates = resolve_max_port_candidates();
+        let port = find_available_port(base_port, max_candidates).ok_or_else(|| {
             ErrorPayload::new("error.port_unavailable")
-                .with_text("base_port", DEFAULT_PORT.to_string())
-                .with_text("candidate_count", MAX_PORT_CANDIDATES.to_string())
+                .with_text("base_port", base_port.to_string())
+                .with_text("candidate_count", max_candidates.to_string())
         })?;
 
         let ready_rx = self.spawn_child(port)?;

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -505,6 +505,15 @@ class ResearchComparisonRow(BaseModel):
     stance: str
 
 
+class ResearchCoordinateItem(BaseModel):
+    """战略研报顶层 2×2 坐标条的单格结构化事实，直接供前端呈现。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["macro", "volume_profile", "historical_analogs", "invalidation"]
+    value: str
+
+
 class ResearchDocument(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -523,6 +532,7 @@ class ResearchDocument(BaseModel):
     comparison_table: list[ResearchComparisonRow] = Field(default_factory=list)
     counter_evidence: list[str] = Field(default_factory=list)
     evidence_cards: list[ResearchEvidenceCard] = Field(default_factory=list)
+    coordinates: list[ResearchCoordinateItem] = Field(default_factory=list)
     drill_rounds: list[ResearchDrillRound] = Field(default_factory=list)
     next_branches: list[ResearchDrillBranch] = Field(default_factory=list)
     provenance: list[ResearchProvenanceEntry] = Field(default_factory=list)

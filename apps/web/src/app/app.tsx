@@ -2,12 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { logger } from "@/ui/lib/logger";
 import { requestOpenChartAlertsPopover } from "@/ui/lib/alerts-client";
-import { isDesktopHost, isDesktopPdfExporting, subscribeDesktopFocusAlert } from "@/ui/lib/desktop-bridge";
+import {
+  isDesktopHost,
+  isDesktopPdfExporting,
+  subscribeDesktopBootState,
+  subscribeDesktopFocusAlert,
+} from "@/ui/lib/desktop-bridge";
+import { keyFact } from "@/ui/lib/gateway-client";
 import { UiLanguageProvider } from "@/ui/lib/i18n/ui-language";
 import { getInitialUiLanguage } from "@/ui/lib/runtime-config";
+import { useNotify } from "@/ui/notifications/notification-contract";
 import { NotificationProvider } from "@/ui/notifications/notification-context";
 import { NotificationViewport } from "@/ui/notifications/NotificationViewport";
 import { loadSettings } from "@/ui/domains/settings/settings-client";
+import { useTacticalTaskRuntime } from "@/ui/domains/workspace/use-tactical-task-runtime";
 import { useSelectedSymbolSeed } from "@/ui/pages/workspace/use-symbol-readiness";
 import { writeWorkspaceView } from "@/ui/pages/workspace/workspace-view";
 import type { WorkspaceTaskStatus } from "@/ui/streams/task-status-context";
@@ -31,6 +39,7 @@ import { useSymbolSelectionController } from "./use-symbol-selection-controller"
 import { useWatchlistController } from "./use-watchlist-controller";
 
 function AppContent() {
+  const notifications = useNotify();
   const [mode, setMode] = useState<AppMode>("workspace");
   // 报告整页正在看的那一份：整页层挂在 shell 里，所以这个 id 住在 App。
   // 刻意不复用工作台的 `selectedReportId`：列表刷新会自动选中最新那份，挂载首帧就会误开整页。
@@ -232,7 +241,48 @@ function AppContent() {
     }
   }, [clearFeedback, gateway.marketLiveStatus]);
 
-  const taskStatusContextValue = useMemo(() => ({ status: taskStatus, setStatus: setTaskStatus }), [taskStatus]);
+  // 桌面宿主看门狗耗尽时通过 prophex://boot-state 广播终态错误；工作区挂载后显式提示恢复路径。
+  useEffect(() => {
+    if (!isDesktopHost()) return;
+    return subscribeDesktopBootState((payload) => {
+      if (payload?.stage !== "error") return;
+      const detail = payload.error?.message?.trim() || payload.detail?.trim();
+      notifications.error(
+        detail
+          ? keyFact("本地网关守护进程异常停止：{detail}。请重启 Prophex 或在设置中查看日志。", { detail })
+          : keyFact("本地网关守护进程异常停止且重启次数已用尽，请重新打开 Prophex 或检查网关日志。"),
+        { key: "desktop-gateway-watchdog", scope: "global" },
+      );
+    });
+  }, [notifications]);
+
+  const handleTacticalSymbolStateChanged = useCallback(
+    (changedSymbol: string) => {
+      if (!changedSymbol) return;
+      void refreshWatchlistState(changedSymbol)
+        .then(() => {
+          markGatewayAvailable();
+        })
+        .catch((error) => {
+          logger.warn("refreshWatchlistState failed", { error: String(error), symbol: changedSymbol });
+        });
+    },
+    [markGatewayAvailable, refreshWatchlistState],
+  );
+
+  const tacticalRuntime = useTacticalTaskRuntime({
+    focusedSymbolId: selectedSymbolId || null,
+    foregroundMounted: Boolean(selectedSymbolId),
+    onSymbolStateChanged: handleTacticalSymbolStateChanged,
+  });
+
+  const effectiveTaskStatus: WorkspaceTaskStatus =
+    tacticalRuntime.activeSymbols.length > 0 || tacticalRuntime.startingSymbols.size > 0 ? "running" : taskStatus;
+
+  const taskStatusContextValue = useMemo(
+    () => ({ status: effectiveTaskStatus, setStatus: setTaskStatus }),
+    [effectiveTaskStatus],
+  );
 
   return (
     <MarketStreamProvider
@@ -283,6 +333,7 @@ function AppContent() {
             searchQuery={symbol.searchQuery}
             selectedSymbolId={symbol.selectedSymbolId}
             selectedSymbolSeed={selectedSymbolSeed}
+            tacticalRuntime={tacticalRuntime}
             setActiveSettingsSection={setActiveSettingsSection}
             onSettingsUnsavedChange={leaveGuard.setSettingsDirty}
             onSettingsMutatingChange={leaveGuard.setSettingsMutating}

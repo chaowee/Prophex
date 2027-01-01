@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { loadSettings } from "@/ui/domains/settings/settings-client";
+import { useSettingsSnapshot } from "@/ui/domains/settings/settings-store";
 import {
   TRADING_PROFILE_LIMITS,
   type PositionCapitalState,
@@ -29,15 +30,33 @@ function isValidRisk(value: string): boolean {
  * 本次「仓位计算」的即时草稿：本金 + 单笔风险。
  *
  * 两者都只属于这一次分析，不写回设置。单笔风险预填设置里的**默认值**；
- * 默认值读不到时用 5% 继续，并如实标注"默认值没读到"——不因为一个设置读取失败挡住分析。
- * 本金为空即不启用仓位；非空但本金或风险非法则挡住开始。
+ * 订阅响应式 `settings-store`，设置保存后直接应用新快照且不触发多余 GET。
  */
 export function usePositionProfile(): { position: PositionGroup } {
+  const snapshot = useSettingsSnapshot();
   const [accountCapital, setAccountCapital] = useState("");
   const [riskPerTrade, setRiskPerTrade] = useState(FALLBACK_RISK);
   const [defaultRisk, setDefaultRisk] = useState(FALLBACK_RISK);
   const [riskDefaultMissing, setRiskDefaultMissing] = useState(false);
   const riskTouched = useRef(false);
+
+  const applyStoredRisk = useCallback((storedRaw: string | undefined) => {
+    const stored = storedRaw?.trim() ?? "";
+    if (isValidRisk(stored)) {
+      setDefaultRisk(stored);
+      if (!riskTouched.current) setRiskPerTrade(stored);
+      setRiskDefaultMissing(false);
+    } else {
+      setDefaultRisk(FALLBACK_RISK);
+      setRiskDefaultMissing(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (snapshot) {
+      applyStoredRisk(snapshot.trading_profile?.risk_per_trade_percent);
+    }
+  }, [applyStoredRisk, snapshot]);
 
   useEffect(() => {
     let active = true;
@@ -48,32 +67,27 @@ export function usePositionProfile(): { position: PositionGroup } {
       controller = new AbortController();
       try {
         const settings = await loadSettings({ signal: controller.signal });
-        if (!active) return;
-        const stored = settings.trading_profile?.risk_per_trade_percent?.trim() ?? "";
-        if (isValidRisk(stored)) {
-          setDefaultRisk(stored);
-          if (!riskTouched.current) setRiskPerTrade(stored);
-          setRiskDefaultMissing(false);
-        } else {
-          setDefaultRisk(FALLBACK_RISK);
-          setRiskDefaultMissing(true);
-        }
+        if (active) applyStoredRisk(settings.trading_profile?.risk_per_trade_percent);
       } catch {
-        // 首次读失败如实标注默认值没读到；设置页保存后的重读失败保留上一次成功值，
-        // 不拿一次网络抖动把用户看到的默认风险改成"没读到"。
         if (active && initial) setRiskDefaultMissing(true);
       }
     };
 
     void hydrate(true);
-    const onSettingsUpdated = () => void hydrate(false);
+    // 完整设置快照由 `settings-store` 同步（零多余 GET）；仅兼容不带 `trading_profile` 的片段事件时兜底重读。
+    const onSettingsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ trading_profile?: unknown } | null>).detail;
+      if (!detail || !("trading_profile" in detail)) {
+        void hydrate(false);
+      }
+    };
     window.addEventListener("prophex:settings-updated", onSettingsUpdated);
     return () => {
       active = false;
       controller?.abort();
       window.removeEventListener("prophex:settings-updated", onSettingsUpdated);
     };
-  }, []);
+  }, [applyStoredRisk]);
 
   const updateAccountCapital = useCallback((value: string) => {
     setAccountCapital(sanitizeNumericInput(value));

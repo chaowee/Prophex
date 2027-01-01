@@ -8,6 +8,16 @@ interface DesktopFocusAlertPayload {
   open_popover: boolean;
 }
 
+export interface DesktopBootStatePayload {
+  stage: string;
+  title?: string;
+  detail?: string;
+  error?: {
+    code?: string;
+    message?: string;
+  } | null;
+}
+
 interface DesktopPdfExportResult {
   saved: boolean;
   cancelled: boolean;
@@ -182,4 +192,8 @@ export function subscribeDesktopSoundMutedChanged(handler: (muted: boolean) => v
 
 export function subscribeDesktopAlertsChanged(handler: () => void): () => void {
   return subscribeDesktopEvent<boolean>("prophex://alerts-changed", () => handler());
+}
+
+export function subscribeDesktopBootState(handler: (payload: DesktopBootStatePayload) => void): () => void {
+  return subscribeDesktopEvent<DesktopBootStatePayload>("prophex://boot-state", handler);
 }

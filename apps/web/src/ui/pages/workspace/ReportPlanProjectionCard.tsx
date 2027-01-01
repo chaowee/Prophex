@@ -1,9 +1,11 @@
+import type { AnalysisTimeframe } from "@/generated/gateway-contracts";
 import { usePriceAlerts } from "@/ui/lib/alerts-client";
 import { useT, useUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { useChartLayerView, writeLayersHidden } from "@/ui/domains/workspace/chart-panel/chart-layers-hidden";
+import { usePlanAlertArming } from "@/ui/domains/workspace/use-plan-alert-arming";
 
 import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
-import { armedPlanAlertRoles, planAlertsArmed, requiredPlanAlertRoles } from "./report-plan-alerts";
+import { armedPlanAlertRoles, armPlanAlerts, planAlertsArmed, requiredPlanAlertRoles } from "./report-plan-alerts";
 import { ReportProjectionCardBody, ReportProjectionHead } from "./report-plan-projection-parts";
 import {
   computeProjectionAwaiting,
@@ -11,7 +13,6 @@ import {
   resolveProjectionLevels,
   resolveProjectionPlan,
 } from "./report-plan-projection-model";
-import { useReportProjectionArming } from "./use-report-projection-arming";
 
 /**
  * 右栏单源方案投影卡：直接读取当前选中报告的确定性执行/观察预案，
@@ -48,15 +49,29 @@ export function ReportPlanProjectionCard({
   const requiredRoles = requiredPlanAlertRoles(levels.hasValidStop);
   const planArmed = planAlertsArmed(alerts, report?.report_id, requiredRoles);
   const canArm = Boolean(report && levels.entryBounds && (activePlan?.status === "actionable" || isRestingMode));
-  const { arming, armError, handleArm } = useReportProjectionArming({
-    report,
-    activePlan,
-    activeMap,
-    entryBounds: levels.entryBounds,
-    rawStop: levels.rawStop,
-    awaitingEntry,
-    armedRoles,
+  const { arming, armError, handleArm } = usePlanAlertArming({
+    canArm,
     planArmed,
+    resetKey: report?.report_id,
+    executeArm: async () => {
+      if (!report || !levels.entryBounds) return;
+      const tf = (activeMap?.management_timeframe ??
+        report.provenance?.primary_timeframe ??
+        report.summary?.primary_timeframe ??
+        "1h") as AnalysisTimeframe;
+      await armPlanAlerts({
+        symbol: report.symbol,
+        timeframe: tf,
+        reportId: report.report_id,
+        planId: activePlan?.plan_id,
+        direction: activePlan?.direction,
+        entryBounds: levels.entryBounds,
+        stopPrice: levels.rawStop,
+        entryLabel: awaitingEntry ? t("右侧观察区") : t("方案入场区"),
+        stopLabel: t("方案失效位"),
+        armedRoles,
+      });
+    },
   });
 
   if (!hasReports) return null;

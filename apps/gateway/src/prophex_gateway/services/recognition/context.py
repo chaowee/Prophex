@@ -19,6 +19,7 @@ from prophex_gateway.contracts.generated import (
     ChartAssetKind,
     DirectionalBias,
     OutputLanguage,
+    PriceScale,
     RecognitionCategory,
     RecognitionScale,
     RecognitionState,
@@ -133,6 +134,7 @@ class RecognitionContext:
     swing_window: int
     chain: tuple[Pivot, ...]
     price_digits: int
+    price_scale: PriceScale = "linear"
     _div_cache: dict[str, Mapping[str, Sequence[float | None]]] = field(
         default_factory=dict, repr=False, compare=False, hash=False
     )
@@ -295,6 +297,7 @@ def build_recognition_context(
     scale: RecognitionScale,
     language: OutputLanguage,
     closed_candles: Sequence[MarketSnapshotCandle],
+    price_scale: PriceScale = "linear",
 ) -> RecognitionContext:
     opens = [float(c.open) for c in closed_candles]
     highs = [float(c.high) for c in closed_candles]
@@ -337,6 +340,7 @@ def build_recognition_context(
         swing_window=swing_win,
         chain=chain,
         price_digits=digits,
+        price_scale=price_scale,
     )
 
 

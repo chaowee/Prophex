@@ -1,18 +1,7 @@
-import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 
-import type {
-  AnalogPresetId,
-  OutputLanguage,
-  ResearchLensId,
-  ResearchSyncJobKind,
-} from "@/generated/gateway-contracts";
-import { formatErrorFact, gatewayErrorFact } from "@/ui/lib/gateway-client";
-import { useT, zhKey } from "@/ui/lib/i18n/ui-language";
-import type { ResearchSyncJob } from "@/generated/gateway-response-contracts";
-import { describeResearchSyncOutcome } from "./research-cockpit-model";
-import type { ResearchNotice } from "./research-controller-types";
-import { useResearchRunPolling } from "./use-research-run-polling";
-import { useResearchSyncJob } from "./use-research-sync-job";
+import type { AnalogPresetId, OutputLanguage, ResearchLensId } from "@/generated/gateway-contracts";
+import type { GlobalResearchRuntime } from "@/ui/domains/research/research-runtime-contract";
 
 export function useResearchSyncRun({
   benchmarkSymbol,
@@ -21,11 +10,10 @@ export function useResearchSyncRun({
   lookbackDays,
   webEnabled,
   language,
+  researchRuntime,
   refreshCockpit,
   refreshDocuments,
   openDocument,
-  reportFeedback,
-  setNotice,
   syncJobActiveRef,
 }: {
   benchmarkSymbol: string;
@@ -34,84 +22,55 @@ export function useResearchSyncRun({
   lookbackDays: 90 | 180 | 365;
   webEnabled: boolean;
   language: OutputLanguage;
+  researchRuntime: GlobalResearchRuntime;
   refreshCockpit: (opts?: { preset?: AnalogPresetId; days?: 90 | 180 | 365 }) => Promise<void>;
   refreshDocuments: () => Promise<void>;
   openDocument: (researchId: string) => Promise<void>;
-  reportFeedback: (tone: ResearchNotice["tone"], text: string, key?: string) => void;
-  setNotice: Dispatch<SetStateAction<ResearchNotice | null>>;
   syncJobActiveRef: MutableRefObject<boolean>;
 }) {
-  const t = useT();
+  const prevCockpitVerRef = useRef(researchRuntime.cockpitVersion);
+  useEffect(() => {
+    if (researchRuntime.cockpitVersion === prevCockpitVerRef.current) return;
+    prevCockpitVerRef.current = researchRuntime.cockpitVersion;
+    void refreshCockpit();
+  }, [refreshCockpit, researchRuntime.cockpitVersion]);
 
-  const handleSyncTerminal = useCallback(
-    async (finished: ResearchSyncJob) => {
-      await refreshCockpit();
-      const feedback = describeResearchSyncOutcome(finished, t);
-      if (feedback) reportFeedback(feedback.tone, feedback.text, feedback.key);
-    },
-    [refreshCockpit, reportFeedback, t],
-  );
+  const prevDocsVerRef = useRef(researchRuntime.documentsVersion);
+  useEffect(() => {
+    if (researchRuntime.documentsVersion === prevDocsVerRef.current) return;
+    prevDocsVerRef.current = researchRuntime.documentsVersion;
+    void refreshDocuments();
+  }, [refreshDocuments, researchRuntime.documentsVersion]);
 
-  const syncSubjectForKind = (kind: ResearchSyncJobKind): string =>
-    kind === "macro" ? zhKey("同步宏观数据") : kind === "breadth" ? zhKey("扫描全市场广度") : zhKey("补齐日线历史");
+  const { completedResearchId, consumeCompletedResearchId } = researchRuntime;
+  useEffect(() => {
+    if (!completedResearchId) return;
+    consumeCompletedResearchId(completedResearchId);
+    void openDocument(completedResearchId);
+  }, [completedResearchId, consumeCompletedResearchId, openDocument]);
 
-  const sync = useResearchSyncJob({
-    onTerminal: handleSyncTerminal,
-    onAdopted: () => {
-      reportFeedback("info", t("已有同步任务正在运行，已接管当前进度。"), "research-sync");
-    },
-    onLost: () => {
-      reportFeedback("warning", t("同步任务已中断（网关可能已重启），请重新发起。"), "research-sync");
-      void refreshCockpit();
-    },
-    onStartError: (err, kind) => {
-      reportFeedback("error", formatErrorFact(gatewayErrorFact(err, syncSubjectForKind(kind))), "research-sync");
-    },
-    onCancelError: (err) => {
-      reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "取消同步任务")), "research-sync");
-    },
-  });
-  syncJobActiveRef.current = sync.isActive;
+  syncJobActiveRef.current = researchRuntime.syncActive;
 
-  const runPolling = useResearchRunPolling({
-    onCompleted: async (researchId) => {
-      await refreshDocuments();
-      await openDocument(researchId);
-      await refreshCockpit();
-    },
-    onErrorMessage: (message) => {
-      reportFeedback("error", message, "research-run");
-    },
-    onStartError: (err) => {
-      reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "启动研究")), "research-run");
-    },
-    onCancelError: (err) => {
-      reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "取消研究")), "research-run");
-    },
-    onLost: () => {
-      reportFeedback("warning", t("研报任务已丢失（网关可能已重启），请重新发起。"), "research-run");
-    },
-  });
+  const { startSyncJob, cancelSyncJob, startRun, cancelRun } = researchRuntime;
 
   const handleSyncMacro = useCallback(
     async (force = false) => {
-      await sync.startJob({ kind: "macro", symbol: benchmarkSymbol, force });
+      await startSyncJob({ kind: "macro", symbol: benchmarkSymbol, force });
     },
-    [benchmarkSymbol, sync],
+    [benchmarkSymbol, startSyncJob],
   );
 
   const handleScanBreadth = useCallback(async () => {
-    await sync.startJob({ kind: "breadth", symbol: benchmarkSymbol, force: true });
-  }, [benchmarkSymbol, sync]);
+    await startSyncJob({ kind: "breadth", symbol: benchmarkSymbol, force: true });
+  }, [benchmarkSymbol, startSyncJob]);
 
   const handleFillDailyHistory = useCallback(async () => {
-    await sync.startJob({ kind: "daily_history", symbol: benchmarkSymbol, force: false });
-  }, [benchmarkSymbol, sync]);
+    await startSyncJob({ kind: "daily_history", symbol: benchmarkSymbol, force: false });
+  }, [benchmarkSymbol, startSyncJob]);
 
   const handleStartRun = useCallback(
     async (lens: ResearchLensId, question?: string) => {
-      setNotice(null);
-      await runPolling.startRun({
+      await startRun({
         lens,
         symbol: focusSymbol,
         question: question?.trim() || null,
@@ -121,30 +80,31 @@ export function useResearchSyncRun({
         output_language: language,
       });
     },
-    [analogPreset, focusSymbol, language, lookbackDays, runPolling, setNotice, webEnabled],
+    [analogPreset, focusSymbol, language, lookbackDays, startRun, webEnabled],
   );
 
-  const syncingMacro = sync.isActive && sync.job?.kind === "macro";
-  const scanningBreadth = sync.isActive && sync.job?.kind === "breadth";
-  const fillingDaily = sync.isActive && sync.job?.kind === "daily_history";
+  const { syncJob, syncActive, syncStartingKind } = researchRuntime;
+  const syncingMacro = syncStartingKind === "macro" || (syncActive && syncJob?.kind === "macro");
+  const scanningBreadth = syncStartingKind === "breadth" || (syncActive && syncJob?.kind === "breadth");
+  const fillingDaily = syncStartingKind === "daily_history" || (syncActive && syncJob?.kind === "daily_history");
 
   return {
-    syncJob: sync.job,
-    syncJobActive: sync.isActive,
-    syncCancelling: sync.cancelling,
-    syncPollError: sync.pollError,
+    syncJob,
+    syncJobActive: syncActive,
+    syncCancelling: researchRuntime.syncCancelling,
+    syncPollError: researchRuntime.syncPollError,
     syncingMacro,
     fillingDaily,
     scanningBreadth,
-    runStatus: runPolling.runStatus,
-    startingRun: runPolling.startingRun,
-    cancellingRun: runPolling.cancellingRun,
-    runPollError: runPolling.pollError,
+    runStatus: researchRuntime.runStatus,
+    startingRun: researchRuntime.startingRun,
+    cancellingRun: researchRuntime.cancellingRun,
+    runPollError: researchRuntime.runPollError,
     handleSyncMacro,
     handleScanBreadth,
     handleFillDailyHistory,
-    handleCancelSyncJob: sync.cancelJob,
+    handleCancelSyncJob: cancelSyncJob,
     handleStartRun,
-    handleCancelRun: runPolling.cancelRun,
+    handleCancelRun: cancelRun,
   };
 }

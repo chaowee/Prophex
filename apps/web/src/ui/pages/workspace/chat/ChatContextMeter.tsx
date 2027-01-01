@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { currentUiLanguage, tWarn, useT } from "@/ui/lib/i18n/ui-language";
+import { usePopoverDismiss } from "@/ui/lib/use-popover-dismiss";
 import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
 import type { ChatContextUsage } from "@/ui/domains/chat/chat-context-types";
 
@@ -55,33 +56,21 @@ export function ChatContextMeter({
     if (forceCloseSignal > 0) setOpen(false);
   }, [forceCloseSignal]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (rootRef.current?.contains(event.target as Node) || panelRef.current?.contains(event.target as Node)) {
-        return;
-      }
-      setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+  usePopoverDismiss({
+    enabled: open,
+    insideRefs: [rootRef, panelRef],
+    onDismiss: () => setOpen(false),
+    escapeCapture: true,
+    returnFocusRef: triggerRef,
+    shouldHandleEscape: (event) => {
       const root = rootRef.current;
       const scope = root?.closest(".chat-panel") ?? root;
       const active = document.activeElement;
       const targetInScope = event.target instanceof Node && scope !== null && scope.contains(event.target);
       const focusInScope = active !== null && scope !== null && scope.contains(active);
-      if (!focusInScope && !targetInScope) return;
-      event.preventDefault();
-      setOpen(false);
-      triggerRef.current?.focus();
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [open]);
+      return focusInScope || targetInScope;
+    },
+  });
 
   if (context === null || !available) return null;
   const breakdown = context.breakdown;

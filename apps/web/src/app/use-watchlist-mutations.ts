@@ -1,8 +1,7 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
-import { useT } from "@/ui/lib/i18n/ui-language";
 import { useOptionalNotify } from "@/ui/notifications/notification-contract";
-import { gatewayErrorFact, type MessageFact } from "@/ui/lib/gateway-client";
+import { gatewayErrorFact, keyFact, type MessageFact } from "@/ui/lib/gateway-client";
 import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
 import { loadWatchlist, removeWatchlistSymbol, reorderWatchlistSymbols } from "@/ui/domains/workspace/watchlist-client";
 import { readWorkspaceView } from "@/ui/pages/workspace/workspace-view";
@@ -24,7 +23,6 @@ export function useWatchlistMutations({
   setMode: (mode: AppMode) => void;
   quotes: WatchlistQuotesState;
 }) {
-  const t = useT();
   const notify = useOptionalNotify();
   const { symbolsRef, setSymbols, commitSymbols } = quotes;
 
@@ -116,7 +114,7 @@ export function useWatchlistMutations({
               : (nextItems[position]?.symbol ?? nextItems[position - 1]?.symbol ?? nextItems[0]?.symbol ?? ""),
           );
           setWatchlistFeedback(null);
-          notify?.success(t("已将 {symbol} 移出自选", { symbol }), { scope: "workspace" });
+          notify?.success(keyFact("已将 {symbol} 移出自选", { symbol }), { scope: "workspace" });
         }
         return true;
       } catch (error) {
@@ -133,7 +131,7 @@ export function useWatchlistMutations({
         });
       }
     },
-    [beginMutation, commitSymbols, endMutation, notify, setSelectedSymbolId, symbolsRef, t, watchlistSeqRef],
+    [beginMutation, commitSymbols, endMutation, notify, setSelectedSymbolId, symbolsRef, watchlistSeqRef],
   );
 
   /**

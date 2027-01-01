@@ -27,11 +27,14 @@ class AlertEventChannel:
         self._lock = threading.RLock()
         self._clients: dict[str, StreamClientQueue] = {}
         self._status = "disconnected"
+        self._closed = False
 
     def open_client(self) -> tuple[str, StreamClientQueue]:
         client_id = uuid.uuid4().hex
         client_queue = StreamClientQueue(maxsize=self._max_queue_size)
         with self._lock:
+            if self._closed:
+                raise ConnectionError("alert stream channel closed")
             if len(self._clients) >= self._max_clients:
                 raise ConnectionError("max alert stream clients reached")
             self._clients[client_id] = client_queue
@@ -40,7 +43,18 @@ class AlertEventChannel:
 
     def close_client(self, client_id: str) -> None:
         with self._lock:
-            self._clients.pop(client_id, None)
+            client_queue = self._clients.pop(client_id, None)
+        if client_queue is not None:
+            client_queue.close()
+
+    def close_all(self) -> None:
+        """停机时关闭全部提醒流客户端队列并拒绝新连接，避免 Uvicorn 退出挂起。"""
+        with self._lock:
+            self._closed = True
+            queues = list(self._clients.values())
+            self._clients.clear()
+        for client_queue in queues:
+            client_queue.close()
 
     def client_count(self) -> int:
         with self._lock:

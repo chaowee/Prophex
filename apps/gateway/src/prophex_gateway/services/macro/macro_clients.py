@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import math
 import re
 from collections.abc import Callable
@@ -27,7 +28,15 @@ from prophex_gateway.models.research import (
 )
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.http_client_pool import HttpClientPool
-from prophex_gateway.services.infra.proxy import ProxyRuntime, redact_proxy_credentials
+from prophex_gateway.services.infra.http_security import HttpSecurityError, read_bounded_bytes
+from prophex_gateway.services.infra.proxy import ProxyRuntime
+from prophex_gateway.services.infra.upstream_errors import (
+    classify_httpx_transport_error,
+    classify_upstream_http_health,
+)
+
+_MAX_MACRO_BODY_BYTES: Final[int] = 16 * 1024 * 1024
+_MAX_ERROR_PREVIEW_BYTES: Final[int] = 4096
 
 FRED_CSV_URL: Final[str] = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 YAHOO_CHART_BASE_URL: Final[str] = "https://query1.finance.yahoo.com/v8/finance/chart"
@@ -77,13 +86,14 @@ class MacroUpstreamError(RuntimeError):
 
 
 def _classify_http_status(status_code: int, body_preview: str) -> MacroUpstreamError:
-    if status_code in {451, 403}:
+    health = classify_upstream_http_health(status_code)
+    if health == "region_restricted":
         return MacroUpstreamError(
             "region_restricted",
             f"http_{status_code}",
             f"Upstream rejected current egress (HTTP {status_code}; region/access restricted).",
         )
-    if status_code in {429, 418}:
+    if health == "rate_limited":
         return MacroUpstreamError(
             "rate_limited",
             f"http_{status_code}",
@@ -95,6 +105,52 @@ def _classify_http_status(status_code: int, body_preview: str) -> MacroUpstreamE
         f"http_{status_code}",
         f"Upstream returned HTTP {status_code}: {snippet}" if snippet else f"HTTP {status_code}",
     )
+
+
+def _fetch_bounded_text(
+    pool: HttpClientPool,
+    *,
+    url: str,
+    params: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
+    proxy_runtime: ProxyRuntime | None = None,
+    force_pool: bool = True,
+    timeout: httpx.Timeout | None = None,
+) -> tuple[int, str]:
+    """流式读取公开宏观/期权响应正文，边读边校验字节上限，防止超长响应打爆内存。"""
+    try:
+        if proxy_runtime is not None and not force_pool:
+            with pool.lease_for_url(proxy_runtime, url, force_pool=False, timeout=timeout) as (
+                client,
+                _is_direct,
+            ):
+                return _stream_text(client, url, params=params, headers=headers)
+        with pool.lease() as client:
+            return _stream_text(client, url, params=params, headers=headers)
+    except HttpSecurityError as exc:
+        raise MacroUpstreamError("error", exc.code, exc.detail or exc.code) from exc
+    except httpx.HTTPError as exc:
+        code, detail = classify_httpx_transport_error(exc)
+        raise MacroUpstreamError("error", code, detail) from exc
+
+
+def _stream_text(
+    client: httpx.Client,
+    url: str,
+    *,
+    params: dict[str, str] | None,
+    headers: dict[str, str] | None,
+) -> tuple[int, str]:
+    with client.stream("GET", url, params=params, headers=headers) as response:
+        if response.status_code != 200:
+            preview = read_bounded_bytes(
+                response, max_bytes=_MAX_ERROR_PREVIEW_BYTES, fail_on_overflow=False
+            ).decode("utf-8", errors="replace")
+            return response.status_code, preview
+        body = read_bounded_bytes(
+            response, max_bytes=_MAX_MACRO_BODY_BYTES, fail_on_overflow=True
+        ).decode("utf-8", errors="replace")
+        return 200, body
 
 
 def _default_pool(
@@ -243,16 +299,10 @@ class FredCsvClient:
         params: dict[str, str] = {"id": series_id}
         if start_date:
             params["cosd"] = start_date
-        try:
-            with self._pool.lease() as client:
-                response = client.get(self._base_url, params=params)
-        except httpx.HTTPError as exc:
-            raise MacroUpstreamError(
-                "error", "network_error", redact_proxy_credentials(str(exc))
-            ) from exc
-        if response.status_code != 200:
-            raise _classify_http_status(response.status_code, response.text)
-        return parse_fred_csv(response.text)
+        status_code, text = _fetch_bounded_text(self._pool, url=self._base_url, params=params)
+        if status_code != 200:
+            raise _classify_http_status(status_code, text)
+        return parse_fred_csv(text)
 
 
 class YahooChartClient:
@@ -274,6 +324,9 @@ class YahooChartClient:
         self._base_urls: tuple[str, ...] = (
             (primary, use_fallback) if use_fallback and use_fallback != primary else (primary,)
         )
+        self._proxy_runtime = proxy_runtime
+        self._force_pool = pool is not None
+        self._timeout = httpx.Timeout(timeout_seconds, connect=min(10.0, timeout_seconds))
         self._pool = pool or _default_pool(proxy_runtime, timeout_seconds, primary)
 
     def close(self) -> None:
@@ -284,34 +337,33 @@ class YahooChartClient:
     ) -> list[tuple[str, float]]:
         encoded = quote(ticker, safe="")
         last_err: MacroUpstreamError | None = None
-        response: httpx.Response | None = None
+        body_text: str | None = None
         for idx, base in enumerate(self._base_urls):
             url = f"{base}/{encoded}"
             try:
-                with self._pool.lease() as client:
-                    candidate = client.get(
-                        url,
-                        params={"range": range_window, "interval": "1d"},
-                        headers={"User-Agent": _BROWSER_USER_AGENT},
-                    )
-            except httpx.HTTPError as exc:
-                last_err = MacroUpstreamError(
-                    "error", "network_error", redact_proxy_credentials(str(exc))
+                status_code, text = _fetch_bounded_text(
+                    self._pool,
+                    url=url,
+                    params={"range": range_window, "interval": "1d"},
+                    headers={"User-Agent": _BROWSER_USER_AGENT},
+                    proxy_runtime=self._proxy_runtime,
+                    force_pool=self._force_pool,
+                    timeout=self._timeout,
                 )
+            except MacroUpstreamError as exc:
+                last_err = exc
                 continue
-            if candidate.status_code == 200:
-                response = candidate
+            if status_code == 200:
+                body_text = text
                 break
-            last_err = _classify_http_status(candidate.status_code, candidate.text)
-            retryable = (
-                candidate.status_code in {403, 418, 429, 451} or candidate.status_code >= 500
-            )
+            last_err = _classify_http_status(status_code, text)
+            retryable = status_code in {403, 418, 429, 451} or status_code >= 500
             if not retryable or idx == len(self._base_urls) - 1:
                 raise last_err
-        if response is None:
+        if body_text is None:
             raise last_err or MacroUpstreamError("error", "network_error", "Yahoo request failed.")
         try:
-            payload = response.json()
+            payload = json.loads(body_text)
         except ValueError as exc:
             raise MacroUpstreamError(
                 "error", "invalid_json", "Yahoo Finance returned non-JSON body."
@@ -337,20 +389,15 @@ class StooqCsvClient:
         self._pool.close()
 
     def fetch_daily_close(self, symbol: str) -> list[tuple[str, float]]:
-        try:
-            with self._pool.lease() as client:
-                response = client.get(
-                    self._base_url,
-                    params={"s": symbol, "i": "d"},
-                    headers={"User-Agent": _BROWSER_USER_AGENT},
-                )
-        except httpx.HTTPError as exc:
-            raise MacroUpstreamError(
-                "error", "network_error", redact_proxy_credentials(str(exc))
-            ) from exc
-        if response.status_code != 200:
-            raise _classify_http_status(response.status_code, response.text)
-        return parse_stooq_csv(response.text)
+        status_code, text = _fetch_bounded_text(
+            self._pool,
+            url=self._base_url,
+            params={"s": symbol, "i": "d"},
+            headers={"User-Agent": _BROWSER_USER_AGENT},
+        )
+        if status_code != 200:
+            raise _classify_http_status(status_code, text)
+        return parse_stooq_csv(text)
 
 
 class DeribitPublicClient:
@@ -373,17 +420,13 @@ class DeribitPublicClient:
 
     def fetch_option_wall(self, currency: str = "BTC") -> DeribitOptionWallSnapshot:
         ccy = currency.upper()
+        status_code, text = _fetch_bounded_text(
+            self._pool, url=self._base_url, params={"currency": ccy, "kind": "option"}
+        )
+        if status_code != 200:
+            raise _classify_http_status(status_code, text)
         try:
-            with self._pool.lease() as client:
-                response = client.get(self._base_url, params={"currency": ccy, "kind": "option"})
-        except httpx.HTTPError as exc:
-            raise MacroUpstreamError(
-                "error", "network_error", redact_proxy_credentials(str(exc))
-            ) from exc
-        if response.status_code != 200:
-            raise _classify_http_status(response.status_code, response.text)
-        try:
-            payload = response.json()
+            payload = json.loads(text)
         except ValueError as exc:
             raise MacroUpstreamError(
                 "error", "invalid_json", "Deribit returned non-JSON body."

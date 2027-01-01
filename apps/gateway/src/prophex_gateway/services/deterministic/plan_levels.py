@@ -7,7 +7,7 @@ from prophex_gateway.contracts.generated import (
 from prophex_gateway.localization import localize
 from prophex_gateway.models.reports import ExecutionPlan, ExecutionPlans, StructuredLevels
 from prophex_gateway.models.technical import TechnicalFacts
-from prophex_gateway.services.deterministic.constants import GRADE_RANK
+from prophex_gateway.services.deterministic.plan_resolution import resolve_selected_plan
 from prophex_gateway.services.deterministic.plans import (
     plan_awaits_trigger,
     plan_stop_level,
@@ -154,37 +154,6 @@ def structured_levels_for_plan(
 
 
 def selected_execution_plan(execution_plans: ExecutionPlans | None) -> ExecutionPlan | None:
-    """报告此刻读哪一张激活方案：Judge 选了按 id 取，方向为中性时无激活方案。"""
-    if execution_plans is None:
-        return None
-    if execution_plans.selected_plan:
-        for slot in (execution_plans.long_plan, execution_plans.short_plan):
-            if slot is not None and slot.plan_id == execution_plans.selected_plan:
-                return slot
-        return next(
-            (
-                plan
-                for plan in execution_plans.candidates
-                if plan.plan_id == execution_plans.selected_plan
-            ),
-            None,
-        )
-    if execution_plans.selected_direction == "neutral":
-        return None
-    chosen = {
-        "long": execution_plans.long_plan,
-        "short": execution_plans.short_plan,
-    }.get(execution_plans.selected_direction)
-    if chosen is not None and chosen.status == "actionable":
-        return chosen
-    actionable = [
-        plan
-        for plan in (execution_plans.long_plan, execution_plans.short_plan)
-        if plan is not None and plan.status == "actionable"
-    ]
-    if not actionable:
-        return None
-    return sorted(
-        actionable,
-        key=lambda plan: (GRADE_RANK.get(plan.grade, 99), -(float(plan.rr or 0))),
-    )[0]
+    """报告此刻读哪一张激活方案：统一委派至 `plan_resolution.resolve_selected_plan`。"""
+    plan, _plan_map = resolve_selected_plan(execution_plans, allow_cross_side_fallback=True)
+    return plan

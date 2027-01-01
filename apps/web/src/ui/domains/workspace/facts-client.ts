@@ -4,6 +4,7 @@ import type {
   MarketDataSource,
   LevelKind,
 } from "@/generated/gateway-contracts";
+import type { ObjectiveFactsEnvelope } from "@/generated/gateway-response-contracts";
 import { fetchGatewayJson, type ErrorFact } from "@/ui/lib/gateway-client";
 import type { MarketLevel } from "@/ui/domains/workspace/chart-panel/chart-types";
 
@@ -38,15 +39,6 @@ export type LaneFactsCollection = {
   retry?: () => void;
 };
 
-type LaneFactsPayload = {
-  timeframe: string;
-  as_of: string | null;
-  data_source: MarketDataSource;
-  levels: MarketLevel[];
-  unavailable_levels?: LevelKind[];
-  candle_signals: ObjectiveFactsSignal[];
-};
-
 /**
  * 按周期读取客观背景（`GET /api/v1/market/symbol/{symbol}/facts`）。
  *
@@ -62,10 +54,10 @@ export async function loadLaneFacts(input: {
   for (const timeframe of input.timeframes) params.append("timeframes", timeframe);
   const init: RequestInit & { signal?: AbortSignal } = {};
   if (input.signal) init.signal = input.signal;
-  const response = await fetchGatewayJson<{
-    items: LaneFactsPayload[];
-    unavailable?: string[];
-  }>(`/api/v1/market/symbol/${encodeURIComponent(input.symbol)}/facts?${params.toString()}`, init);
+  const response = await fetchGatewayJson<ObjectiveFactsEnvelope>(
+    `/api/v1/market/symbol/${encodeURIComponent(input.symbol)}/facts?${params.toString()}`,
+    init,
+  );
   const lanes = new Map<string, LaneFacts>();
   for (const item of response.items) {
     lanes.set(item.timeframe, {

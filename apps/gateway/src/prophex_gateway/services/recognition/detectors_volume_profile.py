@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Mapping, Sequence
 
 from prophex_gateway.contracts.generated import (
@@ -11,6 +10,7 @@ from prophex_gateway.contracts.generated import (
     RecognitionState,
 )
 from prophex_gateway.models.chart_objects import ChartAnchor
+from prophex_gateway.services.infra.price_range_parser import parse_price_bounds_float
 from prophex_gateway.services.market.market_levels import LevelReadout
 from prophex_gateway.services.recognition.context import (
     CandidateItem,
@@ -20,9 +20,6 @@ from prophex_gateway.services.recognition.context import (
     pct_distance_str,
     stable_item_id,
 )
-
-_RANGE_SPLIT_RE = re.compile(r"\s*(?:–|—|-(?=\s*\d)|\.\.|~)\s*")
-_POS_NUM_RE = re.compile(r"(\d+(?:\.\d+)?|\.\d+)")
 
 
 def detect_volume_and_vwap_structures(
@@ -43,21 +40,11 @@ def detect_volume_and_vwap_structures(
 
 
 def _parse_price_pair(raw: str) -> tuple[float, float] | None:
-    """解析 `low-high` 或 `low–high` 区间；避免把无空格连字符误读成负号。"""
-    parts = [part for part in _RANGE_SPLIT_RE.split(raw.strip()) if part]
-    if len(parts) >= 2:
-        first = _POS_NUM_RE.search(parts[0])
-        second = _POS_NUM_RE.search(parts[1])
-        if first is not None and second is not None:
-            v1, v2 = float(first.group(1)), float(second.group(1))
-            if math.isfinite(v1) and math.isfinite(v2) and v1 > 0 and v2 > 0:
-                low, high = min(v1, v2), max(v1, v2)
-                return (low, high) if high > low else None
-    nums = [float(m) for m in _POS_NUM_RE.findall(raw)]
-    valid = [n for n in nums if math.isfinite(n) and n > 0]
-    if len(valid) < 2:
+    """解析价格区间；统一走 `price_range_parser`，保护科学计数法如 `1.2e-5`。"""
+    bounds = parse_price_bounds_float(raw)
+    if bounds is None:
         return None
-    low, high = min(valid[0], valid[1]), max(valid[0], valid[1])
+    low, high = bounds
     return (low, high) if high > low else None
 
 

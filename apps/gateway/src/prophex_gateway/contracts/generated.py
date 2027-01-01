@@ -66,6 +66,47 @@ TIMEFRAME_GRID_ORIGIN_MS: Final[dict[str, int]] = {
 }
 
 MIN_PLAN_RR: Final[float] = 1.2
+TRADING_RISK_MIN_PCT: Final[float] = 0.01
+TRADING_RISK_MAX_PCT: Final[float] = 100
+TRADING_RISK_DEFAULT_PCT: Final[int] = 5
+CONDITIONAL_PLAN_SETUP_VALUES: Final[tuple[str, ...]] = (
+    "breakout_retest",
+    "failure_reversal",
+)
+ASSET_NOTE_MAX_LENGTH: Final[int] = 2000
+ALERTABLE_ASSET_KINDS: Final[tuple[str, ...]] = (
+    "horizontal_line",
+    "rectangle",
+    "anchored_vwap",
+)
+
+DEFAULT_QUEUE_TIMEOUT_SECONDS: Final[int] = 60
+DEFAULT_PROVIDER_REQUEST_TIMEOUT_SECONDS: Final[int] = 1800
+DEFAULT_ANALYSIS_GLOBAL_TIMEOUT_SECONDS: Final[int] = 7200
+DEFAULT_GATEWAY_SYNC_INTERVAL_SECONDS: Final[int] = 30
+
+MARKET_DATA_BARS_MIN: Final[int] = 2
+MARKET_DATA_BARS_MAX: Final[int] = 1000000
+
+CHAT_ATTACHMENT_MAX_BYTES: Final[int] = 8388608
+CHAT_ATTACHMENT_MAX_PER_MESSAGE: Final[int] = 4
+CHAT_ATTACHMENT_MAX_TOTAL_BYTES: Final[int] = 20971520
+CHAT_ATTACHMENT_MAX_EDGE: Final[int] = 8192
+CHAT_ATTACHMENT_MIME_TYPES: Final[tuple[str, ...]] = (
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+)
+CHAT_KLINE_MAX_ROWS: Final[int] = 5000
+
+MAX_ANALYSIS_CUSTOM_INDICATORS: Final[int] = 16
+WARMUP_CONVERGENCE_MULTIPLIER: Final[int] = 3
+
+RESEARCH_BREADTH_BULL_MIN_PCT: Final[float] = 65.0
+RESEARCH_BREADTH_BEAR_MAX_PCT: Final[float] = 35.0
+RESEARCH_MIN_ANALOG_HISTORY_DAYS: Final[int] = 365
+RESEARCH_MIN_ANALOG_SAMPLE_COUNT: Final[int] = 5
+RESEARCH_MACRO_SYNC_FRESH_HOURS: Final[int] = 12
 
 WATCHLIST_MAX_SYMBOLS: Final[int] = 50
 DEEPSEEK_BASE_URL: Final[str] = "https://api.deepseek.com"
@@ -718,6 +759,7 @@ PlanTriggerState = Literal[
 
 PlanCurrentPricingState = Literal[
     "ok",
+    "outside_entry_zone",
     "outside_risk_band",
     "target_reached",
     "stop_breached",
@@ -989,6 +1031,25 @@ LocalizedBias = Literal[
     "watch",
 ]
 
+UiPreferenceKey = Literal[
+    "alert_sound_muted",
+    "analysis_custom_indicators",
+    "analysis_indicator_mode",
+    "analysis_indicator_preset",
+    "chart_indicators",
+    "chart_layer_view",
+    "chart_right_margin",
+    "chat_tabs",
+    "market_data_onboarding",
+    "workspace_view",
+]
+
+DownloadDepthPreset = Literal[
+    "1y",
+    "3y",
+    "all",
+]
+
 INDICATOR_PRESET_IDS: Final[tuple[IndicatorPresetId, ...]] = (
     "balanced",
     "trend_breakout",
@@ -999,4 +1060,37 @@ INDICATOR_PRESET_IDS: Final[tuple[IndicatorPresetId, ...]] = (
 TRADE_DIRECTION_VALUES: Final[tuple[str, ...]] = (
     "long",
     "short",
+)
+
+PRICE_ALERT_STATUS_VALUES: Final[tuple[str, ...]] = (
+    "armed",
+    "paused",
+    "triggered",
+    "triggered_offline",
+)
+
+RECOGNITION_SCALE_VALUES: Final[tuple[str, ...]] = (
+    "standard",
+    "macro",
+)
+
+RECOGNITION_CATEGORY_VALUES: Final[tuple[str, ...]] = (
+    "trend_channel",
+    "sr_fib",
+    "classic_pattern",
+    "signal_divergence",
+)
+
+POSITION_ACTION_VALUES: Final[tuple[str, ...]] = (
+    "move_stop",
+    "partial_take_profit",
+    "scale_in",
+)
+
+ANALOG_PRESET_VALUES: Final[tuple[str, ...]] = (
+    "extreme_oversold_volume",
+    "extreme_overbought_volume",
+    "deep_drawdown",
+    "volatility_squeeze",
+    "ma200_breakdown",
 )

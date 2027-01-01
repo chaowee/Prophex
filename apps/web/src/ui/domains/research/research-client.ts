@@ -2,10 +2,11 @@ import type {
   AnalogPresetId,
   OutputLanguage,
   ResearchLensId,
+  ResearchRunStatus,
   ResearchSyncJobKind,
   ResearchSyncJobStatus,
 } from "@/generated/gateway-contracts";
-import { fetchGatewayJson, GatewayRequestError } from "@/ui/lib/gateway-client";
+import { extractGatewayConflictId, fetchGatewayJson } from "@/ui/lib/gateway-client";
 import { buildQuery } from "@/ui/lib/query-utils";
 
 import type {
@@ -72,13 +73,7 @@ export function isResearchSyncJobTerminal(status: ResearchSyncJobStatus): boolea
 }
 
 export function researchSyncConflictJobId(error: unknown): string | null {
-  if (!(error instanceof GatewayRequestError) || error.status !== 409) return null;
-  const detail = error.detail;
-  if (detail && typeof detail === "object" && "job_id" in detail) {
-    const jobId = (detail as { job_id?: unknown }).job_id;
-    if (typeof jobId === "string" && jobId.trim().length > 0) return jobId.trim();
-  }
-  return null;
+  return extractGatewayConflictId(error, "job_id");
 }
 
 export async function startResearchSyncJob(payload: {
@@ -138,6 +133,14 @@ export async function deleteResearchDocument(researchId: string): Promise<void> 
   );
 }
 
+export function isResearchRunTerminal(status: ResearchRunStatus): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled";
+}
+
+export function researchRunConflictRunId(error: unknown): string | null {
+  return extractGatewayConflictId(error, "run_id");
+}
+
 export async function startResearchRun(payload: {
   lens: ResearchLensId;
   symbol?: string | null;
@@ -152,6 +155,15 @@ export async function startResearchRun(payload: {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+  });
+  return res.data;
+}
+
+export async function getActiveResearchRun(options?: {
+  signal?: AbortSignal;
+}): Promise<ResearchRunStatusResponse | null> {
+  const res = await fetchGatewayJson<{ data: ResearchRunStatusResponse | null }>("/api/v1/research/runs/active", {
+    signal: options?.signal,
   });
   return res.data;
 }

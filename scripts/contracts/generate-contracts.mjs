@@ -228,6 +228,41 @@ function renderTypeScriptModule(data) {
   lines.push(
     `export const REQUIRED_ASSET_ANCHOR_COUNTS: Record<ChartAssetKind, number> = ${JSON.stringify(data.shared.chart_assets.required_anchor_counts, null, 2)};`,
   );
+  lines.push(`export const ASSET_NOTE_MAX_LENGTH = ${data.shared.chart_assets.note_max_length};`);
+  lines.push(
+    `export const ALERTABLE_ASSET_KINDS: readonly ChartAssetKind[] = ${JSON.stringify(data.shared.chart_assets.alertable_kinds)};`,
+  );
+  lines.push("");
+
+  lines.push(`export const MIN_PLAN_RR = ${data.shared.trading.min_plan_rr};`);
+  lines.push(`export const TRADING_RISK_MIN_PCT = ${data.shared.trading.risk_per_trade_min};`);
+  lines.push(`export const TRADING_RISK_MAX_PCT = ${data.shared.trading.risk_per_trade_max};`);
+  lines.push(`export const TRADING_RISK_DEFAULT_PCT = ${data.shared.trading.risk_per_trade_default};`);
+  lines.push(
+    `export const CONDITIONAL_PLAN_SETUPS: readonly PlanSetup[] = ${JSON.stringify(data.shared.trading.conditional_plan_setups)};`,
+  );
+  lines.push(
+    `export const WORKFLOW_DEFAULT_SECONDS = ${JSON.stringify(data.shared.workflow_defaults, null, 2)} as const;`,
+  );
+  lines.push(`export const MARKET_DATA_BARS_MIN = ${data.shared.market_data.bars_min};`);
+  lines.push(`export const MARKET_DATA_BARS_MAX = ${data.shared.market_data.bars_max};`);
+  lines.push(
+    `export const MARKET_DATA_DEPTH_PRESETS = ${JSON.stringify(data.shared.vocabularies.DownloadDepthPreset)} as const;`,
+  );
+  lines.push(`export const CHAT_ATTACHMENT_MAX_BYTES = ${data.shared.chat_attachments.max_bytes};`);
+  lines.push(`export const CHAT_ATTACHMENT_MAX_PER_MESSAGE = ${data.shared.chat_attachments.max_per_message};`);
+  lines.push(`export const CHAT_ATTACHMENT_MAX_TOTAL_BYTES = ${data.shared.chat_attachments.max_total_bytes};`);
+  lines.push(
+    `export const CHAT_ATTACHMENT_MIME_TYPES = ${JSON.stringify(data.shared.chat_attachments.mime_types)} as const;`,
+  );
+  lines.push(`export const UI_PREFERENCE_KEYS = ${JSON.stringify(data.shared.vocabularies.UiPreferenceKey)} as const;`);
+  lines.push(`export const MAX_ANALYSIS_CUSTOM_INDICATORS = ${data.shared.indicators.max_custom_count};`);
+  lines.push(`export const WARMUP_CONVERGENCE_MULTIPLIER = ${data.shared.indicators.warmup_convergence_multiplier};`);
+  lines.push(`export const RESEARCH_BREADTH_BULL_MIN_PCT = ${data.shared.research.breadth_bull_min_pct};`);
+  lines.push(`export const RESEARCH_BREADTH_BEAR_MAX_PCT = ${data.shared.research.breadth_bear_max_pct};`);
+  lines.push(`export const RESEARCH_MIN_ANALOG_HISTORY_DAYS = ${data.shared.research.min_analog_history_days};`);
+  lines.push(`export const RESEARCH_MIN_ANALOG_SAMPLE_COUNT = ${data.shared.research.min_analog_sample_count};`);
+  lines.push(`export const RESEARCH_MACRO_SYNC_FRESH_HOURS = ${data.shared.research.macro_sync_fresh_hours};`);
   lines.push("");
 
   lines.push(`export const HARMONIC_BAND_TOLERANCE = ${data.shared.harmonics.band_tolerance};`);
@@ -244,6 +279,12 @@ function renderTypeScriptModule(data) {
   );
   lines.push(
     `export const ANALYSIS_OBJECTIVE_TIMEFRAME_MAP: Record<AnalysisTimeframe, AnalysisTimeframe | null> = ${JSON.stringify(data.shared.timeframes.objective_map, null, 2)};`,
+  );
+  lines.push(
+    `export const TIMEFRAME_MS_BY_ID: Record<AnalysisTimeframe, number> = ${JSON.stringify(data.shared.timeframes.milliseconds, null, 2)};`,
+  );
+  lines.push(
+    `export const TIMEFRAME_GRID_ORIGIN_MS: Record<AnalysisTimeframe, number> = ${JSON.stringify(data.shared.timeframes.grid_origin_ms, null, 2)};`,
   );
   lines.push("");
 

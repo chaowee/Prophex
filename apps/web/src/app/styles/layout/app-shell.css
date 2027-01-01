@@ -266,6 +266,7 @@ input[type="number"] {
 
 .sidebar__utility .utility-link {
   @apply type-control-sm;
+  position: relative;
   height: var(--control-height-dense);
   width: 100%;
   padding: 0 var(--space-6);
@@ -293,6 +294,28 @@ input[type="number"] {
   border-color: transparent;
   color: var(--text);
   box-shadow: var(--shadow-selected);
+}
+
+.sidebar__utility .utility-link__dot {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-6);
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  pointer-events: none;
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
 }
 
 .sidebar__runtime {

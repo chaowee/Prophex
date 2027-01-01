@@ -179,7 +179,14 @@ def test_a_distant_stop_downgrades_an_otherwise_clean_plan() -> None:
     assert clean.grade == "A" and clean.status == "actionable"
     assert wide_stop.grade == "B"
     assert wide_stop.status == "actionable"
-    assert "plan.structure.stop_distance:too_wide:4.00atr" in (wide_stop.rationale or "")
+    assert wide_stop.structure_penalty is not None
+    assert wide_stop.structure_penalty.action == "downgrade"
+    assert wide_stop.structure_penalty.from_grade == "A"
+    assert wide_stop.structure_penalty.to_grade == "B"
+    assert any(
+        r.kind == "stop_distance" and r.side == "too_wide" and r.atr_multiple == "4.00"
+        for r in wide_stop.structure_penalty.reasons
+    )
     # 降档不改价位与 rr：这一档说的是"这个结构清不清楚"，不是"换个价位"。
     assert (wide_stop.entry_price_hint, wide_stop.stop_loss, wide_stop.rr) == (
         clean.entry_price_hint,
@@ -237,7 +244,11 @@ def test_a_target_inside_the_band_downgrades_the_plan_that_aims_at_it() -> None:
     assert plan.targets == ["100.0000"]
     assert plan.grade == "B", "rr 2.0 本来能拿 A（实测这一格），带内目标降一档"
     assert plan.status == "actionable"
-    assert "plan.structure.target_inside_resistance_band" in (plan.rationale or "")
+    assert plan.structure_penalty is not None
+    assert any(
+        r.kind == "target_inside_band" and r.side == "resistance"
+        for r in plan.structure_penalty.reasons
+    )
 
 
 # --- 判据三：背离反对这个方向 ---------------------------------------------------
@@ -255,10 +266,15 @@ def test_an_opposing_divergence_inside_the_freshness_window_downgrades() -> None
     )
 
     assert fresh.grade == "B"
-    assert "technical.divergence_opposes_plan_direction:bearish_regular/rsi/adjacent" in (
-        fresh.rationale or ""
+    assert fresh.structure_penalty is not None
+    assert any(
+        r.kind == "divergence_opposes_direction"
+        and r.divergence_kind == "bearish_regular"
+        and r.indicator == "rsi"
+        for r in fresh.structure_penalty.reasons
     )
     assert stale.grade == "A"
+    assert stale.structure_penalty is None
 
 
 def test_a_divergence_pointing_the_same_way_does_not_touch_the_other_plan() -> None:
@@ -307,9 +323,9 @@ def test_all_three_judges_fire_together_and_still_leave_a_candidate() -> None:
     assert long_plan.status == "actionable"
     assert plans.selected_direction == "long"
     # 理由三条都留了痕：降档是可复核的，不是"神秘地低了一档"。
-    rationale = long_plan.rationale or ""
-    assert "too_wide" in rationale and "target_inside_resistance_band" in rationale
-    assert "divergence_opposes_plan_direction" in rationale
+    assert long_plan.structure_penalty is not None
+    reason_kinds = {r.kind for r in long_plan.structure_penalty.reasons}
+    assert {"stop_distance", "target_inside_band", "divergence_opposes_direction"} <= reason_kinds
 
 
 def test_the_penalty_reaches_the_all_personas_channel_for_the_selected_plan_only() -> None:

@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 
 import httpx
 
-from prophex_gateway.contracts.generated import MarketDataSource
-from prophex_gateway.models.market import MarketChartResponse
+from prophex_gateway.contracts.generated import TIMEFRAME_MS, MarketDataSource
+from prophex_gateway.models.market import MarketChartPoint, MarketChartResponse
 from prophex_gateway.models.technical import MarketAnalysisSnapshot, MarketSnapshotCandle
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.coverage import grid_floor, last_closed_epoch
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import MarketDataStoreBackend
 from prophex_gateway.services.market.analysis_window import (
@@ -207,6 +208,7 @@ class MarketChartService:
         progress_callback: Callable[[str], None] | None = None,
         output_language: str = "zh-CN",
         should_stop: Callable[[], bool] | None = None,
+        limit: int = ANALYSIS_WINDOW_BARS,
     ) -> MarketAnalysisSnapshot:
         """出一份可分析的快照；**闸门只放行 `live` 那一屏**。
 
@@ -228,15 +230,17 @@ class MarketChartService:
         symbol = validate_symbol(symbol)
         if progress_callback is not None:
             progress_callback("market_core_loading")
+        effective_limit = max(ANALYSIS_WINDOW_BARS, limit)
         self._emit_analysis_backfill(
             symbol,
             timeframe,
             progress_callback,
             output_language,
             should_stop=should_stop,
+            required_bars=effective_limit,
         )
         chart = self.get_chart_window(
-            symbol, timeframe=timeframe, limit=ANALYSIS_WINDOW_BARS, include_forming=False
+            symbol, timeframe=timeframe, limit=effective_limit, include_forming=False
         )
         if chart.data_source != "live" or not chart.points:
             raise ValueError("market_unavailable")
@@ -288,6 +292,76 @@ class MarketChartService:
             return None
         return extract_forming_candle_from_store_rows(rows, timeframe=timeframe, now_ms=now_ms)
 
+    def build_anchored_snapshot(
+        self,
+        symbol: str,
+        timeframe: str,
+        anchor_time: datetime,
+        *,
+        end_time: datetime | None = None,
+        max_bars: int = 5000,
+    ) -> MarketAnalysisSnapshot | None:
+        """按锚点时间直读本地闭盘 K 线区间，供 Anchored VWAP 绕过 600 根固定窗口截断。"""
+        store = self._market_data_store
+        if store is None or timeframe not in TIMEFRAME_MS:
+            return None
+        symbol = validate_symbol(symbol)
+        now_fn = getattr(store, "now", None)
+        now_ms = int(now_fn()) if callable(now_fn) else self._clock.now_ms()
+        last_closed = last_closed_epoch(now_ms, timeframe)
+        if end_time is not None:
+            end_dt = end_time if end_time.tzinfo is not None else end_time.replace(tzinfo=UTC)
+            end_ms = min(last_closed, int(end_dt.timestamp() * 1000))
+        else:
+            end_ms = last_closed
+        anchor_dt = (
+            anchor_time if anchor_time.tzinfo is not None else anchor_time.replace(tzinfo=UTC)
+        )
+        anchor_ms = int(anchor_dt.timestamp() * 1000)
+        start_ms = max(0, grid_floor(anchor_ms, timeframe))
+        if end_ms < 0 or start_ms > end_ms:
+            return None
+        read_range = getattr(store, "read_range_local", None)
+        if not callable(read_range):
+            return None
+        try:
+            rows = read_range(symbol, timeframe, start_ms, end_ms, limit=max_bars)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(rows, list):
+            return None
+        points: list[MarketChartPoint] = []
+        for row in rows:
+            ts_ms = row.get("open_time")
+            if not isinstance(ts_ms, int):
+                continue
+            o, h, low, c, v = (
+                str(row.get("open") or ""),
+                str(row.get("high") or ""),
+                str(row.get("low") or ""),
+                str(row.get("close") or ""),
+                str(row.get("volume") or "0"),
+            )
+            if not ohlc_is_usable((o, h, low, c)):
+                continue
+            points.append(
+                MarketChartPoint(
+                    ts=datetime.fromtimestamp(ts_ms / 1000, tz=UTC),
+                    open=o,
+                    high=h,
+                    low=low,
+                    close=c,
+                    volume=v,
+                )
+            )
+        if not points:
+            return None
+        return MarketAnalysisSnapshot(
+            symbol=symbol,
+            timeframe=timeframe,
+            candles=snapshot_candles(points),
+        )
+
     def _emit_analysis_backfill(
         self,
         symbol: str,
@@ -296,6 +370,7 @@ class MarketChartService:
         output_language: str = "zh-CN",
         *,
         should_stop: Callable[[], bool] | None = None,
+        required_bars: int = ANALYSIS_WINDOW_BARS,
     ) -> None:
         """分析前补齐这一屏，**真补了才发过程事件**（窗口完整时静默）。
 
@@ -307,6 +382,7 @@ class MarketChartService:
             store=self._market_data_store,
             symbol=symbol,
             timeframe=timeframe,
+            required_bars=required_bars,
             log_service=self._log_service,
             should_stop=should_stop,
         )

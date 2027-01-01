@@ -1,4 +1,5 @@
 import type { ChartIndicatorInstance } from "@/ui/domains/workspace/chart-panel";
+import type { TacticalTaskRuntime } from "@/ui/domains/workspace/tactical-task-runtime-contract";
 
 export interface PendingRequest {
   controller: AbortController;
@@ -17,6 +18,8 @@ export const DEFAULT_RESEARCH_TAB: ResearchTab = "analysis";
 export interface UseWorkspaceControllerOptions {
   selectedSymbolId: string;
   isActive: boolean;
+  /** 壳层战术任务运行时；独立单测缺省时自动创建本地实例。 */
+  tacticalRuntime?: TacticalTaskRuntime;
   /** 已启用指标要求的预热根数（由 WorkspacePage 从指标实例推导后下传）。 */
   warmupBars: number;
   /** 当前画布指标实例（用于「跟随图表」模式下冻结可见指标与核对同步）。 */

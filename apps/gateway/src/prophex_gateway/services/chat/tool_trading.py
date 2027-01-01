@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any, Literal, cast
 
 from prophex_gateway.contracts.generated import (
+    PRICE_ALERT_STATUS_VALUES,
     TRADE_DIRECTION_VALUES,
     PriceAlertStatus,
 )
@@ -22,9 +23,7 @@ from prophex_gateway.services.chat.tool_outcome import error_outcome, ok_outcome
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.price_decimal import finite_decimal
 
-_VALID_ALERT_STATUSES: frozenset[str] = frozenset(
-    {"armed", "paused", "triggered", "triggered_offline"}
-)
+_VALID_ALERT_STATUSES: frozenset[str] = frozenset(PRICE_ALERT_STATUS_VALUES)
 _VALID_DIRECTIONS: frozenset[str] = frozenset(TRADE_DIRECTION_VALUES)
 
 

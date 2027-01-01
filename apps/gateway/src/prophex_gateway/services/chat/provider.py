@@ -78,8 +78,10 @@ class DeepSeekChatClient:
         transport: httpx.BaseTransport | None = None,
         proxy_runtime: ProxyRuntime | None = None,
         client_factory: Callable[[], httpx.Client] | None = None,
+        provider_client: ProviderClient | None = None,
     ) -> None:
-        self._provider = ProviderClient(
+        self._owns_provider = provider_client is None
+        self._provider = provider_client or ProviderClient(
             transport=transport,
             proxy_runtime=proxy_runtime,
             client_factory=client_factory,
@@ -103,9 +105,7 @@ class DeepSeekChatClient:
     ) -> ChatStreamResult:
         """一次流式请求：增量经回调交付，返回合并后的成品。取消走 `ChatStreamCancelled`，
         provider 失败走 `ChatProviderError`——都不当成"模型说了什么"。"""
-        cleaned_key = (api_key or "").replace("\r", "").replace("\n", "").strip()
-        if not cleaned_key:
-            raise ChatProviderError("api_key_missing")
+        # API key 清洗与空值校验统一交由 `ProviderClient` 处理，避免两层重复清洗。
         # 请求体只序列化不取值，用宽形状（消息与 tools 来自投影/registry，值类型是 object）。
         payload: dict[str, object] = {
             "model": model,
@@ -131,7 +131,7 @@ class DeepSeekChatClient:
         try:
             parsed = self._provider.stream_completion(
                 base_url=base_url,
-                api_key=cleaned_key,
+                api_key=api_key,
                 payload=payload,
                 timeout=timeout,
                 cancel_check=should_stop,
@@ -147,7 +147,8 @@ class DeepSeekChatClient:
         return _validate_chat_completion(parsed)
 
     def close(self) -> None:
-        self._provider.close()
+        if self._owns_provider:
+            self._provider.close()
 
 
 def _validate_chat_completion(parsed: ParsedCompletion) -> ChatStreamResult:

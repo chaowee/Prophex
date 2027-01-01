@@ -180,7 +180,7 @@ def test_risk_reward_with_target_at_entry_has_no_direction() -> None:
 
     assert readout["values"]["direction"] is None
     assert readout["values"]["reward"] == "0.00"
-    assert readout["values"]["rr"] == 0.0
+    assert readout["values"]["rr"] is None
     assert readout["unavailable_reason"] == "zero_reward"
 
 

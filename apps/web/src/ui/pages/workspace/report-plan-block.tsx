@@ -34,7 +34,11 @@ import {
 import { planStopLevel } from "./report-plan-levels";
 import { formatPlanGrade, formatPlanRulingState } from "./report-quality-labels";
 import { formatPlanStructureDowngrade } from "./report-structure-labels";
-import { usePlanBlockArming } from "./use-plan-block-arming";
+import type { AnalysisTimeframe } from "@/generated/gateway-contracts";
+import { usePriceAlerts } from "@/ui/lib/alerts-client";
+import { usePlanAlertArming } from "@/ui/domains/workspace/use-plan-alert-arming";
+import { parseReportPriceRange } from "@/ui/domains/report/report-numbers";
+import { armedPlanAlertRoles, armPlanAlerts, planAlertsArmed, requiredPlanAlertRoles } from "./report-plan-alerts";
 
 /**
  * 结构价位：只保留真正与当前方案不同源/不同值的行。
@@ -114,6 +118,7 @@ export function SelectedPlanBlock({
 }) {
   const t = useT();
   const language = useUiLanguage();
+  const alerts = usePriceAlerts();
   const { rulingState, activePlan, activeMap, isRestingMode, structured } = resolvePlanTicketState(
     plans,
     levels,
@@ -121,14 +126,40 @@ export function SelectedPlanBlock({
   );
   const isConditionalAwaiting = isPlanAwaitingTrigger(activePlan, activeMap);
   const resolvedStop = activeMap?.stop_loss ?? planStopLevel(activePlan);
-  const { arming, armError, hasInvalidationAlert, planArmed, canArmPlan, handleArmPlan } = usePlanBlockArming({
-    activePlan,
-    activeMap,
-    symbol,
-    reportId,
-    timeframe,
-    isRestingMode,
-    resolvedStop,
+  const entryBounds = activePlan ? parseReportPriceRange(activePlan.entry_zone, activePlan.entry_price_hint) : null;
+  const stopText = resolvedStop?.replace(/,/g, "").trim() ?? "";
+  const stopValue = stopText ? Number(stopText) : Number.NaN;
+  const hasInvalidationAlert = Number.isFinite(stopValue) && stopValue > 0;
+  const armedRoles = armedPlanAlertRoles(alerts, reportId);
+  const requiredRoles = requiredPlanAlertRoles(hasInvalidationAlert);
+  const planArmed = planAlertsArmed(alerts, reportId, requiredRoles);
+  const canArmPlan = Boolean(
+    symbol && reportId && entryBounds && activePlan && (activePlan.status === "actionable" || isRestingMode),
+  );
+  const {
+    arming,
+    armError,
+    handleArm: handleArmPlan,
+  } = usePlanAlertArming({
+    canArm: canArmPlan,
+    planArmed,
+    resetKey: activePlan?.plan_id,
+    executeArm: async () => {
+      if (!activePlan || !symbol || !reportId || !entryBounds) return;
+      const tf = (activeMap?.management_timeframe ?? timeframe ?? "1h") as AnalysisTimeframe;
+      await armPlanAlerts({
+        symbol,
+        timeframe: tf,
+        reportId,
+        planId: activePlan.plan_id,
+        direction: activePlan.direction,
+        entryBounds,
+        stopPrice: resolvedStop,
+        entryLabel: isRestingMode ? t("右侧观察区") : t("方案入场区"),
+        stopLabel: t("方案失效位"),
+        armedRoles,
+      });
+    },
   });
 
   if (!activePlan) {
@@ -136,7 +167,7 @@ export function SelectedPlanBlock({
   }
 
   const reportTime = reportTimeValue(activePlan, language, { isRestingMode, isConditionalAwaiting });
-  const downgradeCopy = formatPlanStructureDowngrade(activePlan.rationale, language);
+  const downgradeCopy = formatPlanStructureDowngrade(activePlan.structure_penalty, language);
   const gradeDisplay = isRestingMode
     ? `${formatPlanRulingState("resting_watch", language)} · ${formatPlanGrade(activePlan.grade, language)}`
     : formatPlanGrade(activePlan.grade, language);

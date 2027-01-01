@@ -17,7 +17,9 @@ import type {
   DegradationKind,
   DepartureRetest,
   DirectionalBias,
+  DivergenceKind,
   DominantFlowSide,
+  DownloadDepthPreset,
   EmaTopology,
   EvidenceAlertSeverity,
   ExecutionPlanGrade,
@@ -758,6 +760,10 @@ export interface DataEnvelope_Union_MarketDownloadJob__NoneType__ {
   data: MarketDownloadJob | null;
 }
 
+export interface DataEnvelope_Union_ResearchRunStatusResponse__NoneType__ {
+  data: ResearchRunStatusResponse | null;
+}
+
 export interface DataEnvelope_Union_ResearchSyncJob__NoneType__ {
   data: ResearchSyncJob | null;
 }
@@ -922,6 +928,13 @@ export interface DiagnosticsSummary {
   market_egress?: MarketEgressSnapshot | null;
 }
 
+export interface DivergenceOpposesPenaltyReason {
+  kind: "divergence_opposes_direction";
+  divergence_kind: DivergenceKind;
+  indicator: string;
+  bars_ago: number;
+}
+
 export interface ExecutionPlan {
   direction: TradeDirection;
   plan_id: string | null;
@@ -942,8 +955,21 @@ export interface ExecutionPlan {
   current_rr: string | null;
   current_grade: ExecutionPlanGrade | null;
   current_pricing_state: PlanCurrentPricingState | null;
+  structure_penalty: ExecutionPlanStructurePenalty | null;
   rationale: string | null;
   watch_only_reason: string | null;
+}
+
+export interface ExecutionPlanStructurePenalty {
+  action: "downgrade" | "caution";
+  from_grade: ExecutionPlanGrade;
+  to_grade: ExecutionPlanGrade;
+  reasons: (
+    | StopDistancePenaltyReason
+    | TargetInsideBandPenaltyReason
+    | TargetCrossesPocPenaltyReason
+    | DivergenceOpposesPenaltyReason
+  )[];
 }
 
 export interface ExecutionPlans {
@@ -1177,7 +1203,7 @@ export interface MarketDataCoverageEntry {
 }
 
 export interface MarketDataDepth {
-  preset: "1y" | "3y" | "all" | null;
+  preset: DownloadDepthPreset | null;
   bars: number | null;
   start_epoch: number | null;
 }
@@ -1635,6 +1661,11 @@ export interface ResearchContextBundleResponse {
   payload: Record<string, unknown>;
 }
 
+export interface ResearchCoordinateItem {
+  kind: "macro" | "volume_profile" | "historical_analogs" | "invalidation";
+  value: string;
+}
+
 export interface ResearchDeleteResponse {
   research_id: string;
   deleted: boolean;
@@ -1656,6 +1687,7 @@ export interface ResearchDocument {
   comparison_table: ResearchComparisonRow[];
   counter_evidence: string[];
   evidence_cards: ResearchEvidenceCard[];
+  coordinates: ResearchCoordinateItem[];
   drill_rounds: ResearchDrillRound[];
   next_branches: ResearchDrillBranch[];
   provenance: ResearchProvenanceEntry[];
@@ -1980,6 +2012,12 @@ export interface StageProgress {
   degraded_labels: string[];
 }
 
+export interface StopDistancePenaltyReason {
+  kind: "stop_distance";
+  side: "too_tight" | "too_wide";
+  atr_multiple: string;
+}
+
 export interface StrategicAnchorCard {
   anchor_id: string;
   research_id: string;
@@ -2066,6 +2104,19 @@ export interface SystemLogEntry {
 export interface SystemSettings {
   language: OutputLanguage;
   gateway_sync_interval_seconds: number;
+}
+
+export interface TargetCrossesPocPenaltyReason {
+  kind: "target_crosses_poc";
+  poc_price: string;
+}
+
+export interface TargetInsideBandPenaltyReason {
+  kind: "target_inside_band";
+  side: "resistance" | "support";
+  target_price: string;
+  band_low: string;
+  band_high: string;
 }
 
 export interface Task {

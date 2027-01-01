@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { useT } from "@/ui/lib/i18n/ui-language";
+import { usePopoverDismiss } from "@/ui/lib/use-popover-dismiss";
 import { Button } from "@/ui/primitives/button";
 import { OverlayPresence } from "@/ui/primitives/overlay-presence/OverlayPresence";
 
@@ -52,33 +53,15 @@ export function ResearchHeaderBar({
   const sourcesBtnRef = useRef<HTMLButtonElement | null>(null);
   const externalBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => {
-    if (!openMenu) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
-        setOpenMenu(null);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        const trigger =
-          openMenu === "scope"
-            ? scopeBtnRef.current
-            : openMenu === "sources"
-              ? sourcesBtnRef.current
-              : externalBtnRef.current;
-        setOpenMenu(null);
-        trigger?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [openMenu]);
+  const activeTriggerRef = openMenu === "scope" ? scopeBtnRef : openMenu === "sources" ? sourcesBtnRef : externalBtnRef;
+
+  usePopoverDismiss({
+    enabled: openMenu !== null,
+    insideRefs: [wrapRef],
+    onDismiss: () => setOpenMenu(null),
+    stopEscapePropagation: true,
+    returnFocusRef: activeTriggerRef,
+  });
 
   const scopeOptions = Array.from(new Set(["BTCUSDT", ...watchlistSymbols]));
   const okCount = sources.filter((s) => s.health === "ok" || s.health === "cached").length;

@@ -1,6 +1,11 @@
 import type { KLineData, Period } from "klinecharts";
 
-import { ANALYSIS_TIMEFRAMES, type MarketDataSource, type OutputLanguage } from "@/generated/gateway-contracts";
+import {
+  ANALYSIS_TIMEFRAMES,
+  TIMEFRAME_MS_BY_ID,
+  type MarketDataSource,
+  type OutputLanguage,
+} from "@/generated/gateway-contracts";
 import { currentUiLanguage, translate } from "@/ui/lib/i18n/ui-language";
 import { KLINE_FETCH_FAILED_DETAIL, MARKET_UNAVAILABLE_NOTICE, PENDING_MARKET_NOTICE } from "@/ui/lib/market-notices";
 import type { ChartPoint, ParsedChartPoint, ProphexKLineData } from "./chart-types";
@@ -219,19 +224,32 @@ export function formatGroupedPrice(value: number, decimals: number): string {
   return formatter.format(value);
 }
 
-/** 两根锚点之间的 K 线根数：按时间戳在数据里定位（二分），任一端不在数据里就返回 null——不猜。 */
+/**
+ * 两根锚点之间的 K 线根数（与后端 `Bars.index_for` 同口径）：
+ * - 落在已加载窗口 `[firstTs, lastTs]` 内时用 `bisect_right - 1` 定位包含它的那根 K 线，支持跨周期锚点；
+ * - 晚于末根开盘时刻时按相邻周期步距线性外推未来根数；早于首根时返回 null（缺前置数据不猜）。
+ */
 export function countBarsBetween(bars: KLineData[], from: number, to: number): number | null {
+  if (!bars.length || !Number.isFinite(from) || !Number.isFinite(to)) return null;
+  const firstTs = bars[0]!.timestamp;
+  const lastIdx = bars.length - 1;
+  const lastTs = bars[lastIdx]!.timestamp;
+  const inferredStep = bars.length >= 2 ? bars[lastIdx]!.timestamp - bars[lastIdx - 1]!.timestamp : 0;
+
   const indexOf = (timestamp: number): number | null => {
-    let low = 0;
-    let high = bars.length - 1;
-    while (low <= high) {
-      const mid = (low + high) >> 1;
-      const value = bars[mid]?.timestamp ?? Number.NaN;
-      if (value === timestamp) return mid;
-      if (value < timestamp) low = mid + 1;
-      else high = mid - 1;
+    if (timestamp < firstTs) return null;
+    if (timestamp > lastTs) {
+      if (!(inferredStep > 0)) return null;
+      return lastIdx + Math.floor((timestamp - lastTs) / inferredStep);
     }
-    return null;
+    let lo = 0;
+    let hi = bars.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (bars[mid]!.timestamp <= timestamp) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo - 1;
   };
   const first = indexOf(from);
   const last = indexOf(to);
@@ -270,6 +288,8 @@ export function toKLinePeriod(timeframe: string): Period {
  * 退到"一格"的保守近似——**两份意图不同的失败策略，共用同一份语法**。
  */
 export function parseTimeframeMs(timeframe: string): number | null {
+  const known = (TIMEFRAME_MS_BY_ID as Record<string, number | undefined>)[timeframe];
+  if (typeof known === "number" && known > 0) return known;
   const match = /^(\d+)(m|h|d|w)$/.exec(timeframe);
   if (!match) return null;
   const unitMs = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 }[match[2] as "m" | "h" | "d" | "w"];

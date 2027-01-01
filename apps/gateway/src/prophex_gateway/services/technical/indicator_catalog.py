@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from prophex_gateway.contracts import SHARED_CONSTANTS
 from prophex_gateway.contracts.generated import (
     INDICATOR_PRESET_IDS,
+    MAX_ANALYSIS_CUSTOM_INDICATORS,
     IndicatorGroup,
     IndicatorId,
     IndicatorMode,
@@ -18,7 +19,6 @@ from prophex_gateway.contracts.generated import (
     IndicatorPresetId,
 )
 from prophex_gateway.models.technical import (
-    MAX_ANALYSIS_CUSTOM_INDICATORS,
     PRESET_INDICATOR_SPECS,
     IndicatorSpec,
     format_indicator_spec,

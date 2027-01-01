@@ -2,6 +2,7 @@ import {
   ANALYSIS_TIMEFRAMES,
   TECHNICAL_INPUT_AUDIENCE,
   TECHNICAL_INPUT_SPECS,
+  TIMEFRAME_MS_BY_ID,
   type AnalysisTimeframe,
   type TechnicalInputAudience,
   type TechnicalInputSection,
@@ -9,21 +10,7 @@ import {
 import { currentUiLanguage } from "@/ui/lib/i18n/ui-language";
 import { TIMEFRAME_LABELS } from "@/ui/lib/timeframe-labels";
 
-const TIMEFRAME_MS_BY_ID: Record<AnalysisTimeframe, number> = {
-  "15m": 15 * 60 * 1000,
-  "30m": 30 * 60 * 1000,
-  "1h": 60 * 60 * 1000,
-  "2h": 2 * 60 * 60 * 1000,
-  "4h": 4 * 60 * 60 * 1000,
-  "6h": 6 * 60 * 60 * 1000,
-  "8h": 8 * 60 * 60 * 1000,
-  "12h": 12 * 60 * 60 * 1000,
-  "1d": 24 * 60 * 60 * 1000,
-  "3d": 3 * 24 * 60 * 60 * 1000,
-  "1w": 7 * 24 * 60 * 60 * 1000,
-};
-
-/** 周期目录：顺序直接沿用跨端契约 `ANALYSIS_TIMEFRAMES`。 */
+/** 周期目录：顺序与毫秒步长直接沿用跨端契约 `ANALYSIS_TIMEFRAMES` / `TIMEFRAME_MS_BY_ID`。 */
 export const TIMEFRAME_OPTIONS: ReadonlyArray<{
   id: AnalysisTimeframe;
   label: string;
@@ -42,10 +29,8 @@ export function timeframeOptionLabel(id: string): string {
   return TIMEFRAME_LABELS[currentUiLanguage()][id] ?? id;
 }
 
-const TIMEFRAME_MS = new Map<string, number>(TIMEFRAME_OPTIONS.map((option) => [option.id, option.ms]));
-
 export function timeframeMs(id: string): number {
-  return TIMEFRAME_MS.get(id) ?? 0;
+  return (TIMEFRAME_MS_BY_ID as Record<string, number | undefined>)[id] ?? 0;
 }
 
 export type MarketTimeframe = AnalysisTimeframe;

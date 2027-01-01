@@ -9,20 +9,11 @@ import { normalizeOutputLanguage } from "@/ui/lib/output-language";
 import { formatDirectionLabel, formatStageLabel, formatTimeframeLabel } from "@/ui/lib/presentation";
 
 import type { ReportRecordResponse } from "@/ui/domains/report/report-client";
-import type { ExecutionPlans } from "@/generated/gateway-response-contracts";
+import type { ExecutionPlanStructurePenalty, ExecutionPlans } from "@/generated/gateway-response-contracts";
 import { formatReportNumber, formatReportRange } from "@/ui/domains/report/report-numbers";
 import { formatPlanGrade, formatPlanSetup, formatWatchReason } from "./report-quality-labels";
 
-const DOWNGRADE_PATTERN = /Structure downgrade ([A-C])->([A-C]):\s*(.+?)\.?\s*$/;
-const CAUTION_PATTERN = /Structure caution ([A-C]):\s*(.+?)\.?\s*$/;
-const STOP_DISTANCE_PATTERN = /^plan\.structure\.stop_distance:(too_tight|too_wide):([\d.]+)atr$/;
-const TARGET_BAND_PATTERN =
-  /^plan\.structure\.target_inside_(resistance|support)_band:([\d.]+)\(([\d.]+)\.\.([\d.]+)\)$/;
-const TARGET_POC_PATTERN = /^plan\.structure\.target_crosses_poc:([\d.]+)$/;
-const DIVERGENCE_OPPOSITION_PATTERN =
-  /^technical\.divergence_opposes_plan_direction:(bearish_regular|bullish_regular|bearish_hidden|bullish_hidden)\/([^/]+)\/([^@]+)@(\d+)bars/;
-const PLAN_ID_FALLBACK_PATTERN =
-  /^(long|short)_(range_reversion|trend_continuation|breakout_retest|failure_reversal|canvas_level)/;
+type ExecutionPlanPenaltyReason = ExecutionPlanStructurePenalty["reasons"][number];
 
 function formatDivergenceIndicator(raw: string, language: OutputLanguage): string {
   const compact = raw.trim().replace(/\s+/g, "");
@@ -44,26 +35,16 @@ function formatDivergenceIndicator(raw: string, language: OutputLanguage): strin
   return `${label}${params}`;
 }
 
-function splitDowngradeTokens(rawList: string): string[] {
-  return (rawList.match(/(?:[^,(]|\([^)]*\))+/g) ?? []).map((part) => part.trim()).filter(Boolean);
-}
-
-function formatDowngradeReasonToken(token: string, language: OutputLanguage): string {
-  const trimmed = token.trim();
-  const stopMatch = STOP_DISTANCE_PATTERN.exec(trimmed);
-  if (stopMatch) {
-    const [, side, mult] = stopMatch;
-    return side === "too_tight"
-      ? translate("止损距离过窄（{mult} ATR，易受噪点扫损）", language, { mult: mult ?? "" })
-      : translate("止损距离偏宽（{mult} ATR，结构失效点偏远）", language, { mult: mult ?? "" });
+function formatPenaltyReason(reason: ExecutionPlanPenaltyReason, language: OutputLanguage): string | null {
+  if (reason.kind === "stop_distance") {
+    return reason.side === "too_tight"
+      ? translate("止损距离过窄（{mult} ATR，易受噪点扫损）", language, { mult: reason.atr_multiple ?? "" })
+      : translate("止损距离偏宽（{mult} ATR，结构失效点偏远）", language, { mult: reason.atr_multiple ?? "" });
   }
-
-  const bandMatch = TARGET_BAND_PATTERN.exec(trimmed);
-  if (bandMatch) {
-    const [, side, target, low, high] = bandMatch;
-    const formattedTarget = formatReportNumber(target ?? "");
-    const formattedRange = formatReportRange(`${low ?? ""} - ${high ?? ""}`);
-    return side === "resistance"
+  if (reason.kind === "target_inside_band") {
+    const formattedTarget = formatReportNumber(reason.target_price ?? "");
+    const formattedRange = formatReportRange(`${reason.band_low ?? ""} - ${reason.band_high ?? ""}`);
+    return reason.side === "resistance"
       ? translate("目标 {target} 落入阻力带内部（{range}）", language, {
           target: formattedTarget,
           range: formattedRange,
@@ -73,67 +54,49 @@ function formatDowngradeReasonToken(token: string, language: OutputLanguage): st
           range: formattedRange,
         });
   }
-
-  const pocMatch = TARGET_POC_PATTERN.exec(trimmed);
-  if (pocMatch) {
+  if (reason.kind === "target_crosses_poc") {
     return translate("第一目标需穿越突出筹码峰 {poc}", language, {
-      poc: formatReportNumber(pocMatch[1] ?? ""),
+      poc: formatReportNumber(reason.poc_price ?? ""),
     });
   }
-
-  const divMatch = DIVERGENCE_OPPOSITION_PATTERN.exec(trimmed);
-  if (divMatch) {
-    const [, kind, indicator, , bars] = divMatch;
+  if (reason.kind === "divergence_opposes_direction") {
     const kindLabel = translate(
-      kind === "bearish_regular"
-        ? "看跌常规背离"
-        : kind === "bullish_regular"
-          ? "看涨常规背离"
-          : kind === "bearish_hidden"
-            ? "看跌顺势隐性背离"
-            : "看涨顺势隐性背离",
+      reason.divergence_kind === "bearish_regular" ? "看跌常规背离" : "看涨常规背离",
       language,
     );
+    const bars = String(reason.bars_ago);
     return translate(
       "近期存在反向{kind}（{indicator}，{bars} 根前）",
       language,
       {
         kind: kindLabel,
-        indicator: formatDivergenceIndicator(indicator ?? "", language),
-        bars: bars ?? "",
+        indicator: formatDivergenceIndicator(reason.indicator, language),
+        bars,
       },
       bars === "1" ? "report.divergence_opposes.one" : undefined,
     );
   }
-
-  return trimmed;
+  return null;
 }
 
 export function formatPlanStructureDowngrade(
-  rationale: string | null | undefined,
+  penalty: ExecutionPlanStructurePenalty | null | undefined,
   language: OutputLanguage = currentUiLanguage(),
 ): string | null {
-  if (!rationale) return null;
-  const cautionMatch = CAUTION_PATTERN.exec(rationale);
-  if (cautionMatch) {
-    const [, grade, rawList] = cautionMatch;
-    if (!grade || !rawList) return null;
-    const reasons = splitDowngradeTokens(rawList).map((part) => formatDowngradeReasonToken(part, language));
-    if (reasons.length === 0) return null;
+  if (!penalty || penalty.reasons.length === 0) return null;
+  const reasons = penalty.reasons
+    .map((item) => formatPenaltyReason(item, language))
+    .filter((text): text is string => Boolean(text));
+  if (reasons.length === 0) return null;
+  if (penalty.action === "caution") {
     return translate("结构风险提示（维持 {grade}）：{reasons}", language, {
-      grade: formatPlanGrade(grade, language),
+      grade: formatPlanGrade(penalty.to_grade, language),
       reasons: joinList(language, reasons),
     });
   }
-  const match = DOWNGRADE_PATTERN.exec(rationale);
-  if (!match) return null;
-  const [, fromGrade, toGrade, rawList] = match;
-  if (!fromGrade || !toGrade || !rawList) return null;
-  const reasons = splitDowngradeTokens(rawList).map((part) => formatDowngradeReasonToken(part, language));
-  if (reasons.length === 0) return null;
   return translate("结构扣分（{from} → {to}）：{reasons}", language, {
-    from: formatPlanGrade(fromGrade, language),
-    to: formatPlanGrade(toGrade, language),
+    from: formatPlanGrade(penalty.from_grade, language),
+    to: formatPlanGrade(penalty.to_grade, language),
     reasons: joinList(language, reasons),
   });
 }
@@ -210,14 +173,6 @@ export function formatJudgeSelectedPlanLabel(
         ? `${formatDirectionLabel(matched.direction, language)} · ${setup}`
         : formatDirectionLabel(matched.direction, language);
     }
-  }
-  const fallback = PLAN_ID_FALLBACK_PATTERN.exec(selectedPlanId);
-  if (fallback) {
-    const [, direction, setupKey] = fallback;
-    const setup = formatPlanSetup(setupKey, language);
-    return setup
-      ? `${formatDirectionLabel(direction ?? "", language)} · ${setup}`
-      : formatDirectionLabel(direction ?? "", language);
   }
   return selectedPlanId;
 }

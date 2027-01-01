@@ -181,10 +181,10 @@ def test_chat_and_web_clients_pass_target_url_for_proxy_bypass_parity(
 
     monkeypatch.setattr(runtime, "build_client", spy_build_client)
     monkeypatch.setattr(
-        "prophex_gateway.services.chat.search._verify_custom_endpoint_dns", lambda _u: None
+        "prophex_gateway.services.chat.search.verify_custom_endpoint_dns", lambda _u: None
     )
     monkeypatch.setattr(
-        "prophex_gateway.services.chat.search._verify_connected_endpoint",
+        "prophex_gateway.services.chat.search.verify_connected_endpoint",
         lambda _u, _r, *, is_direct: None,
     )
 

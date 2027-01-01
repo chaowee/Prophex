@@ -10,6 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 from prophex_gateway.models.tasks import TaskCreateRequest
 from prophex_gateway.models.technical import MarketAnalysisSnapshot, TechnicalFacts
+from prophex_gateway.services.infra.cancellable_pool import (
+    CancellableWaitCancelled,
+    wait_future_cancellable,
+)
 from prophex_gateway.services.technical.swing_window import DEFAULT_WINDOW, window_for_timeframe
 from prophex_gateway.services.technical.technical_analysis_service import TechnicalAnalysisService
 
@@ -63,11 +67,11 @@ def load_reference_snapshots(
     try:
         futures = [pool.submit(load_one, tf) for tf in timeframes]
         for fut in futures:
-            if abort_check():
+            try:
+                snapshots.append(wait_future_cancellable(fut, cancel_check=abort_check))
+            except CancellableWaitCancelled:
                 aborted = True
                 return None
-            try:
-                snapshots.append(fut.result())
             except Exception:
                 if abort_check():
                     aborted = True

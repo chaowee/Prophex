@@ -1,4 +1,4 @@
-import { registerOverlay } from "klinecharts";
+import { registerOverlay, type Chart } from "klinecharts";
 
 import { currentUiLanguage, joinList, translate } from "@/ui/lib/i18n/ui-language";
 import type { HarmonicRatioKey, OutputLanguage } from "@/generated/gateway-contracts";
@@ -54,7 +54,7 @@ export function registerHarmonicOverlay() {
     name: TOOL_META.harmonic.overlayName,
     totalStep: TOOL_META.harmonic.requiredAnchors + 1,
     needDefaultPointFigure: true,
-    createPointFigures: ({ bounding, coordinates, overlay }) => {
+    createPointFigures: ({ chart, bounding, coordinates, overlay }) => {
       const styles = figureStyles(overlay);
       const drawing = overlay.currentStep >= 1;
       // 绘制中最后一个坐标是跟着指针的悬停点，不是已落定的锚点：比值与族判定只吃**已落定**的点。
@@ -64,7 +64,16 @@ export function registerHarmonicOverlay() {
         ...harmonicFigures(coordinates, styles, !drawing),
         ...harmonicLabels(coordinates, placed, measurement, styles, bounding),
         ...harmonicSummary(coordinates, measurement, styles, bounding, !drawing, currentUiLanguage()),
-        ...przFigures(coordinates, placed, measurement, overlay.currentStep, styles, bounding, currentUiLanguage()),
+        ...przFigures(
+          coordinates,
+          placed,
+          measurement,
+          overlay.currentStep,
+          styles,
+          bounding,
+          currentUiLanguage(),
+          chart,
+        ),
         ...noteFigure(coordinates, overlay, bounding),
       ];
     },
@@ -204,26 +213,42 @@ function przFigures(
   styles: FigureStyles,
   bounding: Bounding | undefined,
   language: OutputLanguage,
+  chart?: Pick<Chart, "convertToPixel">,
 ) {
   const drawingPRZStep = TOOL_META.harmonic.requiredAnchors;
   if (currentStep !== drawingPRZStep || placed.length < 4 || !measurement || measurement.bullish === null) {
     return [];
   }
   const [x, , , c] = coordinates;
+  const xVal = placed[0]?.value;
   if (!x || !c || !bounding) return [];
   const families = matchingHarmonicFamilies(measurement, { complete: false });
   if (families.length === 0) return [];
   let top = Number.POSITIVE_INFINITY;
   let bottom = Number.NEGATIVE_INFINITY;
+  const canConvertPrice = typeof chart?.convertToPixel === "function" && Number.isFinite(xVal);
   for (const family of families) {
     const { key, from } = harmonicProjection(family);
     const band = harmonicBand(family, key);
     if (!band) continue;
-    const anchor = coordinates[from === "A" ? 1 : 3];
+    const anchorIdx = from === "A" ? 1 : 3;
+    const anchor = coordinates[anchorIdx];
+    const anchorVal = placed[anchorIdx]?.value;
     if (!anchor) continue;
-    // D 价位 = 锚点 + 比例 × (X − 锚点)：像素轴上价格线性，比例直接乘像素差（bull/bear 同式）。
+    // 在线性价格空间计算投影价位再映射到像素坐标，保证对数坐标下与 `measureXabcdLegs` 及后端判据严格一致。
     for (const ratio of band) {
-      const y = anchor.y + ratio * (x.y - anchor.y);
+      let y: number | undefined;
+      if (canConvertPrice && Number.isFinite(anchorVal)) {
+        const projectedPrice = anchorVal! + ratio * (xVal! - anchorVal!);
+        const converted = chart!.convertToPixel([{ value: projectedPrice }]);
+        const pt = Array.isArray(converted) ? converted[0] : converted;
+        if (pt && typeof pt.y === "number" && Number.isFinite(pt.y)) {
+          y = pt.y;
+        }
+      }
+      if (y === undefined) {
+        y = anchor.y + ratio * (x.y - anchor.y);
+      }
       top = Math.min(top, y);
       bottom = Math.max(bottom, y);
     }

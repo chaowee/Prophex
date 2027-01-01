@@ -1,26 +1,15 @@
 import { useCallback, type Dispatch, type SetStateAction } from "react";
 
-import { formatErrorFact, gatewayErrorFact } from "@/ui/lib/gateway-client";
-import { useT } from "@/ui/lib/i18n/ui-language";
+import { gatewayErrorFact, keyFact } from "@/ui/lib/gateway-client";
 import type { MarketDownloadScope, OpenMarketDataOptions } from "@/ui/lib/market-data-entry";
 import { useOptionalNotify } from "@/ui/notifications/notification-contract";
-import {
-  CORE_WARMUP_TIMEFRAMES,
-  downloadConflictJobId,
-  isMarketDownloadFinished,
-  loadMarketDataDownload,
-  resolveCoreWarmupTimeframes,
-  startMarketDataDownload,
-  type MarketDataCoverageResponse,
-  type MarketDownloadJobResponse,
-} from "@/ui/domains/settings/market-data-client";
+import { CORE_WARMUP_TIMEFRAMES, resolveCoreWarmupTimeframes } from "@/ui/domains/settings/market-data-client";
+import type { MarketDataRuntime } from "@/ui/domains/settings/market-data-runtime-contract";
 
 import { writeMarketDataOnboardingDismissed, type MarketDataReadinessSummary } from "./market-data-readiness";
 
 export function useGlobalMarketDataActions({
-  coverage,
-  setCoverage,
-  setActiveJob,
+  runtime,
   setModalOpen,
   setModalFocusSymbol,
   setModalInitialScope,
@@ -30,9 +19,7 @@ export function useGlobalMarketDataActions({
   selectedSymbolId,
   readiness,
 }: {
-  coverage: MarketDataCoverageResponse[] | null;
-  setCoverage: Dispatch<SetStateAction<MarketDataCoverageResponse[] | null>>;
-  setActiveJob: Dispatch<SetStateAction<MarketDownloadJobResponse | null>>;
+  runtime: MarketDataRuntime;
   setModalOpen: Dispatch<SetStateAction<boolean>>;
   setModalFocusSymbol: Dispatch<SetStateAction<string | null>>;
   setModalInitialScope: Dispatch<SetStateAction<MarketDownloadScope>>;
@@ -42,7 +29,6 @@ export function useGlobalMarketDataActions({
   selectedSymbolId: string;
   readiness: MarketDataReadinessSummary;
 }) {
-  const t = useT();
   const notify = useOptionalNotify();
 
   const openModal = useCallback(
@@ -61,6 +47,7 @@ export function useGlobalMarketDataActions({
         openModal();
         return;
       }
+      const { coverage } = runtime;
       const symbols =
         targetSymbols && targetSymbols.length > 0
           ? [...targetSymbols]
@@ -81,69 +68,26 @@ export function useGlobalMarketDataActions({
 
       setStartingQuickWarmup(true);
       try {
-        const next = await startMarketDataDownload({ symbols, timeframes, depth: { preset: "1y" } });
-        setActiveJob(next);
-        notify?.success(t("已开始后台预热 1 年常用周期，可在左下角随时查看进度。"), {
-          key: "market-data-download",
-        });
-      } catch (error: unknown) {
-        const conflictJobId = downloadConflictJobId(error);
-        if (conflictJobId !== null) {
-          try {
-            const running = await loadMarketDataDownload(conflictJobId);
-            setActiveJob(running);
-            notify?.success(t("已接管后台运行中的行情下载任务。"), { key: "market-data-download" });
-            return;
-          } catch (adoptError: unknown) {
-            notify?.error(formatErrorFact(gatewayErrorFact(adoptError, "下载进度")), {
-              key: "market-data-download",
-            });
-            return;
-          }
+        const outcome = await runtime.startDownload({ symbols, timeframes, depth: { preset: "1y" } });
+        if (outcome.kind === "started") {
+          notify?.success(keyFact("已开始后台预热 1 年常用周期，可在左下角随时查看进度。"), {
+            key: "market-data-download",
+          });
+        } else if (outcome.kind === "adopted") {
+          notify?.success(keyFact("已接管后台运行中的行情下载任务。"), { key: "market-data-download" });
+        } else {
+          notify?.error(gatewayErrorFact(outcome.error, "行情数据下载"), { key: "market-data-download" });
         }
-        notify?.error(formatErrorFact(gatewayErrorFact(error, "行情数据下载")), {
-          key: "market-data-download",
-        });
       } finally {
         setStartingQuickWarmup(false);
       }
     },
-    [
-      coverage,
-      notify,
-      openModal,
-      readiness.jobRunning,
-      setActiveJob,
-      setStartingQuickWarmup,
-      startingQuickWarmup,
-      t,
-      watchlistSymbols,
-    ],
+    [notify, openModal, readiness.jobRunning, runtime, setStartingQuickWarmup, startingQuickWarmup, watchlistSymbols],
   );
 
   const dismissOnboarding = useCallback(() => {
     writeMarketDataOnboardingDismissed(true);
   }, []);
 
-  const handleModalJobChange = useCallback(
-    (job: MarketDownloadJobResponse | null) => {
-      setActiveJob((current) => {
-        if (job === null) {
-          // 弹窗探测未见在跑任务时，若当前也没有在跑任务则同步为 null，否则保留已到终态的记录避免闪烁。
-          return current && !isMarketDownloadFinished(current.status) ? null : current;
-        }
-        return job;
-      });
-    },
-    [setActiveJob],
-  );
-
-  const handleModalCoverageChange = useCallback(
-    (items: MarketDataCoverageResponse[] | null) => {
-      setCoverage(items);
-    },
-    [setCoverage],
-  );
-
-  return { openModal, startQuickWarmup, dismissOnboarding, handleModalJobChange, handleModalCoverageChange };
+  return { openModal, startQuickWarmup, dismissOnboarding };
 }

@@ -7,7 +7,15 @@
  * 数据结构与事件形状定义在 `chat-types.ts`。
  */
 
-import { fetchGatewayJson, GatewayRequestError, KeyedError } from "@/ui/lib/gateway-client";
+import { createTimedAbortSignal } from "@/ui/lib/abort-signals";
+import {
+  fetchGatewayJson,
+  GatewayRequestError,
+  GatewayTimeoutError,
+  KeyedError,
+  mapGatewayErrorKind,
+  unpackGatewayError,
+} from "@/ui/lib/gateway-client";
 import { zhKey } from "@/ui/lib/i18n/ui-language";
 import { getGatewayOrigin } from "@/ui/lib/runtime-config";
 import { listResearchDocuments } from "@/ui/domains/research/research-client";
@@ -137,19 +145,7 @@ export async function stopChatTurn(sessionId: string): Promise<void> {
 
 // --- SSE 流打开 ---
 
-function unpackSseErrorMessage(errorBody: unknown): { message: string; detail?: unknown } {
-  const outer = typeof errorBody === "object" && errorBody !== null ? (errorBody as Record<string, unknown>) : {};
-  const nested =
-    typeof outer.detail === "object" &&
-    outer.detail !== null &&
-    typeof (outer.detail as { message?: unknown }).message === "string"
-      ? (outer.detail as Record<string, unknown>)
-      : outer;
-  return {
-    message: typeof nested.message === "string" ? nested.message : "",
-    detail: nested.detail ?? outer.detail,
-  };
-}
+const SSE_HANDSHAKE_TIMEOUT_MS = 30_000;
 
 async function throwSseHttpError(response: Response, fallbackKey: string): Promise<never> {
   let errorBody: unknown;
@@ -158,14 +154,38 @@ async function throwSseHttpError(response: Response, fallbackKey: string): Promi
   } catch (err) {
     errorBody = { detail: String(err) };
   }
-  const { message, detail } = unpackSseErrorMessage(errorBody);
+  const { message, detail, errorCode } = unpackGatewayError(errorBody, "");
   const status = response.status;
-  const kind =
-    status === 401 || status === 403 ? "auth" : status === 404 ? "not_found" : status >= 500 ? "server" : "unknown";
+  const kind = mapGatewayErrorKind(status);
   if (message || status === 401 || status === 403 || status === 404 || status === 409 || status === 422) {
-    throw new GatewayRequestError(message || `HTTP ${status}`, { status, kind, detail });
+    throw new GatewayRequestError(message || `HTTP ${status}`, { status, kind, detail, errorCode });
   }
   throw new KeyedError(fallbackKey);
+}
+
+/** 带首包握手超时的 SSE 连接建立：响应头到达即清理握手定时器，流读阶段交由 `readChatSseStream` 控制。 */
+async function openSseResponse(
+  url: string,
+  init: Omit<RequestInit, "signal">,
+  fallbackKey: string,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const handshake = createTimedAbortSignal(SSE_HANDSHAKE_TIMEOUT_MS, signal);
+  let response: Response;
+  try {
+    response = await fetch(url, { ...init, signal: handshake.signal });
+  } catch (error) {
+    if (handshake.timedOut() && !signal?.aborted) {
+      throw new GatewayTimeoutError("SSE handshake timeout", { timeoutMs: SSE_HANDSHAKE_TIMEOUT_MS });
+    }
+    throw error;
+  } finally {
+    handshake.cleanup();
+  }
+  if (!response.ok) {
+    await throwSseHttpError(response, fallbackKey);
+  }
+  return response;
 }
 
 /** 打开发消息的 SSE 流（服务器在同一个响应里启动 turn）。 */
@@ -182,15 +202,16 @@ export async function openChatMessageStream(
   onEvent: (line: ChatSseLine) => void,
   signal?: AbortSignal,
 ): Promise<number | null> {
-  const response = await fetch(`${getGatewayOrigin()}/api/v1/chat/sessions/${sessionId}/messages`, {
-    method: "POST",
-    headers: { ...sseHeaders(), "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+  const response = await openSseResponse(
+    `${getGatewayOrigin()}/api/v1/chat/sessions/${sessionId}/messages`,
+    {
+      method: "POST",
+      headers: { ...sseHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+    zhKey("发送失败"),
     signal,
-  });
-  if (!response.ok) {
-    await throwSseHttpError(response, zhKey("发送失败"));
-  }
+  );
   return readChatSseStream(response, onEvent, signal);
 }
 
@@ -201,13 +222,12 @@ export async function retryChatTurn(
   onEvent: (line: ChatSseLine) => void,
   signal?: AbortSignal,
 ): Promise<number | null> {
-  const response = await fetch(
+  const response = await openSseResponse(
     `${getGatewayOrigin()}/api/v1/chat/sessions/${sessionId}/turns/${encodeURIComponent(turnId)}/retry`,
-    { method: "POST", headers: sseHeaders(), body: "{}", signal },
+    { method: "POST", headers: sseHeaders(), body: "{}" },
+    zhKey("重试失败"),
+    signal,
   );
-  if (!response.ok) {
-    await throwSseHttpError(response, zhKey("重试失败"));
-  }
   return readChatSseStream(response, onEvent, signal);
 }
 
@@ -223,18 +243,16 @@ export async function editChatTurn(
   const payload: Record<string, string> = { content };
   if (turnContext?.workspaceSymbol) payload.workspace_symbol = turnContext.workspaceSymbol;
   if (turnContext?.workspaceTimeframe) payload.workspace_timeframe = turnContext.workspaceTimeframe;
-  const response = await fetch(
+  const response = await openSseResponse(
     `${getGatewayOrigin()}/api/v1/chat/sessions/${sessionId}/turns/${encodeURIComponent(turnId)}/edit`,
     {
       method: "POST",
       headers: { ...sseHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-      signal,
     },
+    zhKey("编辑重发失败"),
+    signal,
   );
-  if (!response.ok) {
-    await throwSseHttpError(response, zhKey("编辑重发失败"));
-  }
   return readChatSseStream(response, onEvent, signal);
 }
 
@@ -245,12 +263,11 @@ export async function openChatReplayStream(
   onEvent: (line: ChatSseLine) => void,
   signal?: AbortSignal,
 ): Promise<number | null> {
-  const response = await fetch(`${getGatewayOrigin()}/api/v1/chat/sessions/${sessionId}/stream?after_seq=${afterSeq}`, {
-    headers: sseHeaders(),
+  const response = await openSseResponse(
+    `${getGatewayOrigin()}/api/v1/chat/sessions/${sessionId}/stream?after_seq=${afterSeq}`,
+    { headers: sseHeaders() },
+    zhKey("续传失败"),
     signal,
-  });
-  if (!response.ok) {
-    await throwSseHttpError(response, zhKey("续传失败"));
-  }
+  );
   return readChatSseStream(response, onEvent, signal);
 }

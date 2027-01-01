@@ -17,6 +17,7 @@ from prophex_gateway.contracts.generated import (
     AnalogPresetId,
     OutputLanguage,
 )
+from prophex_gateway.error_codes import GATEWAY_SHUTTING_DOWN
 from prophex_gateway.localization import localize
 from prophex_gateway.models.common import DataEnvelope, ListEnvelope
 from prophex_gateway.models.research import (
@@ -34,6 +35,10 @@ from prophex_gateway.models.research_bridge import (
 )
 from prophex_gateway.models.research_sync import ResearchSyncJob, ResearchSyncJobRequest
 from prophex_gateway.runtime_research import ResearchSubsystem
+from prophex_gateway.services.research.research_service import (
+    ResearchRunConflictError,
+    ResearchRunShuttingDownError,
+)
 from prophex_gateway.services.research.sync_job_service import (
     ResearchSyncConflictError,
     ResearchSyncShuttingDownError,
@@ -131,7 +136,7 @@ def start_research_sync_job(
     except ResearchSyncShuttingDownError as exc:
         raise_api_error(
             503,
-            "gateway_shutting_down",
+            GATEWAY_SHUTTING_DOWN,
             localize("research.router.shutting_down", language),
             cause=exc,
         )
@@ -227,9 +232,36 @@ def delete_research_document(
 def start_research_run(
     payload: ResearchRunRequest,
     research: ResearchSubsystem = Depends(get_research_subsystem),
+    language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[ResearchRunStatusResponse]:
-    status_item = research.research_service.start_run(payload)
+    try:
+        status_item = research.research_service.start_run(payload)
+    except ResearchRunShuttingDownError as exc:
+        raise_api_error(
+            503,
+            GATEWAY_SHUTTING_DOWN,
+            localize("research.router.run_shutting_down", language),
+            cause=exc,
+        )
+    except ResearchRunConflictError as exc:
+        raise_api_error(
+            409,
+            "research_run_active",
+            localize("research.router.run_active", language),
+            cause=exc,
+            detail={
+                "run_id": exc.active_run.run_id,
+                "status": exc.active_run.status,
+            },
+        )
     return DataEnvelope(data=status_item)
+
+
+@router.get("/research/runs/active", response_model=DataEnvelope[ResearchRunStatusResponse | None])
+def get_active_research_run(
+    research: ResearchSubsystem = Depends(get_research_subsystem),
+) -> DataEnvelope[ResearchRunStatusResponse | None]:
+    return DataEnvelope(data=research.research_service.get_active_run())
 
 
 @router.get("/research/runs/{run_id}", response_model=DataEnvelope[ResearchRunStatusResponse])

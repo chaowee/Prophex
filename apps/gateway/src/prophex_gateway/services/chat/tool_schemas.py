@@ -8,6 +8,15 @@ schema 是模型面契约，工具实现是服务面；两者分开后，描述�
 
 from __future__ import annotations
 
+from prophex_gateway.contracts.generated import (
+    ANALOG_PRESET_VALUES,
+    POSITION_ACTION_VALUES,
+    PRICE_ALERT_STATUS_VALUES,
+    PRICE_SCALES,
+    RECOGNITION_CATEGORY_VALUES,
+    RECOGNITION_SCALE_VALUES,
+    TRADE_DIRECTION_VALUES,
+)
 from prophex_gateway.services.chat.tool_limits import KLINE_MAX_ROWS, TIMEFRAME_KEYS
 
 JsonDict = dict[str, object]
@@ -61,7 +70,7 @@ def _chart_and_market_tool_schemas() -> list[dict[str, object]]:
                 },
                 "price_scale": {
                     "type": "string",
-                    "enum": ["linear", "log"],
+                    "enum": list(PRICE_SCALES),
                     "description": "可选价格坐标刻度（linear/log）；省略时自动跟随用户画布当前坐标设置",
                 },
             },
@@ -197,12 +206,12 @@ def _report_tool_schemas() -> list[dict[str, object]]:
                 "timeframe": {"type": "string", "enum": list(TIMEFRAME_KEYS)},
                 "scale": {
                     "type": "string",
-                    "enum": ["standard", "macro"],
+                    "enum": list(RECOGNITION_SCALE_VALUES),
                     "description": "可选尺度：standard（标准周期自适应窗口）或 macro（大波段结构尺度）",
                 },
                 "category": {
                     "type": "string",
-                    "enum": ["trend_channel", "sr_fib", "classic_pattern", "signal_divergence"],
+                    "enum": list(RECOGNITION_CATEGORY_VALUES),
                     "description": "可选按单一类别过滤结果",
                 },
             },
@@ -222,7 +231,7 @@ def _trading_tool_schemas() -> list[dict[str, object]]:
                 "symbol": {"type": "string", "description": "可选交易对过滤，如 BTCUSDT"},
                 "status": {
                     "type": "string",
-                    "enum": ["armed", "paused", "triggered", "triggered_offline"],
+                    "enum": list(PRICE_ALERT_STATUS_VALUES),
                     "description": "可选状态过滤",
                 },
             },
@@ -243,7 +252,7 @@ def _trading_tool_schemas() -> list[dict[str, object]]:
                 "symbol": {"type": "string", "description": "交易对，如 BTCUSDT"},
                 "direction": {
                     "type": "string",
-                    "enum": ["long", "short"],
+                    "enum": list(TRADE_DIRECTION_VALUES),
                     "description": "方向：long 或 short",
                 },
                 "account_capital": {
@@ -288,10 +297,10 @@ def _trading_tool_schemas() -> list[dict[str, object]]:
             "省略 current_price 时自动使用本地缓存现价。",
             {
                 "symbol": {"type": "string", "description": "交易对，如 BTCUSDT"},
-                "direction": {"type": "string", "enum": ["long", "short"]},
+                "direction": {"type": "string", "enum": list(TRADE_DIRECTION_VALUES)},
                 "action": {
                     "type": "string",
-                    "enum": ["move_stop", "partial_take_profit", "scale_in"],
+                    "enum": list(POSITION_ACTION_VALUES),
                     "description": "推演动作：move_stop / partial_take_profit / scale_in",
                 },
                 "entry_price": {"type": "number", "description": "当前持仓均价"},
@@ -359,13 +368,7 @@ def _research_tool_schemas() -> list[dict[str, object]]:
                 },
                 "analog_preset": {
                     "type": "string",
-                    "enum": [
-                        "extreme_oversold_volume",
-                        "extreme_overbought_volume",
-                        "deep_drawdown",
-                        "volatility_squeeze",
-                        "ma200_breakdown",
-                    ],
+                    "enum": list(ANALOG_PRESET_VALUES),
                     "description": "历史样本条件预设，默认 extreme_oversold_volume",
                 },
                 "analog_threshold": {

@@ -47,7 +47,7 @@ export function useRightMarginPercent(): number {
 }
 
 export function writeRightMarginPercent(percent: number): void {
-  writeUiPreference("chart_right_margin", { percent: clampPercent(percent) });
+  void writeUiPreference("chart_right_margin", { percent: clampPercent(percent) }, { userInitiated: true });
 }
 
 /** 绘图区宽度（不含两侧 y 轴）；KLineCharts 的内部 pane id 是固定的。 */

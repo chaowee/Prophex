@@ -1,8 +1,7 @@
 import { useCallback, type Dispatch, type SetStateAction } from "react";
 
 import type { AnalogPresetId } from "@/generated/gateway-contracts";
-import { formatErrorFact, gatewayErrorFact } from "@/ui/lib/gateway-client";
-import { useT } from "@/ui/lib/i18n/ui-language";
+import { gatewayErrorFact, keyFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import {
   deleteResearchDocument,
   importExternalResearch,
@@ -33,14 +32,12 @@ export function useResearchDocumentActions({
   lookbackDays: 90 | 180 | 365;
   refreshDocuments: () => Promise<void>;
   refreshCockpit: (opts?: { preset?: AnalogPresetId; days?: 90 | 180 | 365 }) => Promise<void>;
-  reportFeedback: (tone: ResearchNotice["tone"], text: string, key?: string) => void;
+  reportFeedback: (tone: ResearchNotice["tone"], message: string | ErrorFact, key?: string) => void;
   setDeletingId: Dispatch<SetStateAction<string | null>>;
   setUpdatingAnchor: Dispatch<SetStateAction<boolean>>;
   setImportingExternal: Dispatch<SetStateAction<boolean>>;
   setSnapshotDir: Dispatch<SetStateAction<string | null>>;
 }) {
-  const t = useT();
-
   const handleDeleteDocument = useCallback(
     async (researchId: string): Promise<boolean> => {
       setDeletingId(researchId);
@@ -49,16 +46,16 @@ export function useResearchDocumentActions({
         if (activeDoc?.research_id === researchId) setActiveDoc(null);
         await refreshDocuments();
         await refreshCockpit();
-        reportFeedback("success", t("已删除战略研报。"), "research-delete");
+        reportFeedback("success", keyFact("已删除战略研报。"), "research-delete");
         return true;
       } catch (err) {
-        reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "删除研究")), "research-delete");
+        reportFeedback("error", gatewayErrorFact(err, "删除研究"), "research-delete");
         return false;
       } finally {
         setDeletingId(null);
       }
     },
-    [activeDoc?.research_id, refreshCockpit, refreshDocuments, reportFeedback, setActiveDoc, setDeletingId, t],
+    [activeDoc?.research_id, refreshCockpit, refreshDocuments, reportFeedback, setActiveDoc, setDeletingId],
   );
 
   const handleToggleAnchor = useCallback(
@@ -76,20 +73,22 @@ export function useResearchDocumentActions({
         if (nextActive && !updated.is_active) {
           reportFeedback(
             "warning",
-            updated.guardrail_reason ?? t("该基线卡已触及机械失效红线，未能激活。"),
+            updated.guardrail_reason ?? keyFact("该基线卡已触及机械失效红线，未能激活。"),
             "research-anchor",
           );
         } else if (wasActive && updated.is_active) {
-          reportFeedback("success", t("战略证伪价已更新并完成红线校验。"), "research-anchor");
+          reportFeedback("success", keyFact("战略证伪价已更新并完成红线校验。"), "research-anchor");
         } else {
           reportFeedback(
             "success",
-            updated.is_active ? t("战略基线卡已设为当前生效，将按角色隔离注入战术分析。") : t("已停用该战略基线卡。"),
+            updated.is_active
+              ? keyFact("战略基线卡已设为当前生效，将按角色隔离注入战术分析。")
+              : keyFact("已停用该战略基线卡。"),
             "research-anchor",
           );
         }
       } catch (err) {
-        reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "更新战略基线")), "research-anchor");
+        reportFeedback("error", gatewayErrorFact(err, "更新战略基线"), "research-anchor");
       } finally {
         setUpdatingAnchor(false);
       }
@@ -102,7 +101,6 @@ export function useResearchDocumentActions({
       reportFeedback,
       setActiveDoc,
       setUpdatingAnchor,
-      t,
     ],
   );
 
@@ -119,24 +117,28 @@ export function useResearchDocumentActions({
           await navigator.clipboard.writeText(bundle.markdown);
           reportFeedback(
             "success",
-            t("已复制完整确定性事实包与导入规范，同步落盘至 {dir}", { dir: bundle.snapshot_dir }),
+            keyFact("已复制完整确定性事实包与导入规范，同步落盘至 {dir}", { dir: bundle.snapshot_dir }),
             "research-bundle",
           );
           return;
         } catch {
           reportFeedback(
             "info",
-            t("最新战略事实快照已落盘至 {dir}（剪贴板写入受限）", { dir: bundle.snapshot_dir }),
+            keyFact("最新战略事实快照已落盘至 {dir}（剪贴板写入受限）", { dir: bundle.snapshot_dir }),
             "research-bundle",
           );
           return;
         }
       }
-      reportFeedback("info", t("最新战略事实快照已落盘至 {dir}", { dir: bundle.snapshot_dir }), "research-bundle");
+      reportFeedback(
+        "info",
+        keyFact("最新战略事实快照已落盘至 {dir}", { dir: bundle.snapshot_dir }),
+        "research-bundle",
+      );
     } catch (err) {
-      reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "导出事实包")), "research-bundle");
+      reportFeedback("error", gatewayErrorFact(err, "导出事实包"), "research-bundle");
     }
-  }, [analogPreset, focusSymbol, lookbackDays, reportFeedback, setSnapshotDir, t]);
+  }, [analogPreset, focusSymbol, lookbackDays, reportFeedback, setSnapshotDir]);
 
   const handleImportExternal = useCallback(
     async (rawJson: string, activateAnchor: boolean): Promise<boolean> => {
@@ -153,7 +155,7 @@ export function useResearchDocumentActions({
         parsed = { ...(value as Record<string, unknown>) };
         if (activateAnchor) parsed.activate_anchor = true;
       } catch {
-        reportFeedback("error", t("JSON 格式无效，请粘贴外部 SOTA 返回的完整 JSON 对象。"), "research-import");
+        reportFeedback("error", keyFact("JSON 格式无效，请粘贴外部 SOTA 返回的完整 JSON 对象。"), "research-import");
         return false;
       }
       setImportingExternal(true);
@@ -162,16 +164,20 @@ export function useResearchDocumentActions({
         await refreshDocuments();
         await refreshCockpit();
         setActiveDoc(doc);
-        reportFeedback("success", t("已导入外部 SOTA 研报「{title}」。", { title: doc.title }), "research-import");
+        reportFeedback(
+          "success",
+          keyFact("已导入外部 SOTA 研报「{title}」。", { title: doc.title }),
+          "research-import",
+        );
         return true;
       } catch (err) {
-        reportFeedback("error", formatErrorFact(gatewayErrorFact(err, "导入外部研报")), "research-import");
+        reportFeedback("error", gatewayErrorFact(err, "导入外部研报"), "research-import");
         return false;
       } finally {
         setImportingExternal(false);
       }
     },
-    [refreshCockpit, refreshDocuments, reportFeedback, setActiveDoc, setImportingExternal, t],
+    [refreshCockpit, refreshDocuments, reportFeedback, setActiveDoc, setImportingExternal],
   );
 
   return { handleDeleteDocument, handleToggleAnchor, handleCopyExternalBundle, handleImportExternal };

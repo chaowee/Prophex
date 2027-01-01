@@ -4,14 +4,12 @@ import math
 from datetime import datetime
 from typing import Any
 
+from prophex_gateway.services.infra.time_utils import parse_iso_datetime
+
 
 def dt_from_iso(value: str) -> datetime:
-    """Parse an ISO 8601 timestamp, accepting trailing 'Z' as UTC.
-
-    `datetime.fromisoformat` (pre-3.11) does not accept 'Z' as a timezone
-    designator, so we normalize it to '+00:00' first.
-    """
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    """Parse an ISO 8601 timestamp, accepting trailing 'Z' as UTC."""
+    return parse_iso_datetime(value)
 
 
 def safe_float(value: Any) -> float | None:

@@ -11,7 +11,9 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 
@@ -56,7 +58,14 @@ class AlertService:
         clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._live_price_reader = live_price_reader
+        self._anchored_vwap_reader = anchored_vwap_reader
+        self._log_service = log_service
         self._clock = clock
+        self._stream_queue: deque[dict[str, object]] = deque()
+        self._stream_cond = threading.Condition()
+        self._stream_thread: threading.Thread | None = None
+        self._stream_stopping = False
+        self._stream_max_queue = 2048
         repo = AlertRepository(storage)
         cache = AlertStateCache(
             repo,
@@ -107,11 +116,27 @@ class AlertService:
 
     def create_alert(self, payload: PriceAlertCreateRequest) -> PriceAlertResponse:
         now = self._clock.now_iso()
-        initial_price = self._current_price_str(payload.symbol)
+        effective_payload = payload
+        # 锚定均价提醒以服务端闭盘 Decimal 读数为唯一真源，避免前端形成中 K 线浮点初值与后续刷新分裂。
+        if (
+            payload.source_kind == "canvas_asset"
+            and payload.target_role == "anchored_vwap"
+            and payload.asset_id
+            and self._anchored_vwap_reader is not None
+        ):
+            server_vwap = finite_decimal(
+                self._anchored_vwap_reader(payload.asset_id, payload.timeframe)
+            )
+            if server_vwap is not None and server_vwap > 0:
+                vwap_str = plain_decimal_str(server_vwap)
+                effective_payload = payload.model_copy(
+                    update={"price_low": vwap_str, "price_high": vwap_str}
+                )
+        initial_price = self._current_price_str(effective_payload.symbol)
         alert_id = f"alt_{uuid.uuid4().hex[:12]}"
         model = self._repo.create_or_upsert(
             alert_id=alert_id,
-            payload=payload,
+            payload=effective_payload,
             initial_price=initial_price,
             now=now,
         )
@@ -162,16 +187,78 @@ class AlertService:
     def evaluate_startup_gaps(self, *, symbol: str | None = None) -> list[PriceAlertResponse]:
         return self._evaluator.evaluate_startup_gaps(symbol=symbol)
 
+    def start_stream_worker(self) -> None:
+        """启动独立流评估线程，将提醒 SQLite 落盘移出 `MarketStreamService` 接收线程。"""
+        with self._stream_cond:
+            if self._stream_thread is not None and self._stream_thread.is_alive():
+                return
+            self._stream_stopping = False
+            self._stream_thread = threading.Thread(
+                target=self._stream_worker_loop,
+                name="prophex-alert-evaluator",
+                daemon=True,
+            )
+            self._stream_thread.start()
+
     def handle_stream_event(self, event: Mapping[str, object]) -> None:
-        """处理来自 `MarketStreamService` 的实时 `ticker` 或 `kline` 帧。"""
+        """处理来自 `MarketStreamService` 的实时 `ticker` 或 `kline` 帧。
+
+        工作线程已启动时异步入队，避免 `prophex.db` 写锁阻塞行情 WebSocket 接收循环；
+        未启动工作线程时（单测直调）同步评估。
+        """
+        with self._stream_cond:
+            if self._stream_stopping:
+                return
+            worker_active = self._stream_thread is not None and self._stream_thread.is_alive()
+            if worker_active:
+                if len(self._stream_queue) >= self._stream_max_queue:
+                    # 队列饱和时优先丢弃最旧的非收盘 ticker，避免阻塞行情接收线程。
+                    self._evict_oldest_stream_event_locked()
+                self._stream_queue.append(dict(event))
+                self._stream_cond.notify()
+                return
         self._evaluator.handle_stream_event(event)
+
+    def _evict_oldest_stream_event_locked(self) -> None:
+        for index, existing in enumerate(self._stream_queue):
+            if existing.get("type") == "ticker":
+                del self._stream_queue[index]
+                return
+        if self._stream_queue:
+            self._stream_queue.popleft()
+
+    def _stream_worker_loop(self) -> None:
+        while True:
+            with self._stream_cond:
+                while not self._stream_queue and not self._stream_stopping:
+                    self._stream_cond.wait()
+                if not self._stream_queue and self._stream_stopping:
+                    return
+                event = self._stream_queue.popleft()
+            try:
+                self._evaluator.handle_stream_event(event)
+            except Exception as exc:
+                if self._log_service is not None:
+                    self._log_service.warning(
+                        "gateway.alerts",
+                        f"Alert stream event evaluation failed: {type(exc).__name__}: {exc}",
+                    )
 
     def flush_seen_prices(self) -> int:
         """将内存中节流暂存的 `last_seen_price` 一次性批量落盘并同步刷新缓存时间戳。"""
         return self._cache.flush_seen_prices()
 
     def shutdown(self) -> None:
-        """网关停机前强制刷出暂存的 `last_seen_price`，保持重启离线补核基线完整。"""
+        """停机时停止并排空流评估线程，强制刷出暂存的 `last_seen_price`。"""
+        with self._stream_cond:
+            self._stream_stopping = True
+            thread = self._stream_thread
+            self._stream_cond.notify_all()
+        if thread is not None and thread.ident != threading.current_thread().ident:
+            thread.join(timeout=3.0)
+            with self._stream_cond:
+                if not thread.is_alive():
+                    self._stream_thread = None
         self.flush_seen_prices()
 
     def _armed_snapshot(self) -> dict[str, PriceAlertResponse]:

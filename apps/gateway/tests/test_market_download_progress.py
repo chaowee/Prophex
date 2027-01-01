@@ -162,7 +162,7 @@ def test_a_running_segment_reports_live_progress_from_the_ledger(
         store.write_range("BTCUSDT", "1h", half[0], half[-1], [_kline(ts) for ts in half])
 
         # 区分力：服务里存的那一份**仍冻在段起点**（变更前读到的就是它），下一次读数才推进它。
-        stored = service._jobs[job.job_id].entries[0]
+        stored = service._registry._slots[job.job_id].job.entries[0]
         assert (stored.fetched_bars, stored.missing_bars) == (0, 24)
 
         live = service.job_progress(job.job_id)  # 段仍在飞，这一次读数跟着台账走

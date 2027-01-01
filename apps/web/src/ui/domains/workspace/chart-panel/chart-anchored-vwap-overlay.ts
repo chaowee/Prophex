@@ -162,40 +162,80 @@ function sliceSeriesByTimestamp(series: AnchoredVwapPoint[], fromTs: number, toT
   return start < lo ? series.slice(start, lo) : [];
 }
 
-export function projectAnchoredVwapPixels(
-  chart: Pick<Chart, "getDataList" | "convertToPixel"> & Partial<Pick<Chart, "getPeriod" | "getVisibleRange">>,
-  anchorTimestamp: number | undefined,
+interface AnchoredVwapCurves {
+  vwap: Point[];
+  upper: Point[];
+  lower: Point[];
+}
+
+function toFinitePoints(
+  chart: Pick<Chart, "convertToPixel">,
+  coords: Array<{ timestamp: number; value: number }>,
 ): Point[] {
-  if (typeof anchorTimestamp !== "number" || !Number.isFinite(anchorTimestamp)) return [];
-  const bars = typeof chart.getDataList === "function" ? chart.getDataList() : [];
-  if (!bars.length) return [];
-  const periodMs =
-    typeof chart.getPeriod === "function" ? periodMsFromChart({ getPeriod: () => chart.getPeriod!() }) : null;
-  const series = computeAnchoredVwapCached(bars, anchorTimestamp, periodMs);
-  if (!series.length) return [];
-
-  let slice = series;
-  if (typeof chart.getVisibleRange === "function") {
-    const visible = chart.getVisibleRange();
-    if (visible && Number.isFinite(visible.from) && Number.isFinite(visible.to)) {
-      if (visible.from >= bars.length || visible.to < 0) return [];
-      const fromIdx = Math.min(bars.length - 1, Math.max(0, Math.floor(visible.from) - 1));
-      const toIdx = Math.min(bars.length - 1, Math.max(0, Math.ceil(visible.to) + 1));
-      if (fromIdx > toIdx) return [];
-      const fromTs = bars[fromIdx]?.timestamp ?? Number.NEGATIVE_INFINITY;
-      const toTs = bars[toIdx]?.timestamp ?? Number.POSITIVE_INFINITY;
-      slice = sliceSeriesByTimestamp(series, fromTs, toTs);
-    }
-  }
-  if (!slice.length) return [];
-
-  const converted = chart.convertToPixel(slice.map((item) => ({ timestamp: item.timestamp, value: item.vwap })));
+  const converted = chart.convertToPixel(coords);
   const rawList = Array.isArray(converted) ? converted : [converted];
   return rawList.flatMap((pt) =>
     pt && typeof pt.x === "number" && typeof pt.y === "number" && Number.isFinite(pt.x) && Number.isFinite(pt.y)
       ? [{ x: pt.x, y: pt.y }]
       : [],
   );
+}
+
+export function projectAnchoredVwapCurves(
+  chart: Pick<Chart, "getDataList" | "convertToPixel"> & Partial<Pick<Chart, "getPeriod" | "getVisibleRange">>,
+  anchorTimestamp: number | undefined,
+): AnchoredVwapCurves {
+  if (typeof anchorTimestamp !== "number" || !Number.isFinite(anchorTimestamp)) {
+    return { vwap: [], upper: [], lower: [] };
+  }
+  const bars = typeof chart.getDataList === "function" ? chart.getDataList() : [];
+  if (!bars.length) return { vwap: [], upper: [], lower: [] };
+  const periodMs =
+    typeof chart.getPeriod === "function" ? periodMsFromChart({ getPeriod: () => chart.getPeriod!() }) : null;
+  const series = computeAnchoredVwapCached(bars, anchorTimestamp, periodMs);
+  if (!series.length) return { vwap: [], upper: [], lower: [] };
+
+  let slice = series;
+  if (typeof chart.getVisibleRange === "function") {
+    const visible = chart.getVisibleRange();
+    if (visible && Number.isFinite(visible.from) && Number.isFinite(visible.to)) {
+      if (visible.from >= bars.length || visible.to < 0) return { vwap: [], upper: [], lower: [] };
+      const fromIdx = Math.min(bars.length - 1, Math.max(0, Math.floor(visible.from) - 1));
+      const toIdx = Math.min(bars.length - 1, Math.max(0, Math.ceil(visible.to) + 1));
+      if (fromIdx > toIdx) return { vwap: [], upper: [], lower: [] };
+      const fromTs = bars[fromIdx]?.timestamp ?? Number.NEGATIVE_INFINITY;
+      const toTs = bars[toIdx]?.timestamp ?? Number.POSITIVE_INFINITY;
+      slice = sliceSeriesByTimestamp(series, fromTs, toTs);
+    }
+  }
+  if (!slice.length) return { vwap: [], upper: [], lower: [] };
+
+  const hasBands = slice.some((item) => item.upper > item.vwap || item.lower < item.vwap);
+  return {
+    vwap: toFinitePoints(
+      chart,
+      slice.map((item) => ({ timestamp: item.timestamp, value: item.vwap })),
+    ),
+    upper: hasBands
+      ? toFinitePoints(
+          chart,
+          slice.map((item) => ({ timestamp: item.timestamp, value: item.upper })),
+        )
+      : [],
+    lower: hasBands
+      ? toFinitePoints(
+          chart,
+          slice.map((item) => ({ timestamp: item.timestamp, value: item.lower })),
+        )
+      : [],
+  };
+}
+
+export function projectAnchoredVwapPixels(
+  chart: Pick<Chart, "getDataList" | "convertToPixel"> & Partial<Pick<Chart, "getPeriod" | "getVisibleRange">>,
+  anchorTimestamp: number | undefined,
+): Point[] {
+  return projectAnchoredVwapCurves(chart, anchorTimestamp).vwap;
 }
 
 export function registerAnchoredVwapOverlay(): void {
@@ -210,9 +250,26 @@ export function registerAnchoredVwapOverlay(): void {
       if (!anchorPoint) return [];
       const styles = figureStyles(overlay);
       const anchorTs = overlay.points[0]?.timestamp;
-      const curve = projectAnchoredVwapPixels(chart, anchorTs);
+      const curves = projectAnchoredVwapCurves(chart, anchorTs);
+      const curve = curves.vwap;
+      const baseSize = typeof styles.line.size === "number" ? styles.line.size : 1;
+      const bandStyle = {
+        ...styles.line,
+        style: "dashed" as const,
+        dashedValue: [4, 4],
+        size: Math.max(1, Number((baseSize * 0.75).toFixed(2))),
+      };
+      const bandFigures = [
+        ...(curves.upper.length >= 2
+          ? [{ type: "line" as const, attrs: { coordinates: curves.upper }, styles: bandStyle, ignoreEvent: true }]
+          : []),
+        ...(curves.lower.length >= 2
+          ? [{ type: "line" as const, attrs: { coordinates: curves.lower }, styles: bandStyle, ignoreEvent: true }]
+          : []),
+      ];
       if (curve.length >= 2) {
         return [
+          ...bandFigures,
           ...interactiveLineFigures(curve, styles),
           ...noteFigure([curve[curve.length - 1]!], overlay, bounding as Bounding),
         ];

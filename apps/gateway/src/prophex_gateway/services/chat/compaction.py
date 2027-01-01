@@ -55,6 +55,7 @@ from prophex_gateway.services.chat.provider import ChatProviderError, ChatStream
 from prophex_gateway.services.chat.retry_policy import RETRYABLE_PROVIDER_CODES, next_retry
 from prophex_gateway.services.chat.session_store import ChatEventRecord, ChatSessionStore
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
+from prophex_gateway.services.infra.llm_retry import wait_retry_backoff
 from prophex_gateway.services.infra.protocols import ChatEventView
 from prophex_gateway.services.infra.provider_catalog import (
     DEEPSEEK_VISION_MODELS,
@@ -128,10 +129,12 @@ class ChatModelSummarizer:
         chat_client: ChatStreamClient,
         credential_resolver: Callable[[], tuple[str, str] | None],
         *,
+        stream_idle_timeout_resolver: Callable[[], float] | None = None,
         clock: Clock = SYSTEM_CLOCK,
     ) -> None:
         self._chat_client = chat_client
         self._credential_resolver = credential_resolver
+        self._stream_idle_timeout_resolver = stream_idle_timeout_resolver
         self._clock = clock
 
     def summarize(
@@ -146,6 +149,11 @@ class ChatModelSummarizer:
             raise ChatProviderError("api_key_missing")
         base_url, api_key = credentials
         stop_check = should_stop or (lambda: False)
+        idle_timeout = (
+            max(10.0, float(self._stream_idle_timeout_resolver()))
+            if self._stream_idle_timeout_resolver is not None
+            else 300.0
+        )
         retry_count = 0
         while True:
             try:
@@ -158,7 +166,7 @@ class ChatModelSummarizer:
                     max_tokens=8192,
                     thinking_enabled=False,
                     reasoning_effort=None,
-                    stream_idle_timeout_seconds=300.0,
+                    stream_idle_timeout_seconds=idle_timeout,
                     should_stop=stop_check,
                     on_thinking_delta=lambda text: None,
                     on_text_delta=lambda text: None,
@@ -169,11 +177,15 @@ class ChatModelSummarizer:
                 if retry is None:
                     raise
                 retry_count += 1
-                deadline = self._clock.monotonic() + retry.delay_seconds
-                while self._clock.monotonic() < deadline:
-                    if stop_check():
-                        raise ChatStreamCancelled() from None
-                    self._clock.sleep(min(0.05, max(0.0, deadline - self._clock.monotonic())))
+                if (
+                    wait_retry_backoff(
+                        retry.delay_seconds,
+                        cancel_check=stop_check,
+                        clock=self._clock,
+                    )
+                    == "cancelled"
+                ):
+                    raise ChatStreamCancelled() from None
         if not result.text.strip():
             raise ChatProviderError(
                 "empty_summary", "摘要模型返回了空文本", message_key="chat_empty_summary"

@@ -1,14 +1,15 @@
+import { TRADING_RISK_DEFAULT_PCT, TRADING_RISK_MAX_PCT, TRADING_RISK_MIN_PCT } from "@/generated/gateway-contracts";
+
 /**
- * 单笔风险的界。**与网关同源**：`TradingProfileSettings` 的校验器要求 `(0, 100]`。
- * 界面允许提交的区间必须是后端接受区间的子集；空串/越界值在失焦与保存时夹取。
+ * 单笔风险的界。**与网关同源**：直接引用 `shared_constants.json` 自动生成的契约真源。
  */
 export const TRADING_PROFILE_LIMITS = {
   risk_per_trade_percent: {
-    min: 0.1,
-    max: 100,
-    step: 0.1,
-    fallback: 5,
-    recommended: "5",
+    min: TRADING_RISK_MIN_PCT,
+    max: TRADING_RISK_MAX_PCT,
+    step: 0.01,
+    fallback: TRADING_RISK_DEFAULT_PCT,
+    recommended: String(TRADING_RISK_DEFAULT_PCT),
   },
 } as const;
 

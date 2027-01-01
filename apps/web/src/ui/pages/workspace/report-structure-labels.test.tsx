@@ -15,19 +15,38 @@ import {
 import type { ExecutionPlans } from "@/generated/gateway-response-contracts";
 
 describe("方案结构扣分解析与筹码分布读数", () => {
-  it("formats all four deterministic structure downgrade tokens and preserves parameterized macd_histogram(12, 26, 9) without splitting on internal commas", () => {
-    const raw =
-      "Trend continuation setup. Structure downgrade A->C: plan.structure.stop_distance:too_wide:3.40atr, plan.structure.target_inside_resistance_band:84500.0000(84000.0000..85000.0000), plan.structure.target_crosses_poc:82150.0000, technical.divergence_opposes_plan_direction:bullish_regular/macd_histogram(12, 26, 9)/nearest_match@28bars（约 28 天）.";
+  it("formats all four deterministic structure penalty reasons directly from structured contracts", () => {
+    const penalty = {
+      action: "downgrade" as const,
+      from_grade: "A" as const,
+      to_grade: "C" as const,
+      reasons: [
+        { kind: "stop_distance" as const, side: "too_wide" as const, atr_multiple: "3.40" },
+        {
+          kind: "target_inside_band" as const,
+          side: "resistance" as const,
+          target_price: "84500.0000",
+          band_low: "84000.0000",
+          band_high: "85000.0000",
+        },
+        { kind: "target_crosses_poc" as const, poc_price: "82150.0000" },
+        {
+          kind: "divergence_opposes_direction" as const,
+          divergence_kind: "bullish_regular" as const,
+          indicator: "macd_histogram(12, 26, 9)",
+          bars_ago: 28,
+        },
+      ],
+    };
 
-    const zh = formatPlanStructureDowngrade(raw, "zh-CN");
+    const zh = formatPlanStructureDowngrade(penalty, "zh-CN");
     expect(zh).toContain("结构扣分（可执行·强 → 可执行·弱）：");
     expect(zh).toContain("止损距离偏宽（3.40 ATR，结构失效点偏远）");
     expect(zh).toContain("目标 84,500.00 落入阻力带内部（84,000.00 – 85,000.00）");
     expect(zh).toContain("第一目标需穿越突出筹码峰 82,150.00");
     expect(zh).toContain("近期存在反向看涨常规背离（MACD 柱(12,26,9)，28 根前）");
-    expect(zh).not.toContain("technical.divergence_opposes_plan_direction");
 
-    const en = formatPlanStructureDowngrade(raw, "en-US");
+    const en = formatPlanStructureDowngrade(penalty, "en-US");
     expect(en).toContain("Structure downgrade (Actionable · strong → Actionable · weak):");
     expect(en).toContain("Stop too wide (3.40 ATR; distant structural invalidation)");
     expect(en).toContain("Target 84,500.00 sits inside resistance band (84,000.00 – 85,000.00)");
@@ -35,20 +54,55 @@ describe("方案结构扣分解析与筹码分布读数", () => {
     expect(en).toContain("Recent opposing bullish regular divergence (MACD histogram(12,26,9), 28 bars ago)");
     expect(en).not.toMatch(/[\u4e00-\u9fff]/);
 
-    const singleBarRaw =
-      "Trend setup. Structure downgrade A->B: technical.divergence_opposes_plan_direction:bullish_regular/rsi/nearest@1bars.";
-    expect(formatPlanStructureDowngrade(singleBarRaw, "en-US")).toContain("(RSI, 1 bar ago)");
+    expect(
+      formatPlanStructureDowngrade(
+        {
+          action: "downgrade",
+          from_grade: "A",
+          to_grade: "B",
+          reasons: [
+            {
+              kind: "divergence_opposes_direction",
+              divergence_kind: "bullish_regular",
+              indicator: "rsi",
+              bars_ago: 1,
+            },
+          ],
+        },
+        "en-US",
+      ),
+    ).toContain("(RSI, 1 bar ago)");
 
-    const cautionRaw = "Trend setup. Structure caution C: plan.structure.target_crosses_poc:64105.9000.";
-    expect(formatPlanStructureDowngrade(cautionRaw, "zh-CN")).toContain(
-      "结构风险提示（维持 可执行·弱）：第一目标需穿越突出筹码峰 64,105.90",
-    );
+    expect(
+      formatPlanStructureDowngrade(
+        {
+          action: "caution",
+          from_grade: "C",
+          to_grade: "C",
+          reasons: [{ kind: "target_crosses_poc", poc_price: "64105.9000" }],
+        },
+        "zh-CN",
+      ),
+    ).toContain("结构风险提示（维持 可执行·弱）：第一目标需穿越突出筹码峰 64,105.90");
 
-    const hiddenRaw =
-      "Range reversion. Structure downgrade B->C: technical.divergence_opposes_plan_direction:bearish_hidden/macd_dif(12, 26, 9)/adjacent@6bars.";
-    expect(formatPlanStructureDowngrade(hiddenRaw, "zh-CN")).toContain(
-      "近期存在反向看跌顺势隐性背离（MACD 快线(12,26,9)，6 根前）",
-    );
+    expect(
+      formatPlanStructureDowngrade(
+        {
+          action: "downgrade",
+          from_grade: "B",
+          to_grade: "C",
+          reasons: [
+            {
+              kind: "divergence_opposes_direction",
+              divergence_kind: "bearish_regular",
+              indicator: "macd_dif(12, 26, 9)",
+              bars_ago: 6,
+            },
+          ],
+        },
+        "zh-CN",
+      ),
+    ).toContain("近期存在反向看跌常规背离（MACD 快线(12,26,9)，6 根前）");
   });
 
   it("renders plan structure downgrade note and volume profile zones in ReportDataRail", () => {
@@ -65,7 +119,13 @@ describe("方案结构扣分解析与筹码分布读数", () => {
         rr: "2.35",
         grade: "B",
         status: "actionable",
-        rationale: "Range reversion. Structure downgrade A->B: plan.structure.target_crosses_poc:100400.0000.",
+        structure_penalty: {
+          action: "downgrade",
+          from_grade: "A",
+          to_grade: "B",
+          reasons: [{ kind: "target_crosses_poc", poc_price: "100400.0000" }],
+        },
+        rationale: "Range reversion.",
         plan_id: null,
         target_refs: [],
         selected_target: null,
@@ -168,6 +228,7 @@ describe("方案结构扣分解析与筹码分布读数", () => {
               current_rr: null,
               current_grade: null,
               current_pricing_state: null,
+              structure_penalty: null,
               rationale: null,
               watch_only_reason: null,
             },

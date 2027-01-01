@@ -10,19 +10,12 @@ import random
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from prophex_gateway.services.infra.llm_retry import RETRYABLE_LLM_ERROR_CODES
+
 #: 这些错误对用户是“可重试”的（UI 仍给显式重试）；自动重试只在首 token 之前。
-RECOVERABLE_PROVIDER_CODES = frozenset(
-    {
-        "http_429_rate_limited",
-        "http_5xx_server",
-        "stream_closed",
-        "request_timeout",
-        "network_error",
-        "provider_request_failed",
-    }
-)
+RECOVERABLE_PROVIDER_CODES = RETRYABLE_LLM_ERROR_CODES - {"empty_response"}
 #: 自动重试还额外接受空回答；它没有副作用，重试不会重复文本。
-RETRYABLE_PROVIDER_CODES = RECOVERABLE_PROVIDER_CODES | {"empty_response", "stream_closed"}
+RETRYABLE_PROVIDER_CODES = RETRYABLE_LLM_ERROR_CODES
 
 MAX_RETRIES = 2
 INITIAL_DELAY_SECONDS = 0.5

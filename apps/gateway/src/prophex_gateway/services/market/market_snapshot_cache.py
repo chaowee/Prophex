@@ -11,6 +11,7 @@ from prophex_gateway.contracts.generated import MarketDataSource
 from prophex_gateway.services.infra.cache_utils import TTLLRUCache
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
+from prophex_gateway.services.infra.periodic_worker import PeriodicWorker
 from prophex_gateway.services.infra.single_flight import ResolvedValue, SingleFlightGate
 from prophex_gateway.services.market.binance_client import BinanceClient, BinanceClientError
 from prophex_gateway.services.market.constants import (
@@ -53,8 +54,12 @@ class MarketSnapshotCache:
         self._on_refresh_success: Callable[[], None] | None = None
         # 单飞：并发调用方共享同一趟在途上游取证。
         self._refresh_flights = SingleFlightGate[bool]()
-        self._refresher_thread: threading.Thread | None = None
         self._stop_refresher_event = threading.Event()
+        self._refresher_worker = PeriodicWorker(
+            name="market-snapshot-refresher",
+            target=self._snapshot_refresh_loop,
+            stop_event=self._stop_refresher_event,
+        )
 
     @property
     def cache_ts(self) -> float | None:
@@ -66,7 +71,7 @@ class MarketSnapshotCache:
 
     @property
     def refresher_thread(self) -> threading.Thread | None:
-        return self._refresher_thread
+        return self._refresher_worker.thread
 
     def set_refresh_success_listener(self, listener: Callable[[], None] | None) -> None:
         self._on_refresh_success = listener
@@ -205,23 +210,11 @@ class MarketSnapshotCache:
 
     def start_snapshot_refresher(self) -> None:
         """启动后台快照刷新（幂等），维持快照新鲜并在出口换新或限流过期后自动恢复。"""
-        if self._refresher_thread is not None and self._refresher_thread.is_alive():
-            return
-        self._stop_refresher_event.clear()
-        self._refresher_thread = threading.Thread(
-            target=self._snapshot_refresh_loop, name="market-snapshot-refresher", daemon=True
-        )
-        self._refresher_thread.start()
+        self._refresher_worker.start()
 
     def stop_snapshot_refresher(self) -> None:
         """停后台刷新线；join 超时仍存活时不清空引用，防止重启双刷新线并行。"""
-        self._stop_refresher_event.set()
-        thread = self._refresher_thread
-        if thread is None:
-            return
-        thread.join(timeout=2)
-        if not thread.is_alive():
-            self._refresher_thread = None
+        self._refresher_worker.stop(timeout=2.0)
 
     def _snapshot_refresh_loop(self) -> None:
         """按节拍维持 REST 快照（先刷一次再等，按 `_cache_ts` 判龄，异常记日志不退线程）。"""

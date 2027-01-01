@@ -365,4 +365,11 @@ export const EN_COPY_RESEARCH: Record<string, string> = {
   "最新战略事实快照已落盘至 {dir}（剪贴板写入受限）":
     "Latest strategic fact snapshot saved to {dir} (clipboard access unavailable)",
   "相对 MA200 偏离 {dev}% · 年内回撤 {dd} · 20日波动率 {rv}": "MA200 dev {dev}% · 1Y drawdown {dd} · 20D RV {rv}",
+  "战略研究备忘录已生成。": "Strategic research memo is ready.",
+  "已有战略研究任务正在运行，已接管当前进度。":
+    "A strategic research run is already active; attached to its live progress.",
+  "正在提交战略研究任务…": "Starting strategic research run…",
+  "正在扫描全市场广度…": "Scanning market breadth…",
+  "正在补齐日线历史…": "Backfilling daily history…",
+  "研报生成失败。": "Strategic memo generation failed.",
 };

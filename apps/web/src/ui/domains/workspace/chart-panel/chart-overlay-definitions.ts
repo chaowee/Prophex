@@ -306,7 +306,8 @@ function riskRewardFigures(
   const risk = pricesAreReadable ? Math.abs(stopPrice! - entryPrice!) : 0;
   const sameSideStop =
     pricesAreReadable && reward > 0 && risk > 0 && (targetPrice! - entryPrice!) * (stopPrice! - entryPrice!) >= 0;
-  const ratio = pricesAreReadable && risk > 0 && !sameSideStop ? (reward / risk).toFixed(2) : "--";
+  // 收益为 0（目标与入场重合）时按无效赔率显示 `--`，与后端 `zero_reward` 口径一致。
+  const ratio = pricesAreReadable && reward > 0 && risk > 0 && !sameSideStop ? (reward / risk).toFixed(2) : "--";
   const rewardStyle = {
     ...styles.rect,
     style: "stroke_fill",

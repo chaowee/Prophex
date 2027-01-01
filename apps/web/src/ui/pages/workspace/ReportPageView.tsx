@@ -14,6 +14,7 @@ import { hasReportDataRailContent, hasReportNarrativeContent } from "./report-ra
 import { ReportDataRail } from "./report-rail-sections";
 import { ReportBackground } from "./report-background";
 import { ReportDetails } from "./ReportDetails";
+import type { ReportUserDecisionResponse } from "@/generated/gateway-response-contracts";
 import { loadReportDetail, loadReportOutcome, type ReportRecordResponse } from "@/ui/domains/report/report-client";
 import { formatDegradedStagesNotice } from "./report-structure-labels";
 
@@ -155,6 +156,13 @@ export const ReportPageView = memo(function ReportPageView({
       ) : null}
       {state.kind === "ready" ? (
         <ReportBody
+          onDecisionUpdated={(decision) =>
+            setState((current) =>
+              current.kind === "ready"
+                ? { kind: "ready", report: { ...current.report, user_decision: decision } }
+                : current,
+            )
+          }
           onOpenReport={onOpenReport}
           onRetryOutcome={() => setOutcomeRevision((current) => current + 1)}
           outcomeState={outcomeState}
@@ -172,12 +180,14 @@ function ReportBody({
   referenceNote,
   onOpenReport,
   onRetryOutcome,
+  onDecisionUpdated,
 }: {
   report: ReportRecordResponse;
   outcomeState: OutcomeLoadState;
   referenceNote: ReportReferenceNote;
   onOpenReport: (reportId: string) => void;
   onRetryOutcome: () => void;
+  onDecisionUpdated: (decision: ReportUserDecisionResponse | null) => void;
 }) {
   const t = useT();
   const language = useUiLanguage();
@@ -225,6 +235,7 @@ function ReportBody({
       <div className={hasTicket ? "report-page__hero" : "report-page__hero report-page__hero--single"}>
         <ReportHeroVerdict
           degradedCopy={degradedCopy}
+          onDecisionUpdated={onDecisionUpdated}
           onRetryOutcome={onRetryOutcome}
           outcomeState={outcomeState}
           primaryTimeframe={primaryTimeframe}

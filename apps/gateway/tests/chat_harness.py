@@ -27,7 +27,7 @@ from prophex_gateway.services.chat.turn_budget import TurnBudget
 from prophex_gateway.services.chat.turn_bus import (
     ChatEventBroker,
     ChatSseItem,
-    ChatSubscriberItem,
+    ChatSubscriberQueue,
     ChatTurnRegistry,
 )
 from prophex_gateway.services.infra.provider_catalog import DEEPSEEK_VISION_MODELS
@@ -223,7 +223,7 @@ def _loop(
     return loop, registry, broker
 
 
-def _drain(subscriber: queue.Queue[ChatSubscriberItem]) -> list[ChatSseItem]:
+def _drain(subscriber: ChatSubscriberQueue) -> list[ChatSseItem]:
     items: list[ChatSseItem] = []
     while True:
         try:

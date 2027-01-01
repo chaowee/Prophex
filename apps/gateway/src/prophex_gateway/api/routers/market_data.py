@@ -32,6 +32,7 @@ from prophex_gateway.contracts.generated import (
 )
 from prophex_gateway.error_codes import (
     DOWNLOAD_ALREADY_RUNNING,
+    GATEWAY_SHUTTING_DOWN,
     MARKET_STORE_BUSY,
     MARKET_STORE_IN_USE,
     MARKET_STORE_NOT_FOUND,
@@ -54,6 +55,7 @@ from prophex_gateway.services.infra.store_errors import (
 )
 from prophex_gateway.services.market.market_download_service import (
     DownloadAlreadyRunningError,
+    DownloadShuttingDownError,
     MarketDownloadService,
     SymbolNotInWatchlistError,
     UnknownDownloadJobError,
@@ -212,6 +214,13 @@ def start_download(
         _raise_invalid_timeframe(exc, language)
     except SymbolNotInWatchlistError as exc:
         _raise_symbol_not_watchlisted(exc, language)
+    except DownloadShuttingDownError as exc:
+        raise_api_error(
+            503,
+            GATEWAY_SHUTTING_DOWN,
+            resolve_error_message("gateway_shutting_down", language),
+            cause=exc,
+        )
     except DownloadAlreadyRunningError as exc:
         # 409 不是失败：它点名了**在跑**的那个任务，调用方（前端）据此接管它的进度。所以这句
         # 文案说清两件事就够了——本次没有开始新的下载、拿这个 id 可以查到它；不承诺任何重试。
@@ -220,7 +229,7 @@ def start_download(
             DOWNLOAD_ALREADY_RUNNING,
             resolve_error_message("download_already_running", language, job_id=exc.job_id),
             cause=exc,
-            detail={"job_id": exc.job_id},
+            detail={"job_id": exc.job_id, "status": exc.status},
         )
     except ValueError as exc:
         # 行情源不可用：下载必须能问到上游。闸门由 `MarketDownloadService` 显式承担

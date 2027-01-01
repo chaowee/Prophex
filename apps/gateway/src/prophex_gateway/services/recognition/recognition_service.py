@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 
 from prophex_gateway.contracts.generated import (
     OutputLanguage,
+    PriceScale,
     RecognitionScale,
 )
 from prophex_gateway.localization import normalize_output_language
@@ -49,6 +50,7 @@ class RecognitionService:
         timeframe: str,
         candles: Sequence[MarketSnapshotCandle],
         scale: RecognitionScale = "standard",
+        price_scale: PriceScale = "linear",
         language: str = "zh-CN",
         extra_indicators: Sequence[IndicatorSpec] = (),
         now_ms: int | None = None,
@@ -90,6 +92,7 @@ class RecognitionService:
             scale=scale,
             language=resolved_lang,
             closed_candles=closed,
+            price_scale=price_scale,
         )
 
         trend_items, trend_zones = detect_trend_and_channels(ctx)

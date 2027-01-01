@@ -444,7 +444,10 @@ describe("MarketDataModal download progress and adoption", () => {
         await vi.advanceTimersByTimeAsync(2_000);
       });
 
-      expect(actions.loadMarketDataDownload).toHaveBeenCalledWith("dl_1");
+      expect(actions.loadMarketDataDownload).toHaveBeenCalledWith(
+        "dl_1",
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
       expect(screen.getByText("已完成")).toBeTruthy();
       expect(screen.getByText("42 根")).toBeTruthy();
     } finally {
@@ -529,7 +532,10 @@ describe("MarketDataModal download progress and adoption", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2_000);
       });
-      expect(actions.loadMarketDataDownload).toHaveBeenCalledWith("dl_9");
+      expect(actions.loadMarketDataDownload).toHaveBeenCalledWith(
+        "dl_9",
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
       expect(screen.getByText("已完成")).toBeTruthy();
       expect(screen.getByText("7 根")).toBeTruthy();
     } finally {

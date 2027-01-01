@@ -1,5 +1,21 @@
 /** 「关于」页与版本迭代说明的英文词典。 */
 export const EN_COPY_SETTINGS_ABOUT: Record<string, string> = {
+  "双通道分析外壳常驻与全仓架构单源收口：战略研究、战术分析与历史下载统一收归壳层单飞运行，LLM/行情/宏观传输与设置缓存全链路合一，桌面壳与跨端契约全面加固。":
+    "Shell-resident dual-channel analysis and full-stack single-source architecture: strategic research, tactical analysis, and historical downloads run under unified shell runtimes, LLM/market/macro transport and reactive settings caching are consolidated, and desktop plus cross-end contracts are hardened.",
+  "双通道常驻与外壳级接管：战略研究（研报生成与宏观/广度/日线同步）、工作台战术分析与历史行情下载均纳入应用外壳单一运行时，切页、关弹窗或刷新自动接管运行态；广度扫描与日线补齐支持顶栏进度条与取消，跨标的后台任务终态自动推送全局通知。":
+    "Shell-resident runtimes & automatic adoption: strategic research (memos plus macro/breadth/daily sync), workbench tactical analysis, and historical market-data downloads run inside unified app-shell runtimes that survive route switches, modal closes, and reloads; breadth scans and daily backfills show top progress banners with cancel controls, and background symbol completions push global notifications.",
+  "动态分析窗口与 Anchored VWAP 升级：长周期自定义指标按需动态扩容分析窗口（最高 3000 根），Anchored VWAP 脱离 600 根窗口限制直接读取锚点全量闭盘历史，服务端权威定锚提醒并在画布渲染 ±1σ 虚线包络。":
+    "Dynamic analysis window & Anchored VWAP upgrade: long-period custom indicators dynamically expand the analysis window up to 3,000 bars; Anchored VWAP reads full local closed history beyond 600 bars with authoritative server-side alert anchoring and dashed ±1σ canvas envelopes.",
+  "全链路传输、停机与响应式存储收口：后端 LLM 重试/JSON 解析/SSRF 与响应上限、行情/宏观上游错误分类与 NO_PROXY 代理池、多通道优雅停机信号与周期线程收口为统一基础设施；前端建立响应式 Settings Store，保存设置零多余 GET 并同步多标签页；桌面壳支持端口环境变量与守护看门狗状态提示。":
+    "Unified transport, shutdown & reactive settings store: backend LLM retries/JSON parsing/SSRF/response caps, market/macro error classification and per-URL NO_PROXY pooling, graceful multi-stream shutdown, and periodic workers share unified infrastructure; frontend introduces a reactive Settings Store with zero redundant GETs and multi-tab sync; desktop honors port env vars and surfaces supervisor watchdog notices.",
+  "结构化契约与单源常量收口：方案结构扣分、战略研报顶层坐标、偏好键、附件限制、下载根数范围与工作流默认值全面由单一契约真源生成消费，清理冗余兼容垫片与重复实现。":
+    "Structured schemas & single-source constants: plan structure penalties, strategic memo coordinates, preference keys, attachment limits, download bar bounds, and workflow defaults are generated from one contract source with legacy shims and duplicate definitions removed.",
+  "开源社区入口：「设置 → 关于」新增 GitHub 仓库 Star、问题反馈与版本下载直达外链（桌面便携版自动唤起系统浏览器），不引入任何遥测或弹窗打扰。":
+    "Open-source community links: adds direct GitHub Star, Issues, and Releases links under Settings → About (opening in the system browser on desktop) with zero telemetry or modal interruptions.",
+  "分析切换、下载与停机可靠性：修复战略研报与同步任务切页丢失或折叠不可见、关闭行情库弹窗中断探测或删库未刷新态势舱、POST 发起途中切标的状态错乱、404 无限轮询、评估器重试进度回跳、桌面退出遇活跃流卡顿 5 秒，以及设置页探测未完成时跨页弹通知与提醒静音同步竞态。":
+    "Navigation, download & shutdown reliability: fixed strategic memo and sync job loss on route switches or collapsed pillars, earliest-probe loss or stale cockpit after modal close/delete, mid-POST symbol-switch races, infinite 404 polling, retry stage jumps, 5-second desktop shutdown hangs on open streams, cross-page settings probe toast leaks, and alert-mute persistence sync races.",
+  "前后端口径、数值精度与数据健壮性：修复 RR 边界 1.196 舍入矛盾、科学计数法区间解析、低价币筹码分桶精度丢失、现货 404 未缓存、同端口换节点宏观地区冷却卡滞、个人决定印章切报告残留、对数坐标谐波/斐波那契偏移、广度强弱阈值不一致及累计量能/ROC 预热偏差。":
+    "Cross-end parity, precision & data robustness: fixed RR 1.196 rounding contradiction, scientific-notation range parsing, micro-cap volume profile precision collapse, uncached spot 404s, sticky macro region cooldowns after same-port node switches, stale personal decision stamps across reports, log-scale harmonic/Fibonacci offsets, breadth threshold mismatches, and cumulative-flow/ROC warmup drift.",
   "架构收敛与运行可靠性提升：提醒独立通道与桌面双语启动链路上线，轮询与状态管理统一收口，后台任务、行情与文案契约全面加固。":
     "Architecture consolidation and runtime reliability: dedicated alert delivery and fully bilingual desktop startup, unified polling and state ownership, plus hardened task, market-data and copy contracts.",
   "提醒事件独立通道：触价提醒改走专用 WebSocket 通道，不再占用行情流客户端名额；桌面托盘与系统通知按当前界面语言渲染，启动失败、托盘与导出文案全量双语。":

@@ -532,7 +532,7 @@ def test_a_second_download_while_one_is_running_raises_with_the_active_job_id(
         assert raised.value.job_id == first.job_id
         assert first.job_id in str(raised.value)  # 消息自解释：一行日志就说清是谁在跑
         # 被挡下的那次**什么都没登记**（检查与登记在同一段临界区里）：任务表里仍只有在跑的那个。
-        assert list(service._jobs) == [first.job_id]
+        assert list(service._registry._slots) == [first.job_id]
         assert service.job_progress(first.job_id).job_id == first.job_id
     finally:
         store.open_gate()
@@ -630,7 +630,8 @@ def test_the_retention_prune_only_evicts_terminal_jobs(
             service.job_progress(first.job_id)
         # 再淘汰一次。公开路径在任务在跑时不允许再起任务，所以没有别的办法把淘汰压到名额之上；
         # 名额已被在跑的任务占满，留下它是唯一正确的结论。
-        service._prune_locked()
+        with service._registry.lock:
+            service._registry._prune_old_locked()
         assert service.job_progress(running.job_id).job_id == running.job_id
         with pytest.raises(DownloadAlreadyRunningError):
             service.start_download(["BTCUSDT"], ["1h"], MarketDataDepth(bars=24))

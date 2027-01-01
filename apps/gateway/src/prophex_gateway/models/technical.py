@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Literal
@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from prophex_gateway.contracts import SHARED_CONSTANTS
 from prophex_gateway.contracts.generated import (
     INDICATOR_PRESET_IDS,
+    WARMUP_CONVERGENCE_MULTIPLIER,
     AdxStrength,
     BollingerBandwidthState,
     CandleSignalDirection,
@@ -48,7 +49,6 @@ from prophex_gateway.contracts.generated import (
 )
 
 MAX_INDICATOR_PARAM: Final[int] = int(SHARED_CONSTANTS["indicators"]["max_param"])
-MAX_ANALYSIS_CUSTOM_INDICATORS: Final[int] = 16
 
 _CATALOG_BY_ID: Final[dict[str, Mapping[str, Any]]] = {
     entry["id"]: entry for entry in SHARED_CONSTANTS["indicators"]["catalog"]
@@ -572,8 +572,21 @@ class TechnicalFacts(BaseModel):
 #: 默认方案 EMA 最长周期（`EMA(20, 50, 144, 169, 200)`）。
 LONGEST_EMA_LOOKBACK_BARS: Final = 200
 
-#: EMA 首值由前 period 根均值播种，乘 3 让播种期偏差衰减到可忽略；前后端预热同源。
-WARMUP_CONVERGENCE_MULTIPLIER: Final = 3
-
 #: 默认分析窗口根数（200 × 3 = 600）；当跟随图表携带更长周期均线时由取数层按规格动态扩容。
 REQUIRED_ANALYSIS_BARS: Final = LONGEST_EMA_LOOKBACK_BARS * WARMUP_CONVERGENCE_MULTIPLIER
+
+#: 动态分析窗口根数上限（覆盖最长 1000 周期指标的 3 倍预热收敛，避免无限回拉）。
+MAX_DYNAMIC_ANALYSIS_BARS: Final = 3000
+
+
+def required_analysis_bars_for_specs(specs: Sequence[IndicatorSpec] | None) -> int:
+    """按活跃指标规格的最大周期参数推算所需分析窗口根数（至少 600 根，上限 3000 根）。"""
+    if not specs:
+        return REQUIRED_ANALYSIS_BARS
+    max_param = LONGEST_EMA_LOOKBACK_BARS
+    for spec in specs:
+        for param in spec.params:
+            if isinstance(param, (int, float)) and param > max_param:
+                max_param = int(param)
+    needed = max_param * WARMUP_CONVERGENCE_MULTIPLIER
+    return max(REQUIRED_ANALYSIS_BARS, min(MAX_DYNAMIC_ANALYSIS_BARS, needed))

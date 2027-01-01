@@ -7,6 +7,7 @@ import type {
   LevelKind,
   WindowGapReason,
 } from "@/generated/gateway-contracts";
+import { INDICATOR_MAX_PARAM } from "@/generated/gateway-indicator-contracts";
 import type { ErrorFact, MessageFact } from "@/ui/lib/gateway-client";
 
 export type ReportOverlayProjectionKind = "observation_zone" | "entry" | "invalidation" | "target" | "condition";
@@ -94,7 +95,7 @@ export type ChartIndicatorKey = IndicatorId;
  * 输入框与持久化读取**两处都要校验**：网关偏好是用户可手改的数据，而
  * `readIndicatorPreference` 本来就是"外部存储不可信"的既有防线。
  */
-export const MAX_INDICATOR_PARAM = 2000;
+export const MAX_INDICATOR_PARAM = INDICATOR_MAX_PARAM;
 /** 同时可见的副图上限：超过 4 个副图会把主蜡烛图挤压至不足可视区一半。 */
 export const MAX_VISIBLE_SUB_PANES = 4;
 

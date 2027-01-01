@@ -92,9 +92,7 @@ def with_execution_target(
         if not rr_meets_min(rr)
         else "grade downgraded to watch"
     )
-    # 方案在生成时已经写过一次结构扣分；重算会再写一次，先把旧那句去掉，
-    # 否则同一档降级会在 rationale 里出现两遍。
-    base = (plan.rationale or "").split(" Structure downgrade", 1)[0]
+    base = plan.rationale or ""
     rationale = (
         f"System execution target {canonical} (TP1) from the structural target map; "
         f"rr and grade are recomputed at that target. {base}"
@@ -106,6 +104,7 @@ def with_execution_target(
             "grade": grade,
             "status": status,
             "watch_only_reason": watch_only_reason,
+            "structure_penalty": None,
             "rationale": rationale,
             "current_price": None,
             "current_rr": None,

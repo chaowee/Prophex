@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Bell, Check } from "lucide-react";
 
 import { createPriceAlert, usePriceAlerts } from "@/ui/lib/alerts-client";
+import { formatErrorFact, gatewayErrorFact, keyFact } from "@/ui/lib/gateway-client";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { useOptionalNotify } from "@/ui/notifications/notification-contract";
 import { EmphasisText } from "@/ui/domains/report/report-emphasis";
@@ -13,6 +14,20 @@ import { GUARDRAIL_STATUS_LABELS, STRATEGIC_ZONE_ROLE_LABELS, strategicZoneTone 
 import type { ResearchDocument } from "@/generated/gateway-response-contracts";
 
 type StrategicAnchor = NonNullable<ResearchDocument["anchor"]>;
+
+function normalizeComparablePrice(raw: string): string | null {
+  const cleaned = raw.replace(/,/g, "").trim();
+  if (!cleaned) return null;
+  const num = Number(cleaned);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  if (/^\d+(?:\.\d+)?$/.test(cleaned)) {
+    const [intPart = "0", fracPart = ""] = cleaned.split(".");
+    const normInt = intPart.replace(/^0+(?=\d)/, "");
+    const normFrac = fracPart.replace(/0+$/, "");
+    return normFrac ? `${normInt}.${normFrac}` : normInt;
+  }
+  return String(num);
+}
 
 interface ResearchMemoAnchorTicketProps {
   anchor: StrategicAnchor;
@@ -48,22 +63,28 @@ export function ResearchMemoAnchorTicket({
   const invDraftDirty = invDraft.trim() !== (anchor.invalidation_price ?? "").trim();
   const alertTargetSymbol = anchor.symbol ?? docSymbol ?? "BTCUSDT";
   const trimmedInv = invDraft.trim();
+  const normalizedInv = normalizeComparablePrice(trimmedInv);
   const alreadyArmed = useMemo(
     () =>
       Boolean(
-        trimmedInv &&
+        normalizedInv &&
         priceAlerts.some(
           (item) =>
-            item.symbol === alertTargetSymbol && item.status === "armed" && item.price_low.trim() === trimmedInv,
+            item.symbol === alertTargetSymbol &&
+            item.status === "armed" &&
+            normalizeComparablePrice(item.price_low) === normalizedInv,
         ),
       ),
-    [alertTargetSymbol, priceAlerts, trimmedInv],
+    [alertTargetSymbol, normalizedInv, priceAlerts],
   );
 
   const handleBindInvalidationAlert = async () => {
     if (!trimmedInv || alreadyArmed) return;
     setBindingAlert(true);
     setAlertStatus(null);
+    const suffix = ` (${t("战略证伪位")})`;
+    const maxTitleChars = Math.max(1, 120 - suffix.length);
+    const boundedTitle = anchor.title.length > maxTitleChars ? anchor.title.slice(0, maxTitleChars) : anchor.title;
     try {
       await createPriceAlert({
         symbol: alertTargetSymbol,
@@ -72,18 +93,18 @@ export function ResearchMemoAnchorTicket({
         trigger_mode: "close",
         timeframe: "4h",
         price_low: trimmedInv,
-        label: `${anchor.title} (${t("战略证伪位")})`,
+        label: `${boundedTitle}${suffix}`,
       });
       const okMsg = t("已为 {symbol} 证伪位 {price} 创建本地触价提醒。", {
         symbol: alertTargetSymbol,
         price: trimmedInv,
       });
       setAlertStatus({ tone: "ok", text: okMsg });
-      notify?.success(t("已为战略证伪位创建本地触价提醒。"), { key: "research-anchor-alert", scope: "research" });
-    } catch {
-      const errMsg = t("创建触价提醒失败，请确认价位有效。");
-      setAlertStatus({ tone: "error", text: errMsg });
-      notify?.error(errMsg, { key: "research-anchor-alert", scope: "research" });
+      notify?.success(keyFact("已为战略证伪位创建本地触价提醒。"), { key: "research-anchor-alert", scope: "research" });
+    } catch (error: unknown) {
+      const fact = gatewayErrorFact(error, "触价提醒");
+      setAlertStatus({ tone: "error", text: formatErrorFact(fact) });
+      notify?.error(fact, { key: "research-anchor-alert", scope: "research" });
     } finally {
       setBindingAlert(false);
     }

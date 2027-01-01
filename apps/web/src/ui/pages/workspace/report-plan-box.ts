@@ -1,4 +1,8 @@
-import type { OutputLanguage, PlanRulingState } from "@/generated/gateway-contracts";
+import {
+  CONDITIONAL_PLAN_SETUPS as GENERATED_CONDITIONAL_PLAN_SETUPS,
+  type OutputLanguage,
+  type PlanRulingState,
+} from "@/generated/gateway-contracts";
 import { currentUiLanguage, translate } from "@/ui/lib/i18n/ui-language";
 import type { ReportChartSuggestion } from "@/ui/domains/workspace/chart-panel";
 
@@ -11,7 +15,7 @@ import type { ExecutionPlan, ExecutionPlans, PlanMap } from "@/generated/gateway
 /** 报告结论/方案只认这两个方向；`neutral`、观察都归到这里之外。 */
 type PreviewSide = "long" | "short";
 
-const CONDITIONAL_PLAN_SETUPS: ReadonlySet<string> = new Set(["breakout_retest", "failure_reversal"]);
+const CONDITIONAL_PLAN_SETUPS: ReadonlySet<string> = new Set(GENERATED_CONDITIONAL_PLAN_SETUPS);
 
 function sideOf(value: string | null | undefined): PreviewSide | null {
   const normalized = value?.trim().toLowerCase();
@@ -114,10 +118,16 @@ export function resolveSelectedExecutionPlan(
   }
   const selectedDirection = sideOf(plans.selected_direction);
   if (!plan && selectedDirection) {
-    plan = all.find((item) => item.direction === selectedDirection);
+    plan =
+      all.find((item) => item.direction === selectedDirection && item.status === "actionable") ??
+      all.find((item) => item.direction === selectedDirection);
   }
   if (!plan && options?.fallbackToFirstSlot) {
-    plan = slots[0] ?? candidates[0];
+    plan =
+      slots.find((item) => item.status === "actionable") ??
+      candidates.find((item) => item.status === "actionable") ??
+      slots[0] ??
+      candidates[0];
   }
 
   const planMap =

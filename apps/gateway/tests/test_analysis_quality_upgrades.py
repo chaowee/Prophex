@@ -348,7 +348,12 @@ def test_prominent_poc_wall_between_entry_and_target_downgrades_plan_grade_by_on
     assert unblocked.grade == "A"
     assert blocked.grade == "B"
     assert blocked.status == "actionable"
-    assert "plan.structure.target_crosses_poc:101.0000" in (blocked.rationale or "")
+    assert blocked.structure_penalty is not None
+    assert blocked.structure_penalty.action == "downgrade"
+    assert any(
+        r.kind == "target_crosses_poc" and r.poc_price == "101.0000"
+        for r in blocked.structure_penalty.reasons
+    )
 
 
 # ---------------------------------------------------------------------------

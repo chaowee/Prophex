@@ -20,7 +20,6 @@ from prophex_gateway.services.infra.storage_reports import (
     serialize_report_list_item,
     upsert_report_in_transaction,
 )
-from prophex_gateway.services.report.report_read_sanitizer import sanitize_loaded_report
 
 logger = logging.getLogger(__name__)
 _TRANSIENT_REPORT_FIELDS: set[str] = {"older_report_id", "newer_report_id", "user_decision"}
@@ -225,4 +224,4 @@ class ReportService:
 
     @staticmethod
     def _decode_payload(payload: str) -> AnalysisReport:
-        return sanitize_loaded_report(decode_report_payload(payload))
+        return decode_report_payload(payload)

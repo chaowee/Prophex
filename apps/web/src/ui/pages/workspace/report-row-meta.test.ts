@@ -113,6 +113,7 @@ describe("reportRowPlanLabel", () => {
                 current_rr: null,
                 current_grade: null,
                 current_pricing_state: null,
+                structure_penalty: null,
                 rationale: null,
                 watch_only_reason: null,
               },

@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from threading import Thread
 
 from prophex_gateway.contracts.generated import TaskStatus
 from prophex_gateway.models.tasks import Session, Task
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
+from prophex_gateway.services.infra.periodic_worker import PeriodicWorker
 from prophex_gateway.services.task.task_lifecycle import TaskLifecycle
 from prophex_gateway.services.task.task_persistence import TaskPersistenceCoordinator
 from prophex_gateway.services.task.task_runtime import TaskRuntimeState
@@ -44,7 +44,11 @@ class TaskQueueManager:
         self._queue_timeout_seconds = float(queue_timeout_seconds)
         self._monitor_interval_seconds = monitor_interval_seconds
         self._max_task_retention_seconds = max_task_retention_seconds
-        self._monitor_thread: Thread | None = None
+        self._monitor_worker = PeriodicWorker(
+            name="task-monitor",
+            target=self._monitor_loop,
+            stop_event=self._runtime.stop_event,
+        )
 
     def set_queue_timeout(self, timeout_seconds: int | float) -> None:
         self._queue_timeout_seconds = float(timeout_seconds)
@@ -52,17 +56,10 @@ class TaskQueueManager:
     def start_monitor(self) -> None:
         """在运行锁与存储初始化完成后启动队列超时巡检线程（幂等）。"""
         with self._runtime.lock:
-            if self._monitor_thread is not None and self._monitor_thread.is_alive():
-                return
-            self._runtime.stop_event.clear()
-            self._monitor_thread = Thread(
-                target=self._monitor_loop, daemon=True, name="task-monitor"
-            )
-            self._monitor_thread.start()
+            self._monitor_worker.start()
 
     def stop_monitor(self, timeout: float = 1.0) -> None:
-        if self._monitor_thread is not None and self._monitor_thread.is_alive():
-            self._monitor_thread.join(timeout=timeout)
+        self._monitor_worker.stop(timeout=timeout)
 
     def expire_old_tasks(self) -> None:
         """Remove terminal tasks older than the retention window."""

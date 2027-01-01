@@ -5,9 +5,9 @@
 
 from __future__ import annotations
 
-from prophex_gateway.contracts.generated import TIMEFRAME_MS
+from prophex_gateway.contracts.generated import CHAT_KLINE_MAX_ROWS, TIMEFRAME_MS
 
-KLINE_MAX_ROWS = 5000
+KLINE_MAX_ROWS = CHAT_KLINE_MAX_ROWS
 KLINE_MAX_BYTES = 1_000_000
 #: Search 是“摘要 + 链接”，不是整页正文：每源 2k、整轮 20k。
 SEARCH_SUMMARY_MAX_CHARS = 2_000

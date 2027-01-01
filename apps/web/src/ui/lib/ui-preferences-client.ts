@@ -1,16 +1,7 @@
+import type { UiPreferenceKey } from "@/generated/gateway-contracts";
 import { fetchGatewayJson } from "@/ui/lib/gateway-client";
 
-export type UiPreferenceKey =
-  | "alert_sound_muted"
-  | "analysis_custom_indicators"
-  | "analysis_indicator_mode"
-  | "analysis_indicator_preset"
-  | "chart_indicators"
-  | "chart_layer_view"
-  | "chart_right_margin"
-  | "chat_tabs"
-  | "market_data_onboarding"
-  | "workspace_view";
+export type { UiPreferenceKey };
 
 interface UiPreferenceRecord {
   key: string;

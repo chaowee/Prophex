@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { ReportUserDecisionStatus } from "@/generated/gateway-contracts";
 import type { ReportUserDecisionResponse } from "@/generated/gateway-response-contracts";
+import { formatErrorFact, gatewayErrorFact, type ErrorFact } from "@/ui/lib/gateway-client";
 import { useT } from "@/ui/lib/i18n/ui-language";
 import { Button } from "@/ui/primitives/button";
 import { TextInput } from "@/ui/primitives/text-input";
@@ -27,14 +28,33 @@ export function ReportDecisionStamp({
   const [decision, setDecision] = useState<ReportUserDecisionResponse | null>(initialDecision ?? null);
   const [note, setNote] = useState(initialDecision?.note ?? "");
   const [saving, setSaving] = useState(false);
-  const [errorText, setErrorText] = useState<string | null>(null);
+  const [errorFact, setErrorFact] = useState<ErrorFact | null>(null);
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    requestSeqRef.current += 1;
+    setDecision(initialDecision ?? null);
+    setNote(initialDecision?.note ?? "");
+    setSaving(false);
+    setErrorFact(null);
+  }, [reportId, initialDecision]);
 
   const handleSelect = async (status: ReportUserDecisionStatus) => {
+    const seq = ++requestSeqRef.current;
     setSaving(true);
-    setErrorText(null);
+    setErrorFact(null);
     try {
       if (decision?.status === status) {
         await deleteReportDecision(reportId);
+        if (!mountedRef.current || requestSeqRef.current !== seq) return;
         setDecision(null);
         setNote("");
         onUpdated?.(null);
@@ -43,31 +63,42 @@ export function ReportDecisionStamp({
           status,
           note: note.trim() || null,
         });
+        if (!mountedRef.current || requestSeqRef.current !== seq) return;
         setDecision(saved);
         onUpdated?.(saved);
       }
-    } catch {
-      setErrorText(t("保存个人决定失败，请稍后重试。"));
+    } catch (error) {
+      if (mountedRef.current && requestSeqRef.current === seq) {
+        setErrorFact(gatewayErrorFact(error, "保存个人决定"));
+      }
     } finally {
-      setSaving(false);
+      if (mountedRef.current && requestSeqRef.current === seq) {
+        setSaving(false);
+      }
     }
   };
 
   const handleSaveNote = async () => {
     if (!decision) return;
+    const seq = ++requestSeqRef.current;
     setSaving(true);
-    setErrorText(null);
+    setErrorFact(null);
     try {
       const saved = await upsertReportDecision(reportId, {
         status: decision.status,
         note: note.trim() || null,
       });
+      if (!mountedRef.current || requestSeqRef.current !== seq) return;
       setDecision(saved);
       onUpdated?.(saved);
-    } catch {
-      setErrorText(t("保存备注失败，请稍后重试。"));
+    } catch (error) {
+      if (mountedRef.current && requestSeqRef.current === seq) {
+        setErrorFact(gatewayErrorFact(error, "保存备注"));
+      }
     } finally {
-      setSaving(false);
+      if (mountedRef.current && requestSeqRef.current === seq) {
+        setSaving(false);
+      }
     }
   };
 
@@ -104,9 +135,9 @@ export function ReportDecisionStamp({
           </Button>
         </div>
       ) : null}
-      {errorText ? (
+      {errorFact ? (
         <p className="report-decision-stamp__error" role="alert">
-          {errorText}
+          {formatErrorFact(errorFact)}
         </p>
       ) : null}
     </section>

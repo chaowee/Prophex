@@ -459,7 +459,9 @@ def test_chat_scan_chart_recognition_tool_filters_by_category() -> None:
         def live_symbol_ticker_times(self, symbol: str) -> tuple[datetime | None, datetime | None]:
             return None, None
 
-        def build_fact_snapshot(self, symbol: str, timeframe: str = "4h") -> FactSnapshot:
+        def build_fact_snapshot(
+            self, symbol: str, timeframe: str = "4h", *, limit: int | None = None
+        ) -> FactSnapshot:
             return FactSnapshot(snapshot=snap, data_source="cached", refreshed_at=None)
 
         def cached_derivatives_context(self, symbol: str) -> None:

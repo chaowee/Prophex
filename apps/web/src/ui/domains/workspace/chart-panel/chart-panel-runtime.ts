@@ -419,8 +419,9 @@ export function hasRequiredAnchors(kind: ChartAssetKind, anchors: ChartAssetAnch
 
 export function isAssetVisible(object: ChartAsset, timeframe: string, points: ReturnType<typeof normalizeChartPoints>) {
   if (object.style.hidden === true) return false;
-  // "all" 之外均为"仅指定周期可见"（兼容旧值 "selected" 与更名后的 "timeframe_restricted"）。
-  if (object.visibility_mode !== "all" && !object.visibility_timeframes.includes(timeframe)) return false;
+  if (object.visibility_mode === "timeframe_restricted" && !object.visibility_timeframes.includes(timeframe)) {
+    return false;
+  }
   const start = object.visibility_start_at ? Date.parse(object.visibility_start_at) : Number.NEGATIVE_INFINITY;
   const end = object.visibility_end_at ? Date.parse(object.visibility_end_at) : Number.POSITIVE_INFINITY;
   if (!points.length) return true;

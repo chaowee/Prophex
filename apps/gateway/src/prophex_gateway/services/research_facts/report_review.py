@@ -20,6 +20,10 @@ from prophex_gateway.models.research import (
     ReportUserDecision,
 )
 from prophex_gateway.models.technical import DerivativeMarketContext
+from prophex_gateway.services.deterministic.plan_resolution import (
+    resolve_plan_by_id,
+    resolve_selected_plan,
+)
 from prophex_gateway.services.infra.price_decimal import finite_decimal
 
 _WIN_STATUSES = frozenset({"tp1_hit", "tp2_hit", "target_hit"})
@@ -49,12 +53,14 @@ def _confidence_band(raw: str | None) -> str:
 
 def _setup_source(report: AnalysisReport) -> str:
     plans = report.execution_plans
-    if plans is None or not plans.selected_plan:
+    if plans is None:
         return "no_plan"
-    cand = next((c for c in plans.candidates if c.plan_id == plans.selected_plan), None)
-    if cand is None:
-        return "system_structure"
-    return "canvas_level" if cand.setup == "canvas_level" else "system_structure"
+    plan = resolve_plan_by_id(plans, plans.selected_plan) if plans.selected_plan else None
+    if plan is None:
+        plan, _ = resolve_selected_plan(plans)
+    if plan is None:
+        return "no_plan"
+    return "canvas_level" if plan.setup == "canvas_level" else "system_structure"
 
 
 def _compute_bucket(

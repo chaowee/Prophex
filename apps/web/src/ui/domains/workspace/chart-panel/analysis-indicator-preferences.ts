@@ -1,4 +1,8 @@
-import type { IndicatorMode, IndicatorPresetId } from "@/generated/gateway-contracts";
+import {
+  MAX_ANALYSIS_CUSTOM_INDICATORS,
+  type IndicatorMode,
+  type IndicatorPresetId,
+} from "@/generated/gateway-contracts";
 import { INDICATOR_PRESETS } from "@/generated/gateway-indicator-contracts";
 import { writeUiPreference } from "@/ui/lib/ui-preferences";
 import { readUiPreferenceRaw, useUiPreference } from "@/ui/lib/ui-preferences-store";
@@ -6,8 +10,6 @@ import { readUiPreferenceRaw, useUiPreference } from "@/ui/lib/ui-preferences-st
 import { INDICATOR_CONFIG, type IndicatorSpecPayload } from "./chart-panel-runtime";
 import type { ChartIndicatorKey } from "./chart-types";
 import { validateIndicatorParams } from "./indicator-param-schema";
-
-export const MAX_ANALYSIS_CUSTOM_INDICATORS = 16;
 
 interface AnalysisPresetOption {
   id: IndicatorPresetId;

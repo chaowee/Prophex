@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import contextlib
 from datetime import datetime, timezone
-from typing import Final, get_args
+from typing import Final, Literal, get_args
 
 from pydantic import (
     BaseModel,
@@ -13,11 +13,13 @@ from pydantic import (
 )
 
 from prophex_gateway.contracts.generated import (
+    CONDITIONAL_PLAN_SETUP_VALUES,
     AlignmentSide,
     AlignmentVsMain,
     CompletenessStatus,
     DepartureRetest,
     DirectionalBias,
+    DivergenceKind,
     EmaTopology,
     ExecutionPlanGrade,
     ExecutionPlanStatus,
@@ -86,7 +88,7 @@ class StructuredLevels(BaseModel):
 TRADE_SIDES: Final[frozenset[str]] = frozenset(get_args(TradeDirection))
 TRADE_BIASES: Final[frozenset[str]] = frozenset(get_args(TradeBias))
 #: 条件单：只有 triggered 才算确认成交；没有快照时 trigger_state=None 也算未触发。
-CONDITIONAL_PLAN_SETUPS: Final[frozenset[str]] = frozenset({"breakout_retest", "failure_reversal"})
+CONDITIONAL_PLAN_SETUPS: Final[frozenset[str]] = frozenset(CONDITIONAL_PLAN_SETUP_VALUES)
 
 
 class PriceLadderItem(BaseModel):
@@ -111,6 +113,60 @@ class PlanTargetRef(BaseModel):
     source: PlanTargetSource
     timeframe: str | None = None
     note: str | None = None
+
+
+class StopDistancePenaltyReason(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["stop_distance"] = "stop_distance"
+    side: Literal["too_tight", "too_wide"]
+    atr_multiple: str
+
+
+class TargetInsideBandPenaltyReason(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["target_inside_band"] = "target_inside_band"
+    side: Literal["resistance", "support"]
+    target_price: str
+    band_low: str
+    band_high: str
+
+
+class TargetCrossesPocPenaltyReason(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["target_crosses_poc"] = "target_crosses_poc"
+    poc_price: str
+
+
+class DivergenceOpposesPenaltyReason(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["divergence_opposes_direction"] = "divergence_opposes_direction"
+    divergence_kind: DivergenceKind
+    indicator: str
+    bars_ago: int
+
+
+ExecutionPlanPenaltyReason = (
+    StopDistancePenaltyReason
+    | TargetInsideBandPenaltyReason
+    | TargetCrossesPocPenaltyReason
+    | DivergenceOpposesPenaltyReason
+)
+ExecutionPlanPenaltyAction = Literal["downgrade", "caution"]
+
+
+class ExecutionPlanStructurePenalty(BaseModel):
+    """方案结构扣分或同档结构警示的结构化记录。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: ExecutionPlanPenaltyAction
+    from_grade: ExecutionPlanGrade
+    to_grade: ExecutionPlanGrade
+    reasons: list[ExecutionPlanPenaltyReason] = Field(default_factory=list)
 
 
 class ExecutionPlan(BaseModel):
@@ -143,6 +199,7 @@ class ExecutionPlan(BaseModel):
     current_rr: str | None = None
     current_grade: ExecutionPlanGrade | None = None
     current_pricing_state: PlanCurrentPricingState | None = None
+    structure_penalty: ExecutionPlanStructurePenalty | None = None
     rationale: str | None = None
     watch_only_reason: str | None = None
 

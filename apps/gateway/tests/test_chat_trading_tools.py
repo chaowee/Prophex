@@ -29,7 +29,9 @@ class _StubMarketReader:
     def live_symbol_ticker_times(self, _symbol: str) -> tuple[datetime | None, datetime | None]:
         return self.observed_at, self.observed_at
 
-    def build_fact_snapshot(self, _symbol: str, _timeframe: str = "1h") -> Any:
+    def build_fact_snapshot(
+        self, _symbol: str, _timeframe: str = "1h", *, limit: int | None = None
+    ) -> Any:
         raise ValueError("market_unavailable")
 
     def cached_derivatives_context(self, _symbol: str) -> Any:

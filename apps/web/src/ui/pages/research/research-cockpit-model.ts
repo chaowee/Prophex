@@ -1,4 +1,6 @@
+import { RESEARCH_BREADTH_BEAR_MAX_PCT, RESEARCH_BREADTH_BULL_MIN_PCT } from "@/generated/gateway-contracts";
 import type { ResearchCockpitResponse, ResearchSyncJob } from "@/generated/gateway-response-contracts";
+import { keyFact, type MessageFact } from "@/ui/lib/gateway-client";
 import { RESEARCH_SOURCE_HEALTH_LABELS } from "./research-types";
 import { macroPressureTone, type SemanticTone } from "./research-labels";
 
@@ -131,8 +133,8 @@ function breadthToneFor(br: ResearchCockpitResponse["market_breadth"] | undefine
   if (br.status === "region_restricted" || br.status === "rate_limited" || br.status === "upstream_unavailable") {
     return "warn";
   }
-  if (br.status === "ok" && (br.advancing_pct ?? 0) >= 60) return "bull";
-  if (br.status === "ok" && (br.advancing_pct ?? 100) <= 35) return "bear";
+  if (br.status === "ok" && (br.advancing_pct ?? 0) >= RESEARCH_BREADTH_BULL_MIN_PCT) return "bull";
+  if (br.status === "ok" && (br.advancing_pct ?? 100) <= RESEARCH_BREADTH_BEAR_MAX_PCT) return "bear";
   return "neutral";
 }
 
@@ -188,21 +190,21 @@ export function buildPulseSummaryModel(cockpit: ResearchCockpitResponse | null, 
 
 interface ResearchSyncFeedback {
   tone: "info" | "success" | "warning" | "error";
-  text: string;
+  fact: MessageFact;
   key: string;
 }
 
-export function describeResearchSyncOutcome(finished: ResearchSyncJob, t: TranslateFn): ResearchSyncFeedback | null {
+export function describeResearchSyncOutcome(finished: ResearchSyncJob): ResearchSyncFeedback | null {
   if (finished.status === "cancelled") {
-    return { tone: "info", text: t("已取消同步任务。"), key: "research-sync" };
+    return { tone: "info", fact: keyFact("已取消同步任务。"), key: "research-sync" };
   }
   if (finished.kind === "macro") {
     if (finished.status === "failed") {
       return {
         tone: "error",
-        text: finished.error_detail
-          ? t("外部宏观源同步失败：{detail}", { detail: finished.error_detail })
-          : t("全部外部宏观源同步失败，请检查网络出口后重试。"),
+        fact: finished.error_detail
+          ? keyFact("外部宏观源同步失败：{detail}", { detail: finished.error_detail })
+          : keyFact("全部外部宏观源同步失败，请检查网络出口后重试。"),
         key: "research-sync",
       };
     }
@@ -214,7 +216,7 @@ export function describeResearchSyncOutcome(finished: ResearchSyncJob, t: Transl
     if (blocked.length > 0) {
       return {
         tone: "warning",
-        text: t(
+        fact: keyFact(
           "宏观数据已同步；{sources} 在当前出口受地区限制（建议切至台湾或非受限欧洲节点后刷新），其余源正常可用。",
           { sources: blocked.join(", ") },
         ),
@@ -224,16 +226,16 @@ export function describeResearchSyncOutcome(finished: ResearchSyncJob, t: Transl
     if (errored.length > 0) {
       return {
         tone: "warning",
-        text: t("宏观数据同步完成，但 {sources} 失败；点击「刷新外部源」可仅重试失败源。", {
+        fact: keyFact("宏观数据同步完成，但 {sources} 失败；点击「刷新外部源」可仅重试失败源。", {
           sources: errored.join(", "),
         }),
         key: "research-sync",
       };
     }
     if (allFresh) {
-      return { tone: "info", text: t("外部源已是最新（12 小时内无需重复拉取）。"), key: "research-sync" };
+      return { tone: "info", fact: keyFact("外部源已是最新（12 小时内无需重复拉取）。"), key: "research-sync" };
     }
-    return { tone: "success", text: t("宏观与期权缓存已更新。"), key: "research-sync" };
+    return { tone: "success", fact: keyFact("宏观与期权缓存已更新。"), key: "research-sync" };
   }
 
   if (finished.kind === "breadth") {
@@ -241,7 +243,7 @@ export function describeResearchSyncOutcome(finished: ResearchSyncJob, t: Transl
     if (br?.status === "region_restricted") {
       return {
         tone: "error",
-        text: t(
+        fact: keyFact(
           "Binance 合约全市场接口在当前出口受限（HTTP 451），切换至台湾或非受限欧洲节点后可重新扫描；其余本地研究算子不受影响。",
         ),
         key: "research-breadth",
@@ -250,7 +252,7 @@ export function describeResearchSyncOutcome(finished: ResearchSyncJob, t: Transl
     if (br?.status === "rate_limited") {
       return {
         tone: "error",
-        text: t("Binance 合约全市场接口触发限流，请稍后再试或切换代理节点后重扫。"),
+        fact: keyFact("Binance 合约全市场接口触发限流，请稍后再试或切换代理节点后重扫。"),
         key: "research-breadth",
       };
     }
@@ -258,27 +260,28 @@ export function describeResearchSyncOutcome(finished: ResearchSyncJob, t: Transl
       const detail = br?.error_detail ?? finished.error_detail;
       return {
         tone: "error",
-        text: detail
-          ? t("全市场扫描失败：{detail}（请检查网络出口后重试）。", { detail })
-          : t("全市场扫描失败，请检查网络出口后重试。"),
+        fact: detail
+          ? keyFact("全市场扫描失败：{detail}（请检查网络出口后重试）。", { detail })
+          : keyFact("全市场扫描失败，请检查网络出口后重试。"),
         key: "research-breadth",
       };
     }
-    return { tone: "success", text: t("全市场广度扫描已完成。"), key: "research-breadth" };
+    return { tone: "success", fact: keyFact("全市场广度扫描已完成。"), key: "research-breadth" };
   }
 
   const dh = finished.result?.daily_history;
   if (finished.status === "failed" || dh?.status === "upstream_unavailable") {
+    const rawDetail = dh?.detail ?? finished.error_detail;
     return {
       tone: "error",
-      text: dh?.detail ?? finished.error_detail ?? t("日线全历史补齐失败。"),
+      fact: rawDetail ? rawDetail : keyFact("日线全历史补齐失败。"),
       key: "research-fill",
     };
   }
   if (dh) {
     return {
       tone: "success",
-      text: t("{symbol} 本地 1D 历史已就绪（共 {days} 天）。", {
+      fact: keyFact("{symbol} 本地 1D 历史已就绪（共 {days} 天）。", {
         symbol: dh.symbol,
         days: dh.history_days_covered,
       }),

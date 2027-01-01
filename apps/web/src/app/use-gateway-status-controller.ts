@@ -4,6 +4,7 @@ import { logger } from "@/ui/lib/logger";
 import { GATEWAY_STATUS_EVENT, usePollScheduler } from "@/ui/lib/use-polling";
 import { SYSTEM_INTERVAL_LIMITS } from "@/ui/pages/settings/constants";
 import { loadSettings } from "@/ui/domains/settings/settings-client";
+import { useSettingsSnapshot } from "@/ui/domains/settings/settings-store";
 import type { MarketSymbolsResponseItem } from "@/ui/domains/workspace/market-client";
 
 import type { useGatewaySyncRequests } from "./use-gateway-sync";
@@ -45,7 +46,15 @@ export function useGatewayStatusController({
     setRuntimeAlertKind: state.setRuntimeAlertKind,
     gatewayFailureReason: state.gatewayFailureReason,
   });
+  const settingsSnapshot = useSettingsSnapshot();
   const [gatewaySyncIntervalMs, setGatewaySyncIntervalMs] = useState(SYNC_INTERVAL_LIMITS.fallback * 1000);
+
+  useEffect(() => {
+    const nextIntervalSeconds = settingsSnapshot?.system?.gateway_sync_interval_seconds;
+    if (typeof nextIntervalSeconds === "number") {
+      setGatewaySyncIntervalMs(Math.max(SYNC_INTERVAL_LIMITS.min, nextIntervalSeconds) * MS_PER_SECOND);
+    }
+  }, [settingsSnapshot]);
 
   useEffect(() => {
     const handleSettingsUpdated = (event: Event) => {

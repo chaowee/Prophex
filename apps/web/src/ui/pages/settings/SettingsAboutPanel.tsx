@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, ExternalLink, Star } from "lucide-react";
 
 import { formatErrorFact } from "@/ui/lib/gateway-client";
 import { useT } from "@/ui/lib/i18n/ui-language";
+import { PROJECT_GITHUB_URL, PROJECT_ISSUES_URL, PROJECT_RELEASES_URL } from "@/ui/lib/project-links";
 import { Button } from "@/ui/primitives/button/Button";
 import { Modal } from "@/ui/primitives/modal/Modal";
 import { PRODUCT_INTRO, RELEASE_NOTES, SPONSOR_BSC_ADDRESS } from "./about-content";
@@ -125,6 +126,41 @@ export function SettingsAboutPanel() {
               </p>
             ))}
           </div>
+          <SettingsActionRow
+            action={
+              <div className="settings-about-links">
+                <a
+                  className="settings-external-cta settings-external-cta--primary"
+                  href={PROJECT_GITHUB_URL}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  data-testid="about-github-star-link"
+                >
+                  <Star size={13} strokeWidth={1.9} aria-hidden="true" />
+                  <span>{t("在 GitHub 点 Star")}</span>
+                  <ExternalLink size={11} strokeWidth={1.9} aria-hidden="true" />
+                </a>
+                <a
+                  className="settings-external-cta"
+                  href={PROJECT_ISSUES_URL}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >
+                  <span>{t("问题反馈")}</span>
+                </a>
+                <a
+                  className="settings-external-cta"
+                  href={PROJECT_RELEASES_URL}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >
+                  <span>{t("版本下载")}</span>
+                </a>
+              </div>
+            }
+            description={t("若 Prophex 帮到了你的看盘与复盘，欢迎去仓库点一颗 Star 支持开源迭代。")}
+            title={t("开源仓库")}
+          />
         </div>
       </section>
 

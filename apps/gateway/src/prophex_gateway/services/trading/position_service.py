@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from decimal import ROUND_DOWN, Decimal, InvalidOperation, Overflow
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation, Overflow
 from typing import cast
 
 from prophex_gateway.contracts.generated import (
@@ -13,6 +13,7 @@ from prophex_gateway.models.reports import (
     TRADE_SIDES,
     PositionResult,
 )
+from prophex_gateway.services.infra.number_format import rr_meets_min
 from prophex_gateway.services.infra.price_decimal import plain_decimal_str
 
 # 用正则提取数字部分，避免脆弱的链式 replace 误伤包含货币名的值
@@ -104,9 +105,9 @@ class PositionService:
         if target_price is not None:
             reward = abs(target_price - basis_price)
             rr = reward / price_gap if price_gap > 0 else None
-            if rr is not None and rr < min_rr_decimal:
+            if rr is not None and not rr_meets_min(rr, float(min_rr_decimal)):
                 return watch_only(
-                    f"RR below {min_rr}", risk_per_unit=gap_text, rr_text=self._fmt(rr)
+                    f"RR below {min_rr}", risk_per_unit=gap_text, rr_text=self._fmt_rr(rr)
                 )
         raw_size = max_loss_amount / price_gap
         suggested_size = self._quantize_size_down(raw_size)
@@ -114,7 +115,7 @@ class PositionService:
             return watch_only(
                 "position size rounds down to zero",
                 risk_per_unit=gap_text,
-                rr_text=self._fmt(rr) if rr is not None else None,
+                rr_text=self._fmt_rr(rr) if rr is not None else None,
             )
         suggested_notional = suggested_size * basis_price
         notional_text = self._fmt(suggested_notional)
@@ -125,7 +126,7 @@ class PositionService:
             stop_loss_hint=stop_loss_hint,
             target_price_hint=target_price_hint,
             risk_per_unit=gap_text,
-            rr=self._fmt(rr) if rr is not None else None,
+            rr=self._fmt_rr(rr) if rr is not None else None,
             watch_only_reason=None,
             account_capital=capital_text,
             risk_per_trade=risk_per_trade,
@@ -240,6 +241,15 @@ class PositionService:
     @staticmethod
     def _fmt_price_gap(value: Decimal) -> str:
         return plain_decimal_str(value.normalize())
+
+    @staticmethod
+    def _fmt_rr(value: Decimal) -> str:
+        """与 `rr_meets_min` / `fmt_rr` 对齐的半进位两位盈亏比，并去除无意义尾随零。"""
+        try:
+            quantized = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            return format(quantized.normalize(), "f")
+        except (InvalidOperation, Overflow):
+            return plain_decimal_str(value)
 
     @staticmethod
     def _fmt(value: Decimal) -> str:

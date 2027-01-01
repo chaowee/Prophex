@@ -65,6 +65,12 @@
     ]
   },
   "chart_assets": {
+    "note_max_length": 2000,
+    "alertable_kinds": [
+      "horizontal_line",
+      "rectangle",
+      "anchored_vwap"
+    ],
     "required_anchor_counts": {
       "horizontal_line": 1,
       "vertical_line": 1,
@@ -200,10 +206,50 @@
     "log"
   ],
   "trading": {
-    "min_plan_rr": 1.2
+    "min_plan_rr": 1.2,
+    "risk_per_trade_min": 0.01,
+    "risk_per_trade_max": 100,
+    "risk_per_trade_default": 5,
+    "conditional_plan_setups": [
+      "breakout_retest",
+      "failure_reversal"
+    ]
+  },
+  "workflow_defaults": {
+    "queue_timeout_seconds": 60,
+    "provider_request_timeout_seconds": 1800,
+    "analysis_global_timeout_seconds": 7200,
+    "gateway_sync_interval_seconds": 30
+  },
+  "market_data": {
+    "bars_min": 2,
+    "bars_max": 1000000
+  },
+  "chat_attachments": {
+    "max_bytes": 8388608,
+    "max_per_message": 4,
+    "max_total_bytes": 20971520,
+    "max_edge": 8192,
+    "mime_types": [
+      "image/png",
+      "image/jpeg",
+      "image/webp"
+    ]
+  },
+  "chat_tools": {
+    "kline_max_rows": 5000
+  },
+  "research": {
+    "breadth_bull_min_pct": 65,
+    "breadth_bear_max_pct": 35,
+    "min_analog_history_days": 365,
+    "min_analog_sample_count": 5,
+    "macro_sync_fresh_hours": 12
   },
   "indicators": {
     "max_param": 2000,
+    "max_custom_count": 16,
+    "warmup_convergence_multiplier": 3,
     "catalog": [
       {
         "id": "ma",
@@ -1686,6 +1732,7 @@
     ],
     "PlanCurrentPricingState": [
       "ok",
+      "outside_entry_zone",
       "outside_risk_band",
       "target_reached",
       "stop_breached",
@@ -1919,6 +1966,23 @@
       "short",
       "neutral",
       "watch"
+    ],
+    "UiPreferenceKey": [
+      "alert_sound_muted",
+      "analysis_custom_indicators",
+      "analysis_indicator_mode",
+      "analysis_indicator_preset",
+      "chart_indicators",
+      "chart_layer_view",
+      "chart_right_margin",
+      "chat_tabs",
+      "market_data_onboarding",
+      "workspace_view"
+    ],
+    "DownloadDepthPreset": [
+      "1y",
+      "3y",
+      "all"
     ]
   }
 }

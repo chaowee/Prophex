@@ -164,7 +164,9 @@ def fetch_binance_chart_window(
     """直连拉取；BinanceClientError 向上抛给调用方处理。"""
     if client is None:
         return None
-    klines = client.get_klines(symbol, interval=timeframe, limit=limit, end_time=end_time)
+    klines = client.get_klines(
+        symbol, interval=timeframe, limit=min(limit, 1500), end_time=end_time
+    )
     return build_chart_response(symbol, timeframe, klines, clock=clock)
 
 

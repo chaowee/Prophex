@@ -161,7 +161,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._trust_forwarded_for = trust_forwarded_for
         self._rules: list[dict[str, Any]] = [
             {
-                "path_prefixes": {"/api/v1/tasks", "/api/v1/research/run"},
+                "path_prefixes": {
+                    "/api/v1/tasks",
+                    "/api/v1/research/run",
+                    "/api/v1/research/sync-jobs",
+                    "/api/v1/chat/sessions",
+                },
                 "methods": {"POST"},
                 "window_seconds": window_seconds,
                 "max_requests": max_requests,
@@ -190,7 +195,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             # 设置页每 2s 轮询一个下载任务，覆盖检查只在打开时与终态后读一次，
             # 所以 GET 给 1s/10 是相对 UI 自身节奏约 20× 的余量，仍能兜住跑飞的循环；
             # POST 与 `/api/v1/tasks` 同形（都是起后台任务的动作），60s/10——
-            # 前端在同一时刻只让一个下载在跑（`use-market-data-download.ts` 的 `canStart`）。
+            # 前端在同一时刻只让一个下载在跑（壳层 `use-market-data-runtime.ts` 单飞管控）。
             {
                 "path_prefixes": {"/api/v1/market-data"},
                 "methods": {"GET"},
@@ -234,6 +239,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         path = request.url.path
         method = request.method
+        # 取消/停止动作永远不得被启动限流桶拦截，防止用户连续操作时无法叫停后台任务。
+        if method == "POST" and (path.endswith("/cancel") or path.endswith("/stop")):
+            return await call_next(request)
 
         for rule_idx, rule in enumerate(self._rules):
             if not _path_matches(path, rule["path_prefixes"]):
@@ -471,8 +479,11 @@ def create_app(app_settings: AppSettings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        yield
-        runtime.shutdown()
+        runtime.startup()
+        try:
+            yield
+        finally:
+            runtime.shutdown()
 
     app = FastAPI(title="Prophex Gateway", version=runtime.settings.version, lifespan=lifespan)
     _attach_runtime(app, runtime)

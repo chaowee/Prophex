@@ -274,6 +274,11 @@ export const EN_COPY_WORKSPACE: Record<string, string> = {
   自选列表: "Watchlist",
   行情数据覆盖情况: "Market data coverage",
   行情数据下载: "Market data download",
+  "{symbol} 后台分析失败。": "Background analysis failed for {symbol}.",
+  "{symbol} 后台分析已完成，切换标的即可查看新报告。":
+    "Background analysis completed for {symbol}; switch to it to view the new report.",
+  "{symbol} 后台分析任务已失联（网关可能已重启），请重新发起。":
+    "Background analysis for {symbol} lost contact (the gateway may have restarted). Please run it again.",
   // --- 组句模板（调用点经 t()） ---
   "已有报告 · {time}": "Report available · {time}",
   "请输入交易对代码，例如 BTCUSDT。": "Enter a symbol, e.g. BTCUSDT.",
@@ -454,4 +459,15 @@ export const EN_COPY_WORKSPACE: Record<string, string> = {
     "Select a symbol to scan trendlines, S/R levels, and classic patterns on the active timeframe.",
   图表识别: "Chart recognition",
   "图表识别加载失败，请重试。": "Failed to load chart recognition; please retry.",
+  "{symbol} 分析已完成。": "{symbol} analysis completed.",
+  "{symbol} 分析失败：{reason}": "{symbol} analysis failed: {reason}",
+  "{symbol} 分析失败。": "{symbol} analysis failed.",
+  "{symbol} 分析任务已失联（网关可能已重启）。": "{symbol} analysis task was lost (gateway may have restarted).",
+  "分析任务已失联（网关可能已重启），请重新发起。":
+    "Analysis task was lost (gateway may have restarted); please start again.",
+  保存个人决定: "Save personal decision",
+  "本地网关守护进程异常停止：{detail}。请重启 Prophex 或在设置中查看日志。":
+    "Local gateway supervisor stopped unexpectedly: {detail}. Restart Prophex or check the gateway logs in Settings.",
+  "本地网关守护进程异常停止且重启次数已用尽，请重新打开 Prophex 或检查网关日志。":
+    "Local gateway supervisor stopped after exhausting restarts. Reopen Prophex or check the gateway logs.",
 };

@@ -160,8 +160,6 @@ export const EN_COPY_REPORT: Record<string, string> = {
   "生成时有 {count} 条建议被丢弃——逐条原因在报告页的质量项里。":
     "{count} suggestions were dropped at generation time — the per-item reasons are in the report page's quality issues.",
   "，等待约 {seconds}s": ", waiting about {seconds}s",
-  "旧报告没有逐条画布账（图表内容共 {count} 条）。":
-    "This older report has no per-item canvas ledger ({count} chart-content entries in total).",
   "方案菜单（{count}）": "Plan menu ({count})",
   目标来源: "Target source",
   "{count} 次": "{count} times",

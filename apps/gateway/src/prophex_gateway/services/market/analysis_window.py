@@ -2,8 +2,8 @@
 
 **为什么不拦**：这是单人本机工具，交互最优优先于"每一根都可追溯"。用户点了分析，
 程序就该去把缺的数据取回来；拒绝他去看一个"还差 N 根"的数字，是把一次本可以自动完成的
-取数变成一次要求他手动做的操作。规模也支持这个选择：窗口是 `ANALYSIS_WINDOW_BARS` 根，
-上游一页最多 `fetch.MAX_PAGE_SIZE`（1000）根，所以"补窗口"通常只值**一次**上游请求。
+取数变成一次要求他手动做的操作。规模也支持这个选择：默认窗口是 `ANALYSIS_WINDOW_BARS` 根（长周期自定义指标按需扩容至上限 3000 根），
+上游一页最多 `fetch.MAX_PAGE_SIZE`（1000）根，所以"补窗口"只需极少次上游请求。
 
 **上游历史本身不够时不解释、不标注**（新上市的交易对、1w 这种上游根数有限的周期）：
 补到的就是这么多，分析照跑。报告里的 LLM 看得见自己拿到的 K 线有多少根，**由它说明**；
@@ -35,7 +35,7 @@ warning。这一层没有"拒绝"这个结论可下：分析的成败由下游 `
 
 **一处它没做的事，别当成它做了**：`get_chart_window` 内部的自动补数仍在（图表那条既有路径，
 受 `max_pages_per_request` 预算约束，"顺手看看"的量级）。本模块补的是**分析窗口**那一段，
-不限页——因为窗口本身就限定了规模（600 根 < 一页）。
+不限页——因为窗口本身就限定了规模（默认 600 根，长周期指标动态扩容上限 3000 根）。
 """
 
 from __future__ import annotations
@@ -104,6 +104,7 @@ def ensure_analysis_window(
     store: MarketDataStoreBackend | None,
     symbol: str,
     timeframe: str,
+    required_bars: int = ANALYSIS_WINDOW_BARS,
     log_service: LogService | None = None,
     should_stop: Callable[[], bool] | None = None,
 ) -> AnalysisWindowBackfill | None:
@@ -131,7 +132,9 @@ def ensure_analysis_window(
     shortfall = None
     try:
         record = store.coverage(symbol, timeframe)
-        shortfall = store.coverage_shortfall(symbol, timeframe, ANALYSIS_WINDOW_BARS)
+        shortfall = store.coverage_shortfall(
+            symbol, timeframe, max(ANALYSIS_WINDOW_BARS, required_bars)
+        )
         if shortfall.covered:
             return None
         # 边界是"这一笔缺口可不可行动"的分界线：库里有数据却没探测过时问一次，
@@ -162,7 +165,7 @@ def ensure_analysis_window(
                 f"{shortfall.requested_bars} bars, backfilling timeframe={timeframe}",
                 symbol=symbol,
             )
-        # 一次调用、不限页：窗口本身就是规模上界（≤ 一页），而 `fill_gaps` 自己会在
+        # 一次调用、不限页：窗口本身就是规模上界（≤ 3000 根，最多 3 页），而 `fill_gaps` 自己会在
         # "上游历史耗尽"与"无进展"两处停下——这里不需要、也不许再套一层重试。
         with background_budget_pacing(should_stop=should_stop):
             store.ensure_range(

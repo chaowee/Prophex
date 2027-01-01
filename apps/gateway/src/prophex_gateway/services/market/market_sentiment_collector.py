@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
-from concurrent.futures import ThreadPoolExecutor, TimeoutError, as_completed
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable, Literal, cast, get_args
@@ -25,6 +25,10 @@ from prophex_gateway.models.technical import (
     SpotPerpFlowContext,
 )
 from prophex_gateway.services.infra.cache_utils import TTLLRUCache
+from prophex_gateway.services.infra.cancellable_pool import (
+    CancellableWaitCancelled,
+    iter_completed_cancellable,
+)
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.infra.log_service import LogService
 from prophex_gateway.services.infra.protocols import (
@@ -343,7 +347,11 @@ class MarketSentimentCollector:
             return self._maybe_attach_spot_perp(symbol, resolved, include_spot_comparison)
         flight = acquired.flight
         if not acquired.leader:
-            flight.wait(self._collection_timeout_seconds)
+            policy = current_pacing_policy()
+            flight.wait(
+                self._collection_timeout_seconds,
+                should_stop=policy.should_stop if policy is not None else None,
+            )
             resolved = self._cached_result(symbol) or self._unavailable_result()
             return self._maybe_attach_spot_perp(symbol, resolved, include_spot_comparison)
         try:
@@ -540,8 +548,13 @@ class MarketSentimentCollector:
                 ): label
                 for label, fn, default in tasks
             }
+            policy = current_pacing_policy()
+            stop_fn = policy.should_stop if policy is not None else None
+            deadline = self._clock.monotonic() + self._collection_timeout_seconds
             try:
-                for future in as_completed(futures, timeout=self._collection_timeout_seconds):
+                for future in iter_completed_cancellable(
+                    futures, cancel_check=stop_fn, deadline=deadline, clock=self._clock
+                ):
                     fallback_label = futures[future]
                     try:
                         label, value = future.result()
@@ -558,6 +571,12 @@ class MarketSentimentCollector:
                     if value == self._source_defaults[label]:
                         missing_sources.add(label)
                     results[label] = value
+            except CancellableWaitCancelled:
+                pending_labels = [label for future, label in futures.items() if not future.done()]
+                missing_sources.update(pending_labels)
+                for future in futures:
+                    if not future.done():
+                        future.cancel()
             except TimeoutError:
                 pending_labels = [label for future, label in futures.items() if not future.done()]
                 missing_sources.update(pending_labels)

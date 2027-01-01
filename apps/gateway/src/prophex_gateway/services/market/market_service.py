@@ -156,26 +156,53 @@ class MarketService:
         progress_callback: Callable[[str], None] | None = None,
         output_language: str = "zh-CN",
         should_stop: Callable[[], bool] | None = None,
+        limit: int | None = None,
     ) -> MarketAnalysisSnapshot:
+        if limit is None:
+            return self._charts.build_snapshot(
+                symbol,
+                timeframe=timeframe,
+                progress_callback=progress_callback,
+                output_language=output_language,
+                should_stop=should_stop,
+            )
         return self._charts.build_snapshot(
             symbol,
             timeframe=timeframe,
             progress_callback=progress_callback,
             output_language=output_language,
             should_stop=should_stop,
+            limit=limit,
         )
 
     def build_fact_snapshot(
         self,
         symbol: str,
         timeframe: str = "1h",
+        *,
+        limit: int | None = None,
     ) -> FactSnapshot:
         """事实读取面的快照：允许 cached，**只读本地**、不触发补数。
 
         分析不走这里：它有 `build_snapshot`（only-live，且在任务线程里按分析预算补数）。
         """
         symbol = validate_symbol(symbol)
+        if limit is not None:
+            return read_fact_snapshot(self, symbol, timeframe, limit=limit)
         return read_fact_snapshot(self, symbol, timeframe)
+
+    def build_anchored_snapshot(
+        self,
+        symbol: str,
+        timeframe: str,
+        anchor_time: datetime,
+        *,
+        end_time: datetime | None = None,
+        max_bars: int = 5000,
+    ) -> MarketAnalysisSnapshot | None:
+        return self._charts.build_anchored_snapshot(
+            symbol, timeframe, anchor_time, end_time=end_time, max_bars=max_bars
+        )
 
     def build_derivatives_context(
         self,

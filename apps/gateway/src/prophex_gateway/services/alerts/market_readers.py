@@ -64,12 +64,23 @@ class AlertMarketReaders:
         asset = self._chart_asset_service.get_asset(asset_id)
         if asset is None or asset.kind != "anchored_vwap":
             return None
-        fact = self._market_service.build_fact_snapshot(asset.symbol, timeframe)
-        if fact.snapshot is None:
+        snapshot = None
+        if asset.anchors and asset.anchors[0].time is not None:
+            anchor_dt = asset.anchors[0].time
+            anchored_fn = getattr(self._market_service, "build_anchored_snapshot", None)
+            if callable(anchored_fn):
+                snapshot = anchored_fn(asset.symbol, timeframe, anchor_dt)
+        if snapshot is None:
+            try:
+                fact = self._market_service.build_fact_snapshot(asset.symbol, timeframe)
+                snapshot = fact.snapshot
+            except (ValueError, OSError):
+                return None
+        if snapshot is None:
             return None
         readouts = geometry_readouts_for(
             [asset.model_dump(mode="json")],
-            snapshot=fact.snapshot,
+            snapshot=snapshot,
             current_price=self._market_service.live_symbol_ticker(asset.symbol).get("price"),
         )
         if not readouts:

@@ -199,34 +199,28 @@ interface StrategicCoordinateItem {
   value: string;
 }
 
-const MACRO_HEADLINE_FACT_RE = /美联储净流动性|Fed Net Liquidity|实际利率|TIPS/;
-const POC_FACT_PREFIX_RE = /^(?:核心筹码峰|POC:)/;
-const INSUFFICIENT_SUMMARY_RE = /^insufficient|不足/;
+const COORDINATE_KIND_LABELS: Record<NonNullable<ResearchDocument["coordinates"]>[number]["kind"], string> = {
+  macro: "宏观水龙头",
+  volume_profile: "筹码重心",
+  historical_analogs: "历史周期基率",
+  invalidation: "战略证伪位",
+};
 
-/** 从物证卡与战略基线提炼顶层 2×2 战略坐标条，与战术报告 HeroCoordinateStrip 同形。 */
+/** 从后端结构化 `coordinates` 直接装配顶层 2×2 战略坐标条，与战术报告 HeroCoordinateStrip 同形。 */
 export function extractStrategicCoordinates(
   doc: ResearchDocument,
   t: (key: string, params?: Record<string, string | number>) => string,
 ): StrategicCoordinateItem[] {
   const items: StrategicCoordinateItem[] = [];
-  const macroCard = doc.evidence_cards.find((c) => c.kind === "macro_regime");
-  if (macroCard && macroCard.facts.length > 0) {
-    const netLiq = macroCard.facts.find((f) => MACRO_HEADLINE_FACT_RE.test(f));
-    items.push({ label: t("宏观水龙头"), value: netLiq ?? macroCard.facts[0] ?? macroCard.summary });
+  for (const coord of doc.coordinates ?? []) {
+    if (!coord.value) continue;
+    const value =
+      coord.kind === "invalidation" && doc.anchor?.invalidation_price
+        ? `${doc.anchor.symbol ?? "BTCUSDT"} ${formatReportNumber(doc.anchor.invalidation_price) || doc.anchor.invalidation_price}`
+        : coord.value;
+    items.push({ label: t(COORDINATE_KIND_LABELS[coord.kind]), value });
   }
-
-  const vpCard = doc.evidence_cards.find((c) => c.kind === "volume_profile");
-  if (vpCard && vpCard.facts.length > 0) {
-    const pocFact = vpCard.facts.find((f) => POC_FACT_PREFIX_RE.test(f)) ?? vpCard.facts[0];
-    if (pocFact) items.push({ label: t("筹码重心"), value: pocFact });
-  }
-
-  const analogCard = doc.evidence_cards.find((c) => c.kind === "historical_analogs");
-  if (analogCard && analogCard.summary && !INSUFFICIENT_SUMMARY_RE.test(analogCard.summary)) {
-    items.push({ label: t("历史周期基率"), value: analogCard.summary });
-  }
-
-  if (doc.anchor?.invalidation_price) {
+  if (!items.some((item) => item.label === t("战略证伪位")) && doc.anchor?.invalidation_price) {
     const target = doc.anchor.symbol ?? "BTCUSDT";
     const formattedPrice = formatReportNumber(doc.anchor.invalidation_price) || doc.anchor.invalidation_price;
     items.push({
@@ -234,7 +228,6 @@ export function extractStrategicCoordinates(
       value: `${target} ${formattedPrice}`,
     });
   }
-
   return items.slice(0, 4);
 }
 

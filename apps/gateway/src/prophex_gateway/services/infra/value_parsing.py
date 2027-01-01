@@ -8,6 +8,8 @@ from __future__ import annotations
 import math
 from datetime import UTC, datetime
 
+from prophex_gateway.services.infra.time_utils import parse_iso_datetime
+
 
 def parse_float(value: str | None) -> float | None:
     """浮点文本 → float；缺失或非法文本返回 None（不拦截 NaN / Inf）。"""
@@ -34,10 +36,9 @@ def as_utc_datetime(value: object) -> datetime | None:
     """epoch 毫秒整数或 ISO 文本 → UTC datetime；缺失或非法都返回 None。"""
     if isinstance(value, int):
         return datetime.fromtimestamp(value / 1000, tz=UTC)
-    if isinstance(value, str) and value:
+    if isinstance(value, str) and value.strip():
         try:
-            dt = datetime.fromisoformat(value)
-            return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+            return parse_iso_datetime(value)
         except ValueError:
             return None
     return None

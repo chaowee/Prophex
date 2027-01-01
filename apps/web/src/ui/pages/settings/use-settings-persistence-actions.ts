@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+
 import { gatewayErrorFact, keyFact } from "@/ui/lib/gateway-client";
 import { zhKey } from "@/ui/lib/i18n/ui-language";
 import type { NotificationApi } from "@/ui/notifications/notification-contract";
@@ -12,7 +14,6 @@ import { buildSettingsPayload, normalizeNumericDrafts, normalizeRiskProfile } fr
 import { runtimeLabel } from "./settings-page-utils";
 import type { useSettingsPageData } from "./use-settings-page-data";
 import type { useSettingsDraftEditor } from "./use-settings-draft-editor";
-import { emitSettingsUpdated } from "./settings-controller-utils";
 
 type SettingsPageData = ReturnType<typeof useSettingsPageData>;
 type SettingsDraftEditor = ReturnType<typeof useSettingsDraftEditor>;
@@ -40,16 +41,24 @@ export function useSettingsPersistenceActions({
     setInspector,
     setConfirmation,
   } = editor;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   async function persistSettings(current: SettingsDataResponse) {
     const next = await saveSettings(buildSettingsPayload(normalizeRiskProfile(current), draftKey));
-    data.setSettings(next);
-    data.setSavedSettings(next);
-    setDraftKey("");
-    setNumericDrafts({});
-    setCandidateProbe(null);
     onRuntimeSync(runtimeLabel(next.model));
-    emitSettingsUpdated(next);
+    if (mountedRef.current) {
+      data.setSettings(next);
+      data.setSavedSettings(next);
+      setDraftKey("");
+      setNumericDrafts({});
+      setCandidateProbe(null);
+    }
     return next;
   }
 
@@ -61,7 +70,7 @@ export function useSettingsPersistenceActions({
       const { next, corrections } = normalizeNumericDrafts(data.settings, numericDrafts);
       data.setSettings(next);
       await persistSettings(next);
-      if (corrections.length) {
+      if (mountedRef.current && corrections.length) {
         setCorrectionNotice({ kind: "fields", items: corrections });
       }
       notify.dismissByScope("settings");
@@ -70,7 +79,7 @@ export function useSettingsPersistenceActions({
     } catch (error) {
       notify.error(gatewayErrorFact(error, "设置"), { key: "settings.save" });
     } finally {
-      setBusyAction(null);
+      if (mountedRef.current) setBusyAction(null);
     }
   }
 
@@ -79,22 +88,23 @@ export function useSettingsPersistenceActions({
     setCorrectionNotice(null);
     try {
       const next = await resetSettings();
-      data.setSettings(next);
-      data.setSavedSettings(next);
-      setDraftKey("");
-      setNumericDrafts({});
-      setCandidateProbe(null);
       // 重置不改语言，模板 id 集合不变，activeTemplateId 依旧有效，无需重指。
       // 与 persistSettings 同一条：重置后旧探测结论作废，推持久化状态词，心跳接管。
       onRuntimeSync(runtimeLabel(next.model));
-      emitSettingsUpdated(next);
+      if (mountedRef.current) {
+        data.setSettings(next);
+        data.setSavedSettings(next);
+        setDraftKey("");
+        setNumericDrafts({});
+        setCandidateProbe(null);
+        // 有结果才关框：失败时框留着，错误由常驻 toast 说明，用户可以直接重试。
+        setConfirmation(null);
+      }
       notify.success(keyFact("已恢复默认设置（界面语言不变）。"), { key: "settings.reset" });
-      // 有结果才关框：失败时框留着，错误由常驻 toast 说明，用户可以直接重试。
-      setConfirmation(null);
     } catch (error) {
       notify.error(gatewayErrorFact(error, "设置"), { key: "settings.reset" });
     } finally {
-      setBusyAction(null);
+      if (mountedRef.current) setBusyAction(null);
     }
   }
 
@@ -102,12 +112,14 @@ export function useSettingsPersistenceActions({
     setBusyAction("logs");
     setCorrectionNotice(null);
     try {
-      setSystemLogs(await loadSystemLogs());
+      const logs = await loadSystemLogs();
+      if (!mountedRef.current) return;
+      setSystemLogs(logs);
       setInspector({ kind: "logs", title: zhKey("应用日志"), rows: [] });
     } catch (error) {
       notify.error(gatewayErrorFact(error, "日志"), { key: "settings.logs" });
     } finally {
-      setBusyAction(null);
+      if (mountedRef.current) setBusyAction(null);
     }
   }
 
@@ -127,7 +139,7 @@ export function useSettingsPersistenceActions({
     } catch (error) {
       notify.error(gatewayErrorFact(error, "诊断导出"), { key: "settings.export" });
     } finally {
-      setBusyAction(null);
+      if (mountedRef.current) setBusyAction(null);
     }
   }
 

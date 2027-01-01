@@ -32,12 +32,12 @@ from prophex_gateway.error_codes import (
     CHAT_ATTACHMENT_NOT_FOUND,
     CHAT_EVENT_FORMAT_UNSUPPORTED,
     CHAT_INVALID_CONTENT,
-    CHAT_NO_ACTIVE_TURN,
     CHAT_SESSION_NOT_FOUND,
     CHAT_TURN_ACTIVE,
     CHAT_TURN_NOT_FOUND,
     CHAT_TURN_NOT_LATEST,
     CHAT_TURN_NOT_RETRYABLE,
+    GATEWAY_SHUTTING_DOWN,
 )
 from prophex_gateway.localization import resolve_error_message
 from prophex_gateway.models.chat import (
@@ -78,6 +78,7 @@ from prophex_gateway.services.chat.session_store import (
 )
 from prophex_gateway.services.chat.turn_bus import (
     ChatEventBroker,
+    ChatShuttingDownError,
     ChatTurnActiveError,
     ChatTurnRegistry,
 )
@@ -156,9 +157,25 @@ def _launch_turn_sse(
     """订阅先于启动 turn，保证 `turn_start` 不遗漏；启动异常统一退订并翻译 HTTP 错误。"""
     _session_or_404(store, turn_registry, session_id, language)
     _assert_session_format(store, session_id, language, message_key="chat_event_format_unsupported")
-    subscriber = event_broker.subscribe(session_id)
+    try:
+        subscriber = event_broker.subscribe(session_id)
+    except ChatShuttingDownError as exc:
+        raise_api_error(
+            503,
+            GATEWAY_SHUTTING_DOWN,
+            resolve_error_message("gateway_shutting_down", language),
+            cause=exc,
+        )
     try:
         turn_id = launch(_agent_loop(chat_agent_loop, language))
+    except ChatShuttingDownError as exc:
+        event_broker.unsubscribe(session_id, subscriber)
+        raise_api_error(
+            503,
+            GATEWAY_SHUTTING_DOWN,
+            resolve_error_message("gateway_shutting_down", language),
+            cause=exc,
+        )
     except AttachmentValidationError as exc:
         event_broker.unsubscribe(session_id, subscriber)
         raise_api_error(
@@ -187,11 +204,13 @@ def _launch_turn_sse(
         )
     except ChatTurnActiveError as exc:
         event_broker.unsubscribe(session_id, subscriber)
+        active_turn_id = str(exc) or "-"
         raise_api_error(
             409,
             CHAT_TURN_ACTIVE,
-            resolve_error_message("chat_turn_active", language, reason=str(exc) or "-"),
+            resolve_error_message("chat_turn_active", language, reason=active_turn_id),
             cause=exc,
+            detail={"turn_id": active_turn_id, "status": "running"},
         )
     except ChatTurnNotFoundError as exc:
         event_broker.unsubscribe(session_id, subscriber)
@@ -560,7 +579,15 @@ def stream_chat_session(
     _assert_session_format(
         chat_store, session_id, language, message_key="chat_event_format_newer_resume"
     )
-    subscriber = event_broker.subscribe(session_id)
+    try:
+        subscriber = event_broker.subscribe(session_id)
+    except ChatShuttingDownError as exc:
+        raise_api_error(
+            503,
+            GATEWAY_SHUTTING_DOWN,
+            resolve_error_message("gateway_shutting_down", language),
+            cause=exc,
+        )
     running = turn_registry.get(session_id)
     initial_snapshot = running.live.snapshot() if running is not None else None
     return StreamingResponse(
@@ -586,8 +613,5 @@ def stop_chat_turn(
     language: OutputLanguage = Depends(get_output_language),
 ) -> DataEnvelope[ChatStopResponse]:
     _session_or_404(chat_store, turn_registry, session_id, language)
-    if not turn_registry.cancel(session_id):
-        raise_api_error(
-            409, CHAT_NO_ACTIVE_TURN, resolve_error_message("chat_no_active_turn", language)
-        )
-    return DataEnvelope(data=ChatStopResponse(stopped=True))
+    stopped = turn_registry.cancel(session_id)
+    return DataEnvelope(data=ChatStopResponse(stopped=stopped))

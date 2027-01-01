@@ -27,18 +27,19 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from prophex_gateway.contracts.generated import (
+    MARKET_DATA_BARS_MAX,
+    MARKET_DATA_BARS_MIN,
     WATCHLIST_MAX_SYMBOLS,
+    DownloadDepthPreset,
 )
 
 #: 深度预设的毫秒数；`None` = "能取多深取多深"（起点为 0，取到上游历史耗尽为止）。
-#: 与下面的 `DownloadDepthPreset` 放在一起，避免"允许的取值"与"它的含义"两处漂移。
+#: 与 `contracts/generated.py` 的 `DownloadDepthPreset` 保持同一真源。
 DOWNLOAD_DEPTH_PRESETS: dict[str, int | None] = {
     "1y": 365 * 24 * 60 * 60 * 1000,
     "3y": 3 * 365 * 24 * 60 * 60 * 1000,
     "all": None,
 }
-
-DownloadDepthPreset = Literal["1y", "3y", "all"]
 
 DownloadEntryStatus = Literal["pending", "running", "done", "failed"]
 
@@ -57,7 +58,7 @@ class MarketDataDepth(BaseModel):
     preset: DownloadDepthPreset | None = None
     #: 上界 1,000,000 根是一道防呆闸：15m 的一百万根约 28 年，再往上只会把一次误输变成
     #: 一场停不下来的下载（预算与取消仍然有效，但不该让人需要它们来兜底）。
-    bars: int | None = Field(default=None, ge=2, le=1_000_000)
+    bars: int | None = Field(default=None, ge=MARKET_DATA_BARS_MIN, le=MARKET_DATA_BARS_MAX)
     start_epoch: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")

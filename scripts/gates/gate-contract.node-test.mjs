@@ -434,6 +434,39 @@ test("release notes stay aligned with package version and render GitHub release 
   assert.throws(() => renderReleaseMarkdown(entries, "9.9.9"));
 });
 
+test("desktop Rust shell, Python gateway, and print CSS keep port, marker, and PDF margin parity", () => {
+  const rustGateway = read("apps/desktop/src-tauri/src/gateway.rs");
+  const pyConfig = read("apps/gateway/src/prophex_gateway/config.py");
+  const pyServe = read("apps/gateway/src/prophex_gateway/serve.py");
+  const pyWebStatic = read("apps/gateway/src/prophex_gateway/web_static.py");
+  const rustPdf = read("apps/desktop/src-tauri/src/pdf_export.rs");
+  const printCss = read("apps/web/src/app/styles/print.css");
+
+  const rustPort = /const DEFAULT_PORT:\s*u16\s*=\s*(\d+);/.exec(rustGateway);
+  const pyPort = /_env_int\("PROPHEX_PORT",\s*(\d+)\)/.exec(pyConfig);
+  assert.ok(rustPort && pyPort, "未定位到默认端口声明");
+  assert.equal(Number(rustPort[1]), Number(pyPort[1]), "桌面壳与网关默认端口不一致");
+
+  const rustCandidates = /const MAX_PORT_CANDIDATES:\s*u16\s*=\s*(\d+);/.exec(rustGateway);
+  const pyCandidates = /_env_int\("PROPHEX_MAX_GATEWAY_PORT_CANDIDATES",\s*(\d+)\)/.exec(pyConfig);
+  assert.ok(rustCandidates && pyCandidates, "未定位到端口候选数声明");
+  assert.equal(Number(rustCandidates[1]), Number(pyCandidates[1]), "桌面壳与网关端口候选数不一致");
+
+  assert.match(rustGateway, /PROPHEX_PORT/);
+  assert.match(rustGateway, /PROPHEX_MAX_GATEWAY_PORT_CANDIDATES/);
+  assert.match(rustGateway, /const READY_MARKER:\s*&str\s*=\s*"PROPHEX_GATEWAY_READY";/);
+  assert.match(pyServe, /PROPHEX_GATEWAY_READY/);
+  assert.match(rustGateway, /data-prophex-runtime-config/);
+  assert.match(pyWebStatic, /_RUNTIME_CONFIG_MARKER:\s*Final\s*=\s*"data-prophex-runtime-config"/);
+
+  const rustMarginV = /const MARGIN_VERTICAL_MM:\s*f64\s*=\s*(\d+(?:\.\d+)?);/.exec(rustPdf);
+  const rustMarginH = /const MARGIN_HORIZONTAL_MM:\s*f64\s*=\s*(\d+(?:\.\d+)?);/.exec(rustPdf);
+  const cssMargin = /@page\s*\{[\s\S]*?margin:\s*(\d+(?:\.\d+)?)mm\s+(\d+(?:\.\d+)?)mm;/.exec(printCss);
+  assert.ok(rustMarginV && rustMarginH && cssMargin, "未定位到 PDF / print.css 页边距声明");
+  assert.equal(Number(rustMarginV[1]), Number(cssMargin[1]), "桌面 PDF 纵向页边距与 print.css 不一致");
+  assert.equal(Number(rustMarginH[1]), Number(cssMargin[2]), "桌面 PDF 横向页边距与 print.css 不一致");
+});
+
 // ── 层级契约 ────────────────────────────────────────────────────────────────
 // 字阶、字重、行高若只是各页手写的值，"同一语义不同形"就没有任何东西拦得住。
 // 那三条断言在 gate-contract-typography.node-test.mjs。

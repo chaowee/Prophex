@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import queue
 import threading
+from collections import deque
 from dataclasses import dataclass, field
 
 from prophex_gateway.models.chat import ChatSseEvent
@@ -21,6 +22,10 @@ from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 
 class ChatTurnActiveError(RuntimeError):
     """同一会话已有进行中的 turn（HTTP 409 `turn_active` 的来源）。"""
+
+
+class ChatShuttingDownError(RuntimeError):
+    """网关已进入停机回收态，不再接收新的对话回合或 SSE 订阅。"""
 
 
 @dataclass
@@ -43,12 +48,16 @@ class ChatTurnRegistry:
     进程重启即空表——崩溃留下的 open turn 由 `store.close_interrupted_turns` 收口，
     两件事合起来才是"最多一个 active turn"的完整语义。"""
 
-    def __init__(self) -> None:
+    def __init__(self, *, clock: Clock = SYSTEM_CLOCK) -> None:
         self._lock = threading.Lock()
+        self._clock = clock
         self._turns: dict[str, RunningTurn] = {}
+        self._shutting_down = False
 
     def register(self, session_id: str, turn: RunningTurn) -> None:
         with self._lock:
+            if self._shutting_down:
+                raise ChatShuttingDownError("chat turn registry is shutting down")
             if session_id in self._turns:
                 raise ChatTurnActiveError(self._turns[session_id].turn_id)
             self._turns[session_id] = turn
@@ -74,9 +83,10 @@ class ChatTurnRegistry:
         running.cancel_event.set()
         return True
 
-    def cancel_all(self) -> list[threading.Thread]:
-        """置全部进行中 turn 的停止旗标并返回其工作线程快照，供网关停机统一回收。"""
+    def request_shutdown(self) -> list[threading.Thread]:
+        """进入停机态：拒绝新 turn 并向全部活跃 turn 广播取消信号。"""
         with self._lock:
+            self._shutting_down = True
             turns = list(self._turns.values())
         threads: list[threading.Thread] = []
         for running in turns:
@@ -85,11 +95,17 @@ class ChatTurnRegistry:
                 threads.append(running.thread)
         return threads
 
+    def cancel_all(self) -> list[threading.Thread]:
+        """置全部进行中 turn 的停止旗标并返回其工作线程快照，供网关停机统一回收。"""
+        return self.request_shutdown()
+
     def join_all(self, timeout: float = 2.0) -> None:
         current = threading.current_thread().ident
+        deadline = self._clock.monotonic() + max(0.0, timeout)
         for thread in self.cancel_all():
             if thread.ident != current and thread.is_alive():
-                thread.join(timeout=timeout)
+                remaining = max(0.0, deadline - self._clock.monotonic())
+                thread.join(timeout=remaining)
 
 
 @dataclass(frozen=True)
@@ -110,44 +126,100 @@ class ChatStreamOverflow:
 ChatSubscriberItem = ChatSseItem | None | ChatStreamOverflow
 
 
-class ChatSubscriberQueue(queue.Queue[ChatSubscriberItem]):
-    """支持原生 `asyncio` 唤醒的会话事件订阅队列，使空闲 SSE 连接不再占用线程池工作线程。"""
+class ChatSubscriberQueue:
+    """基于 `Condition + deque` 的有界线程安全订阅队列，支持原生 `asyncio` 唤醒。"""
 
     def __init__(self, maxsize: int = 0, *, clock: Clock = SYSTEM_CLOCK) -> None:
-        super().__init__(maxsize=maxsize)
+        self.maxsize = max(0, maxsize)
         self._clock = clock
+        self._items: deque[ChatSubscriberItem] = deque()
+        self._cond = threading.Condition()
         self._async_waiter: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
 
-    def _put(self, item: ChatSubscriberItem) -> None:
-        super()._put(item)
-        waiter = self._async_waiter
+    def qsize(self) -> int:
+        with self._cond:
+            return len(self._items)
+
+    def empty(self) -> bool:
+        with self._cond:
+            return not self._items
+
+    def put_nowait(self, item: ChatSubscriberItem) -> None:
+        self.put(item, block=False)
+
+    def put(
+        self,
+        item: ChatSubscriberItem,
+        block: bool = True,
+        timeout: float | None = None,
+    ) -> None:
+        deadline = (
+            None if (not block or timeout is None) else self._clock.monotonic() + max(0.0, timeout)
+        )
+        with self._cond:
+            while self.maxsize > 0 and len(self._items) >= self.maxsize:
+                if not block:
+                    raise queue.Full
+                if deadline is None:
+                    self._cond.wait()
+                else:
+                    remaining = deadline - self._clock.monotonic()
+                    if remaining <= 0:
+                        raise queue.Full
+                    self._cond.wait(timeout=remaining)
+            self._items.append(item)
+            self._cond.notify_all()
+            waiter = self._async_waiter
         if waiter is not None:
             loop, signal = waiter
-            try:
+            with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(signal.set)
-            except RuntimeError:
-                return
+
+    def get_nowait(self) -> ChatSubscriberItem:
+        with self._cond:
+            if not self._items:
+                raise queue.Empty
+            item = self._items.popleft()
+            self._cond.notify_all()
+            return item
+
+    def get(self, block: bool = True, timeout: float | None = None) -> ChatSubscriberItem:
+        if not block:
+            return self.get_nowait()
+        deadline = None if timeout is None else self._clock.monotonic() + max(0.0, timeout)
+        with self._cond:
+            while not self._items:
+                if deadline is None:
+                    self._cond.wait()
+                else:
+                    remaining = deadline - self._clock.monotonic()
+                    if remaining <= 0:
+                        raise queue.Empty
+                    self._cond.wait(timeout=remaining)
+            item = self._items.popleft()
+            self._cond.notify_all()
+            return item
 
     async def async_get(self, timeout: float) -> ChatSubscriberItem:
         deadline = self._clock.monotonic() + max(0.0, timeout)
         while True:
-            with contextlib.suppress(queue.Empty):
-                return self.get_nowait()
-            remaining = deadline - self._clock.monotonic()
-            if remaining <= 0:
-                raise queue.Empty
             signal = asyncio.Event()
             loop = asyncio.get_running_loop()
-            with self.mutex:
-                if self._qsize() > 0:
-                    return self._get()
+            with self._cond:
+                if self._items:
+                    item = self._items.popleft()
+                    self._cond.notify_all()
+                    return item
+                remaining = deadline - self._clock.monotonic()
+                if remaining <= 0:
+                    raise queue.Empty
                 self._async_waiter = (loop, signal)
             try:
                 await asyncio.wait_for(signal.wait(), timeout=remaining)
             except TimeoutError as exc:
                 raise queue.Empty from exc
             finally:
-                with self.mutex:
+                with self._cond:
                     if self._async_waiter is not None and self._async_waiter[1] is signal:
                         self._async_waiter = None
 
@@ -166,10 +238,13 @@ class ChatEventBroker:
         self._max_queue_size = max_queue_size
         self._clock = clock
         self._lock = threading.Lock()
-        self._subscribers: dict[str, list[queue.Queue[ChatSubscriberItem]]] = {}
+        self._subscribers: dict[str, list[ChatSubscriberQueue]] = {}
+        self._closed = False
 
     def publish(self, session_id: str, item: ChatSseItem) -> None:
         with self._lock:
+            if self._closed:
+                return
             subscribers = list(self._subscribers.get(session_id, ()))
         for subscriber in subscribers:
             try:
@@ -180,26 +255,27 @@ class ChatEventBroker:
     def subscribe(self, session_id: str) -> ChatSubscriberQueue:
         subscriber = ChatSubscriberQueue(maxsize=self._max_queue_size, clock=self._clock)
         with self._lock:
+            if self._closed:
+                raise ChatShuttingDownError("chat event broker is closed")
             self._subscribers.setdefault(session_id, []).append(subscriber)
         return subscriber
 
-    def unsubscribe(self, session_id: str, subscriber: queue.Queue[ChatSubscriberItem]) -> None:
+    def unsubscribe(self, session_id: str, subscriber: ChatSubscriberQueue) -> None:
         with self._lock:
             self._remove_locked(session_id, subscriber)
         # 唤醒可能还阻塞在 get 上的读取者；收到 None 应结束本轮等待。
         self._put_wakeup(subscriber)
 
     def close_all(self) -> None:
-        """停机时清空全部会话订阅者并逐个投递 None 唤醒哨兵，释放所有活跃 SSE 流。"""
+        """停机时关闭广播器、清空全部会话订阅者并逐个投递 None 唤醒哨兵，释放所有活跃 SSE 流。"""
         with self._lock:
+            self._closed = True
             all_queues = [q for queues in self._subscribers.values() for q in queues]
             self._subscribers.clear()
         for subscriber in all_queues:
             self._put_wakeup(subscriber)
 
-    def _drop_overflowed(
-        self, session_id: str, subscriber: queue.Queue[ChatSubscriberItem]
-    ) -> None:
+    def _drop_overflowed(self, session_id: str, subscriber: ChatSubscriberQueue) -> None:
         with self._lock:
             self._remove_locked(session_id, subscriber)
         # 队列满时腾一格放溢出哨兵；丢的是队列里的旧副本，重连会从日志补回。
@@ -208,7 +284,7 @@ class ChatEventBroker:
         with contextlib.suppress(queue.Full):
             subscriber.put_nowait(ChatStreamOverflow())
 
-    def _remove_locked(self, session_id: str, subscriber: queue.Queue[ChatSubscriberItem]) -> None:
+    def _remove_locked(self, session_id: str, subscriber: ChatSubscriberQueue) -> None:
         listeners = self._subscribers.get(session_id, [])
         if subscriber in listeners:
             listeners.remove(subscriber)
@@ -216,7 +292,7 @@ class ChatEventBroker:
             self._subscribers.pop(session_id, None)
 
     @staticmethod
-    def _put_wakeup(subscriber: queue.Queue[ChatSubscriberItem]) -> None:
+    def _put_wakeup(subscriber: ChatSubscriberQueue) -> None:
         try:
             subscriber.put_nowait(None)
         except queue.Full:

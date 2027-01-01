@@ -10,7 +10,7 @@ import type {
 } from "@/ui/domains/settings/market-data-client";
 import { formatBytes } from "./market-data-format";
 import { formatCount } from "./settings-page-utils";
-import type { EarliestProbeBatch } from "./use-market-data-earliest-probe";
+import type { EarliestProbeBatch } from "@/ui/domains/settings/market-data-runtime-contract";
 
 /**
  * 一个自选交易对的覆盖卡：一行摘要 + 明细（异常优先），加一枚「重探上游起点」。

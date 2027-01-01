@@ -9,6 +9,7 @@ import { openAlertStream } from "./alert-stream-socket";
 const alertLogger = createLogger("alert-stream");
 const INITIAL_RETRY_DELAY_MS = 1_000;
 const MAX_RETRY_DELAY_MS = 15_000;
+const CONNECT_TIMEOUT_MS = 10_000;
 
 export interface AlertEventTransportCallbacks {
   onStatusChange?: (status: AlertStreamStatus) => void;
@@ -18,6 +19,7 @@ export interface AlertEventTransportCallbacks {
 interface AlertStreamState {
   socket: WebSocket | null;
   retryTimer: (() => void) | null;
+  connectTimer: (() => void) | null;
   retryDelay: number;
   disposed: boolean;
   authFailed: boolean;
@@ -25,6 +27,13 @@ interface AlertStreamState {
   onAlertTriggered: (alert: PriceAlertItem) => void;
   onStatusChange?: (status: AlertStreamStatus) => void;
   onOpen?: (reconnected: boolean) => void;
+}
+
+function clearConnectTimeout(state: AlertStreamState): void {
+  if (state.connectTimer !== null) {
+    state.connectTimer();
+    state.connectTimer = null;
+  }
 }
 
 function scheduleReconnect(state: AlertStreamState, scheduler: PollScheduler): void {
@@ -68,7 +77,10 @@ function connectAlertStream(state: AlertStreamState, scheduler: PollScheduler): 
     },
     () => {
       const current = isCurrentSocket();
-      if (current) state.socket = null;
+      if (current) {
+        clearConnectTimeout(state);
+        state.socket = null;
+      }
       if (!current) return;
       if (!state.authFailed) state.onStatusChange?.("reconnecting");
       scheduleReconnect(state, scheduler);
@@ -82,8 +94,23 @@ function connectAlertStream(state: AlertStreamState, scheduler: PollScheduler): 
     return;
   }
   state.socket = socket;
+  clearConnectTimeout(state);
+  state.connectTimer = scheduler.scheduleTimeout(
+    () => {
+      state.connectTimer = null;
+      if (!isCurrentSocket()) return;
+      alertLogger.warn("alert stream handshake timed out; closing and reconnecting");
+      state.socket = null;
+      socket?.close();
+      if (!state.authFailed) state.onStatusChange?.("reconnecting");
+      scheduleReconnect(state, scheduler);
+    },
+    CONNECT_TIMEOUT_MS,
+    { pauseWhenHidden: false, pauseWhenGatewayOffline: false },
+  );
   socket.addEventListener("open", () => {
     if (!isCurrentSocket()) return;
+    clearConnectTimeout(state);
     state.retryDelay = INITIAL_RETRY_DELAY_MS;
     const reconnected = state.hasOpened;
     state.hasOpened = true;
@@ -110,6 +137,7 @@ export function useAlertEventTransport(
     const state: AlertStreamState = {
       socket: null,
       retryTimer: null,
+      connectTimer: null,
       retryDelay: INITIAL_RETRY_DELAY_MS,
       disposed: false,
       authFailed: false,
@@ -121,6 +149,7 @@ export function useAlertEventTransport(
     connectAlertStream(state, scheduler);
     return () => {
       state.disposed = true;
+      clearConnectTimeout(state);
       if (state.retryTimer !== null) state.retryTimer();
       state.retryTimer = null;
       const socket = state.socket;

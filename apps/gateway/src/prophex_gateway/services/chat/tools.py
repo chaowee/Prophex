@@ -30,8 +30,10 @@ from prophex_gateway.models.chat import ChatToolCallPlan, ChatToolOutcome
 from prophex_gateway.models.technical import (
     PRESET_INDICATOR_SPECS,
     IndicatorSpec,
+    required_analysis_bars_for_specs,
 )
 from prophex_gateway.services.chart.fibonacci_readout import fibonacci_readouts_for
+from prophex_gateway.services.chat import tool_limits
 from prophex_gateway.services.chat.contracts import (
     ChatAlertReader,
     ChatAssetReader,
@@ -55,30 +57,7 @@ from prophex_gateway.services.chat.tool_kline import (
     optional_strict_int,
     read_kline_range_outcome,
 )
-from prophex_gateway.services.chat.tool_kline import (
-    require_str as _require_str,
-)
-from prophex_gateway.services.chat.tool_limits import (
-    FETCH_MAX_CHARS as _FETCH_MAX_CHARS,
-)
-from prophex_gateway.services.chat.tool_limits import (
-    SEARCH_MIN_INTERVAL_SECONDS as _SEARCH_MIN_INTERVAL_SECONDS,
-)
-from prophex_gateway.services.chat.tool_limits import (
-    SEARCH_SNIPPET_MAX_CHARS as _SEARCH_SNIPPET_MAX_CHARS,
-)
-from prophex_gateway.services.chat.tool_limits import (
-    SEARCH_SUMMARY_MAX_CHARS as _SEARCH_SUMMARY_MAX_CHARS,
-)
-from prophex_gateway.services.chat.tool_limits import (
-    SEARCH_TITLE_MAX_CHARS as _SEARCH_TITLE_MAX_CHARS,
-)
-from prophex_gateway.services.chat.tool_limits import (
-    SEARCH_TOTAL_MAX_CHARS as _SEARCH_TOTAL_MAX_CHARS,
-)
-from prophex_gateway.services.chat.tool_limits import (
-    SEARCH_URL_MAX_CHARS as _SEARCH_URL_MAX_CHARS,
-)
+from prophex_gateway.services.chat.tool_kline import require_str as _require_str
 from prophex_gateway.services.chat.tool_outcome import (
     error_outcome,
     ok_outcome,
@@ -99,6 +78,10 @@ from prophex_gateway.services.chat.tool_trading import (
 )
 from prophex_gateway.services.evidence.payloads import technical_appendix
 from prophex_gateway.services.geometry_readout import geometry_readouts_for
+from prophex_gateway.services.infra.cancellable_pool import (
+    CancellableWaitCancelled,
+    wait_future_cancellable,
+)
 from prophex_gateway.services.infra.clock import SYSTEM_CLOCK, Clock
 from prophex_gateway.services.market.market_formatting import usable_live_price
 from prophex_gateway.services.prompt_builder.canvas_context import (
@@ -192,6 +175,9 @@ class ChatToolRegistry:
                 market_service=self._market_service,
                 recognition_service=self._recognition_service,
                 chart_indicators_resolver=self._chart_indicators_resolver,
+                price_scale_resolver=getattr(
+                    self._chart_asset_service, "current_price_scale", None
+                ),
                 language=self._language_resolver() if self._language_resolver else "zh-CN",
             ),
             "list_alerts": lambda args, _b: list_alerts_tool(
@@ -253,17 +239,15 @@ class ChatToolRegistry:
                 futures[future] = call
             outcomes: list[ChatToolOutcome] = []
             for future, call in futures.items():
-                if future.done():
-                    outcomes.append(future.result())
-                    continue
-                if should_stop() and future.cancel():
-                    outcomes.append(error_outcome("cancelled", params={}))
-                    continue
                 try:
                     outcomes.append(
-                        future.result(timeout=max(0.0, deadline - self._clock.monotonic()))
+                        wait_future_cancellable(
+                            future, cancel_check=should_stop, deadline=deadline, clock=self._clock
+                        )
                     )
-                except FutureTimeoutError:
+                except CancellableWaitCancelled:
+                    outcomes.append(error_outcome("cancelled", params={}))
+                except (FutureTimeoutError, TimeoutError):
                     future.cancel()
                     outcomes.append(
                         error_outcome(
@@ -273,7 +257,7 @@ class ChatToolRegistry:
                     )
             return outcomes
         finally:
-            pool.shutdown(wait=False)
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def _execute_one(
         self,
@@ -357,6 +341,7 @@ class ChatToolRegistry:
         if source == "none":
             basis_payload: JsonDict = {"fibonacci_readouts": [], "geometry_readouts": []}
         else:
+            anchored_fn = getattr(self._market_service, "build_anchored_snapshot", None)
             basis_payload = {
                 "fibonacci_readouts": fibonacci_readouts_for(
                     chart_content, basis_price=live_price, price_scale=price_scale
@@ -366,6 +351,11 @@ class ChatToolRegistry:
                     snapshot=fact_snapshot,
                     current_price=live_price,
                     price_scale=price_scale,
+                    anchored_snapshot_reader=(
+                        (lambda ts: anchored_fn(symbol, resolved_tf, ts, end_time=window_end))
+                        if callable(anchored_fn)
+                        else None
+                    ),
                 ),
             }
         payload: JsonDict = {"symbol": symbol, "chart_content": chart_content, **basis_payload}
@@ -443,7 +433,9 @@ class ChatToolRegistry:
             mode = "preset"
             specs = list(PRESET_INDICATOR_SPECS)
         try:
-            fact = self._market_service.build_fact_snapshot(symbol, timeframe)
+            fact = self._market_service.build_fact_snapshot(
+                symbol, timeframe, limit=required_analysis_bars_for_specs(specs)
+            )
         except ValueError as exc:
             return error_outcome(
                 "no_data",
@@ -654,11 +646,11 @@ class ChatToolRegistry:
         with self._search_lock:
             now = self._clock.monotonic()
             scheduled_at = max(now, self._next_search_slot)
-            self._next_search_slot = scheduled_at + _SEARCH_MIN_INTERVAL_SECONDS
+            self._next_search_slot = scheduled_at + tool_limits.SEARCH_MIN_INTERVAL_SECONDS
         while (remaining := scheduled_at - self._clock.monotonic()) > 1e-6:
             if budget.is_stopped():
                 return error_outcome("cancelled", params={})
-            self._clock.sleep(min(_SEARCH_MIN_INTERVAL_SECONDS, remaining))
+            self._clock.sleep(min(tool_limits.SEARCH_MIN_INTERVAL_SECONDS, remaining))
         if budget.is_stopped():
             return error_outcome("cancelled", params={})
         try:
@@ -683,18 +675,24 @@ class ChatToolRegistry:
                 if not isinstance(item, dict):
                     truncated = True
                     continue
-                url, url_cut = bounded_str(item.get("url"), _SEARCH_URL_MAX_CHARS)
-                title, title_cut = bounded_str(item.get("title"), _SEARCH_TITLE_MAX_CHARS)
-                snippet, snippet_cut = bounded_str(item.get("snippet"), _SEARCH_SNIPPET_MAX_CHARS)
-                summary, summary_cut = bounded_str(item.get("summary"), _SEARCH_SUMMARY_MAX_CHARS)
+                url, url_cut = bounded_str(item.get("url"), tool_limits.SEARCH_URL_MAX_CHARS)
+                title, title_cut = bounded_str(
+                    item.get("title"), tool_limits.SEARCH_TITLE_MAX_CHARS
+                )
+                snippet, snippet_cut = bounded_str(
+                    item.get("snippet"), tool_limits.SEARCH_SNIPPET_MAX_CHARS
+                )
+                summary, summary_cut = bounded_str(
+                    item.get("summary"), tool_limits.SEARCH_SUMMARY_MAX_CHARS
+                )
                 truncated = truncated or url_cut or title_cut or snippet_cut or summary_cut
                 entry_chars = len(summary or "") + len(snippet or "")
-                if text_chars + entry_chars > _SEARCH_TOTAL_MAX_CHARS:
-                    remaining = max(0, _SEARCH_TOTAL_MAX_CHARS - text_chars)
+                if text_chars + entry_chars > tool_limits.SEARCH_TOTAL_MAX_CHARS:
+                    remaining = max(0, tool_limits.SEARCH_TOTAL_MAX_CHARS - text_chars)
                     if remaining > 0 and isinstance(summary, str):
                         summary = summary[:remaining] + "…"
                         entry_chars = len(summary) + len(snippet or "")
-                    if text_chars + entry_chars > _SEARCH_TOTAL_MAX_CHARS:
+                    if text_chars + entry_chars > tool_limits.SEARCH_TOTAL_MAX_CHARS:
                         truncated = True
                         break
                 shaped.append(
@@ -707,7 +705,7 @@ class ChatToolRegistry:
                     }
                 )
                 text_chars += entry_chars
-                if text_chars >= _SEARCH_TOTAL_MAX_CHARS:
+                if text_chars >= tool_limits.SEARCH_TOTAL_MAX_CHARS:
                     truncated = True
                     break
         return ok_outcome(
@@ -737,11 +735,11 @@ class ChatToolRegistry:
         if not isinstance(content, str):
             budget.release_fetch()
             return error_outcome("invalid_response_shape", params={})
-        truncated = len(content) > _FETCH_MAX_CHARS
+        truncated = len(content) > tool_limits.FETCH_MAX_CHARS
         return ok_outcome(
             {
                 "url": url,
-                "content": content[:_FETCH_MAX_CHARS],
+                "content": content[: tool_limits.FETCH_MAX_CHARS],
                 "truncated": truncated,
                 "retrieved_at": self._clock.now_iso(),
             },

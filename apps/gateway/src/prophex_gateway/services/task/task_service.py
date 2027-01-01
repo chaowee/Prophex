@@ -36,7 +36,15 @@ from prophex_gateway.services.task.task_state import TERMINAL_TASK_STATUSES, is_
 
 
 class TaskAlreadyActiveError(RuntimeError):
-    pass
+    def __init__(
+        self, message: str = TASK_ALREADY_ACTIVE, *, active_task: Task | None = None
+    ) -> None:
+        self.active_task = active_task
+        super().__init__(message)
+
+
+class TaskShuttingDownError(RuntimeError):
+    """网关已进入停机回收态，不再接收新的分析任务。"""
 
 
 EnqueueOutcome = Literal["accepted", "queued", "rejected"]
@@ -77,6 +85,7 @@ class TaskService:
             lifecycle=self._lifecycle,
             persistence=self._persistence,
             task_service=self,
+            clock=clock,
         )
         self.queue = TaskQueueManager(
             runtime=runtime,
@@ -194,16 +203,25 @@ class TaskService:
         error_to_raise: Exception | None = None
         response: TaskCreateResponse | None = None
         with self._lock:
+            if self._runtime.shutting_down.is_set():
+                raise TaskShuttingDownError("task service is shutting down")
             promoted_existing = self.queue.reconcile_locked(now)
             normalized_symbol = parse_symbol(payload.symbol)
-            if any(
-                task.symbol == normalized_symbol and is_task_in_flight(task)
-                for task in self._runtime.tasks.values()
-            ):
+            existing_active = next(
+                (
+                    task.model_copy(deep=True)
+                    for task in self._runtime.tasks.values()
+                    if task.symbol == normalized_symbol and is_task_in_flight(task)
+                ),
+                None,
+            )
+            if existing_active is not None:
                 launched_task_id = promoted_existing
                 if launched_task_id is not None:
                     persist_barrier = self._persistence.current_revision
-                error_to_raise = TaskAlreadyActiveError(TASK_ALREADY_ACTIVE)
+                error_to_raise = TaskAlreadyActiveError(
+                    TASK_ALREADY_ACTIVE, active_task=existing_active
+                )
             elif self._runtime.running_task_id and self._runtime.queued_task_ids:
                 log_service = self._runtime.log_service
                 if log_service:
@@ -367,9 +385,13 @@ class TaskService:
     def get_symbol_status(self, symbol: str) -> str | None:
         return self.queries.symbol_status(symbol)
 
-    def shutdown(self) -> None:
+    def request_shutdown(self) -> None:
+        """进入停机态：拒收新任务并设置停机标志，不标记用户取消以保留重启恢复语义。"""
         self._runtime.stop_event.set()
         self._runtime.shutting_down.set()
+
+    def shutdown(self) -> None:
+        self.request_shutdown()
         self.queue.stop_monitor(timeout=1.0)
         self._executor.shutdown(timeout=1.0)
         self._persistence.stop(timeout=5.0)

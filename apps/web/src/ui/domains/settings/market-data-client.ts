@@ -1,3 +1,4 @@
+import { MARKET_DATA_BARS_MAX, MARKET_DATA_BARS_MIN, type DownloadDepthPreset } from "@/generated/gateway-contracts";
 import type {
   MarketDataCoverage,
   MarketDataCoverageEntry,
@@ -9,7 +10,7 @@ import type {
   MarketStoreDeleteResult,
   MarketStoreEntry,
 } from "@/generated/gateway-response-contracts";
-import { GatewayRequestError, fetchGatewayJson } from "@/ui/lib/gateway-client";
+import { extractGatewayConflictId, fetchGatewayJson } from "@/ui/lib/gateway-client";
 
 /**
  * 行情数据（覆盖检查 + 显式下载）的客户端。形状与 `settings-client.ts` 一致：
@@ -23,8 +24,8 @@ import { GatewayRequestError, fetchGatewayJson } from "@/ui/lib/gateway-client";
  * 任务状态只在网关内存里：网关重启后旧 `job_id` 一律未知（404），那是事实，不是服务坏了。
  */
 
-/** 深度预设，与网关 `DOWNLOAD_DEPTH_PRESETS` 同一组取值（`all` = 能取多深取多深）。 */
-export type MarketDataDepthPreset = "1y" | "3y" | "all";
+/** 深度预设，与网关 `DownloadDepthPreset` 同一真源（`all` = 能取多深取多深）。 */
+export type MarketDataDepthPreset = DownloadDepthPreset;
 
 /**
  * 常用大周期快速预热子集：覆盖研究态势舱（长周期筹码 / 历史基率 / MA200）与主力多周期分析，
@@ -42,9 +43,8 @@ export type MarketDownloadJobStatus = MarketDownloadJob["status"];
 /** 下载深度：三者恰有其一（网关 `MarketDataDepth` 的校验器，不设默认值）。 */
 export type MarketDataDepth = { preset: MarketDataDepthPreset } | { bars: number };
 
-/** 自定义根数的允许区间，与网关 `MarketDataDepth.bars` 的 `ge=2 le=1_000_000` 成对存在。 */
-export const MARKET_DATA_BARS_MIN = 2;
-export const MARKET_DATA_BARS_MAX = 1_000_000;
+/** 自定义根数的允许区间，直接引用自动生成的网关契约真源。 */
+export { MARKET_DATA_BARS_MIN, MARKET_DATA_BARS_MAX };
 
 export type MarketDataWindowDepthResponse = MarketDataWindowDepth;
 export type MarketDataCoverageEntryResponse = MarketDataCoverageEntry;
@@ -117,11 +117,7 @@ export async function startMarketDataDownload(
  * ——以及 409 但 detail 不成形——一律返回 `null`，交给 `describeGatewayError` 照服务端的原话说。
  */
 export function downloadConflictJobId(error: unknown): string | null {
-  if (!(error instanceof GatewayRequestError) || error.status !== 409) return null;
-  const detail = error.detail;
-  if (typeof detail !== "object" || detail === null) return null;
-  const jobId = (detail as { job_id?: unknown }).job_id;
-  return typeof jobId === "string" && jobId.length > 0 ? jobId : null;
+  return extractGatewayConflictId(error, "job_id");
 }
 
 export async function loadMarketDataDownload(jobId: string, options?: { signal?: AbortSignal }) {
