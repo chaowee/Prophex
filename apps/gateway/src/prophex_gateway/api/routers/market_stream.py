@@ -91,7 +91,7 @@ async def market_stream(
             )
             if event_task not in done:
                 event_task.cancel()
-                await asyncio.gather(event_task, return_exceptions=True)
+                await asyncio.wait({event_task})
             if receive_task in done:
                 try:
                     incoming = receive_task.result()
@@ -122,10 +122,16 @@ async def market_stream(
     except WebSocketDisconnect:
         return
     finally:
-        pending = [task for task in (receive_task, event_task) if task is not None]
+        pending = [
+            task for task in (receive_task, event_task) if task is not None and not task.done()
+        ]
         for task in pending:
-            if not task.done():
-                task.cancel()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-        market_stream_service.close_client(client_id)
+            task.cancel()
+        try:
+            # wait, not gather: a cancelled gather raises its child's CancelledError in
+            # place of the caller's, so an enclosing anyio cancel scope no longer
+            # recognises its own cancellation and lets it escape.
+            if pending:
+                await asyncio.wait(pending)
+        finally:
+            market_stream_service.close_client(client_id)

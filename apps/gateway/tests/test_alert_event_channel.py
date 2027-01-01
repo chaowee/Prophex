@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import queue
+from collections.abc import Callable
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, cast
 
+import anyio
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -180,3 +182,72 @@ def test_accept_failure_releases_alert_channel_quota() -> None:
             )
         )
     assert channel.client_count() == 0
+
+
+class _UnwindingQueue:
+    """等待被取消的那一刻再取消外层 scope，把关闭时的一拍竞态变成确定窗口。"""
+
+    def __init__(self, on_unwind: Callable[[], None]) -> None:
+        self._on_unwind = on_unwind
+        self._closed = False
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def close(self) -> None:
+        self._closed = True
+
+    async def wait_event(self, timeout: float = 1.0) -> dict[str, object] | None:
+        del timeout
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self._on_unwind()
+            raise
+        return None
+
+
+class _DisconnectWebSocket:
+    headers = {"sec-websocket-protocol": "prophex-v1, local-token"}
+
+    async def accept(self, *, subprotocol: str | None = None) -> None:
+        del subprotocol
+
+    async def receive(self) -> dict[str, object]:
+        return {"type": "websocket.disconnect"}
+
+    async def send_json(self, data: object) -> None:
+        del data
+
+    async def close(self, code: int = 1000) -> None:
+        del code
+
+
+class _RecordingChannel:
+    def __init__(self, client_queue: _UnwindingQueue) -> None:
+        self._queue = client_queue
+        self.closed_ids: list[str] = []
+
+    def open_client(self) -> tuple[str, _UnwindingQueue]:
+        return "alt_teardown", self._queue
+
+    def close_client(self, client_id: str) -> None:
+        self.closed_ids.append(client_id)
+
+
+@pytest.mark.anyio
+async def test_teardown_keeps_caller_cancellation_and_releases_alert_quota() -> None:
+    """teardown 里的取消必须保持调用方身份，外层 cancel scope 才能识别并释放配额。"""
+    with anyio.CancelScope() as scope:
+        queue = _UnwindingQueue(scope.cancel)
+        channel = _RecordingChannel(queue)
+        settings = SimpleNamespace(token="local-token", host="127.0.0.1", web_allowed_origins=[])
+        await alert_stream.alert_stream(
+            cast(Any, _DisconnectWebSocket()),
+            settings=cast(Any, settings),
+            alert_event_channel=cast(Any, channel),
+        )
+
+    assert scope.cancelled_caught
+    assert channel.closed_ids == ["alt_teardown"]

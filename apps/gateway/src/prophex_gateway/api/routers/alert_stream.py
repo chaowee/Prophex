@@ -68,7 +68,7 @@ async def alert_stream(
             )
             if event_task not in done:
                 event_task.cancel()
-                await asyncio.gather(event_task, return_exceptions=True)
+                await asyncio.wait({event_task})
                 event_task = None
             if event_task is not None:
                 event = event_task.result()
@@ -96,6 +96,11 @@ async def alert_stream(
         ]
         for task in pending:
             task.cancel()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-        alert_event_channel.close_client(client_id)
+        try:
+            # wait, not gather: a cancelled gather raises its child's CancelledError in
+            # place of the caller's, so an enclosing anyio cancel scope no longer
+            # recognises its own cancellation and lets it escape.
+            if pending:
+                await asyncio.wait(pending)
+        finally:
+            alert_event_channel.close_client(client_id)

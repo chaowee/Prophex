@@ -77,6 +77,8 @@ jobs:
       - name: Run quality gates
         if: ${{ !inputs.skip_quality_gates || startsWith(github.ref, 'refs/tags/v') }}
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           pnpm check
           pnpm --filter web test:settings
           node scripts/licenses/scan-npm-licenses.mjs --check
@@ -91,6 +93,8 @@ jobs:
       - name: Run Rust desktop checks and tests
         if: ${{ !inputs.skip_quality_gates || startsWith(github.ref, 'refs/tags/v') }}
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
           cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 
